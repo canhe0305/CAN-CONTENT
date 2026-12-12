@@ -485,7 +485,7 @@ final class WritingDocument: NSDocument, NSTextViewDelegate, NSToolbarDelegate, 
             let mdURL = projDir.appendingPathComponent("document.md")
             let mdText = try String(contentsOf: mdURL, encoding: .utf8)
             let name = fileURL?.lastPathComponent ?? "Word 文档"
-            let notice = "已将「\(name)」无损转换为 CAN WORD 原生排版工作区（保留标题、字体颜色、对齐、表格、图片与分页，修改后可重新导出 .docx）。"
+            let notice = "已将「\(name)」无损转换为 \(DesktopBrand.name) 原生排版工作区（保留标题、字体颜色、对齐、表格、图片与分页，修改后可重新导出 .docx）。"
             let stem = name.replacingOccurrences(of: ".docx", with: "", options: .caseInsensitive)
             let avgH = [report.marginLeftPt, report.marginRightPt].compactMap { $0 }.reduce(0, +)
             let countH = [report.marginLeftPt, report.marginRightPt].compactMap { $0 }.count
@@ -1125,7 +1125,7 @@ final class WritingDocument: NSDocument, NSTextViewDelegate, NSToolbarDelegate, 
         doc.fileType = UTType.canWordMarkdown.identifier
         doc.displayName = sourceDOCX.deletingPathExtension().lastPathComponent
         let fontNote = report.defaultFontFamily.map { "（原字体：\($0)）" } ?? ""
-        doc.conversionNotice = "已将 Word 文档「\(sourceDOCX.lastPathComponent)」1:1 转换为 CAN WORD 工作区\(fontNote)，原 .docx 已完好保留。"
+        doc.conversionNotice = "已将 Word 文档「\(sourceDOCX.lastPathComponent)」1:1 转换为 \(DesktopBrand.name) 工作区\(fontNote)，原 .docx 已完好保留。"
 
         NSDocumentController.shared.addDocument(doc)
         doc.makeWindowControllers()
@@ -1745,7 +1745,7 @@ final class WritingDocument: NSDocument, NSTextViewDelegate, NSToolbarDelegate, 
         guard let canvas = paginatedCanvas else { return }
         let alert = NSAlert()
         alert.messageText = "设置页眉文本（显示在每一页 A4 顶部）"
-        let field = NSTextField(string: canvas.headerText.isEmpty ? (fileURL?.deletingPathExtension().lastPathComponent ?? "CAN WORD 文档") : canvas.headerText)
+        let field = NSTextField(string: canvas.headerText.isEmpty ? (fileURL?.deletingPathExtension().lastPathComponent ?? "\(DesktopBrand.name) 文档") : canvas.headerText)
         field.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
         alert.accessoryView = field
         alert.addButton(withTitle: "应用到所有页面")
@@ -1928,7 +1928,7 @@ final class WritingDocument: NSDocument, NSTextViewDelegate, NSToolbarDelegate, 
     func ribbonSetWatermark() {
         let alert = NSAlert()
         alert.messageText = "设置页面水印（显示在所有 A4 页面）"
-        let field = NSTextField(string: paginatedCanvas?.watermarkText ?? "内部机密 · CAN WORD")
+        let field = NSTextField(string: paginatedCanvas?.watermarkText ?? "内部机密 · \(DesktopBrand.name)")
         field.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
         alert.accessoryView = field
         alert.addButton(withTitle: "应用")
@@ -2673,6 +2673,13 @@ final class WritingDocument: NSDocument, NSTextViewDelegate, NSToolbarDelegate, 
 
     #if DEBUG
     var testEditor: NSTextView? { paginatedCanvas?.firstEditor }
+
+    func testExportPDF(to destination: URL) throws {
+        guard let canvas = paginatedCanvas else {
+            throw BackendError(message: "Paginated canvas did not initialize.")
+        }
+        try canvas.exportMultiPagePDF(to: destination)
+    }
     #endif
 }
 

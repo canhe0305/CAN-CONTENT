@@ -207,6 +207,12 @@ final class DemoWorkspace {
         selection = NSRange(location: 0, length: 0)
     }
 
+    func prepareToClose() async -> Bool {
+        guard !busy, await prepareToNavigate() else { return false }
+        if dirty, let snapshot { open(snapshot) }
+        return true
+    }
+
     func prepareToNavigate() async -> Bool {
         guard dirty else { return true }
         let alert = NSAlert()

@@ -5,7 +5,7 @@ let package = Package(
     name: "CanWord",
     platforms: [.macOS(.v14)],
     targets: [
-        .executableTarget(name: "CanContent"),
+        .target(name: "CanContentWorkspace", path: "Sources/CanContent"),
         .target(
             name: "CCanEngine",
             path: "Sources/CCanEngine",
@@ -13,7 +13,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "CanWord",
-            dependencies: ["CCanEngine"],
+            dependencies: ["CCanEngine", "CanContentWorkspace"],
             linkerSettings: [
                 .unsafeFlags(["-L../../target/release", "-lcan_engine_ffi", "-Xlinker", "-dead_strip"])
             ]

@@ -59,7 +59,7 @@ struct ContentView: View {
 
     private var toolbar: some View {
         HStack(spacing: 12) {
-            Text("CAN CONTENT")
+            Text("版本與引用")
                 .font(.system(size: 17, weight: .semibold))
                 .tracking(1.6)
                 .accessibilityAddTraits(.isHeader)
@@ -72,7 +72,7 @@ struct ContentView: View {
                 .disabled(!model.canSave)
                 .help("儲存版本（⌘S）")
         }
-        .padding(.leading, 84)
+        .padding(.leading, 22)
         .padding(.trailing, 22)
         .frame(height: 58)
         .background(shell)

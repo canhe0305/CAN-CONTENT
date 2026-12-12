@@ -103,6 +103,12 @@ struct Backend: Sendable {
         return ImportReport(sourceHash: hash)
     }
 
+    #if DEBUG
+    func importVersionedProject(_ docx: URL, to project: URL) async throws {
+        let _: ImportReport = try await request(["import", docx.path, "--out", project.path])
+    }
+    #endif
+
     func exportText(_ text: String, to destination: URL) async throws {
         try await exportMarkdown(text, documentURL: nil, to: destination)
     }

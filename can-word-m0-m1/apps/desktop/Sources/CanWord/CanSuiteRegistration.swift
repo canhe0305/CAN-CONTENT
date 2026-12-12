@@ -1,14 +1,12 @@
 import Foundation
 
-/// CAN SERIES registration: on launch, write `~/.can/apps/can-word.json` so CAN HUB and
-/// sibling CAN apps can discover CAN WORD.
+/// CAN SERIES registration: on launch, write the app’s manifest under `~/.can/apps` so CAN HUB and
+/// sibling CAN apps can discover it.
 ///
 /// The file format matches `AppManifest` in `CAN-TRANSLATION/crates/can-protocol`
 /// (the single definition). Capability names follow CAN-HUB/docs/series/CAPABILITIES.md.
-/// Capabilities are only declared when the `canword` CLI (which serves them via CLI/MCP)
-/// sits next to the app executable; the default app bundle does not ship it.
+/// Capabilities are only declared when the variant includes its CLI helper, which serves them via CLI/MCP.
 enum CanSuiteRegistration {
-    static let appID = "can-word"
     static let capabilities = [
         "word.extract_text", "word.outline", "word.stats",
         "word.inspect", "word.import_docx", "word.export",
@@ -35,18 +33,18 @@ enum CanSuiteRegistration {
 
     static func register() throws {
         guard let executable = Bundle.main.executablePath else { return }
-        let cli = URL(fileURLWithPath: executable).deletingLastPathComponent().appendingPathComponent("canword").path
+        let cli = URL(fileURLWithPath: executable).deletingLastPathComponent().appendingPathComponent(DesktopBrand.cliName).path
         let hasCLI = FileManager.default.isExecutableFile(atPath: cli)
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
 
         let manifest: [String: Any] = [
             "protocol": 1,
-            "id": appID,
-            "name": "CAN WORD",
+            "id": DesktopBrand.seriesID,
+            "name": DesktopBrand.name,
             "version": version,
             "executable": executable,
             "cli": hasCLI ? cli : NSNull(),
-            "url_scheme": "canword",
+            "url_scheme": DesktopBrand.urlScheme,
             "capabilities": hasCLI ? capabilities : [],
             "updated_at_ms": UInt64(Date().timeIntervalSince1970 * 1000),
         ]
@@ -55,6 +53,6 @@ enum CanSuiteRegistration {
         let dir = canHome().appendingPathComponent("apps", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         // `.atomic` writes to a temporary file and renames it into place.
-        try data.write(to: dir.appendingPathComponent("\(appID).json"), options: .atomic)
+        try data.write(to: dir.appendingPathComponent("\(DesktopBrand.seriesID).json"), options: .atomic)
     }
 }

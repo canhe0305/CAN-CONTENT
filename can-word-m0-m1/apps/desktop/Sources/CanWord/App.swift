@@ -1,4 +1,5 @@
 import AppKit
+import CanContentWorkspace
 import CryptoKit
 import SwiftUI
 import UniformTypeIdentifiers
@@ -9,6 +10,9 @@ struct CanWordApp: App {
     @State private var model = Workspace.shared
 
     init() {
+        if DesktopBrand.hasContentWorkspace, CommandLine.arguments.dropFirst() == ["--content-smoke"] {
+            Task { @MainActor in await ContentWorkspaceWindow.runSmoke() }
+        }
         #if DEBUG
         if CommandLine.arguments.count == 2, CommandLine.arguments[1] == "--typing-bench" {
             Task { @MainActor in
@@ -32,24 +36,37 @@ struct CanWordApp: App {
                 }
             }
         } else if CommandLine.arguments.count == 4, CommandLine.arguments[1] == "--smoke" {
-            let source = URL(fileURLWithPath: CommandLine.arguments[2])
-            let destination = URL(fileURLWithPath: CommandLine.arguments[3], isDirectory: true)
-            Task { @MainActor in
-                do {
-                    try await Workspace.smoke(source: source, destination: destination)
-                    print("Verified desktop import, typed draft, revision save, reload and DOCX export.")
-                    exit(0)
-                } catch {
-                    FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8))
-                    exit(1)
-                }
-            }
+            Self.runProjectSmoke(source: CommandLine.arguments[2], destination: CommandLine.arguments[3])
+        } else if CommandLine.arguments.dropFirst() == ["--project-smoke"] {
+            let env = ProcessInfo.processInfo.environment
+            Self.runProjectSmoke(source: env["CAN_CONTENT_SMOKE_DOCX"], destination: env["CAN_CONTENT_SMOKE_OUTPUT"])
         }
         #endif
     }
 
+    #if DEBUG
+    private static func runProjectSmoke(source: String?, destination: String?) {
+        Task { @MainActor in
+            do {
+                guard let source, let destination else {
+                    throw BackendError(message: "Set CAN_CONTENT_SMOKE_DOCX and CAN_CONTENT_SMOKE_OUTPUT.")
+                }
+                try await Workspace.smoke(
+                    source: URL(fileURLWithPath: source),
+                    destination: URL(fileURLWithPath: destination, isDirectory: true)
+                )
+                print("Verified desktop import, typed draft, revision save, reload and DOCX export.")
+                exit(0)
+            } catch {
+                FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8))
+                exit(1)
+            }
+        }
+    }
+    #endif
+
     var body: some Scene {
-        Window("CAN WORD", id: "workspace") {
+        Window(DesktopBrand.name, id: "workspace") {
             WorkspaceView(model: model)
                 .preferredColorScheme(.light)
                 .frame(minWidth: 740, minHeight: 520)
@@ -76,10 +93,21 @@ struct CanWordApp: App {
                 Button("打开 CAN WORD 项目…", action: model.chooseProject)
                     .keyboardShortcut("o", modifiers: [.command, .shift])
                     .disabled(model.hasDraft || model.busy)
+                if DesktopBrand.hasContentWorkspace {
+                    Divider()
+                    Button("版本與引用工作空間…", action: ContentWorkspaceWindow.show)
+                        .keyboardShortcut("k", modifiers: [.command, .shift])
+                }
             }
             CommandGroup(replacing: .saveItem) {
-                Button("保存", action: model.saveActiveDocument)
-                    .keyboardShortcut("s")
+                Button("保存") {
+                    if DesktopBrand.hasContentWorkspace, ContentWorkspaceWindow.isKey {
+                        ContentWorkspaceWindow.saveVersion()
+                    } else {
+                        model.saveActiveDocument()
+                    }
+                }
+                .keyboardShortcut("s")
                 Button("导出…", action: model.exportActiveDocument)
                     .keyboardShortcut("e", modifiers: [.command, .shift])
             }
@@ -123,7 +151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             let hasVisible = NSApp.windows.contains { $0.isVisible && $0.frame.width > 100 && $0.frame.height > 100 }
             if !hasVisible {
-                if let welcome = NSApp.windows.first(where: { $0.title == "CAN WORD" || $0.windowController?.document == nil }) {
+                if let welcome = NSApp.windows.first(where: { $0.title == DesktopBrand.name || $0.windowController?.document == nil }) {
                     welcome.makeKeyAndOrderFront(nil)
                 } else {
                     self.workspace.newDocument()
@@ -136,7 +164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !flag {
-            if let welcome = NSApp.windows.first(where: { $0.title == "CAN WORD" || $0.windowController?.document == nil }) {
+            if let welcome = NSApp.windows.first(where: { $0.title == DesktopBrand.name || $0.windowController?.document == nil }) {
                 welcome.makeKeyAndOrderFront(nil)
             } else {
                 workspace.newDocument()
@@ -152,9 +180,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if workspace.busy {
+        if workspace.busy || (DesktopBrand.hasContentWorkspace && ContentWorkspaceWindow.isBusy) {
             return .terminateCancel
         }
+        if DesktopBrand.hasContentWorkspace, ContentWorkspaceWindow.hasDraft {
+            Task {
+                guard await ContentWorkspaceWindow.prepareToQuit() else {
+                    sender.reply(toApplicationShouldTerminate: false)
+                    return
+                }
+                switch reviewWordDocuments() {
+                case .terminateNow: sender.reply(toApplicationShouldTerminate: true)
+                case .terminateCancel: sender.reply(toApplicationShouldTerminate: false)
+                default: break
+                }
+            }
+            return .terminateLater
+        }
+        return reviewWordDocuments()
+    }
+
+    private func reviewWordDocuments() -> NSApplication.TerminateReply {
         if workspace.hasDraft {
             let alert = NSAlert()
             alert.messageText = "关闭前保留编辑？"
@@ -212,7 +258,7 @@ final class Workspace {
         if url.isFileURL {
             return url.standardizedFileURL
         }
-        if url.scheme?.lowercased() == "canword",
+        if url.scheme?.lowercased() == DesktopBrand.urlScheme,
            let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
            let rawPath = comps.queryItems?.first(where: { $0.name == "path" })?.value,
            !rawPath.isEmpty {
@@ -373,7 +419,7 @@ final class Workspace {
         let doc = WritingDocument()
         doc.linkedAssetBaseURL = mdURL
         doc.displayName = sourceDOCX.deletingPathExtension().lastPathComponent
-        doc.conversionNotice = "已将 Word 文档「\(sourceDOCX.lastPathComponent)」转换为 CAN WORD 原生 Markdown 工作区打开（原 .docx 已保留，修改后可重新导出为 .docx）。"
+        doc.conversionNotice = "已将 Word 文档「\(sourceDOCX.lastPathComponent)」转换为 \(DesktopBrand.name) 原生 Markdown 工作区打开（原 .docx 已保留，修改后可重新导出为 .docx）。"
         try doc.read(from: data, ofType: UTType.canWordMarkdown.identifier)
         NSDocumentController.shared.addDocument(doc)
         doc.makeWindowControllers()
@@ -389,11 +435,6 @@ final class Workspace {
         if !wasSameProject || !snapshot.blocks.contains(where: { $0.id == selectedID }) {
             selectedID = snapshot.blocks.first?.id
         }
-    }
-
-    private func importProject(_ source: URL, to destination: URL) async throws {
-        try await backend.get().importDocument(source, to: destination)
-        try await openProject(destination)
     }
 
     private func commitDraft() async throws {
@@ -468,6 +509,14 @@ final class Workspace {
             throw BackendError(message: "Reopened Markdown did not match the typed document.")
         }
         try await Backend().exportText(edited, to: destination.appendingPathComponent("Writing.docx"))
+        if DesktopBrand.hasContentWorkspace {
+            let pdfURL = destination.appendingPathComponent("Writing.pdf")
+            try reopened.testExportPDF(to: pdfURL)
+            guard let pdf = CGPDFDocument(pdfURL as CFURL), pdf.numberOfPages > 0 else {
+                throw BackendError(message: "The paginated editor did not export a readable PDF.")
+            }
+            print("Verified the paginated editor's PDF export.")
+        }
         print("Verified TextKit 2 multiline input, insertion, dirty tracking, Markdown reopen and literal DOCX export.")
     }
 
@@ -475,7 +524,8 @@ final class Workspace {
         let workspace = Workspace()
         try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
         let project = destination.appendingPathComponent("Sample.canword", isDirectory: true)
-        try await workspace.importProject(source, to: project)
+        try await workspace.backend.get().importVersionedProject(source, to: project)
+        try await workspace.openProject(project)
         guard let document = workspace.document, document.revision == 0,
               document.blocks.contains(where: { $0.kind == "table" }),
               document.blocks.contains(where: { $0.kind == "image" }),
@@ -524,7 +574,7 @@ private struct ImportedProject: Sendable {
                 .prefix(12).map { String(format: "%02x", $0) }.joined()
             let root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                    appropriateFor: nil, create: true)
-                .appendingPathComponent("CAN WORD", isDirectory: true)
+                .appendingPathComponent(DesktopBrand.name, isDirectory: true)
                 .appendingPathComponent("Imported Documents", isDirectory: true)
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             let stem = String(file.deletingPathExtension().lastPathComponent.prefix(48))

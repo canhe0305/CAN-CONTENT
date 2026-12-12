@@ -27,7 +27,7 @@ enum ExportPanel {
         let desc = NSTextField(wrappingLabelWithString: """
         • Word (.docx)：Rust 进程内直出，保留字体、颜色、高亮、表格与图片。
         • 多页 PDF (.pdf)：按当前 A4 分页 1:1 输出矢量 PDF（含页眉页脚与手绘）。
-        • Markdown (.md)：输出 CAN WORD 原生纯文本工作源码。
+        • Markdown (.md)：输出 \(DesktopBrand.name) 原生纯文本工作源码。
         """)
         desc.font = .systemFont(ofSize: 11.5)
         desc.textColor = .secondaryLabelColor

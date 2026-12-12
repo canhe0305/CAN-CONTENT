@@ -420,7 +420,7 @@ final class ExportPopover: NSObject {
         let cardMD = ExportCardButton(
             icon: "doc.plaintext",
             title: "原生 Markdown (.md)",
-            subtitle: "输出 CAN WORD 纯文本源码"
+            subtitle: "输出 \(DesktopBrand.name) 纯文本源码"
         ) { [weak self] in
             self?.popover.performClose(nil)
             self?.onChoose(.markdown)

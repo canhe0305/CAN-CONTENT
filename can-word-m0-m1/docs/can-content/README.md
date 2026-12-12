@@ -4,21 +4,35 @@ CAN CONTENT 的第一個原型在現有 CAN WORD 倉庫運行。它將 UTF-8 文
 
 ## macOS App Demo
 
-從 `can-word-m0-m1/` 執行。打包會建立本機簽名的 App，內附同一套 Rust CLI 引擎。
+從 `can-word-m0-m1/` 執行。打包會建立本機簽名的 CAN CONTENT App，使用原 CAN WORD 的完整 AppKit 文檔編輯器，並內附 Rust CLI。
 
 ```sh
 sh tools/build_content_demo.sh
 open "target/content-demo/CAN CONTENT.app"
 ```
 
-第一次開啟會建立本機的「研究筆記」範例。`main` 與 `exhibition` 由同一版初稿分出。可輸入或匯入 UTF-8 的 `.txt` / `.md`，以 ⌘S 保存新版本，在右側讀取舊版、命名版本或查看固定引用。從任何顯示中的版本按左欄「＋」建立分支。建立引用前，先儲存文字，再選取一段並按「固定選區」。本機資料在 `~/Library/Application Support/CAN CONTENT/workspace/`，重新開啟後可繼續操作。
+首頁的「打開文件」和「新建文檔」會進入原有的分頁編輯器，可使用 DOCX、表格、圖片、繪圖、版面及 PDF 匯出。首頁或「檔案」選單的「版本與引用工作空間」（⌘⇧K）會開啟 M0 視窗。首次打開該視窗時會建立本機的「研究筆記」範例。`main` 與 `exhibition` 由同一版初稿分出。可輸入或匯入 UTF-8 的 `.txt` / `.md`，以 ⌘S 保存新版本，在右側讀取舊版、命名版本或查看固定引用。從任何顯示中的版本按左欄「＋」建立分支。建立引用前，先儲存文字，再選取一段並按「固定選區」。本機資料在 `~/Library/Application Support/CAN CONTENT/workspace/`，重新開啟後可繼續操作。
 
 ```sh
 demo_test=$(mktemp -d)
-CAN_CONTENT_DEMO_HOME="$demo_test" "target/content-demo/CAN CONTENT.app/Contents/MacOS/CanContent" --smoke
+CAN_SUITE_HOME="$demo_test/suite" CAN_CONTENT_DEMO_HOME="$demo_test/workspace" "target/content-demo/CAN CONTENT.app/Contents/MacOS/CanContent" --content-smoke
 ```
 
-App 的 SwiftUI 視窗以 AppKit 的 `NSTextView` 處理編輯與選區，並透過內附 Rust CLI 的 JSON 接口讀寫 M0 工作空間。匯入會建立獨立文字分支。所選版本為分支頭時可編輯，其他版本以唯讀方式開啟，可另立分支。
+M0 視窗以 AppKit 的 `NSTextView` 處理編輯與選區，透過內附 Rust CLI 的 JSON 接口讀寫 M0 工作空間。分頁文檔維持 CAN WORD 的文檔模型及格式，兩套工作資料目前各自保存。匯入會建立獨立文字分支。所選版本為分支頭時可編輯，其他版本以唯讀方式開啟，可另立分支。
+
+## 完整桌面版回歸
+
+```sh
+app_test=$(mktemp -d)
+sh tools/build_content_demo.sh --debug "$app_test/CAN CONTENT.app"
+cancontent="$app_test/CAN CONTENT.app/Contents/MacOS/CanContent"
+export CAN_SUITE_HOME="$app_test/suite"
+"$cancontent" --writing-smoke "$app_test/writing"
+target/release/canword new docs/spec-v0.3/reference-v0.1/example/document.md --out "$app_test/reference.docx"
+CAN_CONTENT_SMOKE_DOCX="$app_test/reference.docx" CAN_CONTENT_SMOKE_OUTPUT="$app_test/docx" "$cancontent" --project-smoke
+```
+
+`--writing-smoke` 測試原生文字輸入、Markdown 重開、DOCX 匯出與 PDF 資料；`--project-smoke` 測試含表格與圖片的 DOCX 專案、修改保存、重開和保留格式的 DOCX 匯出。
 
 ## 在終端試用
 

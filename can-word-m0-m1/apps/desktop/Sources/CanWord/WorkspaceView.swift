@@ -1,4 +1,5 @@
 import AppKit
+import CanContentWorkspace
 import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
@@ -59,7 +60,7 @@ struct WorkspaceView: View {
                     .accessibilityLabel("正在处理文档")
             }
         }
-        .alert("CAN WORD", isPresented: Binding(
+        .alert(DesktopBrand.name, isPresented: Binding(
             get: { model.error != nil },
             set: { if !$0 { model.error = nil } }
         )) {
@@ -78,7 +79,7 @@ struct WorkspaceView: View {
             // Top-left brand wordmark aligned next to macOS traffic lights
             VStack {
                 HStack {
-                    Text("CAN WORD")
+                    Text(DesktopBrand.name)
                         .font(.system(size: 21, weight: .bold, design: .default))
                         .tracking(-0.4)
                         .foregroundStyle(Color(red: 0.118, green: 0.122, blue: 0.114))
@@ -152,6 +153,13 @@ struct WorkspaceView: View {
                 }
                 .padding(.top, 30)
                 .disabled(model.busy)
+
+                if DesktopBrand.hasContentWorkspace {
+                    Button("版本與引用工作空間", systemImage: "point.3.connected.trianglepath.dotted", action: ContentWorkspaceWindow.show)
+                        .buttonStyle(.bordered)
+                        .controlSize(.large)
+                        .padding(.top, 16)
+                }
 
                 HStack(spacing: 6) {
                     Image(systemName: "checkmark.shield")

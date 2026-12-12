@@ -107,7 +107,7 @@ struct ContentEngine: Sendable {
         let root = env["CAN_CONTENT_DEMO_HOME"].map { URL(fileURLWithPath: $0, isDirectory: true) }
             ?? appSupport.appendingPathComponent("CAN CONTENT", isDirectory: true)
         let executable = env["CAN_CONTENT_ENGINE"].map { URL(fileURLWithPath: $0) }
-            ?? Bundle.main.url(forAuxiliaryExecutable: "can-content-engine")
+            ?? Bundle.main.url(forAuxiliaryExecutable: "canword-engine")
         return Self(executable: executable, workspace: root.appendingPathComponent("workspace", isDirectory: true))
     }
 
