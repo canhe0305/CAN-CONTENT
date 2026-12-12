@@ -20,12 +20,65 @@
 
 ## 構建證據
 
-`cargo fmt --all -- --check`、`cargo clippy --workspace --locked --all-targets -- -D warnings`、`cargo test --workspace --locked`、`cargo build --release --workspace --locked` 和 `tools/resource_report.py` 為現有 CI 的本地對應檢查。基線與分支的 macOS Rust 檢查通過。Windows MSVC bundle 的 C 工具鏈在本機缺失，Windows 原生 CI 尚未運行。
+`cargo fmt --all -- --check`、`cargo clippy --workspace --locked --all-targets -- -D warnings`、`cargo test --workspace --locked`、`cargo build --release --workspace --locked` 和 `tools/resource_report.py` 為現有 CI 的本地對應檢查。基線與分支的 macOS Rust 檢查通過。跨編譯 `cargo check --locked --target x86_64-pc-windows-msvc --workspace` 因本機缺少 MSVC C 標頭（`stdlib.h`）和組譯器（`ml64.exe`）阻塞。GitHub Hosted CI、Windows 原生測試未運行。
 
-`swift build -c release` 與 debug build 可用。在 debug AppKit 煙霧測試中，完成 TextKit 多行輸入、插入、dirty tracking、Markdown 重開和保字面 DOCX 匯出。煙霧測試輸出目錄必須是尚未建立的子路徑。
+`swift build -c release` 與 debug build 可用。在 debug AppKit 煙霧測試中，完成 TextKit 多行輸入、插入、dirty tracking、Markdown 重開和保字面 DOCX 匯出。煙霧測試輸出目錄必須是尚未建立的子路徑。測得 Markdown 產物 SHA-256 為 `e9a868b15f574ef3a21b79831cda2128c91564f3a0acd964796c6d06661ace75`。已有桌面打包流程通過 macOS 本機臨時簽名及驗證，未安裝新包。
 
 ```sh
 swift build --package-path apps/desktop
 scratch=$(mktemp -d)
-apps/desktop/.build/debug/CanWord --writing-smoke "$scratch/output"
+CAN_SUITE_HOME="$scratch/suite" apps/desktop/.build/debug/CanWord --writing-smoke "$scratch/output"
 ```
+
+[基線 Rust 測試輸出](evidence/rust-baseline.log) · [M0 Rust 測試輸出](evidence/rust-m0.log) · [構建資源 JSON](evidence/resources.json)。Rust release CLI 另用 [README](README.md) 中的獨立示例完成選區引用、分支修改、差異和校驗。
+
+## Release 基準
+
+實測程式提交 `970288f124ae4d51b19b421d7624f7e0ecc724bd`，工作樹乾淨。測試跑在同一台 Apple M5 的 macOS 本機 APFS；SQLite 3.54.1、WAL/FULL，使用 workspace release profile。每種工作負載與引擎各開一個程序，逐操作採 nearest-rank p50/p95。每組對照驗證語料及 patch 流的 BLAKE3 摘要一致，切換歷史版本時以獨立字串模型的雜湊校驗結果。[JSON 原始結果](evidence/benchmark.json) · [CSV](evidence/benchmark.csv) · [腳本](../../tools/content_benchmark.py)
+
+### 100 KiB 文本，1,000 次分散式局部替換
+
+| 表示法 | 記憶體編輯 p50 / p95 | 持久提交 p50 / p95 | 歷史讀取 p50 / p95 | Checkpoint 後 DB | 峰值 RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 片段向量 · 16 KiB | 0.0095 / 0.0172 ms | 0.9023 / 2.6437 ms | 0.4872 / 1.5403 ms | 42,029,056 B | 9.19 MiB |
+| SQLite 全文快照 | 0.0008 / 0.0014 ms | 0.1745 / 0.4140 ms | 0.0567 / 0.0670 ms | 104,697,856 B | 6.59 MiB |
+| 現有 Arc 樹 · 單個連續文字區塊 | 0.9677 / 1.8389 ms | — | 0.0002 / 0.0005 ms | — | 112.41 MiB |
+
+片段向量達到編輯 p95 ≤ 20 ms 和版本切換 p95 ≤ 100 ms。Checkpoint 後資料庫佔全文快照的 **40.14%**，符合「小於全文快照」門檻，**未達 20% 的探索目標**。片段向量在這個案例的持久提交 p95 是全文快照的 6.4 倍。活動資料包含主庫、WAL、SHM，片段向量合計 **45,953,056 B**，全文快照 **108,753,024 B**。片段向量二級索引 **32,768 B** 已包含在資料庫大小內。Checkpoint 後兩個 WAL 都是 0 B；連線開啟期間 SHM 各為 32,768 B。額外對象、搜尋索引及緩存均為 0 B。
+
+記憶體編輯測量已開啟的文字。片段向量測量選區判定、切片、雜湊與建立修改計畫；全文快照測量已載入可變字串的單次替換。持久提交測量讀取當前文字、生成版本、校驗、同步與更新分支頭。Arc 樹用原版的單一區塊 UTF-16 入口，偏移轉換在計時外，保留所有快照作讀取對照。Arc 機制的單區塊結果無法代表多區塊結構或持久化成本。
+
+### 片段大小與追加
+
+| 分段大小 | 局部替換 DB | 局部替換提交 / 讀取 p95 | 120 次追加 DB | 追加提交 / 讀取 p95 |
+| --- | ---: | ---: | ---: | ---: |
+| 4 KiB | 42,819,584 B | 1.9102 / 2.0829 ms | 843,776 B | 0.5297 / 0.4138 ms |
+| 16 KiB | 42,029,056 B | 2.6437 / 1.5403 ms | 700,416 B | 0.3458 / 0.2621 ms |
+| 64 KiB | 41,828,352 B | 2.4303 / 1.2138 ms | 655,360 B | 0.3073 / 0.2403 ms |
+
+每次追加加入 128 B，作為該次提交的新片段。此次測量保留 16 KiB 作臨時預設。64 KiB 在這兩組的歷史讀取與大小表現較好，各組的儲存節省幅度仍主要受每版向量中的片段數量影響。
+
+### 其他工作負載
+
+| 初始語料與操作 | 16 KiB 片段 DB / 全文快照 DB | 持久提交 p95，片段 / 全文 |
+| --- | ---: | ---: |
+| 10,000 個中英 Unicode scalar，300 次局部替換 | 81.18% | 0.5534 / 0.1038 ms |
+| 1 MiB，160 次局部替換 | 1.71% | 3.0129 / 6.2502 ms |
+| 100 KiB，120 次追加 | 5.21% | 0.3458 / 0.2833 ms |
+| 100 KiB，40 次各 16 KiB 貼入 | 5.54% | 0.8618 / 5.2177 ms |
+| 100 KiB，40 次交換相鄰的約 4 KiB 區段 | 14.60% | 0.5982 / 0.3256 ms |
+| 1 MiB，36 次全篇替換 | 103.99% | 13.7834 / 8.1365 ms |
+| 100 份各 10,000 字符的匯入，含兩份相同內容 | 103.61% | 匯入 0.1621 / 0.0894 ms |
+| 100 KiB，10 分支、各 20 次局部替換 | 3.98% | 0.2797 / 0.2649 ms |
+
+1 MiB 和 100 KiB 的提交次數不同，儲存比例只在相同一列內可比。重排以一次連續替換模擬，目的是量實際 M0 成本。全篇替換與獨立匯入的元資料造成略高空間使用。含圖片演示、形態切換、桌面空閒 CPU、跨提交鍵入合批與平衡 Piece Tree 尚未實驗。
+
+### 可執行檔與依賴
+
+原有 `can-document-core` release probe **335,904 B**。發行 CLI 由 **1,201,184 B** 增至 **2,207,648 B**，增加 **1,006,464 B**，主要引入 bundled SQLite 與內容引擎。現有桌面簽名包在本機打包結果為 **4,395,123 B**（4 個檔案的邏輯大小），其構建仍採既有 FFI。依賴方向及 macOS/Windows 的平台過濾 SBOM 由 `tools/resource_report.py` 生成；`Cargo.lock` 增加 13 個第三方套件版本。M0 沒有需部署的常駐服務。
+
+## 未解決事項
+
+- 片段向量隨分散式小編輯增長，改動時重寫整個向量，讀取時會組裝全文。100 KiB、1,000 次的實測超過 20% 探索目標。後續可用持久化 Piece Tree 或精簡節點編碼，重新測試讀寫比例。
+- 固定選區可解析，但跟隨引用、自動重綁、反向索引、嵌入循環、分支合併與 GC 仍未驗收。沒有舊文件遷移與可攜備份，SQLite schema v1 仍為原型。
+- 桌面產品級 IME、雙向排版、Windows 原生回歸、實體磁碟耗盡和斷電尚未驗證。

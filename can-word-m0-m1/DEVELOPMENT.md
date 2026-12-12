@@ -1,5 +1,9 @@
 # Can.word 开发记录
 
+## 2026-12-12 · CAN CONTENT M0（CAN-CONTENT 分支）
+
+从基线 `3c60cc2` 建立独立 Git 工作副本。新增 SQLite 共享文本、版本根、检查点、分支、固定选区引用及 `canword content`。macOS Rust 测试从 49 项增加到 60 项，现有 AppKit 写作与 DOCX 匯出 smoke 通过。100 KiB 文本局部替换 1,000 次后，带历史的片段数据库为 42,029,056 B，约占全文快照的 40.14%；持久写入与历史切换 p95 分别为 2.64 ms、1.54 ms。可复现命令、完整数据、Windows 工具链阻塞及未测项见 [CAN CONTENT M0 验收](docs/can-content/TEST-MATRIX.md)。
+
 ## 2026-12-12 · Bundle ID 迁移为 `app.can.word`
 
 - **变更范围**：仅修改 [Info.plist](apps/desktop/Info.plist)（`CFBundleIdentifier` 与 `CFBundleURLName`）及 [build_desktop.sh](tools/build_desktop.sh)（`codesign --identifier`），未改动任何界面代码。
