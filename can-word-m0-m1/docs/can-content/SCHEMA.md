@@ -68,3 +68,9 @@ M1 保留 blob、node、revision、branch 與 checkpoint 編碼和 ID。[M1 DDL]
 備份為 UTF-8 JSON Lines。首行 `type: "manifest"` 含 `workspace` 物件，其中有格式、SQLite schema 版本、workspace UUID、分段大小和外部來源 UUID 列表。後續 `type: "row"` 記錄包含 `table` 和 `fields`。欄位依各資料表明列的順序，值為 JSON 字串、整數、null 或 `{"hex":"…"}`，hex 為小寫。表清單、欄位與排序定義在 [portable.rs](../../crates/content/src/portable.rs)。結尾 `type: "end"` 含 `records` 和 `blake3`。摘要覆蓋首行及所有資料行的原始位元組（包括 LF）。各行限制 64 MiB。相同快照產生相同備份位元組。
 
 還原使用預定義資料表和完整校驗，檢查外鍵、祖先、文字映射、選區和依賴。搜尋資料與本機外部存取路徑不進入備份，歷史已固定的外部摘錄則隨備份回復。
+
+## M3.1 SQLite schema v4
+
+[DDL](../../crates/content/src/schema_m3.sql) 新增 `mapped_objects(id, kind, link, writable)`。主鍵是 16-byte UUID。類別限定為 `text`、`cell`、`text-box`。多個物件可以指向同一筆 `links.id`。引用保留原來的工作空間、出現身份、分支身份與來源選區。物件不保存來源文字。校驗會拒絕對固定、外部或空選區的寫入授權。
+
+v4 備份按物件 ID 排序，v2/v3 舊包仍可還原。舊格式不得帶入新表。首次開啟 v3 工作空間會建立 `m2-before-m3-*.sqlite`，v2 直接升級則留下 `m1-before-m2-*.sqlite`。舊 App 只能讀取對應舊版副本，不可用來開啟 v4。詳見 [ADR 004](ADR-004-object-mapping.md)。

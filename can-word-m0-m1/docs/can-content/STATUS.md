@@ -1,18 +1,21 @@
 # CAN CONTENT 當前狀態與交接
 
-更新日期 2026-12-12。最新交付為 **M2 macOS Demo 0.3.0**，已在 Apple M5 上完成本機簽名及下列驗收。原 CAN WORD 的主線 checkout 仍在 `3c60cc2`。
+更新日期 2026-12-12。**M3.1 開發包 0.3.1** 已完成物件映射與回寫。85 項 Rust 測試、Swift 無視窗驗證及舊資料回退通過。AppKit 視窗驗收仍待補。上次通過完整桌面驗收的版本為 M2 macOS Demo 0.3.0。原 CAN WORD 的主線 checkout 仍在 `3c60cc2`。
 
 | 項目 | 位置或狀態 |
 | --- | --- |
 | 原始倉庫 | `~/Documents/GitHub/CAN-WORD` |
-| 開發分支／工作副本 | `CAN-CONTENT` · `~/.codex/worktrees/CAN-CONTENT/CAN-WORD` |
+| M3.1 開發分支／工作副本 | `CAN-CONTENT-M3.1` · `~/Documents/GitHub/CAN-CONTENT-M3.1`，自 `8ba4547` 分出，未合併 |
+| M3.1 核心／Swift | `f1f2be7` · `4560dc5` · [驗收、使用與回退](M3.1.md) |
+| M3.1 開發包 | `can-word-m0-m1/target/m31-delivery/CAN-CONTENT-0.3.1-macOS-arm64.zip` |
+| M2 舊分支／工作副本 | `CAN-CONTENT` · `~/.codex/worktrees/CAN-CONTENT/CAN-WORD` |
 | 構建與測試根目錄 | 工作副本內的 `can-word-m0-m1/` |
 | M2 功能／驗收提交 | `fc47fc8` · `b798d90` |
 | M2 App | `can-word-m0-m1/target/content-m2/CAN CONTENT.app`，Bundle ID `app.can.content` |
 | M1 App | `can-word-m0-m1/target/content-m1/CAN CONTENT.app`，0.2.0，供 v2 資料回退 |
 | 本機發現 | 檢查時 `~/.can/apps/can-content.json` 指向 M1 0.2.0。M2 驗收直接執行 0.3.0 App，當前 App 位置以上表為準。 |
 
-## 已交付與驗證
+## M2 及以前的已交付與驗證
 
 - M0 提供共享文字存儲、版本、分支及固定選區。M1 加入跟隨／外部引用、來源、索引和可驗證備份。
 - M2 將兩個原生編輯入口接到同一 Rust Store。舊 DOCX、Markdown 和 CAN WORD 專案可選擇匯入並回退。v2 工作空間升級會留下原 M1 CLI 可讀的 SQLite 副本。
@@ -22,7 +25,8 @@
 
 ## 續做次序
 
-1. **M3**：在現有 AppKit 中打通文本、基礎表格和序列畫布對同一內容版本的映射，再驗證可編輯 PPTX 新建匯出。對照軟體須能開啟，文本框和圖片須能編輯。
-2. **M4**：PPTX 原包局部回寫、XLSX 讀取及區域引用。沿用原包、版本和來源機制。
+1. **M3.2**　從 M3.1 工作副本繼續，先做 Form Runtime、布局配置、批次解析和切換。投影成本會隨歷史增加，見 [ADR 004](ADR-004-object-mapping.md)。保留 v4 備份與舊版回退。
+2. **M3.3–M3.5**　在現有 AppKit 中打通文本、基礎表格和序列畫布對同一內容版本的映射，再驗證可編輯 PPTX 新建匯出。對照軟體須能開啟，文本框和圖片須能編輯。
+3. **M4**：PPTX 原包局部回寫、XLSX 讀取及區域引用。沿用原包、版本和來源機制。
 
 Windows、最低支援 macOS 14、Microsoft Word 的複雜版面保真、App 本身的交互性能與故障實機驗收仍待實測。保留舊文檔、原工作空間和 M1 App，使用隔離資料做遷移及回歸。

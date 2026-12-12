@@ -1,0 +1,37 @@
+{
+  "scope": "packaged CLI and migrations only, no GUI",
+  "release": {
+    "version": "0.3.1",
+    "codesignStrict": true,
+    "appLogicalBytes": 7760107,
+    "nativeExecutableSha256": "b6461e2ec5dbb39756b1cb0642ac73f0909d18aa5d6cc7c155e353b61d3922b4",
+    "cliSha256": "7da4f67cf45a4b06fc061871d175eae907a35d55dc3e8601ea59905c64ce7acc"
+  },
+  "environment": {
+    "os": "26.3.1",
+    "arch": "arm64",
+    "rust": "rustc 1.96.0 (ac68faa20 2026-05-25)",
+    "swift": "Apple Swift version 6.2.4 (swiftlang-6.2.4.1.4 clang-1700.6.4.2)\nTarget: arm64-apple-macosx26.0"
+  },
+  "migration": {
+    "oldCliSha256": "895c0f158360266358d7c4a0acbbf39f148d6797b14a69d6b107ada01bb478ae",
+    "archiveBytes": 1672,
+    "sameRevisionAndReference": true,
+    "oldBinaryReadRollback": true,
+    "oldPortableArchiveRestored": true,
+    "migrateAndReadMs": 406.15
+  },
+  "mapping": {
+    "inputSha256": "c406f6b15091615078df4bdeeea7305975559e34b66bd8879d87c7687ef7534e",
+    "m2CliSha256": "b9b74a262ecc71e05fe4a52d0ae30e31f2592b837cfc5916ab9d6876f014585f",
+    "schema": [
+      3,
+      4
+    ],
+    "oldBinaryReadRollback": true,
+    "v3ArchiveRestored": true,
+    "v4MappingsRestored": 3,
+    "current": "9000",
+    "historical": "8000"
+  }
+}

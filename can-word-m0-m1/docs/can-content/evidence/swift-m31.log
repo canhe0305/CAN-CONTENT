@@ -1,0 +1,6 @@
+   Compiling libsqlite3-sys v0.40.0
+   Compiling rusqlite v0.43.0
+   Compiling can-content v0.0.1 (/Users/canheyang/Documents/GitHub/CAN-CONTENT-M3.1/can-word-m0-m1/crates/content)
+   Compiling can-engine-ffi v0.0.1 (/Users/canheyang/Documents/GitHub/CAN-CONTENT-M3.1/can-word-m0-m1/crates/engine-ffi)
+    Finished `release` profile [optimized] target(s) in 9.90s
+Swift → Rust OK. Three objects, UTF-16 cell edit, conflict, reopen, historical value and original verified.

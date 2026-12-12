@@ -1,5 +1,9 @@
 # Can.word 开发记录
 
+## 2026-12-12 · CAN CONTENT M3.1
+
+独立分支 `CAN-CONTENT-M3.1`。新增物件身份、单一来源投影、显式回写和 v4 迁移，Swift 与 CLI 共用 Rust 命令。85 项 Rust 测试通过，Swift 无窗口验证通过，AppKit 初始化受阻。命令、输入摘要、性能、签名及未测项见 [M3.1](docs/can-content/M3.1.md)。
+
 ## 2026-12-12 · CAN CONTENT M2
 
 `CAN-CONTENT` 分支的原生连续编辑通过 C ABI 直连 Rust 工作空间。原有 AppKit 分页编辑器可将正文与资源提交至同一版本，CAN WORD 文件和 M1 工作空间有独立的回退路径。使用合成文件验证原始 DOCX 哈希、编辑后 DOCX 和 PDF、v2 副本回读及 v3 备份。构建命令、输入与产物摘要、实测和未测项见 [M2 验收](docs/can-content/M2-TESTS.md)。
