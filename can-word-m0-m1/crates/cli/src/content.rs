@@ -11,6 +11,8 @@ const HELP: &str = "CAN CONTENT M0 (UTF-8 text and local revision history)
   canword content checkpoint WORKSPACE --name NAME [--from REV]
   canword content branch WORKSPACE --name NAME --from REV
   canword content branches WORKSPACE
+  canword content catalog WORKSPACE
+  canword content history WORKSPACE --from REV [--limit COUNT]
   canword content diff WORKSPACE --from REV --to REV
   canword content reference WORKSPACE --name NAME --from REV --start BYTE --end BYTE [--mode pinned]
   canword content resolve WORKSPACE NAME
@@ -63,7 +65,8 @@ fn utf8(arg: OsString) -> Result<String> {
 
 fn run(operation: &str, mut args: impl Iterator<Item = OsString>) -> Result<Value> {
     let flags: &[&str] = match operation {
-        "init" | "branches" | "verify" | "resolve" => &[],
+        "init" | "branches" | "catalog" | "verify" | "resolve" => &[],
+        "history" => &["--from", "--limit"],
         "import" => &["--branch"],
         "read" => &["--branch", "--revision"],
         "edit" => &["--branch", "--expected", "--patch"],
@@ -164,6 +167,20 @@ fn run(operation: &str, mut args: impl Iterator<Item = OsString>) -> Result<Valu
         "branches" => json!({
             "branches": store.branches()?.into_iter().map(|(name, head)| json!({ "name": name, "head": head })).collect::<Vec<_>>()
         }),
+        "catalog" => json!({
+            "branches": store.branches()?.into_iter().map(|(name, head)| json!({ "name": name, "head": head })).collect::<Vec<_>>(),
+            "checkpoints": store.checkpoints()?.into_iter().map(|(name, revision)| json!({ "name": name, "revision": revision })).collect::<Vec<_>>(),
+            "references": store.reference_names()?,
+        }),
+        "history" => {
+            let from = store.revision_id(&required("--from")?)?;
+            let limit = optional("--limit")?
+                .map_or(Ok(48), |value| value.parse::<usize>())
+                .ok()
+                .filter(|limit| (1..=1000).contains(limit))
+                .ok_or_else(|| input("--limit must be between 1 and 1000"))?;
+            json!({ "revisions": store.history(from, limit)? })
+        }
         "diff" => {
             let from = store.read(store.revision_id(&required("--from")?)?)?;
             let to = store.read(store.revision_id(&required("--to")?)?)?;

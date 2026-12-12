@@ -91,6 +91,19 @@ fn content_subcommands_are_usable_in_separate_processes() {
         3,
     );
     assert_eq!(conflict["error"]["actual"], head);
+    let catalog = cli("catalog", &[], 0);
+    assert_eq!(
+        catalog["data"]["checkpoints"][0],
+        json!({"name":"V1","revision":initial})
+    );
+    assert_eq!(catalog["data"]["references"], json!(["quote"]));
+    let history = cli("history", &["--from", "branch:lecture"], 0);
+    assert_eq!(history["data"]["revisions"][0]["id"], head);
+    assert_eq!(history["data"]["revisions"][1]["id"], initial);
+    assert_eq!(
+        cli("history", &["--from", "V1", "--limit", "0"], 2)["error"]["code"],
+        "invalid_input"
+    );
     assert_eq!(cli("verify", &[], 0)["data"]["revisions"], 2);
     assert_eq!(cli("export", &[], 5)["error"]["code"], "unsupported");
     assert_eq!(fs::read(source).unwrap(), original);

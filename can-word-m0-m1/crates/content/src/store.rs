@@ -166,6 +166,33 @@ impl Store {
         Ok(branches.collect::<rusqlite::Result<_>>()?)
     }
 
+    pub fn checkpoints(&self) -> Result<Vec<(String, RevisionId)>> {
+        let mut query = self
+            .connection
+            .prepare("SELECT name, revision FROM checkpoints ORDER BY name")?;
+        let checkpoints = query.query_map([], |r| Ok((r.get(0)?, id(r.get(1)?))))?;
+        Ok(checkpoints.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn reference_names(&self) -> Result<Vec<String>> {
+        names(
+            &self.connection,
+            "SELECT name FROM pinned_references ORDER BY name",
+        )
+    }
+
+    pub fn history(&self, start: RevisionId, limit: usize) -> Result<Vec<Revision>> {
+        let mut revision = Some(start);
+        let mut history = Vec::new();
+        while let Some(current) = revision.filter(|_| history.len() < limit) {
+            let (parent, root) = revision_row(&self.connection, current)?;
+            let occurrence = load_node(&self.connection, root)?.occurrence;
+            history.push(revision_info(current, parent, root, occurrence));
+            revision = parent;
+        }
+        Ok(history)
+    }
+
     /// Resolves a UUID, checkpoint name or explicit branch selector `branch:NAME`.
     pub fn revision_id(&self, selector: &str) -> Result<RevisionId> {
         revision_id(&self.connection, selector)
@@ -447,13 +474,22 @@ fn snapshot(conn: &Connection, id: RevisionId) -> Result<Snapshot> {
     let (parent, root) = revision_row(conn, id)?;
     let node = load_node(conn, root)?;
     let text = materialize(conn, &node)?;
-    let revision = Revision {
+    let revision = revision_info(id, parent, root, node.occurrence);
+    Ok(Snapshot::new(revision, text, node.spans))
+}
+
+fn revision_info(
+    id: RevisionId,
+    parent: Option<RevisionId>,
+    root: [u8; 32],
+    occurrence: OccurrenceId,
+) -> Revision {
+    Revision {
         id,
         parent,
-        occurrence: node.occurrence,
+        occurrence,
         root: blake3::Hash::from_bytes(root).to_hex().to_string(),
-    };
-    Ok(Snapshot::new(revision, text, node.spans))
+    }
 }
 
 fn save(
@@ -506,12 +542,7 @@ fn save(
         ],
     )?;
     hook(CommitPhase::Revision)?;
-    Ok(Revision {
-        id: revision,
-        parent,
-        occurrence,
-        root: blake3::Hash::from_bytes(root).to_hex().to_string(),
-    })
+    Ok(revision_info(revision, parent, root, occurrence))
 }
 
 fn resolve(conn: &Connection, workspace: Uuid, name: &str) -> Result<PinnedReference> {

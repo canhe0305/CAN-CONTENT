@@ -1,0 +1,254 @@
+import Foundation
+
+struct Revision: Decodable, Identifiable, Sendable {
+    let id: String
+    let parent: String?
+}
+
+struct ContentSnapshot: Decodable, Sendable {
+    let revision: Revision
+    let text: String
+}
+
+struct Branch: Decodable, Identifiable, Sendable {
+    var id: String { name }
+    let name: String
+    let head: String
+}
+
+struct Checkpoint: Decodable, Sendable {
+    let name: String
+    let revision: String
+}
+
+struct Catalog: Decodable, Sendable {
+    let branches: [Branch]
+    let checkpoints: [Checkpoint]
+    let references: [String]
+}
+
+struct Quote: Decodable, Identifiable, Sendable {
+    var id: String { name }
+    let name: String
+    let selection: Selection
+    let text: String
+
+    struct Selection: Decodable, Sendable {
+        let revision: String
+        let start: Int
+        let end: Int
+    }
+}
+
+struct ContentPatch: Encodable, Sendable {
+    let start: Int
+    let end: Int
+    let text: String
+
+    // Character boundaries keep Swift editing coordinates compatible with Rust's byte ranges.
+    // Compare the UTF-8 bytes so canonical-equivalent spellings can still be edited.
+    static func between(_ base: String, _ edited: String) -> Self? {
+        var beforeStart = base.startIndex
+        var afterStart = edited.startIndex
+        var startBytes = 0
+        while beforeStart < base.endIndex, afterStart < edited.endIndex {
+            let nextBefore = base.index(after: beforeStart)
+            let nextAfter = edited.index(after: afterStart)
+            let prefix = base[beforeStart..<nextBefore].utf8
+            guard prefix.elementsEqual(edited[afterStart..<nextAfter].utf8) else { break }
+            startBytes += prefix.count
+            beforeStart = nextBefore
+            afterStart = nextAfter
+        }
+        if beforeStart == base.endIndex, afterStart == edited.endIndex { return nil }
+
+        var beforeEnd = base.endIndex
+        var afterEnd = edited.endIndex
+        var suffixBytes = 0
+        while beforeEnd > beforeStart, afterEnd > afterStart {
+            let previousBefore = base.index(before: beforeEnd)
+            let previousAfter = edited.index(before: afterEnd)
+            let suffix = base[previousBefore..<beforeEnd].utf8
+            guard suffix.elementsEqual(edited[previousAfter..<afterEnd].utf8) else { break }
+            suffixBytes += suffix.count
+            beforeEnd = previousBefore
+            afterEnd = previousAfter
+        }
+        return Self(start: startBytes, end: base.utf8.count - suffixBytes, text: String(edited[afterStart..<afterEnd]))
+    }
+}
+
+enum DemoError: LocalizedError {
+    case missingEngine
+    case invalidResponse
+    case invalidSelection
+    case engine(code: String, message: String)
+
+    var errorDescription: String? {
+        switch self {
+        case .missingEngine: "找不到 App 內附的 CAN CONTENT 引擎。"
+        case .invalidResponse: "引擎回應無法讀取。"
+        case .invalidSelection: "請選取完整文字，包括組合字和 Emoji。"
+        case .engine(let code, let message):
+            code == "revision_conflict"
+                ? "這個分支已有較新的版本。草稿仍留在編輯器，可先複製草稿，再切換到最新版本。"
+                : message
+        }
+    }
+}
+
+struct ContentEngine: Sendable {
+    let executable: URL?
+    let workspace: URL
+
+    static func bundled() -> Self {
+        let env = ProcessInfo.processInfo.environment
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let root = env["CAN_CONTENT_DEMO_HOME"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+            ?? appSupport.appendingPathComponent("CAN CONTENT", isDirectory: true)
+        let executable = env["CAN_CONTENT_ENGINE"].map { URL(fileURLWithPath: $0) }
+            ?? Bundle.main.url(forAuxiliaryExecutable: "can-content-engine")
+        return Self(executable: executable, workspace: root.appendingPathComponent("workspace", isDirectory: true))
+    }
+
+    func catalog() throws -> Catalog { try call("catalog") }
+
+    func inspect(branch: String) throws -> BranchView {
+        let snapshot: ContentSnapshot = try call("read", ["--branch", branch])
+        let history: History = try call("history", ["--from", snapshot.revision.id])
+        return BranchView(snapshot: snapshot, history: history.revisions)
+    }
+
+    func snapshot(revision: String) throws -> ContentSnapshot {
+        try call("read", ["--revision", revision])
+    }
+
+    func save(branch: String, base: String, patch: ContentPatch) throws -> Revision {
+        let answer: Commit = try temporaryFile(JSONEncoder().encode(patch)) { file in
+            try call("edit", ["--branch", branch, "--expected", base, "--patch", file.path])
+        }
+        return answer.revision
+    }
+
+    func importFile(_ file: URL, branch: String) throws {
+        let _: Commit = try call("import", [file.path, "--branch", branch])
+    }
+
+    func createBranch(_ name: String, from revision: String) throws {
+        let _: Acknowledgement = try call("branch", ["--name", name, "--from", revision])
+    }
+
+    func checkpoint(_ name: String, from revision: String) throws {
+        let _: Acknowledgement = try call("checkpoint", ["--name", name, "--from", revision])
+    }
+
+    func pin(_ name: String, from revision: String, range: Range<Int>) throws -> Quote {
+        try call("reference", [
+            "--name", name, "--from", revision, "--start", String(range.lowerBound), "--end", String(range.upperBound)
+        ])
+    }
+
+    func quote(_ name: String) throws -> Quote { try call("resolve", [name]) }
+
+    func verify() throws {
+        let _: Acknowledgement = try call("verify")
+    }
+
+    func prepareSample() throws {
+        let files = FileManager.default
+        guard !files.fileExists(atPath: workspace.path) else { return }
+        let home = workspace.deletingLastPathComponent()
+        try files.createDirectory(at: home, withIntermediateDirectories: true)
+        let staging = home.appendingPathComponent(".sample-\(UUID().uuidString)", isDirectory: true)
+        let sample = Self(executable: executable, workspace: staging)
+        defer { try? files.removeItem(at: staging) }
+        let _: Acknowledgement = try sample.call("init")
+        try temporaryFile(Data(Self.firstDraft.utf8)) { file in
+            try sample.importFile(file, branch: "main")
+        }
+        let first = try sample.inspect(branch: "main").snapshot
+        try sample.checkpoint("first-draft", from: first.revision.id)
+        try sample.createBranch("exhibition", from: first.revision.id)
+
+        let lead = "同一份材料，可以有不只一種讀法。"
+        guard let patch = ContentPatch.between(first.text, lead + first.text.dropFirst(Self.opening.count)) else {
+            throw DemoError.invalidResponse
+        }
+        _ = try sample.save(branch: "main", base: first.revision.id, patch: patch)
+        let exhibition = "從入口的第一張標籤開始。" + first.text.dropFirst(Self.opening.count)
+        if let patch = ContentPatch.between(first.text, exhibition) {
+            _ = try sample.save(branch: "exhibition", base: first.revision.id, patch: patch)
+        }
+        if let sentence = first.text.range(of: "每一次重排，都可以保留原來的脈絡。") {
+            let start = first.text[..<sentence.lowerBound].utf8.count
+            _ = try sample.pin("working-note", from: first.revision.id,
+                               range: start..<(start + first.text[sentence].utf8.count))
+        }
+        try sample.verify()
+        do {
+            try files.moveItem(at: staging, to: workspace)
+        } catch let error as CocoaError where error.code == .fileWriteFileExists {
+            // Another launch completed initialization while this copy was being seeded.
+            try verify()
+        }
+    }
+
+    private func call<T: Decodable>(_ operation: String, _ arguments: [String] = []) throws -> T {
+        guard let executable, FileManager.default.isExecutableFile(atPath: executable.path) else {
+            throw DemoError.missingEngine
+        }
+        let process = Process()
+        process.executableURL = executable
+        process.arguments = ["content", operation, workspace.path] + arguments
+        let stdout = Pipe()
+        process.standardOutput = stdout
+        process.standardError = FileHandle.standardError
+        try process.run()
+        let output = stdout.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        let report = try JSONDecoder().decode(Report<T>.self, from: output)
+        if let error = report.error { throw DemoError.engine(code: error.code, message: error.message) }
+        guard process.terminationStatus == 0, report.schemaVersion == 1, let data = report.data else {
+            throw DemoError.invalidResponse
+        }
+        return data
+    }
+
+    private func temporaryFile<T>(_ data: Data, _ use: (URL) throws -> T) throws -> T {
+        let file = FileManager.default.temporaryDirectory
+            .appendingPathComponent("can-content-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try data.write(to: file, options: .withoutOverwriting)
+        return try use(file)
+    }
+
+    private struct Acknowledgement: Decodable {}
+    private struct Commit: Decodable { let revision: Revision }
+    private struct History: Decodable { let revisions: [Revision] }
+    private struct Report<T: Decodable>: Decodable {
+        let schemaVersion: Int
+        let data: T?
+        let error: Problem?
+
+        struct Problem: Decodable {
+            let code: String
+            let message: String
+        }
+    }
+
+    private static let opening = "同一份材料，可以從不同的位置開始閱讀。"
+    private static let firstDraft = """
+    \(opening)
+
+    一開始只是一頁筆記：展覽現場的聲音、散落的訪談句子，以及回程時才補寫的觀察。把它們留在一起，是為了日後還能看見一句話從哪裡來。
+
+    每一次重排，都可以保留原來的脈絡。要寫成文章時，可以從觀察開始；要寫成展覽提案時，也許先問觀眾在哪裡停留。兩個方向都從同一份材料出發。
+
+    試著改寫其中一句並儲存，或從右側的舊版本建立一條分支。選取一段已儲存的文字，就能把它固定在當時的版本。
+    """
+}
+
+struct BranchView: Sendable {
+    let snapshot: ContentSnapshot
+    let history: [Revision]
+}

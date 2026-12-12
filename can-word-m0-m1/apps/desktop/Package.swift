@@ -5,6 +5,7 @@ let package = Package(
     name: "CanWord",
     platforms: [.macOS(.v14)],
     targets: [
+        .executableTarget(name: "CanContent"),
         .target(
             name: "CCanEngine",
             path: "Sources/CCanEngine",
