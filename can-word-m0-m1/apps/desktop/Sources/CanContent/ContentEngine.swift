@@ -399,3 +399,57 @@ struct RevisionDetail: Sendable {
     let page: ComposedPage
     let origin: ContentOrigin
 }
+
+struct MappedObject: Decodable, Identifiable, Sendable {
+    enum Kind: String, Decodable, Sendable {
+        case text, cell
+        case textBox = "text-box"
+    }
+
+    let id: String
+    let link: String
+    let kind: Kind
+    let branch: String?
+    let writable: Bool
+}
+
+struct ObjectProjection: Decodable, Sendable {
+    let object: MappedObject
+    let source: Quote
+    let editable: Bool
+}
+
+extension ContentEngine {
+    func bindObject(to quote: Quote, kind: MappedObject.Kind, writeSource: Bool = false) throws -> ObjectProjection {
+        var args = [quote.address, "--kind", kind.rawValue]
+        if writeSource {
+            guard let revision = quote.selection?.revision else { throw DemoError.invalidSelection }
+            args += ["--write-source", "--expected", revision]
+        }
+        return try call("bind-object", args)
+    }
+
+    func mappedObjects() throws -> [MappedObject] {
+        struct List: Decodable { let objects: [MappedObject] }
+        let result: List = try call("objects")
+        return result.objects
+    }
+
+    func projectObject(_ id: String, at revision: String? = nil) throws -> ObjectProjection {
+        var args = [id]
+        if let revision { args += ["--revision", revision] }
+        return try call("project", args)
+    }
+
+    /// Use the actual displayed version. Never fetch a newer head to retry a stale draft.
+    func editObject(_ view: ObjectProjection, range: NSRange? = nil, text: String) throws -> ObjectProjection {
+        guard view.editable, let revision = view.source.selection?.revision else { throw DemoError.invalidSelection }
+        var args = [view.object.id, "--expected", revision, "--text", text]
+        if let range {
+            guard range.location != NSNotFound, range.location >= 0, range.length >= 0,
+                  range.length <= Int.max - range.location else { throw DemoError.invalidSelection }
+            args += ["--start-utf16", String(range.location), "--end-utf16", String(NSMaxRange(range))]
+        }
+        return try call("edit-object", args)
+    }
+}
