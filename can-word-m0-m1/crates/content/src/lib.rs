@@ -2,6 +2,7 @@
 pub mod command;
 mod edit;
 mod embeds;
+pub mod forms;
 mod index;
 mod managed;
 mod portable;

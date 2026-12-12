@@ -388,6 +388,32 @@ fn address(workspace: Uuid, key: Uuid) -> String {
 }
 
 fn resolve_link(conn: &Connection, workspace: Uuid, link: &Link) -> Result<Reference> {
+    resolve_at(conn, workspace, link, None)
+}
+
+/// A historical projection follows the original anchor to an explicit revision,
+/// even when the branch has since been removed. Pinned references stay pinned.
+pub(crate) fn historical_reference(
+    conn: &Connection,
+    workspace: Uuid,
+    key: Uuid,
+    at: RevisionId,
+) -> Result<Reference> {
+    let link = link_by_selector(conn, workspace, &address(workspace, key))?;
+    if link.mode == LinkMode::External {
+        return Err(Error::Unsupported(
+            "external text has no native history".into(),
+        ));
+    }
+    resolve_at(conn, workspace, &link, Some(at))
+}
+
+fn resolve_at(
+    conn: &Connection,
+    workspace: Uuid,
+    link: &Link,
+    at: Option<RevisionId>,
+) -> Result<Reference> {
     let mut result = Reference {
         id: link.id,
         address: address(workspace, link.id),
@@ -422,16 +448,20 @@ fn resolve_link(conn: &Connection, workspace: Uuid, link: &Link) -> Result<Refer
     let mut revision = original;
     let mut range = link.range.clone();
     if let Some(branch) = link.branch {
-        let name: Option<String> = conn.query_row(
-            "SELECT name FROM branch_keys WHERE id = ?1",
-            [branch.as_bytes()],
-            |r| r.get(0),
-        )?;
-        let Some(name) = name else {
-            result.status = Status::Missing;
-            return Ok(result);
-        };
-        revision = head(conn, &name)?;
+        if let Some(target) = at {
+            revision = target;
+        } else {
+            let name: Option<String> = conn.query_row(
+                "SELECT name FROM branch_keys WHERE id = ?1",
+                [branch.as_bytes()],
+                |r| r.get(0),
+            )?;
+            let Some(name) = name else {
+                result.status = Status::Missing;
+                return Ok(result);
+            };
+            revision = head(conn, &name)?;
+        }
         match map_range(conn, original, revision, range)? {
             Ok(mapped) => range = mapped,
             Err(status) => {

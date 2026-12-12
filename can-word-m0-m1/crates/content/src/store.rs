@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 pub(crate) const DB: &str = "content.sqlite";
 const APPLICATION_ID: u32 = 0x4343_5431; // CCT1
-pub(crate) const SCHEMA_VERSION: u32 = 3;
+pub(crate) const SCHEMA_VERSION: u32 = 4;
 
 pub struct Store {
     pub(crate) connection: Connection,
@@ -66,6 +66,7 @@ impl Store {
         tx.execute_batch(include_str!("schema.sql"))?;
         upgrade_schema(&tx)?;
         tx.execute_batch(include_str!("schema_m2.sql"))?;
+        tx.execute_batch(include_str!("schema_m3.sql"))?;
         tx.pragma_update(None, "application_id", APPLICATION_ID)?;
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.execute(
@@ -106,7 +107,7 @@ impl Store {
         if application != APPLICATION_ID {
             return Err(Error::Corrupt("invalid CAN CONTENT database header".into()));
         }
-        if !matches!(version, 1 | 2 | SCHEMA_VERSION) {
+        if !matches!(version, 1..=SCHEMA_VERSION) {
             return Err(Error::Unsupported(format!(
                 "unsupported workspace schema {version}"
             )));
@@ -117,12 +118,15 @@ impl Store {
             let tx = begin(&mut connection)?;
             // Other processes may migrate the database while this process waits on the writer lock.
             let version: u32 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
-            if matches!(version, 1 | 2) {
+            if matches!(version, 1..=3) {
                 preserve_schema(directory, version)?;
                 if version == 1 {
                     upgrade_schema(&tx)?;
                 }
-                tx.execute_batch(include_str!("schema_m2.sql"))?;
+                if version < 3 {
+                    tx.execute_batch(include_str!("schema_m2.sql"))?;
+                }
+                tx.execute_batch(include_str!("schema_m3.sql"))?;
                 tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             } else if version != SCHEMA_VERSION {
                 return Err(Error::Unsupported(format!(
@@ -237,24 +241,15 @@ impl Store {
         mut hook: impl FnMut(CommitPhase) -> Result<()>,
     ) -> Result<Revision> {
         let tx = begin(&mut self.connection)?;
-        let actual = head(&tx, branch)?;
-        if actual != expected {
-            return Err(Error::Conflict { expected, actual });
-        }
-        let current = snapshot(&tx, actual)?;
-        let plan = current.plan_edit(patch, self.chunks)?;
-        let revision = save(
+        let revision = apply_patch(
             &tx,
-            current.revision.occurrence,
-            Some(actual),
-            plan,
+            self.workspace,
+            self.chunks,
+            branch,
+            expected,
+            patch,
             &mut hook,
         )?;
-        let change = Change::replace(patch);
-        change.record(&tx, revision.id)?;
-        freeze(&tx, self.workspace, actual, revision.id, Some(change), None)?;
-        set_head(&tx, branch, revision.id)?;
-        hook(CommitPhase::Head)?;
         tx.commit()?;
         hook(CommitPhase::Committed)?;
         Ok(revision)
@@ -289,6 +284,31 @@ impl Store {
     }
 }
 
+/// Shared write path. A mapped edit may still reject the new projection before commit.
+pub(crate) fn apply_patch(
+    tx: &Transaction<'_>,
+    workspace: Uuid,
+    chunks: ChunkSize,
+    branch: &str,
+    expected: RevisionId,
+    patch: &Patch,
+    hook: &mut impl FnMut(CommitPhase) -> Result<()>,
+) -> Result<Revision> {
+    let actual = head(tx, branch)?;
+    if actual != expected {
+        return Err(Error::Conflict { expected, actual });
+    }
+    let current = snapshot(tx, actual)?;
+    let plan = current.plan_edit(patch, chunks)?;
+    let revision = save(tx, current.revision.occurrence, Some(actual), plan, hook)?;
+    let change = Change::replace(patch);
+    change.record(tx, revision.id)?;
+    freeze(tx, workspace, actual, revision.id, Some(change), None)?;
+    set_head(tx, branch, revision.id)?;
+    hook(CommitPhase::Head)?;
+    Ok(revision)
+}
+
 pub(crate) fn verify_connection(conn: &Connection, workspace: Uuid) -> Result<Verification> {
     let check: String = conn.query_row("PRAGMA integrity_check(1)", [], |r| r.get(0))?;
     if check != "ok" {
@@ -309,6 +329,7 @@ pub(crate) fn verify_connection(conn: &Connection, workspace: Uuid) -> Result<Ve
     }
     verify_history(conn)?;
     crate::reference::verify_links(conn, workspace)?;
+    crate::forms::verify_objects(conn)?;
     crate::embeds::verify_embeds(conn, workspace)?;
     sources::verify_origins(conn)?;
     crate::managed::verify_artifacts(conn)?;
@@ -345,10 +366,10 @@ fn preserve_schema(directory: &Path, source_version: u32) -> Result<()> {
     }
     drop(target);
     copy.as_file().sync_all()?;
-    let label = if source_version == 1 {
-        "m0-before-m1"
-    } else {
-        "m1-before-m2"
+    let label = match source_version {
+        1 => "m0-before-m1",
+        2 => "m1-before-m2",
+        _ => "m2-before-m3",
     };
     let path = directory.join(format!("{label}-{}.sqlite", Uuid::new_v4()));
     copy.persist_noclobber(path).map_err(|error| error.error)?;

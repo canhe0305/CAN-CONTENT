@@ -208,3 +208,97 @@ fn m1_cli_exports_same_frozen_bytes_after_a_verified_restore() {
         0
     );
 }
+
+#[test]
+fn mapped_objects_cli_reopens_live_sources_and_rejects_invalid_requests() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("db");
+    let source = temp.path().join("draft");
+    fs::write(&source, "🌳 8000").unwrap();
+    let cli = |op: &str, args: &[&str], code: i32| -> Value {
+        let run = Command::new(env!("CARGO_BIN_EXE_canword"))
+            .args(["content", op])
+            .arg(&dir)
+            .args(args)
+            .output()
+            .unwrap();
+        let reply: Value = serde_json::from_slice(&run.stdout).unwrap();
+        assert_eq!(run.status.code(), Some(code), "{reply}");
+        reply
+    };
+    cli("init", &[], 0);
+    let base = cli("import", &[source.to_str().unwrap()], 0);
+    let rev = base["data"]["revision"]["id"].as_str().unwrap();
+    cli(
+        "reference",
+        &[
+            "--mode",
+            "live",
+            "--branch",
+            "main",
+            "--expected",
+            rev,
+            "--name",
+            "cost",
+            "--start",
+            "5",
+            "--end",
+            "9",
+        ],
+        0,
+    );
+    cli(
+        "bind-object",
+        &["cost", "--kind", "cell", "--write-source"],
+        2,
+    );
+    cli("bind-object", &["cost", "--kind", "aggregate"], 2);
+    let bind = cli(
+        "bind-object",
+        &[
+            "cost",
+            "--kind",
+            "cell",
+            "--write-source",
+            "--expected",
+            rev,
+        ],
+        0,
+    );
+    let id = bind["data"]["object"]["id"].as_str().unwrap();
+    assert_eq!(
+        cli("objects", &[], 0)["data"]["objects"],
+        json!([bind["data"]["object"]])
+    );
+    cli(
+        "edit-object",
+        &[id, "--expected", rev, "--text", "9", "--end-utf16", "1"],
+        2,
+    );
+    cli(
+        "edit-object",
+        &[
+            id,
+            "--expected",
+            rev,
+            "--text",
+            "9",
+            "--start-utf16",
+            "0",
+            "--end-utf16",
+            "1",
+        ],
+        0,
+    );
+    assert_eq!(cli("project", &[id], 0)["data"]["source"]["text"], "9000");
+    assert_eq!(
+        cli("project", &[id, "--revision", rev], 0)["data"]["source"]["text"],
+        "8000"
+    );
+    assert_eq!(
+        cli("edit-object", &[id, "--expected", rev, "--text", "old"], 3)["error"]["code"],
+        "revision_conflict"
+    );
+    assert_eq!(cli("read", &[], 0)["data"]["text"], "🌳 9000");
+    assert_eq!(fs::read_to_string(source).unwrap(), "🌳 8000");
+}

@@ -1,3 +1,4 @@
+use crate::forms::Access;
 use crate::{diff, EmbedEdit, Error, Patch, RelationDraft, Result, RevisionId, SearchScope, Store};
 use serde_json::{json, Value};
 use std::{
@@ -24,6 +25,10 @@ pub const HELP: &str = "CAN CONTENT (local text, references, search and portable
   canword content reference WORKSPACE --mode live --name NAME --start BYTE --end BYTE --branch NAME --expected UUID
   canword content reference WORKSPACE --mode external --name NAME --start BYTE --end BYTE --source UUID [--fingerprint BLAKE3]
   canword content resolve WORKSPACE NAME_OR_ADDRESS
+  canword content bind-object WORKSPACE NAME_OR_ADDRESS --kind text|cell|text-box [--write-source --expected UUID]
+  canword content objects WORKSPACE
+  canword content project WORKSPACE OBJECT_UUID [--revision REV]
+  canword content edit-object WORKSPACE OBJECT_UUID --expected UUID --text VALUE [--start-utf16 N --end-utf16 N]
   canword content copy WORKSPACE --name NEW_BRANCH --from REV --start BYTE --end BYTE
   canword content move WORKSPACE [--branch NAME] --expected UUID --start BYTE --end BYTE --at BYTE
   canword content rename-branch WORKSPACE OLD --name NEW
@@ -122,11 +127,10 @@ impl Arguments {
             "origin" => &["--from"],
             "relations" => &["--about"],
             "pack" | "restore" => &["--out"],
-            "project" => {
-                return Err(Error::Unsupported(
-                    "form projection is unavailable in M1".into(),
-                ))
-            }
+            "bind-object" => &["--kind", "--expected"],
+            "objects" => &[],
+            "project" => &["--revision"],
+            "edit-object" => &["--expected", "--text", "--start-utf16", "--end-utf16"],
             _ => {
                 return Err(input(
                     "unknown or missing command; run canword content --help",
@@ -138,8 +142,9 @@ impl Arguments {
                 .ok_or_else(|| input("missing workspace or pack path"))?,
         );
         let operand = match operation {
-            "import" | "resolve" | "rename-branch" | "drop-branch" | "embed" | "unembed"
-            | "search" | "track" | "relocate" | "relate" | "backlinks" => Some(
+            "bind-object" | "project" | "edit-object" | "import" | "resolve" | "rename-branch"
+            | "drop-branch" | "embed" | "unembed" | "search" | "track" | "relocate" | "relate"
+            | "backlinks" => Some(
                 args.next()
                     .ok_or_else(|| input("missing command operand"))?,
             ),
@@ -148,7 +153,10 @@ impl Arguments {
         let mut options = BTreeMap::new();
         while let Some(argument) = args.next() {
             let flag = utf8(argument)?;
-            let value = if flag == "--json" || (operation == "gc" && flag == "--dry-run") {
+            let value = if flag == "--json"
+                || (operation == "bind-object" && flag == "--write-source")
+                || (operation == "gc" && flag == "--dry-run")
+            {
                 OsString::new()
             } else if flags.contains(&flag.as_str()) {
                 args.next()
@@ -191,6 +199,12 @@ impl Arguments {
 
     fn text(&self) -> Result<String> {
         utf8(self.operand()?.clone())
+    }
+
+    fn object_id(&self) -> Result<uuid::Uuid> {
+        self.text()?
+            .parse()
+            .map_err(|_| input("invalid object UUID"))
     }
 
     fn branch(&self) -> Result<String> {
@@ -315,6 +329,41 @@ fn run_parsed(store: &mut Store, operation: &str, arg: &Arguments) -> Result<Val
         }
         "reference" => create_reference(store, arg)?,
         "resolve" => json!(store.reference(&arg.text()?)?),
+        "bind-object" => {
+            let access = if arg.options.contains_key("--write-source") {
+                Access::WriteSource {
+                    expected: arg.expected()?,
+                }
+            } else if arg.options.contains_key("--expected") {
+                return Err(input("--expected requires --write-source"));
+            } else {
+                Access::ReadOnly
+            };
+            json!(store.bind_object(&arg.text()?, arg.required("--kind")?.parse()?, access)?)
+        }
+        "objects" => json!({"objects":store.objects()?}),
+        "project" => {
+            let at = arg
+                .optional("--revision")?
+                .map(|v| store.revision_id(&v))
+                .transpose()?;
+            json!(store.project_object(arg.object_id()?, at)?)
+        }
+        "edit-object" => {
+            let range = if arg.options.contains_key("--start-utf16")
+                || arg.options.contains_key("--end-utf16")
+            {
+                Some(arg.number("--start-utf16")?..arg.number("--end-utf16")?)
+            } else {
+                None
+            };
+            json!(store.edit_object(
+                arg.object_id()?,
+                arg.expected()?,
+                range,
+                &arg.required("--text")?
+            )?)
+        }
         "copy" => {
             json!({ "revision": store.copy_selection(&arg.required("--name")?, &arg.required("--from")?, arg.range()?)? })
         }

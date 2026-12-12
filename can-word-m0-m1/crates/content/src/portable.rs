@@ -89,6 +89,7 @@ const TABLES: &[Table] = &[
     Table { name: "attachment_blobs", columns: "hash,bytes", order: "hash" },
     Table { name: "revision_files", columns: "revision,role,path,hash,size", order: "revision,role,path" },
     Table { name: "file_chunks", columns: "revision,role,path,ordinal,blob", order: "revision,role,path,ordinal" },
+    Table { name: "mapped_objects", columns: "id,kind,link,writable", order: "id" },
 ];
 
 impl Store {
@@ -293,7 +294,7 @@ fn import_pack(input: &Path, stage: &Path) -> Result<PackReport> {
     let Entry::Manifest { workspace } = read_line(&mut reader, &mut line)? else {
         return Err(Error::Corrupt("pack must start with its manifest".into()));
     };
-    if workspace.format != FORMAT || !matches!(workspace.sqlite_schema, 2 | SCHEMA_VERSION) {
+    if workspace.format != FORMAT || !matches!(workspace.sqlite_schema, 2..=SCHEMA_VERSION) {
         return Err(Error::Unsupported(
             "unsupported CAN CONTENT pack version".into(),
         ));
@@ -359,12 +360,18 @@ fn import_pack(input: &Path, stage: &Path) -> Result<PackReport> {
 }
 
 fn restore_row(conn: &Connection, name: &str, fields: Vec<Cell>, schema: u32) -> Result<()> {
-    let tables = if schema == 2 {
-        &TABLES[..TABLES.len() - 5]
-    } else {
-        TABLES
+    let introduced = match name {
+        "mapped_objects" => 4,
+        "managed_documents" | "asset_versions" | "attachment_blobs" | "revision_files"
+        | "file_chunks" => 3,
+        _ => 2,
     };
-    let table = tables
+    if schema < introduced {
+        return Err(Error::Corrupt(format!(
+            "table {name} is not valid for schema {schema}"
+        )));
+    }
+    let table = TABLES
         .iter()
         .find(|table| table.name == name)
         .ok_or_else(|| Error::Corrupt(format!("unrecognized pack record table: {name}")))?;

@@ -278,4 +278,80 @@ mod tests {
         assert_eq!(fs::read_to_string(markdown).unwrap(), "甲👩🏽‍💻e\u{301}\r\n");
         unsafe { can_content_workspace_close(handle) }
     }
+
+    #[test]
+    fn mapped_cell_updates_the_native_workspace_through_the_c_abi() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("db");
+        let mut store = Store::init(&path).unwrap();
+        let v = store.import("main", "前🌳後").unwrap();
+        store.follow("tree", "main", v.id, 3..7).unwrap();
+        let path = CString::new(path.to_str().unwrap()).unwrap();
+        let handle = unsafe { can_content_workspace_open(path.as_ptr(), ptr::null_mut()) };
+        assert!(!handle.is_null());
+        let command = |operation: &str, args: Value| {
+            let bytes = serde_json::to_vec(
+                &json!({"action":"command","operation":operation,"arguments":args}),
+            )
+            .unwrap();
+            unsafe {
+                response(can_content_workspace_request(
+                    handle,
+                    bytes.as_ptr(),
+                    bytes.len(),
+                ))
+            }
+        };
+        let bind = command(
+            "bind-object",
+            json!([
+                "tree",
+                "--kind",
+                "cell",
+                "--write-source",
+                "--expected",
+                v.id
+            ]),
+        );
+        let id = &bind["data"]["object"]["id"];
+        let bad = command(
+            "edit-object",
+            json!([
+                id,
+                "--expected",
+                v.id,
+                "--text",
+                "x",
+                "--start-utf16",
+                "1",
+                "--end-utf16",
+                "2"
+            ]),
+        );
+        assert_eq!(bad["error"]["code"], "invalid_input");
+        let edit = command(
+            "edit-object",
+            json!([
+                id,
+                "--expected",
+                v.id,
+                "--text",
+                "林",
+                "--start-utf16",
+                "0",
+                "--end-utf16",
+                "2"
+            ]),
+        );
+        assert_eq!(edit["status"], "ok");
+        assert_eq!(
+            command("project", json!([id]))["data"]["source"]["text"],
+            "林"
+        );
+        unsafe { can_content_workspace_close(handle) };
+        assert_eq!(
+            store.read(store.head("main").unwrap()).unwrap().text(),
+            "前林後"
+        );
+    }
 }
