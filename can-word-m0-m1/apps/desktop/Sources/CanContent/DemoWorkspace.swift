@@ -2,12 +2,19 @@ import AppKit
 import Observation
 import UniformTypeIdentifiers
 
+enum ContentMode: String, CaseIterable {
+    case text = "文字"
+    case table = "表格"
+    case canvas = "畫布"
+}
+
 enum NamingAction: String, Identifiable {
-    case branch, checkpoint, reference, live, independent, external
+    case branch, checkpoint, reference, live, independent, external, share
 
     var id: String { rawValue }
     var title: String {
         switch self {
+        case .share: "加入表格與畫布，允許回寫來源"
         case .branch: "建立分支"
         case .checkpoint: "命名版本"
         case .reference: "固定引用選區"
@@ -18,6 +25,7 @@ enum NamingAction: String, Identifiable {
     }
     var placeholder: String {
         switch self {
+        case .share: "例如 budget"
         case .branch: "例如 new-draft"
         case .checkpoint: "例如 V2"
         case .reference: "例如 opening-line"
@@ -32,6 +40,8 @@ enum NamingAction: String, Identifiable {
 final class DemoWorkspace {
     private(set) var engine: ContentEngine
     var catalog = Catalog(branches: [], checkpoints: [], references: [])
+    var mode = ContentMode.text
+    var form: BranchForm?
     var branch = "main"
     var snapshot: ContentSnapshot?
     var history: [Revision] = []
@@ -61,7 +71,7 @@ final class DemoWorkspace {
     }
     var canWrite: Bool { isHead && !busy }
     var canSave: Bool { canWrite && dirty }
-    var canPin: Bool { snapshot != nil && !dirty && !busy && selection.length > 0 }
+    var canPin: Bool { mode == .text && snapshot != nil && !dirty && !busy && selection.length > 0 }
     var title: String {
         branch == "main" || branch == "exhibition" ? "研究筆記" : branch
     }
@@ -81,6 +91,8 @@ final class DemoWorkspace {
             return (catalog, active, page, quote, try engine.sources())
         }) else { return }
         self.engine = engine
+        mode = .text
+        form = nil
         self.catalog = catalog
         branch = active ?? "main"
         self.quote = quote
@@ -142,10 +154,87 @@ final class DemoWorkspace {
         return true
     }
 
+    func switchForm(_ next: ContentMode) async {
+        guard !busy, let current = snapshot else { return }
+        if next == .text {
+            mode = .text
+            form = nil
+            return
+        }
+        guard isHead, !dirty else {
+            error = "請先儲存文字並回到分支最新版本。"
+            return
+        }
+        let engine = engine
+        let branch = branch
+        guard let result = await perform({
+            try engine.branchForm(branch: branch, revision: current.revision.id)
+        }) else { return }
+        form = result
+        mode = next
+        selection = NSRange(location: 0, length: 0)
+    }
+
+    func saveLayout(_ items: [Placement], base: BranchForm) async {
+        guard !busy, let form, base.version == form.version, base.items == form.items,
+              base.revision == snapshot?.revision.id, !dirty, items != base.items else { return }
+        let engine = engine
+        let branch = branch
+        guard let version = await perform({
+            try engine.saveLayout(branch: branch, form: base, items: items)
+        }) else { return }
+        let views = Dictionary(uniqueKeysWithValues: base.projections.map { ($0.object.id, $0) })
+        self.form = BranchForm(revision: base.revision, version: version, items: items,
+                               projections: items.compactMap { views[$0.id] })
+        message = "已儲存布局 · 文字版本不變"
+    }
+
+    func commitObject(_ view: ObjectProjection, text: String) async -> Bool {
+        guard !busy, isHead, !dirty, view.editable, view.object.branch == branch,
+              let revision = snapshot?.revision.id, view.source.selection?.revision == revision,
+              let old = view.source.text else { return false }
+        guard let patch = ContentPatch.between(old, text) else { return true }
+        let engine = engine
+        let active = mode
+        let branch = branch
+        let range = NSRange(location: patch.start, length: patch.end - patch.start)
+        guard let _ = await perform({ try engine.editObject(view, range: range, text: patch.text) }) else {
+            return false
+        }
+        // A committed edit must not be retried if the subsequent read fails.
+        mode = .text
+        form = nil
+        guard let (catalog, page) = await perform({
+            (try engine.catalog(), try engine.inspect(branch: branch))
+        }) else {
+            message = "已寫入來源，請重新讀取分支"
+            return true
+        }
+        self.catalog = catalog
+        show(page)
+        if let name = quote?.name { await selectQuote(name) }
+        await switchForm(active)
+        message = "已更新來源及共用內容"
+        return true
+    }
+
     func runAction(_ action: NamingAction, name: String) async {
         guard !busy, let current = snapshot else { return }
         let engine = engine
         switch action {
+        case .share:
+            guard canPin, isHead else { return }
+            let branch = branch
+            let selected = selection
+            guard let result = await perform({
+                try engine.shareSelection(name, branch: branch, revision: current.revision.id, range: selected)
+            }) else { return }
+            form = result
+            mode = .table
+            selection = NSRange(location: 0, length: 0)
+            quote = result.projections.first(where: { $0.source.name == name })?.source
+            if let refreshed = await perform({ try engine.catalog() }) { catalog = refreshed }
+            message = "已加入表格與畫布 · 修改數值會更新來源"
         case .branch:
             guard await prepareToNavigate() else { return }
             // Save-and-continue branches from the newly committed head.
@@ -255,6 +344,8 @@ final class DemoWorkspace {
         guard let revision = await perform({
             try engine.updateEmbeds(operation, branch: branch, base: base.revision.id, arguments: arguments)
         }) else { return }
+        mode = .text
+        form = nil
         snapshot = ContentSnapshot(revision: revision, text: base.text)
         history.insert(revision, at: 0)
         catalog = Catalog(
@@ -439,6 +530,8 @@ final class DemoWorkspace {
     }
 
     private func open(_ snapshot: ContentSnapshot) {
+        mode = .text
+        form = nil
         self.snapshot = snapshot
         document = UUID()
         draft = snapshot.text

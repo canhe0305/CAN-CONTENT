@@ -78,7 +78,7 @@ def migrate_v2(old, new, scratch, target_schema=3):
     }
 
 
-def migrate_v3(old, new, scratch):
+def migrate_v3(old, new, scratch, target_schema=4):
     workspace = scratch / "v3"
     source = scratch / "budget.md"
     prefix = "森林 8000 / "
@@ -93,7 +93,7 @@ def migrate_v3(old, new, scratch):
     cli(old, "pack", workspace, "--out", archive)
     assert schema(workspace / "content.sqlite") == 3
     assert cli(new, "read", workspace) == original
-    assert schema(workspace / "content.sqlite") == 4
+    assert schema(workspace / "content.sqlite") == target_schema
     backup, = workspace.glob("m2-before-m3-*.sqlite")
     rollback = scratch / "rollback-v3"
     rollback.mkdir()
@@ -116,19 +116,20 @@ def migrate_v3(old, new, scratch):
         history = cli(new, "project", destination, obj, "--revision", rev)
         assert not history["editable"] and history["source"]["text"] == "8000"
     return {"inputSha256": hash_file(source), "m2CliSha256": hash_file(old),
-            "schema": [3, 4], "oldBinaryReadRollback": True, "v3ArchiveRestored": True,
-            "v4MappingsRestored": len(ids), "current": "9000", "historical": "8000"}
+            "schema": [3, target_schema], "oldBinaryReadRollback": True, "v3ArchiveRestored": True,
+            f"v{target_schema}MappingsRestored": len(ids), "current": "9000", "historical": "8000"}
 
 
 def execute(args, scratch):
     app = args.release / "Contents/MacOS/CanContent"
     cli_new = app.with_name("canword-engine")
     cli_old = args.m1 / "Contents/MacOS/canword-engine"
-    debug = args.debug / "Contents/MacOS/CanContent"
+    debug = args.debug / "Contents/MacOS/CanContent" if args.debug else None
     run("codesign", "--verify", "--deep", "--strict", args.release)
     version = run("/usr/libexec/PlistBuddy", "-c", "Print :CFBundleShortVersionString",
                   args.release / "Contents/Info.plist")
-    assert version == ("0.3.1" if args.m2 else "0.3.0")
+    assert version in (("0.3.1", "0.3.2") if args.m2 else ("0.3.0",))
+    target_schema = {"0.3.0": 3, "0.3.1": 4, "0.3.2": 5}[version]
     if args.mapping_only:
         if not args.m2:
             raise ValueError("--mapping-only requires --m2")
@@ -139,8 +140,8 @@ def execute(args, scratch):
                         "nativeExecutableSha256": hash_file(app), "cliSha256": hash_file(cli_new)},
             "environment": {"os": platform.mac_ver()[0], "arch": platform.machine(),
                             "rust": run("rustc", "-V"), "swift": run("swift", "--version")},
-            "migration": migrate_v2(cli_old, cli_new, scratch, 4),
-            "mapping": migrate_v3(args.m2 / "Contents/MacOS/canword-engine", cli_new, scratch),
+            "migration": migrate_v2(cli_old, cli_new, scratch, target_schema),
+            "mapping": migrate_v3(args.m2 / "Contents/MacOS/canword-engine", cli_new, scratch, target_schema),
         }
     env = dict(os.environ, CAN_SUITE_HOME=str(scratch / "suite"),
                CAN_CONTENT_DEMO_HOME=str(scratch / "demo"))
@@ -179,9 +180,9 @@ def execute(args, scratch):
         debug, "--project-smoke", env=dict(debug_env, CAN_CONTENT_SMOKE_OUTPUT=str(scratch / "project"))
     )))
 
-    report["migration"] = migrate_v2(cli_old, cli_new, scratch, 4 if args.m2 else 3)
+    report["migration"] = migrate_v2(cli_old, cli_new, scratch, target_schema)
     if args.m2:
-        report["mapping"] = migrate_v3(args.m2 / "Contents/MacOS/canword-engine", cli_new, scratch)
+        report["mapping"] = migrate_v3(args.m2 / "Contents/MacOS/canword-engine", cli_new, scratch, target_schema)
     workspace = native / "workspace"
     archive = scratch / "managed.canpack"
     packed, pack_ms = timed(cli_new, "content", "pack", workspace, "--out", archive)

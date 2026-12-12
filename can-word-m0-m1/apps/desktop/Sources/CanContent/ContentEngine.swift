@@ -146,9 +146,11 @@ enum DemoError: LocalizedError {
         case .invalidResponse: "引擎回應無法讀取。"
         case .invalidSelection: "請選取完整文字，包括組合字和 Emoji。"
         case .engine(let code, let message):
-            code == "revision_conflict"
-                ? "這個分支已有較新的版本。草稿仍留在編輯器，可先複製草稿，再切換到最新版本。"
-                : message
+            switch code {
+            case "revision_conflict": "這個分支已有較新的版本。請保留草稿並重新讀取分支。"
+            case "layout_conflict": "布局已在其他視窗變更。請按「重新讀取」後再調整。"
+            default: message
+            }
         }
     }
 }
@@ -344,6 +346,16 @@ struct ContentEngine: Sendable {
             _ = try sample.pin("working-note", from: first.revision.id,
                                range: start..<(start + first.text[sentence].utf8.count))
         }
+        // Only seed the disposable sample. Existing and imported workspaces
+        // acquire writable objects solely through an explicit user selection.
+        let current = try sample.inspect(branch: "main").snapshot
+        for (key, phrase) in [("sound", "展覽現場的聲音"), ("notes", "散落的訪談句子"),
+                              ("observations", "回程時才補寫的觀察"), ("proposal", "展覽提案")] {
+            if let range = current.text.range(of: phrase) {
+                _ = try sample.shareSelection(key, branch: "main", revision: current.revision.id,
+                                              range: NSRange(range, in: current.text))
+            }
+        }
         try sample.verify()
         sample.session.close()
         do {
@@ -451,5 +463,39 @@ extension ContentEngine {
             args += ["--start-utf16", String(range.location), "--end-utf16", String(NSMaxRange(range))]
         }
         return try call("edit-object", args)
+    }
+}
+
+struct Placement: Codable, Identifiable, Equatable, Sendable {
+    let id: String
+    var page: Int
+    var x: Int
+    var y: Int
+}
+
+struct BranchForm: Decodable, Sendable {
+    let revision: String
+    let version: Int
+    let items: [Placement]
+    let projections: [ObjectProjection]
+}
+
+extension ContentEngine {
+    func branchForm(branch: String, revision: String) throws -> BranchForm {
+        try call("form", ["--branch", branch, "--expected", revision])
+    }
+
+    func shareSelection(_ name: String, branch: String, revision: String, range: NSRange) throws -> BranchForm {
+        let bytes = try byteRange(revision: revision, selection: range)
+        return try call("share", ["--branch", branch, "--expected", revision, "--name", name,
+                                  "--start", String(bytes.lowerBound), "--end", String(bytes.upperBound)])
+    }
+
+    func saveLayout(branch: String, form: BranchForm, items: [Placement]) throws -> Int {
+        struct LayoutResult: Decodable { let version: Int }
+        let json = String(decoding: try JSONEncoder().encode(items), as: UTF8.self)
+        let result: LayoutResult = try call("save-layout", ["--branch", branch, "--expected", form.revision,
+                                                            "--base", String(form.version), "--items", json])
+        return result.version
     }
 }

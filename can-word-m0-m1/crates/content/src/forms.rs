@@ -65,11 +65,11 @@ pub struct Projection {
     pub editable: bool,
 }
 
-const SELECT: &str = "SELECT o.id,o.kind,o.link,o.writable,b.name
+pub(crate) const SELECT: &str = "SELECT o.id,o.kind,o.link,o.writable,b.name
     FROM mapped_objects o JOIN links l ON o.link=l.id
     LEFT JOIN branch_keys b ON b.id=l.branch";
 
-fn binding(row: &rusqlite::Row<'_>) -> rusqlite::Result<Binding> {
+pub(crate) fn binding(row: &rusqlite::Row<'_>) -> rusqlite::Result<Binding> {
     let kind: String = row.get(1)?;
     Ok(Binding {
         id: Uuid::from_bytes(row.get(0)?),
@@ -109,10 +109,19 @@ fn project(
         Some(revision) => historical_reference(conn, workspace, object.link, revision)?,
         None => resolve_id(conn, workspace, object.link)?,
     };
+    from_source(conn, object, source, at.is_none())
+}
+
+pub(crate) fn from_source(
+    conn: &Connection,
+    object: Binding,
+    source: Reference,
+    live: bool,
+) -> Result<Projection> {
     // An embedded quotation between the endpoints has no contiguous inverse
     // in the composed view. Never consume or reposition it via a form edit.
     let editable = if let Some(s) = &source.selection {
-        at.is_none() && object.writable && object.branch.is_some()
+        live && object.writable && object.branch.is_some()
             && source.mode == LinkMode::Live && source.status == Status::Resolved
             && s.start < s.end && !conn.query_row(
                 "SELECT EXISTS(SELECT 1 FROM embeds WHERE revision=?1 AND position>?2 AND position<?3)",

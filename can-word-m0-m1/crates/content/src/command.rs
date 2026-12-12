@@ -26,6 +26,9 @@ pub const HELP: &str = "CAN CONTENT (local text, references, search and portable
   canword content reference WORKSPACE --mode external --name NAME --start BYTE --end BYTE --source UUID [--fingerprint BLAKE3]
   canword content resolve WORKSPACE NAME_OR_ADDRESS
   canword content bind-object WORKSPACE NAME_OR_ADDRESS --kind text|cell|text-box [--write-source --expected UUID]
+  canword content share WORKSPACE [--branch NAME] --expected UUID --name NAME --start BYTE --end BYTE
+  canword content form WORKSPACE [--branch NAME] --expected UUID
+  canword content save-layout WORKSPACE [--branch NAME] --expected UUID --base VERSION --items JSON
   canword content objects WORKSPACE
   canword content project WORKSPACE OBJECT_UUID [--revision REV]
   canword content edit-object WORKSPACE OBJECT_UUID --expected UUID --text VALUE [--start-utf16 N --end-utf16 N]
@@ -67,6 +70,10 @@ pub fn reply(operation: &str, result: Result<Value>) -> (i32, Value) {
         Err(error) => {
             let mut diagnostic = json!({ "code": error.code(), "message": error.to_string() });
             if let Error::Conflict { expected, actual } = &error {
+                diagnostic["expected"] = json!(expected);
+                diagnostic["actual"] = json!(actual);
+            }
+            if let Error::LayoutConflict { expected, actual } = &error {
                 diagnostic["expected"] = json!(expected);
                 diagnostic["actual"] = json!(actual);
             }
@@ -129,6 +136,9 @@ impl Arguments {
             "pack" | "restore" => &["--out"],
             "bind-object" => &["--kind", "--expected"],
             "objects" => &[],
+            "form" => &["--branch", "--expected"],
+            "share" => &["--branch", "--expected", "--name", "--start", "--end"],
+            "save-layout" => &["--branch", "--expected", "--base", "--items"],
             "project" => &["--revision"],
             "edit-object" => &["--expected", "--text", "--start-utf16", "--end-utf16"],
             _ => {
@@ -340,6 +350,25 @@ fn run_parsed(store: &mut Store, operation: &str, arg: &Arguments) -> Result<Val
                 Access::ReadOnly
             };
             json!(store.bind_object(&arg.text()?, arg.required("--kind")?.parse()?, access)?)
+        }
+        "share" => json!(store.share_selection(
+            &arg.branch()?,
+            arg.expected()?,
+            &arg.required("--name")?,
+            arg.range()?
+        )?),
+        "form" => json!(store.form(&arg.branch()?, arg.expected()?)?),
+        "save-layout" => {
+            let raw = arg.required("--items")?;
+            if raw.len() > 262144 {
+                return Err(input("layout exceeds size limit"));
+            }
+            let items = serde_json::from_str(&raw).map_err(|_| input("invalid layout items"))?;
+            let base = arg
+                .required("--base")?
+                .parse()
+                .map_err(|_| input("invalid layout version"))?;
+            json!({"version":store.save_layout(&arg.branch()?,arg.expected()?,base,items)?})
         }
         "objects" => json!({"objects":store.objects()?}),
         "project" => {

@@ -7,6 +7,7 @@ mod index;
 mod managed;
 mod portable;
 mod reference;
+pub mod runtime;
 mod sources;
 mod store;
 mod structure;
@@ -33,6 +34,10 @@ pub enum Error {
         expected: RevisionId,
         actual: RevisionId,
     },
+    LayoutConflict {
+        expected: u64,
+        actual: u64,
+    },
     Unsupported(String),
     Corrupt(String),
     Io(io::Error),
@@ -45,6 +50,7 @@ impl Error {
         match self {
             Self::Input(_) => "invalid_input",
             Self::Conflict { .. } => "revision_conflict",
+            Self::LayoutConflict { .. } => "layout_conflict",
             Self::Unsupported(_) => "unsupported",
             Self::Corrupt(_) => "corrupt_workspace",
             Self::Io(e) if e.kind() == io::ErrorKind::PermissionDenied => "permission_denied",
@@ -67,7 +73,7 @@ impl Error {
     pub fn exit_code(&self) -> i32 {
         match self.code() {
             "invalid_input" => 2,
-            "revision_conflict" => 3,
+            "revision_conflict" | "layout_conflict" => 3,
             "permission_denied" => 4,
             "unsupported" => 5,
             "corrupt_workspace" => 6,
@@ -82,6 +88,9 @@ impl fmt::Display for Error {
         match self {
             Self::Input(message) | Self::Unsupported(message) | Self::Corrupt(message) => {
                 f.write_str(message)
+            }
+            Self::LayoutConflict { expected, actual } => {
+                write!(f, "expected layout {expected}, found {actual}")
             }
             Self::Conflict { expected, actual } => {
                 write!(f, "expected revision {expected}, found {actual}")

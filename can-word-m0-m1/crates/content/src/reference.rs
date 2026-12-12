@@ -29,7 +29,7 @@ use crate::{
     EditPlan, Error, Result, Revision, Store,
 };
 use rusqlite::{params, Connection, OptionalExtension};
-use std::{collections::HashSet, ops::Range};
+use std::{collections::HashMap, ops::Range};
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -293,6 +293,19 @@ fn as_pinned(reference: Reference) -> Result<PinnedReference> {
     Err(Error::Input("expected a pinned reference".into()))
 }
 
+pub(crate) fn share_link(
+    conn: &Connection,
+    key: Uuid,
+    name: &str,
+    expected: RevisionId,
+    range: Range<usize>,
+) -> Result<Uuid> {
+    if range.is_empty() {
+        return Err(Error::Input("select nonempty text".into()));
+    }
+    Ok(insert_native(conn, name, expected, range, Some(key))?.id)
+}
+
 fn insert_native(
     conn: &Connection,
     name: &str,
@@ -388,7 +401,7 @@ fn address(workspace: Uuid, key: Uuid) -> String {
 }
 
 fn resolve_link(conn: &Connection, workspace: Uuid, link: &Link) -> Result<Reference> {
-    resolve_at(conn, workspace, link, None)
+    resolve_at(conn, workspace, link, None, None)
 }
 
 /// A historical projection follows the original anchor to an explicit revision,
@@ -405,7 +418,7 @@ pub(crate) fn historical_reference(
             "external text has no native history".into(),
         ));
     }
-    resolve_at(conn, workspace, &link, Some(at))
+    resolve_at(conn, workspace, &link, Some(at), None)
 }
 
 fn resolve_at(
@@ -413,6 +426,7 @@ fn resolve_at(
     workspace: Uuid,
     link: &Link,
     at: Option<RevisionId>,
+    mut batch: Option<&mut SourceBatch>,
 ) -> Result<Reference> {
     let mut result = Reference {
         id: link.id,
@@ -462,7 +476,11 @@ fn resolve_at(
             };
             revision = head(conn, &name)?;
         }
-        match map_range(conn, original, revision, range)? {
+        let mapped = match batch.as_deref_mut() {
+            Some(b) => b.path.map(conn, original, range)?,
+            None => HistoryPath::new(revision).map(conn, original, range)?,
+        };
+        match mapped {
             Ok(mapped) => range = mapped,
             Err(status) => {
                 result.status = status;
@@ -470,7 +488,13 @@ fn resolve_at(
             }
         }
     }
-    let current = snapshot(conn, revision)?;
+    let owned;
+    let current = if let Some(b) = batch {
+        &b.snapshot
+    } else {
+        owned = snapshot(conn, revision)?;
+        &owned
+    };
     if current.revision.occurrence != occurrence {
         return Err(Error::Corrupt(
             "reference points to a different occurrence".into(),
@@ -496,37 +520,91 @@ fn resolve_at(
     Ok(result)
 }
 
-fn map_range(
-    conn: &Connection,
-    original: RevisionId,
-    head: RevisionId,
-    mut range: Range<usize>,
-) -> Result<std::result::Result<Range<usize>, Status>> {
-    let mut current = head;
-    let mut changes = Vec::new();
-    let mut visited = HashSet::new();
-    while current != original {
-        if !visited.insert(current) {
-            return Err(Error::Corrupt("cycle in revision history".into()));
-        }
-        let (parent, root) = revision_row(conn, current)?;
-        let Some(parent) = parent else {
-            return Ok(Err(Status::Missing));
-        };
-        if let Some(change) = Change::load(conn, current)? {
-            changes.push(change);
-        } else if revision_row(conn, parent)?.1 != root {
-            return Ok(Err(Status::Ambiguous)); // A legacy transition has no authoritative edit map.
-        }
-        current = parent;
+/// Scoped to a single SQLite read transaction and a single branch head.
+pub(crate) struct SourceBatch {
+    snapshot: crate::Snapshot,
+    path: HistoryPath,
+}
+impl SourceBatch {
+    pub(crate) fn new(conn: &Connection, revision: RevisionId) -> Result<Self> {
+        Ok(Self {
+            snapshot: snapshot(conn, revision)?,
+            path: HistoryPath::new(revision),
+        })
     }
-    for change in changes.into_iter().rev() {
-        match change.selection(range) {
-            Ok(rebased) => range = rebased,
-            Err(status) => return Ok(Err(status)),
+
+    pub(crate) fn resolve(
+        &mut self,
+        conn: &Connection,
+        workspace: Uuid,
+        key: Uuid,
+    ) -> Result<Reference> {
+        let link = link_by_selector(conn, workspace, &address(workspace, key))?;
+        if link.mode != LinkMode::Live {
+            return Err(Error::Input("expected a live form source".into()));
+        }
+        resolve_at(
+            conn,
+            workspace,
+            &link,
+            Some(self.snapshot.revision.id),
+            Some(self),
+        )
+    }
+}
+
+// Walk backwards once, even when the requested anchors have different ages.
+// For each original revision remember how many newer changes to replay.
+struct HistoryPath {
+    cursor: RevisionId,
+    offsets: HashMap<RevisionId, usize>,
+    changes: Vec<Change>,
+    stopped: Option<Status>,
+}
+
+impl HistoryPath {
+    fn new(head: RevisionId) -> Self {
+        Self {
+            cursor: head,
+            offsets: HashMap::from([(head, 0)]),
+            changes: Vec::new(),
+            stopped: None,
         }
     }
-    Ok(Ok(range))
+    fn map(
+        &mut self,
+        conn: &Connection,
+        original: RevisionId,
+        mut range: Range<usize>,
+    ) -> Result<std::result::Result<Range<usize>, Status>> {
+        while !self.offsets.contains_key(&original) {
+            if let Some(status) = self.stopped {
+                return Ok(Err(status));
+            }
+            let (parent, root) = revision_row(conn, self.cursor)?;
+            let Some(parent) = parent else {
+                self.stopped = Some(Status::Missing);
+                return Ok(Err(Status::Missing));
+            };
+            if let Some(change) = Change::load(conn, self.cursor)? {
+                self.changes.push(change);
+            } else if revision_row(conn, parent)?.1 != root {
+                self.stopped = Some(Status::Ambiguous);
+                return Ok(Err(Status::Ambiguous));
+            }
+            if self.offsets.insert(parent, self.changes.len()).is_some() {
+                return Err(Error::Corrupt("cycle in revision history".into()));
+            }
+            self.cursor = parent;
+        }
+        for change in self.changes[..self.offsets[&original]].iter().rev() {
+            match change.selection(range) {
+                Ok(rebased) => range = rebased,
+                Err(status) => return Ok(Err(status)),
+            }
+        }
+        Ok(Ok(range))
+    }
 }
 
 fn external_range(
