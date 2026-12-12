@@ -1,0 +1,61 @@
+{
+  "releaseContent": {
+    "result": "CAN CONTENT smoke passed: import, Unicode edit, saved history, branch isolation, live and fixed references, search, provenance and verified backup/restore.",
+    "elapsedMs": 640.71
+  },
+  "managedEditor": {
+    "result": "Verified native paginated Save through Rust, revision/asset recovery and exact untouched DOCX export.",
+    "elapsedMs": 1198.02,
+    "untouchedDocxSha256": "17a36dcfe1e395424348a8883f536e22fed07cbc8e97863ff81e3dbfd31bb61f",
+    "editedDocxBytes": 6711,
+    "pdfBytes": 1750715
+  },
+  "officeImport": {
+    "version": "LibreOfficeDev 26.8.0.0.alpha0 2c87e51eeaa2b413ff4ae097b2705eea1995d8e5",
+    "result": "convert /var/folders/y7/tq1kpjzn1gg2pb_kd_hj_8h80000gn/T/can-content-m2-row3tk0o/managed/Managed-edited.docx as a Writer document -> /private/var/folders/y7/tq1kpjzn1gg2pb_kd_hj_8h80000gn/T/can-content-m2-row3tk0o/office-export/Managed-edited.pdf using filter : writer_pdf_Export",
+    "elapsedMs": 919.34
+  },
+  "legacyWriting": {
+    "result": "Verified the paginated editor's PDF export.\nVerified TextKit 2 multiline input, insertion, dirty tracking, Markdown reopen and literal DOCX export.",
+    "elapsedMs": 1030.03
+  },
+  "legacyProject": {
+    "result": "Verified desktop import, typed draft, revision save, reload and DOCX export.",
+    "elapsedMs": 415.1
+  },
+  "migration": {
+    "oldCliSha256": "895c0f158360266358d7c4a0acbbf39f148d6797b14a69d6b107ada01bb478ae",
+    "archiveBytes": 1672,
+    "sameRevisionAndReference": true,
+    "oldBinaryReadRollback": true,
+    "oldPortableArchiveRestored": true,
+    "migrateAndReadMs": 9.94
+  },
+  "managedBackup": {
+    "bytes": 32998,
+    "digest": "fe7c056bbdf46b5e58949d6233c259b4c2cfc9b2a4bf7a7a3e37e22f7d20de95",
+    "external_sources": 0,
+    "records": 25,
+    "workspace": "4a796b73-71b4-42db-a456-500cc6e7d85c",
+    "sha256": "9ce9b93f4f1cf964bf8786ace4ed1412b7cf4810ae7c33a22ae0c324c513cc6f",
+    "repackedBytesMatch": true,
+    "packMs": 9.84,
+    "verifyMs": 11.45,
+    "restoreMs": 13.39
+  },
+  "environment": {
+    "os": "26.3.1",
+    "arch": "arm64",
+    "cpu": "Apple M5",
+    "memoryBytes": 25769803776,
+    "rust": "rustc 1.96.0 (ac68faa20 2026-05-25)",
+    "swift": "Apple Swift version 6.2.4 (swiftlang-6.2.4.1.4 clang-1700.6.4.2)\nTarget: arm64-apple-macosx26.0"
+  },
+  "release": {
+    "version": "0.3.0",
+    "codesignStrict": true,
+    "appLogicalBytes": 7719643,
+    "nativeExecutableSha256": "f32341d635e109f39e80b5d200c3af32500fdd7b6c275c89db6cd1674c236f17",
+    "cliSha256": "b9b74a262ecc71e05fe4a52d0ae30e31f2592b837cfc5916ab9d6876f014585f"
+  }
+}

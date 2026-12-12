@@ -1,0 +1,247 @@
+{
+  "schema_version": 1,
+  "metadata": {
+    "machine": {
+      "platform": "macOS-26.3.1-arm64-arm-64bit-Mach-O",
+      "architecture": "arm64",
+      "os": "ProductName:\t\tmacOS\nProductVersion:\t\t26.3.1\nProductVersionExtra:\t(a)\nBuildVersion:\t\t25D771280a",
+      "cpu": "Apple M5",
+      "memory_bytes": 25769803776
+    },
+    "rustc": "rustc 1.96.0 (ac68faa20 2026-05-25)\nbinary: rustc\ncommit-hash: ac68faa20c58cbccd01ee7208bf3b6e93a7d7f96\ncommit-date: 2026-05-25\nhost: aarch64-apple-darwin\nrelease: 1.96.0\nLLVM version: 22.1.2",
+    "cargo": "cargo 1.96.0 (30a34c682 2026-05-25)",
+    "commit": "fc47fc88e9f35ffbc7cbdf861026d2c92a9ab8bd",
+    "dirty_tree": false,
+    "benchmark_sha256": "e7a446ed396bc169492f785b3d7eeb0bf28f628853b6c37a9a7a7c1eaf895f11",
+    "lock_sha256": "68cd49e931f7ad9f259668ebd736a2c0d0b56e8f5bb7f14b31fc3e8c55d9f3cf",
+    "profile": "release: opt-level=z, lto=true, codegen-units=1, strip=true",
+    "percentiles": "nearest rank per operation, one worker process per case"
+  },
+  "cases": [
+    {
+      "blake3_fixture": "42911bbde6d85e255b4921df1a150a77b75181b217b84419b4af7943d5c019e7",
+      "branches": 0,
+      "create_branch": null,
+      "documents": 1,
+      "durable_edit": {
+        "p50_ms": 0.9403750000000001,
+        "p95_ms": 2.1045,
+        "samples": 1000
+      },
+      "edit_count": 1000,
+      "engine": "16384",
+      "import": {
+        "p50_ms": 0.844958,
+        "p95_ms": 0.844958,
+        "samples": 1
+      },
+      "initial_bytes": 102400,
+      "initial_scalars": 61440,
+      "prepare": {
+        "p50_ms": 0.009792,
+        "p95_ms": 0.016875,
+        "samples": 1000
+      },
+      "storage": {
+        "active": {
+          "db_bytes": 41508864,
+          "shm_bytes": 32768,
+          "wal_bytes": 4210672
+        },
+        "cache_bytes": 0,
+        "checkpointed": {
+          "db_bytes": 42168320,
+          "shm_bytes": 32768,
+          "wal_bytes": 0
+        },
+        "external_objects_bytes": 0,
+        "search_index_bytes": 0,
+        "secondary_index_bytes": 90112,
+        "sqlite": "3.54.1"
+      },
+      "version_switch": {
+        "p50_ms": 0.494208,
+        "p95_ms": 1.589958,
+        "samples": 1002
+      },
+      "workload": "local-100k",
+      "peak_rss_bytes": 9551872
+    },
+    {
+      "blake3_fixture": "42911bbde6d85e255b4921df1a150a77b75181b217b84419b4af7943d5c019e7",
+      "branches": 0,
+      "create_branch": null,
+      "documents": 1,
+      "durable_edit": {
+        "p50_ms": 0.163625,
+        "p95_ms": 0.22529200000000002,
+        "samples": 1000
+      },
+      "edit_count": 1000,
+      "engine": "full",
+      "import": {
+        "p50_ms": 0.198791,
+        "p95_ms": 0.198791,
+        "samples": 1
+      },
+      "initial_bytes": 102400,
+      "initial_scalars": 61440,
+      "prepare": {
+        "p50_ms": 0.000792,
+        "p95_ms": 0.0013340000000000001,
+        "samples": 1000
+      },
+      "storage": {
+        "active": {
+          "db_bytes": 104484864,
+          "shm_bytes": 32768,
+          "wal_bytes": 4235392
+        },
+        "cache_bytes": 0,
+        "checkpointed": {
+          "db_bytes": 104697856,
+          "shm_bytes": 32768,
+          "wal_bytes": 0
+        },
+        "external_objects_bytes": 0,
+        "search_index_bytes": 0,
+        "secondary_index_bytes": 0,
+        "sqlite": "3.54.1"
+      },
+      "version_switch": {
+        "p50_ms": 0.05575,
+        "p95_ms": 0.062333,
+        "samples": 1002
+      },
+      "workload": "local-100k",
+      "peak_rss_bytes": 6717440
+    },
+    {
+      "blake3_fixture": "42911bbde6d85e255b4921df1a150a77b75181b217b84419b4af7943d5c019e7",
+      "branches": 0,
+      "create_branch": null,
+      "documents": 1,
+      "durable_edit": null,
+      "edit_count": 1000,
+      "engine": "arc",
+      "import": {
+        "p50_ms": 0.0085,
+        "p95_ms": 0.0085,
+        "samples": 1
+      },
+      "initial_bytes": 102400,
+      "initial_scalars": 61440,
+      "prepare": {
+        "p50_ms": 0.953458,
+        "p95_ms": 1.798083,
+        "samples": 1000
+      },
+      "storage": null,
+      "version_switch": {
+        "p50_ms": 0.000167,
+        "p95_ms": 0.001041,
+        "samples": 1002
+      },
+      "workload": "local-100k",
+      "peak_rss_bytes": 117997568
+    },
+    {
+      "blake3_fixture": "42911bbde6d85e255b4921df1a150a77b75181b217b84419b4af7943d5c019e7",
+      "branches": 0,
+      "create_branch": null,
+      "documents": 1,
+      "durable_edit": {
+        "p50_ms": 1.0212080000000001,
+        "p95_ms": 1.671,
+        "samples": 1000
+      },
+      "edit_count": 1000,
+      "engine": "4096",
+      "import": {
+        "p50_ms": 0.544042,
+        "p95_ms": 0.544042,
+        "samples": 1
+      },
+      "initial_bytes": 102400,
+      "initial_scalars": 61440,
+      "prepare": {
+        "p50_ms": 0.010083,
+        "p95_ms": 0.016416999999999998,
+        "samples": 1000
+      },
+      "storage": {
+        "active": {
+          "db_bytes": 41922560,
+          "shm_bytes": 32768,
+          "wal_bytes": 4218912
+        },
+        "cache_bytes": 0,
+        "checkpointed": {
+          "db_bytes": 42995712,
+          "shm_bytes": 32768,
+          "wal_bytes": 0
+        },
+        "external_objects_bytes": 0,
+        "search_index_bytes": 0,
+        "secondary_index_bytes": 90112,
+        "sqlite": "3.54.1"
+      },
+      "version_switch": {
+        "p50_ms": 0.54575,
+        "p95_ms": 1.8048330000000001,
+        "samples": 1002
+      },
+      "workload": "local-100k",
+      "peak_rss_bytes": 9158656
+    },
+    {
+      "blake3_fixture": "42911bbde6d85e255b4921df1a150a77b75181b217b84419b4af7943d5c019e7",
+      "branches": 0,
+      "create_branch": null,
+      "documents": 1,
+      "durable_edit": {
+        "p50_ms": 0.821083,
+        "p95_ms": 2.1684590000000004,
+        "samples": 1000
+      },
+      "edit_count": 1000,
+      "engine": "65536",
+      "import": {
+        "p50_ms": 0.509958,
+        "p95_ms": 0.509958,
+        "samples": 1
+      },
+      "initial_bytes": 102400,
+      "initial_scalars": 61440,
+      "prepare": {
+        "p50_ms": 0.009542,
+        "p95_ms": 0.016249999999999997,
+        "samples": 1000
+      },
+      "storage": {
+        "active": {
+          "db_bytes": 41406464,
+          "shm_bytes": 32768,
+          "wal_bytes": 4206552
+        },
+        "cache_bytes": 0,
+        "checkpointed": {
+          "db_bytes": 41988096,
+          "shm_bytes": 32768,
+          "wal_bytes": 0
+        },
+        "external_objects_bytes": 0,
+        "search_index_bytes": 0,
+        "secondary_index_bytes": 90112,
+        "sqlite": "3.54.1"
+      },
+      "version_switch": {
+        "p50_ms": 0.45575,
+        "p95_ms": 1.23975,
+        "samples": 1002
+      },
+      "workload": "local-100k",
+      "peak_rss_bytes": 9797632
+    }
+  ]
+}
