@@ -1,5 +1,9 @@
 # Can.word 开发记录
 
+## 2026-12-12 · CAN CONTENT M1
+
+在 CAN-CONTENT 分支保留原文档编辑器，版本与引用工作空间新增固定、跟随和独立重用，来源追溯、全文／反向索引及可校验备份。M0 迁移会保留一份旧版可读的 SQLite 一致性副本。Rust 工作区 68 项通过。已独立核验原版 CLI 回读备份、M1 App 中备份与还原，以及既有 DOCX 和 A4 PDF。详细覆盖、原始性能与尚未实测项目见 [M1 验收](docs/can-content/M1-TESTS.md)。
+
 ## 2026-12-12 · CAN CONTENT M0（CAN-CONTENT 分支）
 
 从基线 `3c60cc2` 建立独立 Git 工作副本。新增 SQLite 共享文本、版本根、检查点、分支、固定选区引用及 `canword content`。macOS Rust 测试从 49 项增加到 60 项，现有 AppKit 写作与 DOCX 匯出 smoke 通过。100 KiB 文本局部替换 1,000 次后，带历史的片段数据库为 42,029,056 B，约占全文快照的 40.14%；持久写入与历史切换 p95 分别为 2.64 ms、1.54 ms。可复现命令、完整数据、Windows 工具链阻塞及未测项见 [CAN CONTENT M0 验收](docs/can-content/TEST-MATRIX.md)。

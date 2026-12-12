@@ -3,7 +3,7 @@ import Observation
 import UniformTypeIdentifiers
 
 enum NamingAction: String, Identifiable {
-    case branch, checkpoint, reference
+    case branch, checkpoint, reference, live, independent, external
 
     var id: String { rawValue }
     var title: String {
@@ -11,6 +11,9 @@ enum NamingAction: String, Identifiable {
         case .branch: "建立分支"
         case .checkpoint: "命名版本"
         case .reference: "固定引用選區"
+        case .live: "跟隨選區更新"
+        case .independent: "另存獨立副本"
+        case .external: "建立外部文字引用"
         }
     }
     var placeholder: String {
@@ -18,13 +21,16 @@ enum NamingAction: String, Identifiable {
         case .branch: "例如 new-draft"
         case .checkpoint: "例如 V2"
         case .reference: "例如 opening-line"
+        case .live: "例如 current-research"
+        case .independent: "例如 excerpt-copy"
+        case .external: "例如 source-quote"
         }
     }
 }
 
 @MainActor @Observable
 final class DemoWorkspace {
-    let engine: ContentEngine
+    private(set) var engine: ContentEngine
     var catalog = Catalog(branches: [], checkpoints: [], references: [])
     var branch = "main"
     var snapshot: ContentSnapshot?
@@ -33,6 +39,10 @@ final class DemoWorkspace {
     var draft = ""
     var selection = NSRange(location: 0, length: 0)
     var quote: Quote?
+    var detail: RevisionDetail?
+    var sources: [SourceRecord] = []
+    var searchResult: SearchResult?
+    var externalHit: SearchHit?
     var busy = false
     var message = ""
     var error: String?
@@ -57,17 +67,34 @@ final class DemoWorkspace {
     }
 
     func load() async {
-        let engine = engine
-        guard let (catalog, page, quote) = await perform({
-            try engine.prepareSample()
+        await openWorkspace(engine, seed: true)
+    }
+
+    private func openWorkspace(_ engine: ContentEngine, seed: Bool = false) async {
+        guard let (catalog, active, page, quote, sources) = await perform({
+            if seed { try engine.prepareSample() }
             let catalog = try engine.catalog()
-            let page = try engine.inspect(branch: "main")
+            let active = catalog.branches.first(where: { $0.name == "main" })?.name
+                ?? catalog.branches.first?.name
+            let page = try active.map(engine.inspect)
             let quote = try catalog.references.first.map(engine.quote)
-            return (catalog, page, quote)
+            return (catalog, active, page, quote, try engine.sources())
         }) else { return }
+        self.engine = engine
         self.catalog = catalog
-        show(page)
+        branch = active ?? "main"
         self.quote = quote
+        self.sources = sources
+        searchResult = nil
+        if let page {
+            show(page)
+        } else {
+            snapshot = nil
+            detail = nil
+            history = []
+            draft = ""
+            selection = NSRange(location: 0, length: 0)
+        }
     }
 
     func switchBranch(_ name: String) async {
@@ -83,8 +110,11 @@ final class DemoWorkspace {
     func selectRevision(_ revision: Revision) async {
         guard !busy, snapshot?.revision.id != revision.id, await prepareToNavigate() else { return }
         let engine = engine
-        guard let page = await perform({ try engine.snapshot(revision: revision.id) }) else { return }
+        guard let (page, details) = await perform({
+            (try engine.snapshot(revision: revision.id), try engine.detail(revision.id))
+        }) else { return }
         open(page)
+        detail = details
         message = ""
     }
 
@@ -107,6 +137,7 @@ final class DemoWorkspace {
             checkpoints: catalog.checkpoints,
             references: catalog.references
         )
+        if let updated = await perform({ try engine.detail(revision.id) }) { detail = updated }
         message = "已儲存新版本"
         return true
     }
@@ -134,19 +165,184 @@ final class DemoWorkspace {
             }) else { return }
             self.catalog = catalog
             message = "已命名版本「\(name)」"
-        case .reference:
+        case .reference, .live, .independent:
             guard canPin, let range = byteSelection(in: current.text) else {
                 error = DemoError.invalidSelection.localizedDescription
                 return
             }
+            let revision = current.revision.id
+            let currentBranch = branch
+            if action == .independent {
+                guard let (catalog, page, sources) = await perform({
+                    try engine.copy(name, from: revision, range: range)
+                    return (try engine.catalog(), try engine.inspect(branch: name), try engine.sources())
+                }) else { return }
+                self.catalog = catalog
+                branch = name
+                self.sources = sources
+                show(page)
+                message = "已建立獨立副本「\(name)」"
+            } else {
+                guard action != .live || isHead else {
+                    error = "請在分支最新版本建立跟隨引用。"
+                    return
+                }
+                guard let (catalog, quote) = await perform({
+                    let quote = action == .live
+                        ? try engine.follow(name, branch: currentBranch, revision: revision, range: range)
+                        : try engine.pin(name, from: revision, range: range)
+                    return (try engine.catalog(), quote)
+                }) else { return }
+                self.catalog = catalog
+                self.quote = quote
+                message = "已建立引用「\(name)」"
+            }
+        case .external:
+            guard let hit = externalHit else { return }
             guard let (catalog, quote) = await perform({
-                let quote = try engine.pin(name, from: current.revision.id, range: range)
+                let quote = try engine.quoteExternal(name, hit: hit)
                 return (try engine.catalog(), quote)
             }) else { return }
             self.catalog = catalog
             self.quote = quote
-            message = "已固定引用「\(name)」"
+            externalHit = nil
+            message = "已建立外部引用「\(name)」"
         }
+    }
+
+    func search(_ query: String) async {
+        guard !query.isEmpty else { searchResult = nil; return }
+        let engine = engine
+        if let hit = await perform({ try engine.search(query) }) { searchResult = hit }
+    }
+
+    func openSearchHit(_ hit: SearchHit) async {
+        guard let branch = hit.branch, let revision = hit.revision,
+              await prepareToNavigate() else { return }
+        let engine = engine
+        guard let (catalog, page, current, detail) = await perform({
+            let page = try engine.inspect(branch: branch)
+            let current = page.snapshot.revision.id == revision ? page.snapshot : try engine.snapshot(revision: revision)
+            return (try engine.catalog(), page, current, try engine.detail(revision))
+        }) else { return }
+        self.catalog = catalog
+        self.branch = branch
+        history = page.history
+        open(current)
+        self.detail = detail
+        if hit.selectable, let selected = selectionRange(start: hit.start, end: hit.end, in: current.text) {
+            selection = selected
+        }
+    }
+
+    func insertQuote() async {
+        guard let quote, quote.status == "resolved", let current = snapshot,
+              let cursor = byteSelection(in: current.text)?.lowerBound else { return }
+        await changeEmbeds("embed", arguments: [quote.address, "--at", String(cursor)])
+    }
+
+    func refreshEmbeds() async { await changeEmbeds("refresh", arguments: []) }
+
+    func removeEmbed(_ slot: String) async { await changeEmbeds("unembed", arguments: [slot]) }
+
+    private func changeEmbeds(_ operation: String, arguments: [String]) async {
+        guard isHead, !dirty, !busy, let base = snapshot else { return }
+        let engine = engine
+        let branch = branch
+        guard let revision = await perform({
+            try engine.updateEmbeds(operation, branch: branch, base: base.revision.id, arguments: arguments)
+        }) else { return }
+        snapshot = ContentSnapshot(revision: revision, text: base.text)
+        history.insert(revision, at: 0)
+        catalog = Catalog(
+            branches: catalog.branches.map { $0.name == branch ? Branch(name: branch, head: revision.id) : $0 },
+            checkpoints: catalog.checkpoints,
+            references: catalog.references
+        )
+        if let updated = await perform({ try engine.detail(revision.id) }) { detail = updated }
+        message = "已儲存引用版本"
+    }
+
+    func trackFile(replacing id: String? = nil) async {
+        guard !busy else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.plainText, UTType(filenameExtension: "md") ?? .plainText]
+        panel.allowsMultipleSelection = false
+        panel.prompt = id == nil ? "追蹤來源" : "重新指定"
+        guard panel.runModal() == .OK, let file = panel.url else { return }
+        let engine = engine
+        if let sources = await perform({
+            _ = try engine.track(file, replacing: id)
+            return try engine.sources()
+        }) {
+            self.sources = sources
+            message = "已登記外部文字來源"
+        }
+    }
+
+    func backup(to file: URL) async -> Bool {
+        guard !busy else { return false }
+        let engine = engine
+        guard let pack = await perform({ try engine.pack(to: file) }) else { return false }
+        message = "備份完成 · \(pack.records) 筆資料"
+        return true
+    }
+
+    func restore(_ archive: URL, to location: URL) async -> Bool {
+        guard !busy, await prepareToNavigate() else { return false }
+        let engine = engine
+        guard let pack = await perform({ try engine.restore(archive, to: location) }) else { return false }
+        await openWorkspace(ContentEngine(executable: engine.executable, workspace: location))
+        guard self.engine.workspace == location else { return false }
+        message = "還原完成 · 已校驗 \(pack.records) 筆資料"
+        return true
+    }
+
+    func chooseBackup() async {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "CAN CONTENT.canpack"
+        panel.allowedContentTypes = [UTType(filenameExtension: "canpack") ?? .data]
+        if panel.runModal() == .OK, let file = panel.url { _ = await backup(to: file) }
+    }
+
+    func chooseRestore() async {
+        let archive = NSOpenPanel()
+        archive.allowedContentTypes = [UTType(filenameExtension: "canpack") ?? .data]
+        archive.prompt = "選擇備份"
+        guard archive.runModal() == .OK, let file = archive.url else { return }
+        let target = NSSavePanel()
+        target.nameFieldStringValue = "CAN CONTENT 還原"
+        target.message = "輸入新工作空間的資料夾名稱。"
+        target.prompt = "驗證並還原"
+        guard target.runModal() == .OK, let location = target.url else { return }
+        _ = await restore(file, to: location)
+    }
+
+    func chooseWorkspace() async {
+        guard !busy else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.prompt = "開啟工作空間"
+        guard panel.runModal() == .OK, let location = panel.url, await prepareToNavigate() else { return }
+        await openWorkspace(ContentEngine(executable: engine.executable, workspace: location))
+    }
+
+    func rebuildSearch() async {
+        let engine = engine
+        if await perform({ try engine.rebuildIndex() }) != nil {
+            searchResult = nil
+            message = "已重建搜尋索引"
+        }
+    }
+
+    private func selectionRange(start: Int, end: Int, in text: String) -> NSRange? {
+        guard start >= 0, end >= start,
+              let byteStart = text.utf8.index(text.utf8.startIndex, offsetBy: start, limitedBy: text.utf8.endIndex),
+              let byteEnd = text.utf8.index(text.utf8.startIndex, offsetBy: end, limitedBy: text.utf8.endIndex),
+              let from = String.Index(byteStart, within: text),
+              let to = String.Index(byteEnd, within: text) else { return nil }
+        return NSRange(from..<to, in: text)
     }
 
     func chooseImport() async {
@@ -198,6 +394,7 @@ final class DemoWorkspace {
     private func show(_ page: BranchView) {
         history = page.history
         open(page.snapshot)
+        detail = page.detail
     }
 
     private func open(_ snapshot: ContentSnapshot) {

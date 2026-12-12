@@ -6,7 +6,7 @@ enum DemoSmoke {
     static func run(_ model: DemoWorkspace) async {
         do {
             try await verify(model)
-            print("CAN CONTENT smoke passed: import, Unicode edit, saved history, branch isolation, fixed references and reopen.")
+            print("CAN CONTENT smoke passed: import, Unicode edit, saved history, branch isolation, live and fixed references, search, provenance and verified backup/restore.")
             exit(0)
         } catch {
             FileHandle.standardError.write(Data("\(model.error ?? error.localizedDescription)\n".utf8))
@@ -39,9 +39,28 @@ enum DemoSmoke {
         editor.setSelectedRange(selectedRange)
         try require(model.selection == selectedRange, "The native editor lost the selection.")
         await model.runAction(.reference, name: "smoke-quote")
-        try require(model.quote?.text == selectedText && model.quote?.selection.revision == revision, "Fixed reference was not created.")
+        try require(model.quote?.text == selectedText && model.quote?.selection?.revision == revision, "Fixed reference was not created.")
+        await model.runAction(.live, name: "smoke-follow")
+        try require(model.quote?.text == selectedText && model.quote?.mode == "live", "Live reference was not registered.")
+        let editableView = try await self.editor(for: model)
+        editableView.insertText("海洋", replacementRange: selectedRange)
+        try require(model.dirty && model.draft.contains("海洋"), "The live edit did not reach the draft.")
+        let changed = await model.save()
+        try require(changed, "Selected text could not be edited through the native editor.")
+        await model.selectQuote("smoke-follow")
+        try require(model.quote?.text == "海洋", "Live selection did not follow the edit.")
+        await model.switchBranch("main")
+        await model.insertQuote()
+        let embeddedRevision = model.snapshot?.revision.id
+        try require(model.detail?.page.embeds.first?.text == "海洋" && model.draft == mainText,
+                    "Read-only embed did not create a target version.")
+        await model.switchBranch("smoke-branch")
+        try require(model.checkpointName(revision) == nil, "Unexpected initial checkpoint.")
+        let old = Revision(id: revision, parent: nil)
+        await model.selectRevision(old)
         await model.runAction(.checkpoint, name: "smoke-v1")
         try require(model.checkpointName(revision) == "smoke-v1", "Checkpoint was not listed.")
+        await model.switchBranch("smoke-branch")
         model.draft = "é Second version"
         let rewritten = await model.save()
         try require(rewritten, "Source branch could not be rewritten.")
@@ -60,6 +79,27 @@ enum DemoSmoke {
         try require(Data(model.draft.utf8) == originalText, "Imported text changed.")
         try require(Data(contentsOf: original) == originalText, "Source file was modified.")
 
+        try require(model.detail?.origin.source.label == "測試 Markdown.md", "The imported file lost its provenance.")
+        _ = try model.engine.track(original, replacing: nil)
+        await model.search("匯入")
+        try require(model.searchResult?.hits.count == 2, "CJK search did not find the document and external source.")
+        guard let external = model.searchResult?.hits.first(where: { $0.source != nil }) else {
+            throw Failure("External search result has no source identity.")
+        }
+        model.externalHit = external
+        await model.runAction(.external, name: "smoke-external")
+        try require(model.quote?.text == "匯入", "External reference from the search range failed.")
+        let pack = scratch.appendingPathComponent("workspace.canpack")
+        let restored = scratch.appendingPathComponent("restored", isDirectory: true)
+        let backedUp = await model.backup(to: pack)
+        try require(backedUp, "App backup failed.")
+        let manifest = try model.engine.verifyPack(pack)
+        let resumed = await model.restore(pack, to: restored)
+        try require(resumed && model.engine.workspace == restored && manifest.records > 0, "App restore failed.")
+        try require(model.snapshot?.revision.id == embeddedRevision &&
+                    model.detail?.page.embeds.first?.text == "海洋", "Historical dependency changed in the recovered App.")
+        await model.selectQuote("smoke-external")
+        try require(model.quote?.status == "inaccessible", "Restored archive enabled an external path.")
         let reopened = DemoWorkspace(engine: model.engine)
         await reopened.load()
         await reopened.switchBranch("smoke-branch")

@@ -174,3 +174,177 @@ pub fn diff(from: &str, to: &str) -> Option<Patch> {
         text: to[start..to.len() - end_shared].to_owned(),
     })
 }
+
+/// The explicit operation used to translate a selection across one revision edge.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Change {
+    pub start: usize,
+    pub end: usize,
+    pub inserted: usize,
+    pub destination: Option<usize>,
+}
+
+impl Change {
+    pub fn replace(patch: &Patch) -> Self {
+        Self {
+            start: patch.start,
+            end: patch.end,
+            inserted: patch.text.len(),
+            destination: None,
+        }
+    }
+
+    pub fn record(self, conn: &rusqlite::Connection, revision: crate::RevisionId) -> Result<()> {
+        conn.execute(
+            "INSERT INTO changes VALUES (?1, ?2, ?3, ?4, ?5)",
+            rusqlite::params![
+                revision.0.as_bytes(),
+                self.start as i64,
+                self.end as i64,
+                self.inserted as i64,
+                self.destination.map(|d| d as i64)
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn load(conn: &rusqlite::Connection, revision: crate::RevisionId) -> Result<Option<Self>> {
+        use rusqlite::OptionalExtension;
+        let row = conn
+            .query_row(
+                "SELECT start,end,inserted,destination FROM changes WHERE revision = ?1",
+                [revision.0.as_bytes()],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, i64>(2)?,
+                        r.get::<_, Option<i64>>(3)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((start, end, inserted, destination)) = row else {
+            return Ok(None);
+        };
+        let value =
+            |v| usize::try_from(v).map_err(|_| Error::Corrupt("invalid edit map extent".into()));
+        Ok(Some(Self {
+            start: value(start)?,
+            end: value(end)?,
+            inserted: value(inserted)?,
+            destination: destination.map(value).transpose()?,
+        }))
+    }
+
+    fn suffix(self, offset: usize) -> usize {
+        offset - self.end + self.start + self.inserted
+    }
+
+    /// Positive-width selections exclude insertions at their outer boundaries.
+    pub fn selection(
+        self,
+        range: Range<usize>,
+    ) -> std::result::Result<Range<usize>, crate::Status> {
+        use crate::Status::{Ambiguous, Missing};
+        if let Some(destination) = self.destination {
+            let moved = self.end - self.start;
+            let new_start = if destination < self.start {
+                destination
+            } else {
+                destination - moved
+            };
+            if range.start >= self.start && range.end <= self.end {
+                return Ok(
+                    new_start + (range.start - self.start)..new_start + (range.end - self.start)
+                );
+            }
+            if range.start < self.end && self.start < range.end {
+                return Err(Ambiguous);
+            }
+            let deletion = Self {
+                inserted: 0,
+                destination: None,
+                ..self
+            };
+            let remaining = deletion.selection(range)?;
+            if remaining.start < new_start && new_start < remaining.end {
+                return Err(Ambiguous);
+            }
+            let insertion = Self {
+                start: new_start,
+                end: new_start,
+                inserted: moved,
+                destination: None,
+            };
+            return insertion.selection(remaining);
+        }
+        if self.end <= range.start {
+            return Ok(self.suffix(range.start)..self.suffix(range.end));
+        }
+        if self.start >= range.end {
+            return Ok(range);
+        }
+        if self.start <= range.start && self.end >= range.end && self.inserted == 0 {
+            return Err(Missing);
+        }
+        if self.start >= range.start && self.end <= range.end {
+            return Ok(range.start..self.suffix(range.end));
+        }
+        Err(Ambiguous)
+    }
+
+    pub fn point(self, offset: usize) -> usize {
+        if let Some(destination) = self.destination {
+            let moved = self.end - self.start;
+            let new_start = if destination < self.start {
+                destination
+            } else {
+                destination - moved
+            };
+            if (self.start..self.end).contains(&offset) {
+                return new_start + (offset - self.start);
+            }
+            let deletion = Self {
+                inserted: 0,
+                destination: None,
+                ..self
+            };
+            let point = deletion.point(offset);
+            return if point > new_start {
+                point + moved
+            } else {
+                point
+            };
+        }
+        if offset <= self.start {
+            offset
+        } else if offset >= self.end {
+            self.suffix(offset)
+        } else {
+            self.start
+        }
+    }
+}
+
+pub(crate) fn slice_spans(spans: &[Span], range: Range<usize>) -> Vec<Span> {
+    let mut offset = 0;
+    let mut selected = Vec::new();
+    for span in spans {
+        let end = offset + span.len as usize;
+        let start = range.start.max(offset);
+        let stop = range.end.min(end);
+        if start < stop {
+            selected.push(Span {
+                start: span.start + (start - offset) as u32,
+                len: (stop - start) as u32,
+                ..*span
+            });
+        }
+        if end >= range.end {
+            break;
+        }
+        offset = end;
+    }
+    selected
+}

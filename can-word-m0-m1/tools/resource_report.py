@@ -47,7 +47,7 @@ def cargo_inventory(target):
         "can-document-core": {"unicode-segmentation"},
         "can-format": {"can-document-core", "pulldown-cmark", "yaml-rust2"},
         "can-ooxml": {"can-format", "roxmltree", "zip"},
-        "can-content": {"blake3", "rusqlite", "serde", "unicode-segmentation", "uuid"},
+        "can-content": {"blake3", "rusqlite", "serde", "serde_json", "tempfile", "unicode-segmentation", "uuid"},
         "can-cli": {"can-content", "can-document-core", "can-format", "can-ooxml", "serde", "serde_json", "sha2", "tempfile"},
     }
     for name, expected in allowed.items():

@@ -56,7 +56,10 @@ struct ContentEditor: NSViewRepresentable {
         view.textStorage?.setAttributedString(NSAttributedString(string: text, attributes: attributes))
         view.typingAttributes = attributes
         view.insertionPointColor = NSColor(srgbRed: 0.21, green: 0.36, blue: 0.29, alpha: 1)
-        if changedPage { view.setSelectedRange(selection) }
+        if changedPage {
+            view.setSelectedRange(selection)
+            if selection.length > 0 { view.scrollRangeToVisible(selection) }
+        }
     }
 
     final class Coordinator: NSObject, NSTextViewDelegate {

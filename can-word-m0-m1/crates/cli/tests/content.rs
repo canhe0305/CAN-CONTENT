@@ -112,3 +112,99 @@ fn content_subcommands_are_usable_in_separate_processes() {
         r#"{"start":1,"end":4,"text":"改"}"#
     );
 }
+
+#[test]
+fn m1_cli_exports_same_frozen_bytes_after_a_verified_restore() {
+    let temp = tempfile::tempdir().unwrap();
+    let workspace = temp.path().join("workspace");
+    let restored = temp.path().join("restored");
+    let archive = temp.path().join("demo.canpack");
+    let source = temp.path().join("intro.md");
+    let target = temp.path().join("target.md");
+    let initial = temp.path().join("composed.md");
+    let result = temp.path().join("restored.md");
+    fs::write(&source, "前文 海洋\r\n").unwrap();
+    fs::write(&target, "引用：").unwrap();
+    let cli = |context: &std::path::Path, operation: &str, args: &[&str]| -> Value {
+        let process = Command::new(env!("CARGO_BIN_EXE_canword"))
+            .args(["content", operation])
+            .arg(context)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            process.status.success(),
+            "{}",
+            String::from_utf8_lossy(&process.stdout)
+        );
+        serde_json::from_slice::<Value>(&process.stdout).unwrap()["data"].clone()
+    };
+    cli(&workspace, "init", &[]);
+    let imported = cli(
+        &workspace,
+        "import",
+        &[source.to_str().unwrap(), "--branch", "source"],
+    );
+    let revision = imported["revision"]["id"].as_str().unwrap();
+    let second = cli(&workspace, "import", &[target.to_str().unwrap()]);
+    let main = second["revision"]["id"].as_str().unwrap();
+    let reference = cli(
+        &workspace,
+        "reference",
+        &[
+            "--mode",
+            "live",
+            "--name",
+            "marine",
+            "--branch",
+            "source",
+            "--expected",
+            revision,
+            "--start",
+            "7",
+            "--end",
+            "13",
+        ],
+    );
+    let address = reference["address"].as_str().unwrap();
+    assert_eq!(cli(&workspace, "search", &["海"])["hits"][0]["text"], "海");
+    assert_eq!(
+        cli(&workspace, "origin", &["--from", revision])["source"]["label"],
+        "intro.md"
+    );
+    cli(
+        &workspace,
+        "embed",
+        &[address, "--expected", main, "--at", "9"],
+    );
+    cli(
+        &workspace,
+        "export",
+        &["--format", "markdown", "--out", initial.to_str().unwrap()],
+    );
+    let pack = cli(&workspace, "pack", &["--out", archive.to_str().unwrap()]);
+    assert_eq!(cli(&archive, "verify", &[]), pack);
+    assert_eq!(
+        cli(&archive, "restore", &["--out", restored.to_str().unwrap()]),
+        pack
+    );
+    cli(
+        &restored,
+        "export",
+        &["--format", "markdown", "--out", result.to_str().unwrap()],
+    );
+    assert_eq!(fs::read(initial).unwrap(), fs::read(&result).unwrap());
+    assert_eq!(fs::read_to_string(result).unwrap(), "引用：海洋");
+    assert_eq!(cli(&restored, "resolve", &[address])["text"], "海洋");
+    assert_eq!(
+        cli(&restored, "backlinks", &[address])["embedded_in"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        cli(&restored, "gc", &["--dry-run"])["reclaimable_object_bytes"],
+        0
+    );
+}

@@ -1,6 +1,6 @@
 use crate::{
-    edit::checked_range, structure::Node, BlobId, ChunkSize, EditPlan, Error, OccurrenceId, Patch,
-    PinnedReference, Result, Revision, RevisionId, Selection, Snapshot,
+    edit::Change, embeds::freeze, sources, structure::Node, BlobId, ChunkSize, EditPlan, Error,
+    OccurrenceId, Patch, Result, Revision, RevisionId, Snapshot,
 };
 use rusqlite::{
     params, Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior,
@@ -9,20 +9,20 @@ use serde::Serialize;
 use std::{
     collections::{hash_map::Entry, HashMap, HashSet},
     fs,
-    ops::Range,
-    path::Path,
+    path::{Path, PathBuf},
     time::Duration,
 };
 use uuid::Uuid;
 
-const DB: &str = "content.sqlite";
+pub(crate) const DB: &str = "content.sqlite";
 const APPLICATION_ID: u32 = 0x4343_5431; // CCT1
-const SCHEMA_VERSION: u32 = 1;
+pub(crate) const SCHEMA_VERSION: u32 = 2;
 
 pub struct Store {
-    connection: Connection,
-    workspace: Uuid,
-    chunks: ChunkSize,
+    pub(crate) connection: Connection,
+    pub(crate) workspace: Uuid,
+    pub(crate) chunks: ChunkSize,
+    pub(crate) directory: PathBuf,
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -36,7 +36,7 @@ pub struct Verification {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum CommitPhase {
+pub(crate) enum CommitPhase {
     Blobs,
     Node,
     Revision,
@@ -50,7 +50,7 @@ impl Store {
     }
 
     pub fn init_with_chunk_size(directory: &Path, chunks: ChunkSize) -> Result<Self> {
-        match fs::create_dir(directory) {
+        match create_workspace_dir(directory) {
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                 return Err(Error::Input("workspace directory already exists".into()));
             }
@@ -64,6 +64,7 @@ impl Store {
         let workspace = Uuid::new_v4();
         let tx = begin(&mut connection)?;
         tx.execute_batch(include_str!("schema.sql"))?;
+        upgrade_schema(&tx)?;
         tx.pragma_update(None, "application_id", APPLICATION_ID)?;
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.execute(
@@ -75,6 +76,7 @@ impl Store {
             connection,
             workspace,
             chunks,
+            directory: directory.to_path_buf(),
         })
     }
 
@@ -94,7 +96,7 @@ impl Store {
                 Err(e) => return Err(e.into()),
             }
         }
-        let connection =
+        let mut connection =
             Connection::open_with_flags(directory.join(DB), OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         configure(&connection)?;
         let application: u32 =
@@ -103,13 +105,28 @@ impl Store {
         if application != APPLICATION_ID {
             return Err(Error::Corrupt("invalid CAN CONTENT database header".into()));
         }
-        if version != SCHEMA_VERSION {
+        if !matches!(version, 1 | SCHEMA_VERSION) {
             return Err(Error::Unsupported(format!(
                 "unsupported workspace schema {version}"
             )));
         }
         let journal: String = connection.pragma_query_value(None, "journal_mode", |r| r.get(0))?;
         require_wal(&journal)?;
+        if version == 1 {
+            let tx = begin(&mut connection)?;
+            // A second process may have won the migration race while we waited for the lock.
+            let version: u32 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
+            if version == 1 {
+                preserve_v1(directory)?;
+                upgrade_schema(&tx)?;
+                tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+            } else if version != SCHEMA_VERSION {
+                return Err(Error::Unsupported(format!(
+                    "unsupported workspace schema {version}"
+                )));
+            }
+            tx.commit()?;
+        }
         let (id, chunk_size): ([u8; 16], u32) = connection
             .query_row(
                 "SELECT id, chunk_size FROM workspace WHERE singleton = 1",
@@ -124,6 +141,7 @@ impl Store {
             connection,
             workspace: Uuid::from_bytes(id),
             chunks,
+            directory: directory.to_path_buf(),
         })
     }
 
@@ -135,21 +153,25 @@ impl Store {
         self.chunks
     }
 
-    /// Imports an independent occurrence into a new branch. Existing branches are left intact.
+    /// Imports an independent occurrence into a new branch.
     pub fn import(&mut self, branch: &str, text: &str) -> Result<Revision> {
+        self.import_text(branch, text, None)
+    }
+
+    pub fn import_text(
+        &mut self,
+        branch: &str,
+        text: &str,
+        label: Option<&str>,
+    ) -> Result<Revision> {
         validate_name(branch)?;
         let tx = begin(&mut self.connection)?;
-        if find_branch(&tx, branch)?.is_some() {
-            return Err(Error::Input(format!("branch already exists: {branch}")));
-        }
         let plan = EditPlan::from_text(text, self.chunks);
         let revision = save(&tx, OccurrenceId(Uuid::new_v4()), None, plan, &mut |_| {
             Ok(())
         })?;
-        tx.execute(
-            "INSERT INTO branches VALUES (?1, ?2)",
-            params![branch, revision.id.0.as_bytes()],
-        )?;
+        insert_branch(&tx, branch, revision.id)?;
+        sources::record_import(&tx, &revision, text, label)?;
         tx.commit()?;
         Ok(revision)
     }
@@ -175,10 +197,7 @@ impl Store {
     }
 
     pub fn reference_names(&self) -> Result<Vec<String>> {
-        names(
-            &self.connection,
-            "SELECT name FROM pinned_references ORDER BY name",
-        )
+        names(&self.connection, "SELECT name FROM links ORDER BY name")
     }
 
     pub fn history(&self, start: RevisionId, limit: usize) -> Result<Vec<Revision>> {
@@ -227,10 +246,10 @@ impl Store {
             plan,
             &mut hook,
         )?;
-        tx.execute(
-            "UPDATE branches SET head = ?1 WHERE name = ?2",
-            params![revision.id.0.as_bytes(), branch],
-        )?;
+        let change = Change::replace(patch);
+        change.record(&tx, revision.id)?;
+        freeze(&tx, self.workspace, actual, revision.id, Some(change), None)?;
+        set_head(&tx, branch, revision.id)?;
         hook(CommitPhase::Head)?;
         tx.commit()?;
         hook(CommitPhase::Committed)?;
@@ -241,11 +260,7 @@ impl Store {
         validate_name(name)?;
         let tx = begin(&mut self.connection)?;
         let revision = revision_id(&tx, from)?;
-        let changed = tx.execute(
-            "INSERT INTO branches VALUES (?1, ?2) ON CONFLICT(name) DO NOTHING",
-            params![name, revision.0.as_bytes()],
-        )?;
-        require_new_name(changed, name)?;
+        insert_branch(&tx, name, revision)?;
         tx.commit()?;
         Ok(revision)
     }
@@ -263,72 +278,129 @@ impl Store {
         Ok(revision)
     }
 
-    pub fn pin(&mut self, name: &str, from: &str, range: Range<usize>) -> Result<PinnedReference> {
-        validate_name(name)?;
-        let tx = begin(&mut self.connection)?;
-        let revision = revision_id(&tx, from)?;
-        let snapshot = snapshot(&tx, revision)?;
-        let text = checked_range(snapshot.text(), range.clone())?.to_owned();
-        let occurrence = snapshot.revision.occurrence;
-        let changed = tx.execute(
-            "INSERT INTO pinned_references VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(name) DO NOTHING",
-            params![name, revision.0.as_bytes(), occurrence.0.as_bytes(), range.start as i64, range.end as i64],
-        )?;
-        require_new_name(changed, name)?;
-        tx.commit()?;
-        let selection = Selection {
-            workspace: self.workspace,
-            revision,
-            occurrence,
-            start: range.start,
-            end: range.end,
-        };
-        Ok(PinnedReference {
-            name: name.into(),
-            selection,
-            text,
-        })
-    }
-
-    pub fn resolve(&self, name: &str) -> Result<PinnedReference> {
-        resolve(&self.connection, self.workspace, name)
-    }
-
-    /// Checks SQLite, all immutable objects (including unreferenced ones), and all persisted roots.
+    /// Checks SQLite and the authoritative workspace independently of search caches.
     pub fn verify(&mut self) -> Result<Verification> {
         let tx = self.connection.transaction()?;
-        let check: String = tx.query_row("PRAGMA integrity_check(1)", [], |r| r.get(0))?;
-        if check != "ok" {
-            return Err(Error::Corrupt(check));
-        }
-        if tx
-            .query_row("PRAGMA foreign_key_check", [], |_| Ok(()))
-            .optional()?
-            .is_some()
-        {
-            return Err(Error::Corrupt("foreign key violation".into()));
-        }
-        for key in keys::<32>(&tx, "SELECT hash FROM blobs")? {
-            load_blob(&tx, BlobId(key))?;
-        }
-        for key in keys::<32>(&tx, "SELECT hash FROM nodes")? {
-            materialize(&tx, &load_node(&tx, key)?)?;
-        }
-        verify_history(&tx)?;
-        for name in names(&tx, "SELECT name FROM pinned_references")? {
-            resolve(&tx, self.workspace, &name)?;
-        }
-        let count =
-            |table| tx.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0));
-        Ok(Verification {
-            blobs: count("blobs")?,
-            nodes: count("nodes")?,
-            revisions: count("revisions")?,
-            branches: count("branches")?,
-            checkpoints: count("checkpoints")?,
-            pinned_references: count("pinned_references")?,
-        })
+        verify_connection(&tx, self.workspace)
     }
+}
+
+pub(crate) fn verify_connection(conn: &Connection, workspace: Uuid) -> Result<Verification> {
+    let check: String = conn.query_row("PRAGMA integrity_check(1)", [], |r| r.get(0))?;
+    if check != "ok" {
+        return Err(Error::Corrupt(check));
+    }
+    if conn
+        .query_row("PRAGMA foreign_key_check", [], |_| Ok(()))
+        .optional()?
+        .is_some()
+    {
+        return Err(Error::Corrupt("foreign key violation".into()));
+    }
+    for key in keys::<32>(conn, "SELECT hash FROM blobs")? {
+        load_blob(conn, BlobId(key))?;
+    }
+    for key in keys::<32>(conn, "SELECT hash FROM nodes")? {
+        materialize(conn, &load_node(conn, key)?)?;
+    }
+    verify_history(conn)?;
+    crate::reference::verify_links(conn, workspace)?;
+    crate::embeds::verify_embeds(conn, workspace)?;
+    sources::verify_origins(conn)?;
+    let count = |table| conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0));
+    Ok(Verification {
+        blobs: count("blobs")?,
+        nodes: count("nodes")?,
+        revisions: count("revisions")?,
+        branches: count("branches")?,
+        checkpoints: count("checkpoints")?,
+        pinned_references: conn.query_row(
+            "SELECT count(*) FROM links WHERE mode = 'pinned'",
+            [],
+            |r| r.get(0),
+        )?,
+    })
+}
+
+/// Run under the migration writer lock, reading the committed v1 state through a second connection.
+fn preserve_v1(directory: &Path) -> Result<()> {
+    let source = Connection::open_with_flags(directory.join(DB), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let copy = tempfile::NamedTempFile::new_in(directory)?;
+    let mut target = Connection::open(copy.path())?;
+    {
+        let backup = rusqlite::backup::Backup::new(&source, &mut target)?;
+        backup.run_to_completion(128, Duration::from_millis(10), None)?;
+    }
+    let check: String = target.query_row("PRAGMA quick_check(1)", [], |row| row.get(0))?;
+    let version: u32 = target.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if check != "ok" || version != 1 {
+        return Err(Error::Corrupt(
+            "could not validate the pre-migration backup".into(),
+        ));
+    }
+    drop(target);
+    copy.as_file().sync_all()?;
+    let path = directory.join(format!("m0-before-m1-{}.sqlite", Uuid::new_v4()));
+    copy.persist_noclobber(path).map_err(|error| error.error)?;
+    Ok(())
+}
+
+fn upgrade_schema(conn: &Connection) -> Result<()> {
+    conn.execute_batch(include_str!("schema_m1.sql"))?;
+    conn.execute_batch(
+        "INSERT INTO branch_keys SELECT randomblob(16), name FROM branches;
+         INSERT INTO links (id, name, mode, revision, occurrence, start, end)
+             SELECT randomblob(16), name, 'pinned', revision, occurrence, start, end FROM pinned_references;
+         DROP TABLE pinned_references;",
+    )?;
+    let roots = keys::<16>(
+        conn,
+        "SELECT id FROM revisions WHERE parent IS NULL ORDER BY seq",
+    )?;
+    for root in roots {
+        let (_, digest) = revision_row(conn, id(root))?;
+        sources::record_legacy(conn, id(root), load_node(conn, digest)?.occurrence)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn insert_branch(conn: &Connection, name: &str, revision: RevisionId) -> Result<()> {
+    let changed = conn.execute(
+        "INSERT INTO branches VALUES (?1, ?2) ON CONFLICT(name) DO NOTHING",
+        params![name, revision.0.as_bytes()],
+    )?;
+    require_new_name(changed, name)?;
+    conn.execute(
+        "INSERT INTO branch_keys VALUES (?1, ?2)",
+        params![Uuid::new_v4().as_bytes(), name],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn set_head(conn: &Connection, branch: &str, revision: RevisionId) -> Result<()> {
+    conn.execute(
+        "UPDATE branches SET head = ?1 WHERE name = ?2",
+        params![revision.0.as_bytes(), branch],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn check_head(conn: &Connection, branch: &str, expected: RevisionId) -> Result<()> {
+    let actual = head(conn, branch)?;
+    if actual != expected {
+        return Err(Error::Conflict { expected, actual });
+    }
+    Ok(())
+}
+
+pub(crate) fn create_workspace_dir(directory: &Path) -> std::io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(directory)
 }
 
 fn configure(connection: &Connection) -> Result<()> {
@@ -348,11 +420,11 @@ fn require_wal(mode: &str) -> Result<()> {
     Ok(())
 }
 
-fn begin(connection: &mut Connection) -> rusqlite::Result<Transaction<'_>> {
+pub(crate) fn begin(connection: &mut Connection) -> rusqlite::Result<Transaction<'_>> {
     connection.transaction_with_behavior(TransactionBehavior::Immediate)
 }
 
-fn validate_name(name: &str) -> Result<()> {
+pub(crate) fn validate_name(name: &str) -> Result<()> {
     if name.is_empty()
         || name.len() > 100
         || name.parse::<RevisionId>().is_ok()
@@ -365,18 +437,18 @@ fn validate_name(name: &str) -> Result<()> {
     Ok(())
 }
 
-fn require_new_name(changed: usize, name: &str) -> Result<()> {
+pub(crate) fn require_new_name(changed: usize, name: &str) -> Result<()> {
     if changed == 0 {
         return Err(Error::Input(format!("name already exists: {name}")));
     }
     Ok(())
 }
 
-fn id(bytes: [u8; 16]) -> RevisionId {
+pub(crate) fn id(bytes: [u8; 16]) -> RevisionId {
     RevisionId(Uuid::from_bytes(bytes))
 }
 
-fn find_branch(conn: &Connection, branch: &str) -> Result<Option<RevisionId>> {
+pub(crate) fn find_branch(conn: &Connection, branch: &str) -> Result<Option<RevisionId>> {
     Ok(conn
         .query_row("SELECT head FROM branches WHERE name = ?1", [branch], |r| {
             r.get(0)
@@ -385,11 +457,11 @@ fn find_branch(conn: &Connection, branch: &str) -> Result<Option<RevisionId>> {
         .map(id))
 }
 
-fn head(conn: &Connection, branch: &str) -> Result<RevisionId> {
+pub(crate) fn head(conn: &Connection, branch: &str) -> Result<RevisionId> {
     find_branch(conn, branch)?.ok_or_else(|| Error::Input(format!("unknown branch: {branch}")))
 }
 
-fn revision_id(conn: &Connection, selector: &str) -> Result<RevisionId> {
+pub(crate) fn revision_id(conn: &Connection, selector: &str) -> Result<RevisionId> {
     if let Some(branch) = selector.strip_prefix("branch:") {
         return head(conn, branch);
     }
@@ -407,7 +479,10 @@ fn revision_id(conn: &Connection, selector: &str) -> Result<RevisionId> {
     .ok_or_else(|| Error::Input(format!("unknown revision or checkpoint: {selector}")))
 }
 
-fn revision_row(conn: &Connection, revision: RevisionId) -> Result<(Option<RevisionId>, [u8; 32])> {
+pub(crate) fn revision_row(
+    conn: &Connection,
+    revision: RevisionId,
+) -> Result<(Option<RevisionId>, [u8; 32])> {
     conn.query_row(
         "SELECT parent, root FROM revisions WHERE id = ?1",
         [revision.0.as_bytes()],
@@ -439,7 +514,7 @@ fn checked_blob(statement: &mut rusqlite::Statement<'_>, key: BlobId) -> Result<
     Ok(text)
 }
 
-fn load_node(conn: &Connection, key: [u8; 32]) -> Result<Node> {
+pub(crate) fn load_node(conn: &Connection, key: [u8; 32]) -> Result<Node> {
     let encoded: Vec<u8> = conn
         .query_row("SELECT encoding FROM nodes WHERE hash = ?1", [&key], |r| {
             r.get(0)
@@ -470,7 +545,7 @@ fn materialize(conn: &Connection, node: &Node) -> Result<String> {
     Ok(text)
 }
 
-fn snapshot(conn: &Connection, id: RevisionId) -> Result<Snapshot> {
+pub(crate) fn snapshot(conn: &Connection, id: RevisionId) -> Result<Snapshot> {
     let (parent, root) = revision_row(conn, id)?;
     let node = load_node(conn, root)?;
     let text = materialize(conn, &node)?;
@@ -492,7 +567,7 @@ fn revision_info(
     }
 }
 
-fn save(
+pub(crate) fn save(
     tx: &Transaction<'_>,
     occurrence: OccurrenceId,
     parent: Option<RevisionId>,
@@ -545,52 +620,6 @@ fn save(
     Ok(revision_info(revision, parent, root, occurrence))
 }
 
-fn resolve(conn: &Connection, workspace: Uuid, name: &str) -> Result<PinnedReference> {
-    let (revision, occurrence, start, end) = conn
-        .query_row(
-            "SELECT revision, occurrence, start, end FROM pinned_references WHERE name = ?1",
-            [name],
-            |r| {
-                Ok((
-                    id(r.get(0)?),
-                    OccurrenceId(Uuid::from_bytes(r.get(1)?)),
-                    r.get::<_, i64>(2)?,
-                    r.get::<_, i64>(3)?,
-                ))
-            },
-        )
-        .optional()?
-        .ok_or_else(|| Error::Input(format!("unknown pinned reference: {name}")))?;
-    let snapshot = snapshot(conn, revision).map_err(|error| match error {
-        Error::Input(_) => Error::Corrupt("pinned reference points to a missing revision".into()),
-        other => other,
-    })?;
-    if occurrence != snapshot.revision.occurrence {
-        return Err(Error::Corrupt(
-            "pinned reference occurrence mismatch".into(),
-        ));
-    }
-    let offset = |value| {
-        usize::try_from(value)
-            .map_err(|_| Error::Corrupt("pinned reference offset out of range".into()))
-    };
-    let (start, end) = (offset(start)?, offset(end)?);
-    let text = checked_range(snapshot.text(), start..end)
-        .map_err(|_| Error::Corrupt("pinned reference contains an invalid range".into()))?;
-    let selection = Selection {
-        workspace,
-        revision,
-        occurrence,
-        start,
-        end,
-    };
-    Ok(PinnedReference {
-        name: name.into(),
-        selection,
-        text: text.into(),
-    })
-}
-
 fn verify_history(conn: &Connection) -> Result<()> {
     let mut history = conn.prepare("SELECT id, parent, root FROM revisions ORDER BY seq")?;
     let rows = history.query_map([], |r| {
@@ -619,13 +648,13 @@ fn verify_history(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-fn keys<const N: usize>(conn: &Connection, query: &str) -> Result<Vec<[u8; N]>> {
+pub(crate) fn keys<const N: usize>(conn: &Connection, query: &str) -> Result<Vec<[u8; N]>> {
     let mut stmt = conn.prepare(query)?;
     let rows = stmt.query_map([], |r| r.get(0))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-fn names(conn: &Connection, query: &str) -> Result<Vec<String>> {
+pub(crate) fn names(conn: &Connection, query: &str) -> Result<Vec<String>> {
     let mut stmt = conn.prepare(query)?;
     let rows = stmt.query_map([], |r| r.get(0))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -653,6 +682,81 @@ mod tests {
             end: 0,
             text,
         }
+    }
+
+    #[test]
+    fn opens_v1_in_place_without_changing_version_roots_or_pinned_selections() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("workspace");
+        fs::create_dir(&dir).unwrap();
+        let conn = Connection::open(dir.join(DB)).unwrap();
+        configure(&conn).unwrap();
+        conn.pragma_update(None, "journal_mode", "WAL").unwrap();
+        conn.pragma_update(None, "application_id", APPLICATION_ID)
+            .unwrap();
+        conn.pragma_update(None, "user_version", 1).unwrap();
+        conn.execute_batch(include_str!("schema.sql")).unwrap();
+        let workspace = Uuid::new_v4();
+        conn.execute(
+            "INSERT INTO workspace VALUES(1,?1,16384)",
+            [workspace.as_bytes()],
+        )
+        .unwrap();
+        let tx = conn.unchecked_transaction().unwrap();
+        let before = save(
+            &tx,
+            OccurrenceId(Uuid::new_v4()),
+            None,
+            EditPlan::from_text("漢字 text", ChunkSize::KiB16),
+            &mut |_| Ok(()),
+        )
+        .unwrap();
+        tx.execute(
+            "INSERT INTO branches VALUES ('main',?1)",
+            [before.id.0.as_bytes()],
+        )
+        .unwrap();
+        tx.execute(
+            "INSERT INTO pinned_references VALUES ('original',?1,?2,0,6)",
+            params![before.id.0.as_bytes(), before.occurrence.0.as_bytes()],
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        drop(conn);
+
+        let migrated = Store::open(&dir).unwrap();
+        assert_eq!(migrated.workspace_id(), workspace);
+        assert_eq!(migrated.read(before.id).unwrap().revision, before);
+        let quote = migrated.resolve("original").unwrap();
+        assert_eq!(quote.text, "漢字");
+        assert_eq!(migrated.origin(before.id).unwrap().source.kind, "legacy");
+        let address = migrated.reference("original").unwrap().address;
+        drop(migrated);
+        let mut migrated = Store::open(&dir).unwrap();
+        assert_eq!(
+            migrated.reference(&address).unwrap().text.as_deref(),
+            Some("漢字")
+        );
+        assert_eq!(migrated.verify().unwrap().pinned_references, 1);
+        let backup = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|item| item.ok())
+            .find(|item| {
+                item.file_name()
+                    .to_string_lossy()
+                    .starts_with("m0-before-m1-")
+            })
+            .unwrap();
+        let old =
+            Connection::open_with_flags(backup.path(), OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let version: u32 = old
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 1);
+        let name: String = old
+            .query_row("SELECT name FROM pinned_references", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(name, "original");
     }
 
     #[test]
@@ -799,7 +903,7 @@ mod tests {
         assert_eq!(store.verify().unwrap_err().code(), "corrupt_workspace");
         store
             .connection
-            .pragma_update(None, "user_version", 2)
+            .pragma_update(None, "user_version", 99)
             .unwrap();
         drop(store);
         assert!(matches!(Store::open(&dir), Err(Error::Unsupported(_))));

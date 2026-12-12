@@ -30,15 +30,71 @@ struct Catalog: Decodable, Sendable {
 struct Quote: Decodable, Identifiable, Sendable {
     var id: String { name }
     let name: String
-    let selection: Selection
-    let text: String
+    let address: String
+    let mode: String
+    let status: String
+    let selection: Selection?
+    let external: ExternalSelection?
+    let text: String?
 
     struct Selection: Decodable, Sendable {
         let revision: String
         let start: Int
         let end: Int
     }
+    struct ExternalSelection: Decodable, Sendable {
+        let source: String
+        let fingerprint: String
+    }
 }
+
+struct SearchHit: Decodable, Identifiable, Sendable {
+    var id: String { "\(branch ?? source ?? revision ?? ""):\(start):\(end)" }
+    let branch: String?
+    let source: String?
+    let revision: String?
+    let fingerprint: String?
+    let start: Int
+    let end: Int
+    let context: String
+    let selectable: Bool
+}
+
+struct SearchResult: Decodable, Sendable {
+    let hits: [SearchHit]
+    let truncated: Bool
+}
+
+struct SourceRecord: Decodable, Sendable, Identifiable {
+    let id: String
+    let kind: String
+    let label: String
+    let parent_revision: String?
+    let path: String?
+}
+
+struct ContentOrigin: Decodable, Sendable {
+    let source: SourceRecord
+}
+
+struct ComposedPage: Decodable, Sendable {
+    let text: String
+    let embeds: [Embedded]
+
+    struct Embedded: Decodable, Sendable, Identifiable {
+        var id: String { slot }
+        let slot: String
+        let name: String
+        let status: String
+        let text: String?
+    }
+}
+
+struct PackReport: Decodable, Sendable {
+    let digest: String
+    let records: Int
+}
+
 
 struct ContentPatch: Encodable, Sendable {
     let start: Int
@@ -116,7 +172,7 @@ struct ContentEngine: Sendable {
     func inspect(branch: String) throws -> BranchView {
         let snapshot: ContentSnapshot = try call("read", ["--branch", branch])
         let history: History = try call("history", ["--from", snapshot.revision.id])
-        return BranchView(snapshot: snapshot, history: history.revisions)
+        return BranchView(snapshot: snapshot, history: history.revisions, detail: try detail(snapshot.revision.id))
     }
 
     func snapshot(revision: String) throws -> ContentSnapshot {
@@ -146,6 +202,57 @@ struct ContentEngine: Sendable {
         try call("reference", [
             "--name", name, "--from", revision, "--start", String(range.lowerBound), "--end", String(range.upperBound)
         ])
+    }
+
+    func follow(_ name: String, branch: String, revision: String, range: Range<Int>) throws -> Quote {
+        try call("reference", ["--mode", "live", "--name", name, "--branch", branch, "--expected", revision,
+                               "--start", String(range.lowerBound), "--end", String(range.upperBound)])
+    }
+
+    func copy(_ name: String, from revision: String, range: Range<Int>) throws {
+        let _: Commit = try call("copy", ["--name", name, "--from", revision,
+                                        "--start", String(range.lowerBound), "--end", String(range.upperBound)])
+    }
+
+    func quoteExternal(_ name: String, hit: SearchHit) throws -> Quote {
+        guard let source = hit.source, let fingerprint = hit.fingerprint else { throw DemoError.invalidSelection }
+        return try call("reference", ["--mode", "external", "--name", name, "--source", source,
+                                      "--fingerprint", fingerprint, "--start", String(hit.start), "--end", String(hit.end)])
+    }
+
+    func search(_ query: String) throws -> SearchResult { try call("search", [query, "--limit", "50"]) }
+
+    func rebuildIndex() throws {
+        let _: Acknowledgement = try call("reindex")
+    }
+
+    func sources() throws -> [SourceRecord] {
+        let answer: Sources = try call("sources")
+        return answer.sources
+    }
+
+    func track(_ file: URL, replacing id: String?) throws -> SourceRecord {
+        if let id { return try call("relocate", [id, "--path", file.path]) }
+        return try call("track", [file.path])
+    }
+
+    func detail(_ revision: String) throws -> RevisionDetail {
+        let composed: ComposedPage = try call("compose", ["--revision", revision])
+        let origin: ContentOrigin = try call("origin", ["--from", revision])
+        return RevisionDetail(page: composed, origin: origin)
+    }
+
+    func updateEmbeds(_ operation: String, branch: String, base: String, arguments: [String]) throws -> Revision {
+        let answer: Commit = try call(operation, arguments + ["--branch", branch, "--expected", base])
+        return answer.revision
+    }
+
+    func pack(to file: URL) throws -> PackReport { try call("pack", ["--out", file.path]) }
+
+    func verifyPack(_ file: URL) throws -> PackReport { try call("verify", location: file) }
+
+    func restore(_ file: URL, to output: URL) throws -> PackReport {
+        try call("restore", ["--out", output.path], location: file)
     }
 
     func quote(_ name: String) throws -> Quote { try call("resolve", [name]) }
@@ -193,13 +300,13 @@ struct ContentEngine: Sendable {
         }
     }
 
-    private func call<T: Decodable>(_ operation: String, _ arguments: [String] = []) throws -> T {
+    private func call<T: Decodable>(_ operation: String, _ arguments: [String] = [], location: URL? = nil) throws -> T {
         guard let executable, FileManager.default.isExecutableFile(atPath: executable.path) else {
             throw DemoError.missingEngine
         }
         let process = Process()
         process.executableURL = executable
-        process.arguments = ["content", operation, workspace.path] + arguments
+        process.arguments = ["content", operation, (location ?? workspace).path] + arguments
         let stdout = Pipe()
         process.standardOutput = stdout
         process.standardError = FileHandle.standardError
@@ -224,6 +331,7 @@ struct ContentEngine: Sendable {
 
     private struct Acknowledgement: Decodable {}
     private struct Commit: Decodable { let revision: Revision }
+    private struct Sources: Decodable { let sources: [SourceRecord] }
     private struct History: Decodable { let revisions: [Revision] }
     private struct Report<T: Decodable>: Decodable {
         let schemaVersion: Int
@@ -251,4 +359,10 @@ struct ContentEngine: Sendable {
 struct BranchView: Sendable {
     let snapshot: ContentSnapshot
     let history: [Revision]
+    let detail: RevisionDetail
+}
+
+struct RevisionDetail: Sendable {
+    let page: ComposedPage
+    let origin: ContentOrigin
 }

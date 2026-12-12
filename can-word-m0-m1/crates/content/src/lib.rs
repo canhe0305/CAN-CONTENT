@@ -1,11 +1,19 @@
-//! Local, versioned UTF-8 workspace for the CAN CONTENT M0 prototype.
+//! Local, versioned UTF-8 workspace for the CAN CONTENT.
 mod edit;
+mod embeds;
+mod index;
+mod portable;
 mod reference;
+mod sources;
 mod store;
 mod structure;
 
 pub use edit::{diff, utf16_to_utf8, utf8_to_utf16, EditPlan, Patch, Snapshot};
-pub use reference::{PinnedReference, Selection};
+pub use embeds::{Composed, EmbedEdit, Embedded};
+pub use index::{SearchHit, SearchReport, SearchScope};
+pub use portable::{GcPreview, PackReport};
+pub use reference::{LinkMode, PinnedReference, Reference, Selection, Status};
+pub use sources::{Backlinks, Origin, Relation, RelationDraft, Source};
 pub use store::{Store, Verification};
 pub use structure::{BlobId, ChunkSize, OccurrenceId, Revision, RevisionId, Span};
 

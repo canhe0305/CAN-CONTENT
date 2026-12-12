@@ -13,12 +13,16 @@ private let selected = Color(red: 0.87, green: 0.91, blue: 0.86)
 private enum InspectorTab: String, CaseIterable {
     case history = "版本"
     case references = "引用"
+    case search = "搜尋"
+    case sources = "來源"
 }
 
 struct ContentView: View {
     @Bindable var model: DemoWorkspace
     @State private var tab = InspectorTab.history
     @State private var naming: NamingAction?
+    @State private var searchText = ""
+    @State private var preview = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -42,10 +46,27 @@ struct ContentView: View {
                 naming = nil
                 Task {
                     await model.runAction(action, name: name)
-                    if action == .reference, model.quote?.name == name { tab = .references }
-                    if action == .branch, model.branch == name { tab = .history }
+                    if [.reference, .live, .external].contains(action), model.quote?.name == name { tab = .references }
+                    if [.branch, .independent].contains(action), model.branch == name { tab = .history }
                 }
             }
+        }
+        .sheet(isPresented: $preview) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("包含引用的文字").font(.headline)
+                    Spacer()
+                    Button("關閉") { preview = false }.keyboardShortcut(.cancelAction)
+                }
+                ScrollView {
+                    Text(model.detail?.page.text ?? "")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                        .lineSpacing(5)
+                }
+            }
+            .padding(22)
+            .frame(width: 560, height: 420)
         }
         .alert("操作未完成", isPresented: Binding(
             get: { model.error != nil },
@@ -64,9 +85,20 @@ struct ContentView: View {
                 .tracking(1.6)
                 .accessibilityAddTraits(.isHeader)
             Spacer()
+            Menu {
+                Button("開啟工作空間…") { Task { await model.chooseWorkspace() } }
+                Button("備份工作空間…") { Task { await model.chooseBackup() } }
+                Button("驗證並還原備份…") { Task { await model.chooseRestore() } }
+                Divider()
+                Button("重建搜尋索引") { Task { await model.rebuildSearch() } }
+            } label: {
+                Label("工作空間", systemImage: "externaldrive")
+            }
+            .fixedSize()
+            .disabled(model.busy)
             Button("匯入文字", systemImage: "arrow.down.doc") { Task { await model.chooseImport() } }
                 .buttonStyle(WorkbenchButton())
-                .disabled(model.busy || model.snapshot == nil)
+                .disabled(model.busy)
             Button("儲存版本", systemImage: "checkmark") { Task { await model.save() } }
                 .buttonStyle(WorkbenchButton(primary: true))
                 .disabled(!model.canSave)
@@ -158,12 +190,8 @@ struct ContentView: View {
                     }
                     .buttonStyle(WorkbenchButton())
                     .disabled(model.busy)
-                } else {
-                    Button("固定選區", systemImage: "quote.opening") { naming = .reference }
-                        .buttonStyle(WorkbenchButton())
-                        .disabled(!model.canPin)
-                        .help("選取已儲存的文字，建立固定版本引用")
                 }
+                reuseMenu
             }
             .padding(.horizontal, 34)
             .padding(.top, 33)
@@ -222,6 +250,8 @@ struct ContentView: View {
             switch tab {
             case .history: historyPanel
             case .references: quotesPanel
+            case .search: searchPanel
+            case .sources: sourcesPanel
             }
         }
         .frame(width: 272)
@@ -287,29 +317,29 @@ struct ContentView: View {
         .accessibilityAddTraits(active ? [.isSelected] : [])
     }
 
+    private var reuseMenu: some View {
+        Menu {
+            Button("固定到目前版本") { naming = .reference }
+            Button("跟隨分支更新") { naming = .live }.disabled(!model.isHead)
+            Button("另存獨立副本") { naming = .independent }
+        } label: {
+            Label("重用選區", systemImage: "quote.opening")
+        }
+        .fixedSize()
+        .disabled(!model.canPin)
+        .help("選取已儲存的文字後可建立引用或獨立副本")
+    }
+
     private var quotesPanel: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                sectionTitle("固定引用")
-                Spacer()
-                Button {
-                    naming = .reference
-                } label: {
-                    Image(systemName: "plus")
-                }
-                .buttonStyle(WorkbenchButton())
-                .disabled(!model.canPin)
-                .accessibilityLabel("固定引用選區")
-            }
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("引用")
             ScrollView {
                 VStack(alignment: .leading, spacing: 9) {
                     ForEach(model.catalog.references, id: \.self) { name in
                         Button { Task { await model.selectQuote(name) } } label: {
                             HStack(spacing: 8) {
                                 Image(systemName: "quote.opening")
-                                    .font(.system(size: 10, weight: .medium))
-                                Text(name)
-                                    .lineLimit(1)
+                                Text(name).lineLimit(1)
                                 Spacer(minLength: 0)
                             }
                             .font(.system(size: 12, weight: .semibold, design: .monospaced))
@@ -322,23 +352,128 @@ struct ContentView: View {
                         .disabled(model.busy)
                     }
                     if let quote = model.quote {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text(quote.text)
-                                .font(.system(size: 15))
-                                .lineSpacing(4)
-                                .textSelection(.enabled)
-                            Text("來源版本 \(quote.selection.revision.prefix(8))")
-                                .font(.caption)
-                                .foregroundStyle(muted)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(12)
-                        .background(paper, in: RoundedRectangle(cornerRadius: 7))
-                        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(rule))
+                        quoteCard(quote)
                     } else {
-                        Text("選取已儲存的文字，使用「固定選區」建立引用。")
+                        Text("選取已儲存的文字，再從「重用選區」建立引用。")
                             .font(.callout)
                             .foregroundStyle(muted)
+                    }
+                    if let page = model.detail?.page, !page.embeds.isEmpty {
+                        divider.padding(.vertical, 4)
+                        sectionTitle("本版本的嵌入")
+                        ForEach(page.embeds) { embed in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(embed.name).font(.callout.weight(.semibold))
+                                    Text(embed.text ?? statusLabel(embed.status)).font(.caption).foregroundStyle(muted)
+                                        .lineLimit(2)
+                                }
+                                Spacer()
+                                Button("移除", systemImage: "minus.circle") { Task { await model.removeEmbed(embed.slot) } }
+                                    .labelStyle(.iconOnly)
+                                    .buttonStyle(.borderless)
+                                    .disabled(!model.isHead || model.dirty || model.busy)
+                            }
+                        }
+                        Button("查看含引用的文字") { preview = true }
+                            .buttonStyle(WorkbenchButton())
+                        Button("跟隨來源並建立新版本") { Task { await model.refreshEmbeds() } }
+                            .buttonStyle(WorkbenchButton())
+                            .disabled(!model.isHead || model.dirty || model.busy)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 21)
+        .padding(.bottom, 16)
+    }
+
+    private func quoteCard(_ quote: Quote) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(quote.mode == "live" ? "跟隨引用" : quote.mode == "external" ? "外部引用" : "固定引用")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(muted)
+            Text(quote.text ?? statusLabel(quote.status))
+                .font(.system(size: 15))
+                .lineSpacing(4)
+                .textSelection(.enabled)
+            if let selection = quote.selection {
+                Text("來源版本 \(selection.revision.prefix(8))")
+                    .font(.caption).foregroundStyle(muted)
+            } else if let selection = quote.external {
+                Text(model.sources.first(where: { $0.id == selection.source })?.label ?? "外部來源")
+                    .font(.caption).foregroundStyle(muted)
+            }
+            HStack {
+                Button("插入引用") { Task { await model.insertQuote() } }
+                    .buttonStyle(WorkbenchButton())
+                    .disabled(quote.status != "resolved" || !model.isHead || model.dirty || model.busy)
+                    .help("在目前游標位置插入唯讀引用")
+                Button("重新解析", systemImage: "arrow.clockwise") { Task { await model.selectQuote(quote.name) } }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(WorkbenchButton())
+                    .disabled(model.busy)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(paper, in: RoundedRectangle(cornerRadius: 7))
+        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(rule))
+    }
+
+    private func statusLabel(_ status: String) -> String {
+        switch status {
+        case "ambiguous": "有多個可能位置，需確認來源"
+        case "inaccessible": "無法存取來源，請重新指定"
+        case "missing": "原位置已不存在"
+        default: "目前沒有可顯示的文字"
+        }
+    }
+
+    private var searchPanel: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                TextField("搜尋文字", text: $searchText)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { Task { await model.search(searchText) } }
+                Button("搜尋", systemImage: "magnifyingglass") { Task { await model.search(searchText) } }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(WorkbenchButton())
+                    .disabled(model.busy || searchText.isEmpty)
+            }
+            if let report = model.searchResult {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if report.hits.isEmpty {
+                            Text("沒有符合的結果").font(.callout).foregroundStyle(muted)
+                        }
+                        ForEach(report.hits) { hit in
+                            Button {
+                                if hit.source != nil {
+                                    model.externalHit = hit
+                                    naming = .external
+                                } else {
+                                    Task { await model.openSearchHit(hit) }
+                                }
+                            } label: {
+                                VStack(alignment: .leading, spacing: 5) {
+                                    Text(hit.branch ?? model.sources.first(where: { $0.id == hit.source })?.label ?? "外部來源")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(green)
+                                    Text(hit.context).font(.callout).lineLimit(3)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(8)
+                                .background(paper, in: RoundedRectangle(cornerRadius: 6))
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(model.busy || (hit.source != nil && !hit.selectable))
+                            .help(hit.source != nil ? "以這段文字建立外部引用" : "跳到來源版本與範圍")
+                        }
+                        if report.truncated {
+                            Text("顯示前 50 筆，縮小搜尋範圍可取得更精確結果。")
+                                .font(.caption).foregroundStyle(muted)
+                        }
                     }
                 }
             }
@@ -346,6 +481,52 @@ struct ContentView: View {
         }
         .padding(.horizontal, 21)
         .padding(.bottom, 16)
+    }
+
+    private var sourcesPanel: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if let origin = model.detail?.origin.source {
+                        sectionTitle("此文字的來源")
+                        Text(sourceLabel(origin)).font(.callout)
+                        if let revision = origin.parent_revision {
+                            Text("來源版本 \(revision.prefix(8))").font(.caption).foregroundStyle(muted)
+                        }
+                        divider.padding(.vertical, 3)
+                    }
+                    HStack {
+                        sectionTitle("外部文字來源")
+                        Spacer()
+                        Button("追蹤外部檔案", systemImage: "plus") { Task { await model.trackFile() } }
+                            .labelStyle(.iconOnly).buttonStyle(WorkbenchButton()).disabled(model.busy)
+                    }
+                    ForEach(model.sources.filter { $0.kind == "external" }) { source in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(source.label).font(.callout.weight(.semibold))
+                            Text(source.path ?? "等待指定本機檔案")
+                                .font(.caption).foregroundStyle(muted).lineLimit(2)
+                            Button("重新指定…") { Task { await model.trackFile(replacing: source.id) } }
+                                .buttonStyle(WorkbenchButton()).disabled(model.busy)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(8)
+                        .background(paper, in: RoundedRectangle(cornerRadius: 6))
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 21)
+        .padding(.bottom, 16)
+    }
+
+    private func sourceLabel(_ record: SourceRecord) -> String {
+        switch record.kind {
+        case "legacy": "M0 原有文字"
+        case "copy": "來自獨立複製的選區"
+        case "inline": "工作空間文字"
+        default: record.label
+        }
     }
 
     private var footer: some View {

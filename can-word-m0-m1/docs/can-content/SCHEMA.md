@@ -1,4 +1,6 @@
-# CAN CONTENT M0 存儲格式
+# CAN CONTENT 存儲格式
+
+## M0 基礎格式
 
 權威資料位於工作目錄的 `content.sqlite` 及 SQLite 活動交易使用的 WAL。格式由 [DDL](../../crates/content/src/schema.sql) 和 `PRAGMA user_version=1` 定義，`PRAGMA application_id=0x43435431` 用於辨認工作空間。UUID 為 16 個原生位元組，雜湊為 32 個原生位元組，命令列以 UUID 或十六進位格式輸出。
 
@@ -31,4 +33,24 @@ SQLite 外鍵連結版本、根、分支、checkpoint 和引用。向量內的 b
 | 6 | 檢測到的資料損壞 |
 | 7 | 工作空間忙碌 |
 
-這是 M0 本地格式。交換規範、備份還原和跨版本遷移留待後續階段驗收。
+## M1 SQLite schema v2
+
+M1 保留 blob、node、revision、branch 與 checkpoint 編碼和 ID。[M1 DDL](../../crates/content/src/schema_m1.sql) 新增：
+
+| 表 | 內容 |
+| --- | --- |
+| `branch_keys` | 穩定分支 UUID，改名時跟隨，刪除後保留身份 |
+| `changes` | 父版本到子版本的位元組替換或移動 |
+| `sources`、`origins` | 來源 UUID、原始摘要、初始 occurrence／revision、衍生選區 |
+| `source_bindings` | 本機授權的外部路徑和檔案身份 |
+| `links` | 固定、跟隨、外部引用與來源選區，涵蓋升級自 `pinned_references` 的引用 |
+| `embeds` | 版本化插入點、順序、引用、解析結果及外部摘錄校驗 |
+| `relations` | 具主詞、謂詞、受詞、證據及前版 UUID 的權威關係 |
+
+全文索引 `search.sqlite` 是派生資料。可執行 `reindex` 重建，或在所有視窗關閉後清除這個獨立檔案。引用、來源和關係存於 `content.sqlite`。
+
+## 可攜交換格式 `can.workspace/v1`
+
+備份為 UTF-8 JSON Lines。首行 `type: "manifest"` 含 `workspace` 物件，其中有格式、SQLite schema 版本、workspace UUID、分段大小和外部來源 UUID 列表。後續 `type: "row"` 記錄包含 `table` 和 `fields`。欄位依各資料表明列的順序，值為 JSON 字串、整數、null 或 `{"hex":"…"}`，hex 為小寫。表清單、欄位與排序定義在 [portable.rs](../../crates/content/src/portable.rs)。結尾 `type: "end"` 含 `records` 和 `blake3`。摘要覆蓋首行及所有資料行的原始位元組（包括 LF）。各行限制 64 MiB。相同快照產生相同備份位元組。
+
+還原使用預定義資料表和完整校驗，檢查外鍵、祖先、文字映射、選區和依賴。搜尋資料與本機外部存取路徑不進入備份，歷史已固定的外部摘錄則隨備份回復。
