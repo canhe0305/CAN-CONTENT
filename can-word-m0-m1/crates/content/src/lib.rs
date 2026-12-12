@@ -1,0 +1,94 @@
+//! Local, versioned UTF-8 workspace for the CAN CONTENT M0 prototype.
+mod edit;
+mod reference;
+mod store;
+mod structure;
+
+pub use edit::{diff, utf16_to_utf8, utf8_to_utf16, EditPlan, Patch, Snapshot};
+pub use reference::{PinnedReference, Selection};
+pub use store::{Store, Verification};
+pub use structure::{BlobId, ChunkSize, OccurrenceId, Revision, RevisionId, Span};
+
+use std::{error, fmt, io};
+
+#[derive(Debug)]
+pub enum Error {
+    Input(String),
+    Conflict {
+        expected: RevisionId,
+        actual: RevisionId,
+    },
+    Unsupported(String),
+    Corrupt(String),
+    Io(io::Error),
+    Sql(rusqlite::Error),
+}
+
+impl Error {
+    pub fn code(&self) -> &'static str {
+        use rusqlite::ErrorCode;
+        match self {
+            Self::Input(_) => "invalid_input",
+            Self::Conflict { .. } => "revision_conflict",
+            Self::Unsupported(_) => "unsupported",
+            Self::Corrupt(_) => "corrupt_workspace",
+            Self::Io(e) if e.kind() == io::ErrorKind::PermissionDenied => "permission_denied",
+            Self::Io(e) if e.kind() == io::ErrorKind::NotFound => "invalid_input",
+            Self::Sql(rusqlite::Error::SqliteFailure(e, _)) => match e.code {
+                ErrorCode::PermissionDenied
+                | ErrorCode::ReadOnly
+                | ErrorCode::AuthorizationForStatementDenied => "permission_denied",
+                ErrorCode::DatabaseCorrupt
+                | ErrorCode::NotADatabase
+                | ErrorCode::ConstraintViolation => "corrupt_workspace",
+                ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked => "workspace_busy",
+                ErrorCode::DiskFull => "disk_full",
+                _ => "storage_error",
+            },
+            Self::Io(_) | Self::Sql(_) => "storage_error",
+        }
+    }
+
+    pub fn exit_code(&self) -> i32 {
+        match self.code() {
+            "invalid_input" => 2,
+            "revision_conflict" => 3,
+            "permission_denied" => 4,
+            "unsupported" => 5,
+            "corrupt_workspace" => 6,
+            "workspace_busy" => 7,
+            _ => 1,
+        }
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Input(message) | Self::Unsupported(message) | Self::Corrupt(message) => {
+                f.write_str(message)
+            }
+            Self::Conflict { expected, actual } => {
+                write!(f, "expected revision {expected}, found {actual}")
+            }
+            Self::Io(error) => error.fmt(f),
+            Self::Sql(error) => error.fmt(f),
+        }
+    }
+}
+
+impl error::Error for Error {}
+
+impl From<io::Error> for Error {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+impl From<rusqlite::Error> for Error {
+    fn from(error: rusqlite::Error) -> Self {
+        Self::Sql(error)
+    }
+}
+
+pub type Result<T> = std::result::Result<T, Error>;

@@ -8,6 +8,7 @@ name = "canword"
 path = "src/main.rs"
 
 [dependencies]
+can-content = { path = "../content" }
 can-document-core = { path = "../document-core" }
 can-format = { path = "../format" }
 can-ooxml = { path = "../ooxml" }

@@ -47,10 +47,12 @@ def cargo_inventory(target):
         "can-document-core": {"unicode-segmentation"},
         "can-format": {"can-document-core", "pulldown-cmark", "yaml-rust2"},
         "can-ooxml": {"can-format", "roxmltree", "zip"},
-        "can-cli": {"can-document-core", "can-format", "can-ooxml", "serde", "serde_json", "sha2", "tempfile"},
+        "can-content": {"blake3", "rusqlite", "serde", "unicode-segmentation", "uuid"},
+        "can-cli": {"can-content", "can-document-core", "can-format", "can-ooxml", "serde", "serde_json", "sha2", "tempfile"},
     }
     for name, expected in allowed.items():
-        actual = {packages[dep]["name"] for dep in nodes[workspace[name]]["dependencies"]}
+        actual = {packages[dep["pkg"]]["name"] for dep in nodes[workspace[name]]["deps"]
+                  if any(kind["kind"] != "dev" for kind in dep["dep_kinds"])}
         assert actual == expected, (name, actual, expected)
 
     sbom = {
@@ -121,7 +123,8 @@ def main():
         "platformDetails": native_metadata,
         "rustc": compiler,
         "cargo": run("cargo", "-V"),
-        "profile": "release: opt-level=3, lto=true, codegen-units=1, strip=true",
+        "profile": "release: opt-level=z, lto=true, codegen-units=1, strip=true",
+        "emptyProbeProfile": "rustc: opt-level=3, lto=fat, codegen-units=1, strip=symbols",
         "lockSha256": size(ROOT / "Cargo.lock")["sha256"],
         "binaries": sizes,
         "coreMinusEmptyBytes": sizes["coreProbe"]["logicalBytes"] - sizes["emptyProbe"]["logicalBytes"],

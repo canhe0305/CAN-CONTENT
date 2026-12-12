@@ -1,3 +1,4 @@
+mod content;
 mod mcp;
 mod project;
 mod revisions;
@@ -27,6 +28,7 @@ const HELP: &str = "Can.word headless conversion prototype
   canword outline document.md [--json]
   canword stats document.md [--json]
   canword text input.docx|document.md|project/ [--json]
+  canword content --help       (CAN CONTENT M0 workspace)
   canword mcp                  (MCP JSON-RPC 2.0 over stdio)
   canword plugins <plugins-dir> [--json]
 
@@ -42,6 +44,9 @@ fn main() {
     if matches!(operation, "-h" | "--help" | "help") {
         println!("{HELP}");
         return;
+    }
+    if operation == "content" {
+        std::process::exit(content::cli(args));
     }
     if operation == "text" {
         std::process::exit(text::cli(args));
