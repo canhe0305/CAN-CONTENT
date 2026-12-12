@@ -127,6 +127,17 @@ enum Request {
         start: usize,
         end: usize,
     },
+    SheetLayout {
+        branch: String,
+        expected: RevisionId,
+    },
+    SaveSheet {
+        branch: String,
+        expected: RevisionId,
+        base: u32,
+        items: Vec<can_content::sheet::Position>,
+        patch: Option<Patch>,
+    },
     EditUtf16 {
         branch: String,
         expected: RevisionId,
@@ -172,6 +183,24 @@ fn run(store: &mut Store, request: Request) -> Result<Value> {
             let current = store.read(revision)?;
             let bytes = utf16_to_utf8(current.text(), start..end)?;
             json!({"start":bytes.start,"end":bytes.end})
+        }
+        Request::SheetLayout { branch, expected } => json!(store.sheet_layout(&branch, expected)?),
+        Request::SaveSheet {
+            branch,
+            expected,
+            base,
+            items,
+            mut patch,
+        } => {
+            if let Some(change) = patch.as_mut() {
+                let current = store.read(expected)?;
+                let bytes = utf16_to_utf8(current.text(), change.start..change.end)?;
+                change.start = bytes.start;
+                change.end = bytes.end;
+            }
+            let (revision, version) =
+                store.save_sheet(&branch, expected, base, patch.as_ref(), items)?;
+            json!({"revision":revision, "version":version})
         }
         Request::EditUtf16 {
             branch,

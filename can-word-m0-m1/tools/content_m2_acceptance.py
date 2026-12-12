@@ -128,8 +128,8 @@ def execute(args, scratch):
     run("codesign", "--verify", "--deep", "--strict", args.release)
     version = run("/usr/libexec/PlistBuddy", "-c", "Print :CFBundleShortVersionString",
                   args.release / "Contents/Info.plist")
-    assert version in (("0.3.1", "0.3.2") if args.m2 else ("0.3.0",))
-    target_schema = {"0.3.0": 3, "0.3.1": 4, "0.3.2": 5}[version]
+    assert version in (("0.3.1", "0.3.2", "0.3.3") if args.m2 else ("0.3.0",))
+    target_schema = {"0.3.0": 3, "0.3.1": 4, "0.3.2": 5, "0.3.3": 6}[version]
     if args.mapping_only:
         if not args.m2:
             raise ValueError("--mapping-only requires --m2")

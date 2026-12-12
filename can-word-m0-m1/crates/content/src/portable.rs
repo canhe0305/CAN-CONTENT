@@ -91,6 +91,7 @@ const TABLES: &[Table] = &[
     Table { name: "file_chunks", columns: "revision,role,path,ordinal,blob", order: "revision,role,path,ordinal" },
     Table { name: "mapped_objects", columns: "id,kind,link,writable", order: "id" },
     Table { name: "form_layouts", columns: "branch,version,revision,items", order: "branch,version" },
+    Table { name: "sheet_layouts", columns: "branch,version,revision,items", order: "branch,version" },
 ];
 
 impl Store {
@@ -363,6 +364,7 @@ fn import_pack(input: &Path, stage: &Path) -> Result<PackReport> {
 fn restore_row(conn: &Connection, name: &str, fields: Vec<Cell>, schema: u32) -> Result<()> {
     let introduced = match name {
         "form_layouts" => 5,
+        "sheet_layouts" => 6,
         "mapped_objects" => 4,
         "managed_documents" | "asset_versions" | "attachment_blobs" | "revision_files"
         | "file_chunks" => 3,

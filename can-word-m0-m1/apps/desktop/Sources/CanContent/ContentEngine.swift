@@ -397,7 +397,12 @@ struct ContentEngine: Sendable {
 
     每一次重排，都可以保留原來的脈絡。要寫成文章時，可以從觀察開始；要寫成展覽提案時，也許先問觀眾在哪裡停留。兩個方向都從同一份材料出發。
 
-    試著改寫其中一句並儲存，或從右側的舊版本建立一條分支。選取一段已儲存的文字，就能把它固定在當時的版本。
+    | 現場材料 | 數量 |
+    | --- | ---: |
+    | 錄音 | 12 |
+    | 訪談 | 6 |
+
+    試著在表格裡把錄音數量改成 15，再切換到畫布，找到同一個數字。按 ⌘S 儲存。
     """
 }
 
@@ -497,5 +502,23 @@ extension ContentEngine {
         let result: LayoutResult = try call("save-layout", ["--branch", branch, "--expected", form.revision,
                                                             "--base", String(form.version), "--items", json])
         return result.version
+    }
+}
+
+extension ContentEngine {
+    func sheetLayout(branch: String, revision: String) throws -> SheetLayout {
+        try session.request(["action": "sheet_layout", "branch": branch, "expected": revision])
+    }
+
+    func saveSheet(branch: String, revision: String, base: Int, items: [BoxPosition],
+                   patch: ContentPatch?) throws -> SheetCommit {
+        var request: [String: Any] = [
+            "action": "save_sheet", "branch": branch, "expected": revision, "base": base,
+            "items": try JSONSerialization.jsonObject(with: JSONEncoder().encode(items))
+        ]
+        if let patch {
+            request["patch"] = ["start": patch.start, "end": patch.end, "text": patch.text] as [String: Any]
+        }
+        return try session.request(request)
     }
 }

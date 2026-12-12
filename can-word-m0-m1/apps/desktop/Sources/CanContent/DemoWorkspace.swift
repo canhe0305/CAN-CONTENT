@@ -14,7 +14,7 @@ enum NamingAction: String, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .share: "加入表格與畫布，允許回寫來源"
+        case .share: "加入引用片段，允許回寫來源"
         case .branch: "建立分支"
         case .checkpoint: "命名版本"
         case .reference: "固定引用選區"
@@ -42,6 +42,16 @@ final class DemoWorkspace {
     var catalog = Catalog(branches: [], checkpoints: [], references: [])
     var mode = ContentMode.text
     var form: BranchForm?
+    private(set) var sheet = FreeSheet("")
+    private(set) var positions: [Cell: BoxPosition] = [:]
+    private var savedPositions: [Cell: BoxPosition] = [:]
+    private var sheetVersion: Int?
+    private func resetSheet() {
+        sheet = FreeSheet("")
+        positions = [:]
+        savedPositions = [:]
+        sheetVersion = nil
+    }
     var branch = "main"
     var snapshot: ContentSnapshot?
     var history: [Revision] = []
@@ -67,7 +77,7 @@ final class DemoWorkspace {
     }
     var dirty: Bool {
         guard let snapshot else { return false }
-        return !snapshot.text.utf8.elementsEqual(draft.utf8)
+        return positions != savedPositions || !snapshot.text.utf8.elementsEqual(draft.utf8)
     }
     var canWrite: Bool { isHead && !busy }
     var canSave: Bool { canWrite && dirty }
@@ -101,6 +111,7 @@ final class DemoWorkspace {
         if let page {
             show(page)
         } else {
+            resetSheet()
             snapshot = nil
             detail = nil
             history = []
@@ -133,12 +144,30 @@ final class DemoWorkspace {
     @discardableResult
     func save() async -> Bool {
         guard canWrite, let current = snapshot else { return false }
-        guard let patch = ContentPatch.between(current.text, draft) else { return true }
+        let patch = ContentPatch.between(current.text, draft)
         let engine = engine
         let branch = branch
         let text = draft
-        guard let revision = await perform({ try engine.save(branch: branch, base: current.revision.id, patch: patch) }) else {
-            return false
+        let revision: Revision
+        if positions != savedPositions, let version = sheetVersion {
+            let items = positions.values.sorted { ($0.row, $0.col) < ($1.row, $1.col) }
+            guard let result = await perform({
+                try engine.saveSheet(branch: branch, revision: current.revision.id, base: version,
+                                     items: items, patch: patch)
+            }) else { return false }
+            sheetVersion = result.version
+            savedPositions = positions
+            revision = result.revision
+            if patch == nil {
+                message = "已儲存畫布位置 · 文字版本不變"
+                return true
+            }
+        } else {
+            guard let patch else { return true }
+            guard let saved = await perform({
+                try engine.save(branch: branch, base: current.revision.id, patch: patch)
+            }) else { return false }
+            revision = saved
         }
         // Record the successful commit before refreshing metadata. A secondary read failure
         // must not leave the editor offering to retry an already committed change.
@@ -155,12 +184,47 @@ final class DemoWorkspace {
     }
 
     func switchForm(_ next: ContentMode) async {
-        guard !busy, let current = snapshot else { return }
-        if next == .text {
-            mode = .text
-            form = nil
-            return
+        guard canWrite, let current = snapshot else { return }
+        if next == .canvas, sheetVersion == nil {
+            let engine = engine
+            let branch = branch
+            guard let layout = await perform({
+                try engine.sheetLayout(branch: branch, revision: current.revision.id)
+            }) else { return }
+            sheetVersion = layout.version
+            positions = Dictionary(uniqueKeysWithValues: layout.items.map { ($0.id, $0) })
+            savedPositions = positions
         }
+        if next != .text && (mode == .text || form != nil) { sheet = FreeSheet(draft) }
+        form = nil
+        mode = next
+        selection = NSRange(location: 0, length: 0)
+    }
+
+    func editCell(_ cell: Cell, text: String, position: BoxPosition? = nil) {
+        guard canWrite, mode != .text, form == nil else { return }
+        do {
+            // A canvas box owns exactly one address. Pasting prose must not overwrite nearby cells.
+            let value = mode == .canvas && text.contains(where: { $0.isNewline || $0 == "\t" })
+                ? String(text.map { $0.isNewline || $0 == "\t" ? " " : $0 }) : text
+            try sheet.put(value, at: cell)
+            draft = sheet.text
+            if let position, !sheet.value(cell).isEmpty { moveBox(position) }
+        } catch { self.error = error.localizedDescription }
+    }
+
+    func moveBox(_ item: BoxPosition) {
+        guard canWrite, mode == .canvas, form == nil, sheetVersion != nil else { return }
+        positions[item.id] = item
+    }
+
+    func resetPositions() {
+        guard canWrite, mode == .canvas, form == nil, sheetVersion != nil else { return }
+        positions = [:]
+    }
+
+    func switchLinkedForm(_ next: ContentMode) async {
+        guard !busy, next != .text, let current = snapshot else { return }
         guard isHead, !dirty else {
             error = "請先儲存文字並回到分支最新版本。"
             return
@@ -213,7 +277,7 @@ final class DemoWorkspace {
         self.catalog = catalog
         show(page)
         if let name = quote?.name { await selectQuote(name) }
-        await switchForm(active)
+        await switchLinkedForm(active)
         message = "已更新來源及共用內容"
         return true
     }
@@ -234,7 +298,7 @@ final class DemoWorkspace {
             selection = NSRange(location: 0, length: 0)
             quote = result.projections.first(where: { $0.source.name == name })?.source
             if let refreshed = await perform({ try engine.catalog() }) { catalog = refreshed }
-            message = "已加入表格與畫布 · 修改數值會更新來源"
+            message = "已加入引用片段 · 修改數值會更新來源"
         case .branch:
             guard await prepareToNavigate() else { return }
             // Save-and-continue branches from the newly committed head.
@@ -532,6 +596,7 @@ final class DemoWorkspace {
     private func open(_ snapshot: ContentSnapshot) {
         mode = .text
         form = nil
+        resetSheet()
         self.snapshot = snapshot
         document = UUID()
         draft = snapshot.text
@@ -547,8 +612,8 @@ final class DemoWorkspace {
     func prepareToNavigate() async -> Bool {
         guard dirty else { return true }
         let alert = NSAlert()
-        alert.messageText = "目前有未儲存的文字"
-        alert.informativeText = "切換前可以把草稿儲存為新版本。"
+        alert.messageText = "目前有未儲存的內容或畫布位置"
+        alert.informativeText = "切換前可以先儲存變更。"
         alert.addButton(withTitle: "儲存後繼續")
         alert.addButton(withTitle: "取消")
         alert.addButton(withTitle: "捨棄草稿").hasDestructiveAction = true

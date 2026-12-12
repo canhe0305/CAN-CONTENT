@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 pub(crate) const DB: &str = "content.sqlite";
 const APPLICATION_ID: u32 = 0x4343_5431; // CCT1
-pub(crate) const SCHEMA_VERSION: u32 = 5;
+pub(crate) const SCHEMA_VERSION: u32 = 6;
 
 pub struct Store {
     pub(crate) connection: Connection,
@@ -68,6 +68,7 @@ impl Store {
         tx.execute_batch(include_str!("schema_m2.sql"))?;
         tx.execute_batch(include_str!("schema_m3.sql"))?;
         tx.execute_batch(include_str!("schema_m32.sql"))?;
+        tx.execute_batch(include_str!("schema_m33.sql"))?;
         tx.pragma_update(None, "application_id", APPLICATION_ID)?;
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.execute(
@@ -119,7 +120,7 @@ impl Store {
             let tx = begin(&mut connection)?;
             // Other processes may migrate the database while this process waits on the writer lock.
             let version: u32 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
-            if matches!(version, 1..=4) {
+            if matches!(version, 1..=5) {
                 preserve_schema(directory, version)?;
                 if version == 1 {
                     upgrade_schema(&tx)?;
@@ -130,7 +131,10 @@ impl Store {
                 if version < 4 {
                     tx.execute_batch(include_str!("schema_m3.sql"))?;
                 }
-                tx.execute_batch(include_str!("schema_m32.sql"))?;
+                if version < 5 {
+                    tx.execute_batch(include_str!("schema_m32.sql"))?;
+                }
+                tx.execute_batch(include_str!("schema_m33.sql"))?;
                 tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             } else if version != SCHEMA_VERSION {
                 return Err(Error::Unsupported(format!(
@@ -335,6 +339,7 @@ pub(crate) fn verify_connection(conn: &Connection, workspace: Uuid) -> Result<Ve
     crate::reference::verify_links(conn, workspace)?;
     crate::forms::verify_objects(conn)?;
     crate::runtime::verify_layouts(conn)?;
+    crate::sheet::verify_layouts(conn)?;
     crate::embeds::verify_embeds(conn, workspace)?;
     sources::verify_origins(conn)?;
     crate::managed::verify_artifacts(conn)?;
@@ -375,7 +380,8 @@ fn preserve_schema(directory: &Path, source_version: u32) -> Result<()> {
         1 => "m0-before-m1",
         2 => "m1-before-m2",
         3 => "m2-before-m3",
-        _ => "m31-before-m32",
+        4 => "m31-before-m32",
+        _ => "m32-before-m33",
     };
     let path = directory.join(format!("{label}-{}.sqlite", Uuid::new_v4()));
     copy.persist_noclobber(path).map_err(|error| error.error)?;

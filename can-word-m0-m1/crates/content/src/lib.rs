@@ -8,6 +8,7 @@ mod managed;
 mod portable;
 mod reference;
 pub mod runtime;
+pub mod sheet;
 mod sources;
 mod store;
 mod structure;

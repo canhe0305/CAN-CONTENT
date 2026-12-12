@@ -5,7 +5,7 @@ export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-14.0}"
 cargo build --release --locked -p can-engine-ffi
 src=apps/desktop/Sources
 swiftc -swift-version 6 -I "$src/CCanEngine/include" -L target/release -lcan_engine_ffi \
-  "$src/CanContent/NativeContentSession.swift" "$src/CanContent/ContentEngine.swift" \
+  "$src/CanContent/NativeContentSession.swift" "$src/CanContent/ContentEngine.swift" "$src/CanContent/FreeSheet.swift" \
   "$src/CanContent/ManagedProjection.swift" tools/content_m31_smoke.swift \
   -o target/content-m31-smoke
 target/content-m31-smoke

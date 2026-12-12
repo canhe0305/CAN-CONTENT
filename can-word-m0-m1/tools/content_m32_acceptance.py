@@ -1,4 +1,4 @@
-"""Test extracted 0.3.2 and the actual M1, M2, M3.1 engines, using synthetic data."""
+"""Test packaged form releases and migrations from each earlier engine, using synthetic data."""
 from argparse import Namespace, ArgumentParser
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -24,6 +24,33 @@ def check(args, root):
     new = app / "Contents/MacOS/canword-engine"
     evidence = execute(Namespace(release=app, debug=None, mapping_only=True,
                                  m1=args.m1, m2=args.m2), root)
+    target = 6 if evidence["release"]["version"] == "0.3.3" else 5
+    if target == 6:
+        prev = unpack(args.m32, root / "m32") / "Contents/MacOS/canword-engine"
+        original = root / "original-v5"
+        source = root / "data.tsv.txt"
+        source.write_bytes("成本\t8000\r\n".encode())
+        cli(prev, "init", original)
+        rev = cli(prev, "import", original, source)["revision"]["id"]
+        view = cli(prev, "share", original, "--expected", rev, "--name", "cost", "--start", "7", "--end", "11")
+        view["items"][0].update(x=701, y=100)
+        cli(prev, "save-layout", original, "--expected", rev, "--base", "0", "--items", json.dumps(view["items"]))
+        saved = cli(prev, "form", original, "--expected", rev)
+        assert schema(original / "content.sqlite") == 5 and saved["version"] == 1
+        previous_pack = root / "previous.canpack"
+        cli(prev, "pack", original, "--out", previous_pack)
+        assert cli(new, "form", original, "--expected", rev) == saved
+        assert schema(original / "content.sqlite") == 6
+        copy, = original.glob("m32-before-m33-*.sqlite")
+        fallback = root / "fallback"
+        fallback.mkdir()
+        shutil.copyfile(copy, fallback / "content.sqlite")
+        assert cli(prev, "form", fallback, "--expected", rev) == saved
+        unpacked = root / "previous-restored"
+        cli(new, "restore", previous_pack, "--out", unpacked)
+        assert cli(new, "form", unpacked, "--expected", rev) == saved
+        evidence["sheetMigration"] = dict(schema=[5, 6], rollback=True, v5Restore=True,
+            namedLayoutPreserved=True, oldCliSha256=hash_file(prev), sourceSha256=hash_file(source))
     db = root / "v4"
     draft = root / "plan.md"
     draft.write_bytes(b"8000 / 8000")
@@ -36,7 +63,7 @@ def check(args, root):
     cli(old, "pack", db, "--out", pack)
     assert schema(db / "content.sqlite") == 4
     form = cli(new, "form", db, "--expected", head)
-    assert schema(db / "content.sqlite") == 5 and form["projections"] == [obj]
+    assert schema(db / "content.sqlite") == target and form["projections"] == [obj]
     rollback = root / "v4-rollback"
     rollback.mkdir()
     backup, = db.glob("m31-before-m32-*.sqlite")
@@ -55,8 +82,8 @@ def check(args, root):
     assert cli(new, "read", db)["revision"]["id"] == head
     update = cli(new, "edit-object", db, obj["object"]["id"], "--expected", head, "--text", "9000")
     next_head = update["source"]["selection"]["revision"]
-    packed = root / "v5.canpack"
-    out = root / "restored-v5"
+    packed = root / f"v{target}.canpack"
+    out = root / f"restored-v{target}"
     cli(new, "pack", db, "--out", packed)
     cli(new, "restore", packed, "--out", out)
     result = cli(new, "form", out, "--expected", next_head)
@@ -65,7 +92,7 @@ def check(args, root):
     assert cli(new, "read", out, "--revision", head)["text"] == "8000 / 8000"
     assert not any(path.suffix in {".docx", ".pptx", ".xlsx"} for path in db.rglob("*"))
     evidence["forms"] = dict(oldCliSha256=hash_file(old), sourceSha256=hash_file(draft),
-                             schema=[4, 5], rollback=True, v4Restore=True, v5Restore=True,
+                             schema=[4, target], rollback=True, v4Restore=True, **{f"v{target}Restore": True},
                              layoutConflictRejected=True, textHeadPreservedOnMove=True,
                              old="8000 / 8000", current="8000 / 9000", intermediateOfficeFiles=0)
     evidence["archiveSha256"] = hash_file(args.release)
@@ -76,6 +103,7 @@ if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
     for flag in ("release", "m1", "m2", "m31", "out"):
         parser.add_argument("--" + flag, type=Path, required=True)
+    parser.add_argument("--m32", type=Path, help="Required for 0.3.3")
     args = parser.parse_args()
     with TemporaryDirectory() as directory:
         report = check(args, Path(directory))

@@ -1,14 +1,14 @@
 import SwiftUI
 
 private let ink = Color(red: 0.14, green: 0.18, blue: 0.15)
-private let muted = Color(red: 0.36, green: 0.40, blue: 0.36)
-private let green = Color(red: 0.20, green: 0.34, blue: 0.28)
-private let rule = Color(red: 0.85, green: 0.86, blue: 0.82)
-private let shell = Color(red: 0.94, green: 0.94, blue: 0.91)
+let muted = Color(red: 0.36, green: 0.40, blue: 0.36)
+let green = Color(red: 0.20, green: 0.34, blue: 0.28)
+let rule = Color(red: 0.85, green: 0.86, blue: 0.82)
+let shell = Color(red: 0.94, green: 0.94, blue: 0.91)
 private let rail = Color(red: 0.92, green: 0.93, blue: 0.89)
-private let paper = Color(red: 0.992, green: 0.989, blue: 0.975)
+let paper = Color(red: 0.992, green: 0.989, blue: 0.975)
 private let inspectorBackground = Color(red: 0.965, green: 0.966, blue: 0.938)
-private let selected = Color(red: 0.87, green: 0.91, blue: 0.86)
+let selected = Color(red: 0.87, green: 0.91, blue: 0.86)
 
 private enum InspectorTab: String, CaseIterable {
     case history = "版本"
@@ -33,6 +33,8 @@ struct ContentView: View {
                 rule.frame(width: 1)
                 if model.mode != .text, let form = model.form {
                     FormPane(model: model, form: form)
+                } else if model.mode != .text {
+                    FreeFormPane(model: model).id(model.document)
                 } else {
                     writingPane
                 }
@@ -95,8 +97,8 @@ struct ContentView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .frame(width: 210)
-            .disabled(model.busy || model.snapshot == nil || !model.isHead || model.dirty)
-            .help("儲存文字後，在分支最新版本切換形態")
+            .disabled(model.busy || model.snapshot == nil || !model.isHead)
+            .help("文字、表格與畫布共用同一份草稿")
             Spacer()
             Menu {
                 Button("開啟工作空間…") { Task { await model.chooseWorkspace() } }
@@ -344,7 +346,7 @@ struct ContentView: View {
 
     private var reuseMenu: some View {
         Menu {
-            Button("加入表格與畫布…") { naming = .share }.disabled(!model.isHead)
+            Button("加入引用片段…") { naming = .share }.disabled(!model.isHead)
             Divider()
             Button("固定到目前版本") { naming = .reference }
             Button("跟隨分支更新") { naming = .live }.disabled(!model.isHead)
@@ -666,8 +668,9 @@ private struct FormPane: View {
                 }
                 Spacer()
                 Button("重新讀取", systemImage: "arrow.clockwise") {
-                    Task { await model.switchForm(model.mode) }
+                    Task { await model.switchLinkedForm(model.mode) }
                 }.labelStyle(.iconOnly).buttonStyle(.borderless)
+                Button("全部內容") { Task { await model.switchForm(model.mode) } }
                 Button("選取原文", systemImage: "text.cursor") {
                     Task { await model.switchForm(.text) }
                 }.buttonStyle(WorkbenchButton())
@@ -677,7 +680,7 @@ private struct FormPane: View {
                 ContentUnavailableView {
                     Label("尚未加入共用內容", systemImage: "text.badge.plus")
                 } description: {
-                    Text("在文字中選取已儲存的片段，從「重用選區」選擇「加入表格與畫布」。")
+                    Text("在文字中選取已儲存的片段，從「重用選區」選擇「加入引用片段」。")
                 } actions: {
                     Button("回到文字") { Task { await model.switchForm(.text) } }
                 }
