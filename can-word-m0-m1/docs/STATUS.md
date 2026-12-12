@@ -1,5 +1,7 @@
 # Implementation status and ADR — first slice
 
+For current work on the CAN CONTENT branch, see [CAN CONTENT status and handoff](can-content/STATUS.md). The record below describes the 2026-12-05 reference implementation.
+
 Date 2026-12-05. Environment Linux, Python reference only; no Rust toolchain, no Word, no macOS or Windows build. Network install attempt failed DNS. Original v0.3 constraints copied intact. No existing repository was available in the mounted workspace; new standalone source tree, no user local file changes. This is not a Git commit or release.
 
 ## ADR 0001: core and verification

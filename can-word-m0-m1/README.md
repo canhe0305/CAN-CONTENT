@@ -2,7 +2,7 @@
 
 Can.word 使用 Markdown 作为原生工作格式，通过 Rust CLI 导入、检查和生成 DOCX。当前实现覆盖 M0/M1 的 headless 转换切片。长期桌面功能、排版引擎及阶段门槛见 [v0.3 白皮书](docs/spec-v0.3/WHITEPAPER.md) 和 [GATES](docs/spec-v0.3/GATES.md)。
 
-CAN CONTENT 分支提供本地文字版本與固定引用的 Rust CLI 原型。用法及實測見 [CAN CONTENT M0](docs/can-content/README.md)。
+CAN CONTENT 分支已交付 M2 的 macOS Demo 0.3.0。原生連續編輯與分頁編輯共用 Rust 版本工作空間，並支援引用、搜尋及可回退匯入。見 [當前狀態](docs/can-content/STATUS.md) 和 [操作與實測](docs/can-content/README.md)。
 
 ## Mac 桌面原型
 

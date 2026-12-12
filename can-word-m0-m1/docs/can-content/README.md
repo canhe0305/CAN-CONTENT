@@ -2,7 +2,7 @@
 
 CAN CONTENT 的第一個原型在現有 CAN WORD 倉庫運行。它將 UTF-8 文字匯入獨立工作空間，保存任意字素範圍的修改與固定引用，並從任意保留版本分支。[白皮書](WHITEPAPER.md) · [存儲決策](ADR-001-store.md) · [資料格式](SCHEMA.md) · [驗收與實測](TEST-MATRIX.md)
 
-[M2 操作與遷移](M2.md) · [M2 驗收結果](M2-TESTS.md) · [M1 操作與資料規則](M1.md) · [M1 驗收結果](M1-TESTS.md)
+[當前狀態與交接](STATUS.md) · [M2 操作與遷移](M2.md) · [M2 驗收結果](M2-TESTS.md) · [M1 操作與資料規則](M1.md) · [M1 驗收結果](M1-TESTS.md)
 
 ## macOS App
 
