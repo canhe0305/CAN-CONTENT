@@ -1,5 +1,9 @@
 # Can.word 开发记录
 
+## 2026-12-12 · CAN CONTENT M3.2
+
+`c00b291` 已加入 SwiftUI 文字、表格与画布入口，Rust 批量投影及 v5 布局保存。91 项 Rust 测试通过。Swift 工作空间与随包 CLI 验证通过，AppKit 窗口仍待实机验收。命令、输入摘要、开销及回退见 [M3.2](docs/can-content/M3.2.md)。
+
 ## 2026-12-12 · CAN CONTENT M3.1
 
 独立分支 `CAN-CONTENT-M3.1`。新增物件身份、单一来源投影、显式回写和 v4 迁移，Swift 与 CLI 共用 Rust 命令。85 项 Rust 测试通过，Swift 无窗口验证通过，AppKit 初始化受阻。命令、输入摘要、性能、签名及未测项见 [M3.1](docs/can-content/M3.1.md)。

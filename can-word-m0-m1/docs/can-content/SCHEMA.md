@@ -74,3 +74,7 @@ M1 保留 blob、node、revision、branch 與 checkpoint 編碼和 ID。[M1 DDL]
 [DDL](../../crates/content/src/schema_m3.sql) 新增 `mapped_objects(id, kind, link, writable)`。主鍵是 16-byte UUID。類別限定為 `text`、`cell`、`text-box`。多個物件可以指向同一筆 `links.id`。引用保留原來的工作空間、出現身份、分支身份與來源選區。物件不保存來源文字。校驗會拒絕對固定、外部或空選區的寫入授權。
 
 v4 備份按物件 ID 排序，v2/v3 舊包仍可還原。舊格式不得帶入新表。首次開啟 v3 工作空間會建立 `m2-before-m3-*.sqlite`，v2 直接升級則留下 `m1-before-m2-*.sqlite`。舊 App 只能讀取對應舊版副本，不可用來開啟 v4。詳見 [ADR 004](ADR-004-object-mapping.md)。
+
+## M3.2 SQLite schema v5
+
+[DDL](../../crates/content/src/schema_m32.sql) 新增不可變布局表 form_layouts，主鍵為分支 UUID 及從 1 起連續的布局版本。revision 記錄儲存布局時的文字版本。items 為有序 JSON 陣列，每筆包含物件 ID、從零起始的頁碼及頁內座標 x、y。物件必須來自同分支，ID 不得重複。還原時校驗布局版本、物件、頁碼及座標。v2 至 v4 備份可還原至 v5，舊格式不接受新表。操作與回退見 [M3.2](M3.2.md)。
