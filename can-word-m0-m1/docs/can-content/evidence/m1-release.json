@@ -1,0 +1,44 @@
+{
+  "platform": "macOS-26.3.1-arm64-arm-64bit-Mach-O",
+  "rustc": "rustc 1.96.0 (ac68faa20 2026-05-25)",
+  "commit": "62199f29bf2a13f17553f4b5fef4b0edb3f87d9c",
+  "release_cli_sha256": "d454dae982ef3b3b0b9b3ce948672e9269bb4df61419342dda4cf294f39dc11a",
+  "corpus_sha256": "b73331807039a1f8e8e2a978d69ee86b23ab7fe933cd76b09d24360ffc821c9f",
+  "input_documents": 20,
+  "input_document_bytes": 102400,
+  "local_edits": 100,
+  "search_documents": 22,
+  "search_cold_ms": 101.23175,
+  "search_warm_trigram": {
+    "samples": 25,
+    "p50_ms": 8.002084,
+    "p95_ms": 10.562334
+  },
+  "search_warm_single_cjk": {
+    "samples": 25,
+    "p50_ms": 7.679666,
+    "p95_ms": 9.1565
+  },
+  "rebuild_ms": 176.845791,
+  "workspace_file_bytes": {
+    "content.sqlite": 2887680,
+    "search.sqlite": 11988992
+  },
+  "pack": {
+    "bytes": 5060865,
+    "digest": "50e8bd904a334448359af92c7d4fd387a19da9bbe9a997e148fafc978b4d1ed4",
+    "external_sources": 1,
+    "records": 573,
+    "workspace": "59fba989-24ee-4b8d-9fea-baad0b2c1bfa"
+  },
+  "pack_ms": 100.722042,
+  "verify_pack_ms": 81.977834,
+  "restore_ms": 78.811083,
+  "matching_export_sha256": "9649099a391e62b9f8a79fdb663cef90cd7a37cb8e688081ab63eae8174d1732",
+  "verified": [
+    "revision and dependency equality",
+    "archive re-export byte equality",
+    "UTF-8 export byte equality",
+    "external access remains unbound"
+  ]
+}
