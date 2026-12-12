@@ -108,7 +108,7 @@ enum DemoSmoke {
         try require(reopened.quote?.text == selectedText, "Reference did not reopen.")
         try model.engine.verify()
         let spelling = ContentPatch.between("e\u{301}", "é")
-        try require(spelling?.end == 3 && spelling?.text.utf8.count == 2, "Canonical spellings lost byte identity.")
+        try require(spelling?.end == 2 && spelling?.text.utf8.count == 2, "Canonical spellings lost byte identity.")
     }
 
     private static func editor(for model: DemoWorkspace) async throws -> NSTextView {

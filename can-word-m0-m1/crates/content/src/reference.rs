@@ -225,6 +225,7 @@ impl Store {
             Ok(())
         })?;
         insert_branch(&tx, branch, revision.id)?;
+        crate::managed::inherit_assets(&tx, original, revision.id)?;
         sources::record_copy(&tx, &revision, original, range, selected)?;
         tx.commit()?;
         Ok(revision)

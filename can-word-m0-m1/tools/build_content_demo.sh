@@ -22,6 +22,7 @@ if [ -e "$out" ] || [ -L "$out" ]; then
     exit 2
 fi
 
+export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-14.0}
 cargo build --release --locked -p can-engine-ffi -p can-cli
 swift build --package-path apps/desktop -c "$configuration" --product CanWord
 swift_bin=$(swift build --package-path apps/desktop -c "$configuration" --show-bin-path)
@@ -39,8 +40,8 @@ cp apps/desktop/Info.plist "$bundle/Contents/Info.plist"
     -c 'Set :CFBundleExecutable CanContent' \
     -c 'Set :CFBundleIdentifier app.can.content' \
     -c 'Set :CFBundleIconFile ContentIcon' \
-    -c 'Set :CFBundleShortVersionString 0.2.0' \
-    -c 'Set :CFBundleVersion 2' \
+    -c 'Set :CFBundleShortVersionString 0.3.0' \
+    -c 'Set :CFBundleVersion 3' \
     -c 'Set :CFBundleURLTypes:0:CFBundleURLName app.can.content' \
     -c 'Set :CFBundleURLTypes:0:CFBundleURLSchemes:0 cancontent' \
     -c 'Set :CFBundleDocumentTypes:0:LSHandlerRank Alternate' \

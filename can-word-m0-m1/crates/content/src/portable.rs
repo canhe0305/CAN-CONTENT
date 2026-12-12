@@ -34,6 +34,7 @@ pub struct GcPreview {
     pub retained_versions: usize,
     pub orphan_nodes: Vec<String>,
     pub orphan_blobs: Vec<String>,
+    pub orphan_attachment_blobs: Vec<String>,
     pub reclaimable_object_bytes: u64,
 }
 
@@ -83,6 +84,11 @@ const TABLES: &[Table] = &[
     Table { name: "links", columns: "id,name,mode,revision,occurrence,start,end,branch,source,fingerprint,exact,prefix,suffix", order: "id" },
     Table { name: "embeds", columns: "revision,slot,position,ordinal,link,status,source_revision,source_start,source_end,external_hash,external_text,external_quote_hash", order: "revision,slot" },
     Table { name: "relations", columns: "id,subject,predicate,object,context,author,evidence,previous", order: "id" },
+    Table { name: "managed_documents", columns: "occurrence,initial_revision,format,original_name,layout", order: "occurrence" },
+    Table { name: "asset_versions", columns: "revision", order: "revision" },
+    Table { name: "attachment_blobs", columns: "hash,bytes", order: "hash" },
+    Table { name: "revision_files", columns: "revision,role,path,hash,size", order: "revision,role,path" },
+    Table { name: "file_chunks", columns: "revision,role,path,ordinal,blob", order: "revision,role,path,ordinal" },
 ];
 
 impl Store {
@@ -213,6 +219,7 @@ impl Store {
             retained_versions,
             orphan_nodes: Vec::new(),
             orphan_blobs: Vec::new(),
+            orphan_attachment_blobs: Vec::new(),
             reclaimable_object_bytes: 0,
         };
         let mut sql = tx.prepare("SELECT hash,length(encoding) FROM nodes ORDER BY hash")?;
@@ -232,6 +239,16 @@ impl Store {
                 report.orphan_blobs.push(hex(&key));
                 report.reclaimable_object_bytes += len as u64;
             }
+        }
+        let mut sql = tx.prepare(
+            "SELECT hash,length(bytes) FROM attachment_blobs
+             WHERE hash NOT IN (SELECT blob FROM file_chunks) ORDER BY hash",
+        )?;
+        let rows = sql.query_map([], |r| Ok((r.get::<_, [u8; 32]>(0)?, r.get::<_, i64>(1)?)))?;
+        for row in rows {
+            let (key, len) = row?;
+            report.orphan_attachment_blobs.push(hex(&key));
+            report.reclaimable_object_bytes += len as u64;
         }
         Ok(report)
     }
@@ -276,7 +293,7 @@ fn import_pack(input: &Path, stage: &Path) -> Result<PackReport> {
     let Entry::Manifest { workspace } = read_line(&mut reader, &mut line)? else {
         return Err(Error::Corrupt("pack must start with its manifest".into()));
     };
-    if workspace.format != FORMAT || workspace.sqlite_schema != SCHEMA_VERSION {
+    if workspace.format != FORMAT || !matches!(workspace.sqlite_schema, 2 | SCHEMA_VERSION) {
         return Err(Error::Unsupported(
             "unsupported CAN CONTENT pack version".into(),
         ));
@@ -294,7 +311,7 @@ fn import_pack(input: &Path, stage: &Path) -> Result<PackReport> {
     let expected = loop {
         match read_line(&mut reader, &mut line)? {
             Entry::Row { table, fields } => {
-                restore_row(&tx, &table, fields)?;
+                restore_row(&tx, &table, fields, workspace.sqlite_schema)?;
                 digest.update(&line);
                 records += 1;
             }
@@ -341,8 +358,13 @@ fn import_pack(input: &Path, stage: &Path) -> Result<PackReport> {
     })
 }
 
-fn restore_row(conn: &Connection, name: &str, fields: Vec<Cell>) -> Result<()> {
-    let table = TABLES
+fn restore_row(conn: &Connection, name: &str, fields: Vec<Cell>, schema: u32) -> Result<()> {
+    let tables = if schema == 2 {
+        &TABLES[..TABLES.len() - 5]
+    } else {
+        TABLES
+    };
+    let table = tables
         .iter()
         .find(|table| table.name == name)
         .ok_or_else(|| Error::Corrupt(format!("unrecognized pack record table: {name}")))?;

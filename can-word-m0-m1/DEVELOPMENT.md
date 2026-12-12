@@ -1,5 +1,9 @@
 # Can.word 开发记录
 
+## 2026-12-12 · CAN CONTENT M2
+
+`CAN-CONTENT` 分支的原生连续编辑通过 C ABI 直连 Rust 工作空间。原有 AppKit 分页编辑器可将正文与资源提交至同一版本，CAN WORD 文件和 M1 工作空间有独立的回退路径。使用合成文件验证原始 DOCX 哈希、编辑后 DOCX 和 PDF、v2 副本回读及 v3 备份。构建命令、输入与产物摘要、实测和未测项见 [M2 验收](docs/can-content/M2-TESTS.md)。
+
 ## 2026-12-12 · CAN CONTENT M1
 
 在 CAN-CONTENT 分支保留原文档编辑器，版本与引用工作空间新增固定、跟随和独立重用，来源追溯、全文／反向索引及可校验备份。M0 迁移会保留一份旧版可读的 SQLite 一致性副本。Rust 工作区 68 项通过。已独立核验原版 CLI 回读备份、M1 App 中备份与还原，以及既有 DOCX 和 A4 PDF。详细覆盖、原始性能与尚未实测项目见 [M1 验收](docs/can-content/M1-TESTS.md)。

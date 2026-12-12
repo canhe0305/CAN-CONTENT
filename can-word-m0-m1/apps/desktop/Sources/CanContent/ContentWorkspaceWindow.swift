@@ -4,6 +4,7 @@ import SwiftUI
 @MainActor
 public enum ContentWorkspaceWindow {
     private static var controller: Controller?
+    public static var openPagedDocument: ((ManagedProjection) throws -> Void)?
 
     public static var isKey: Bool { controller?.window?.isKeyWindow == true }
     public static var hasDraft: Bool { controller?.model.dirty == true }
@@ -16,15 +17,55 @@ public enum ContentWorkspaceWindow {
         }
     }
 
+    public static func importLegacyDocument() {
+        let controller = showWindow()
+        Task {
+            if controller.model.snapshot == nil { await controller.model.load() }
+            await controller.model.chooseImport()
+        }
+    }
+
+    public static func showPagedDocument() {
+        guard let model = controller?.model, let openPagedDocument else { return }
+        Task {
+            guard let projection = await model.makeProjection() else { return }
+            do { try openPagedDocument(projection) }
+            catch { model.error = error.localizedDescription }
+        }
+    }
+
     public static func saveVersion() {
         guard let model = controller?.model else { return }
         Task { await model.save() }
+    }
+
+    public static func didCommitProjection(_ projection: ManagedProjection, from previousRevision: String) {
+        guard let model = controller?.model,
+              model.engine.workspace == projection.workspace,
+              model.branch == projection.branch,
+              model.snapshot?.revision.id == previousRevision,
+              !model.dirty, !model.busy else { return }
+        Task {
+            guard model.branch == projection.branch, model.snapshot?.revision.id == previousRevision,
+                  !model.dirty, !model.busy else { return }
+            await model.switchBranch(projection.branch)
+        }
     }
 
     public static func prepareToQuit() async -> Bool {
         guard let model = controller?.model else { return true }
         return await model.prepareToClose()
     }
+
+    #if DEBUG
+    public static func importForManagedSmoke(source: URL, workspace: URL) throws -> ManagedProjection {
+        let engine = ContentEngine(workspace: workspace)
+        try engine.createWorkspace()
+        try engine.importFile(source, branch: "main")
+        let saved = try engine.inspect(branch: "main").snapshot
+        return try engine.projection(branch: "main", revision: saved.revision.id)
+    }
+    #endif
 
     public static func runSmoke() async {
         let controller = showWindow()

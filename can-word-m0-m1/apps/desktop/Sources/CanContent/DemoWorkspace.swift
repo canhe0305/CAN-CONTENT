@@ -166,14 +166,16 @@ final class DemoWorkspace {
             self.catalog = catalog
             message = "已命名版本「\(name)」"
         case .reference, .live, .independent:
-            guard canPin, let range = byteSelection(in: current.text) else {
+            guard canPin else {
                 error = DemoError.invalidSelection.localizedDescription
                 return
             }
             let revision = current.revision.id
+            let selected = selection
             let currentBranch = branch
             if action == .independent {
                 guard let (catalog, page, sources) = await perform({
+                    let range = try engine.byteRange(revision: revision, selection: selected)
                     try engine.copy(name, from: revision, range: range)
                     return (try engine.catalog(), try engine.inspect(branch: name), try engine.sources())
                 }) else { return }
@@ -188,6 +190,7 @@ final class DemoWorkspace {
                     return
                 }
                 guard let (catalog, quote) = await perform({
+                    let range = try engine.byteRange(revision: revision, selection: selected)
                     let quote = action == .live
                         ? try engine.follow(name, branch: currentBranch, revision: revision, range: range)
                         : try engine.pin(name, from: revision, range: range)
@@ -292,7 +295,7 @@ final class DemoWorkspace {
         guard !busy, await prepareToNavigate() else { return false }
         let engine = engine
         guard let pack = await perform({ try engine.restore(archive, to: location) }) else { return false }
-        await openWorkspace(ContentEngine(executable: engine.executable, workspace: location))
+        await openWorkspace(ContentEngine(workspace: location))
         guard self.engine.workspace == location else { return false }
         message = "還原完成 · 已校驗 \(pack.records) 筆資料"
         return true
@@ -325,7 +328,7 @@ final class DemoWorkspace {
         panel.canChooseFiles = false
         panel.prompt = "開啟工作空間"
         guard panel.runModal() == .OK, let location = panel.url, await prepareToNavigate() else { return }
-        await openWorkspace(ContentEngine(executable: engine.executable, workspace: location))
+        await openWorkspace(ContentEngine(workspace: location))
     }
 
     func rebuildSearch() async {
@@ -345,11 +348,49 @@ final class DemoWorkspace {
         return NSRange(from..<to, in: text)
     }
 
+    func makeProjection() async -> ManagedProjection? {
+        guard isHead, !busy, let current = snapshot else { return nil }
+        if dirty {
+            guard await save() else { return nil }
+        }
+        let engine = engine
+        let branch = branch
+        let revision = snapshot?.revision.id ?? current.revision.id
+        return await perform({ try engine.projection(branch: branch, revision: revision) })
+    }
+
+    func exportManagedDOCX() async {
+        guard let current = snapshot, !dirty, !busy else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: "docx") ?? .data]
+        panel.nameFieldStringValue = "\(title).docx"
+        guard panel.runModal() == .OK, let file = panel.url else { return }
+        let engine = engine
+        if await perform({ try engine.exportDOCX(revision: current.revision.id, to: file) }) != nil {
+            message = "已匯出 DOCX"
+        }
+    }
+
+    func restoreOriginalFiles() async {
+        guard let current = snapshot, !busy else { return }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "原文檔副本"
+        panel.message = "原始文件會還原到新的資料夾。"
+        panel.prompt = "還原原件"
+        guard panel.runModal() == .OK, let destination = panel.url else { return }
+        let engine = engine
+        if await perform({ try engine.rollback(revision: current.revision.id, to: destination) }) != nil {
+            message = "已還原原件副本"
+        }
+    }
+
     func chooseImport() async {
         guard !busy else { return }
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.plainText, UTType(filenameExtension: "md") ?? .plainText]
-        panel.canChooseDirectories = false
+        panel.allowedContentTypes = [.plainText, UTType(filenameExtension: "md") ?? .plainText,
+                                     UTType(filenameExtension: "docx") ?? .data]
+        panel.canChooseDirectories = true
+        panel.message = "選擇 DOCX、Markdown、純文字或 CAN WORD 專案資料夾。原件將保留。"
         panel.allowsMultipleSelection = false
         panel.prompt = "匯入"
         guard panel.runModal() == .OK, let file = panel.url else { return }

@@ -5,7 +5,7 @@ let package = Package(
     name: "CanWord",
     platforms: [.macOS(.v14)],
     targets: [
-        .target(name: "CanContentWorkspace", path: "Sources/CanContent"),
+        .target(name: "CanContentWorkspace", dependencies: ["CCanEngine"], path: "Sources/CanContent"),
         .target(
             name: "CCanEngine",
             path: "Sources/CCanEngine",

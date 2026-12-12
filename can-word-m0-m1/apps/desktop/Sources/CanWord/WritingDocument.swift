@@ -1,4 +1,5 @@
 import AppKit
+import CanContentWorkspace
 import os
 import QuartzCore
 import UniformTypeIdentifiers
@@ -418,6 +419,13 @@ final class WritingDocument: NSDocument, NSTextViewDelegate, NSToolbarDelegate, 
     var initialDocGridLinePitchPt: CGFloat?
     var preloadedAttributedString: NSAttributedString?
 
+    private struct ManagedBinding {
+        let projection: ManagedProjection
+        var revision: String
+        var renderedMarkdown: Data
+    }
+    private var managed: ManagedBinding?
+
     private weak var noticeBanner: NSView?
     private weak var noticeHeightConstraint: NSLayoutConstraint?
     private weak var paginatedCanvas: A4PaginatedDocumentView?
@@ -540,7 +548,85 @@ final class WritingDocument: NSDocument, NSTextViewDelegate, NSToolbarDelegate, 
         return bytes
     }
 
+    /// Use the existing rich writer as a projection of one optimistic Rust revision.
+    @discardableResult
+    static func openManagedProjection(_ projection: ManagedProjection) throws -> WritingDocument {
+        let doc = WritingDocument()
+        let source = try Data(contentsOf: projection.markdownURL)
+        try doc.read(from: source, ofType: UTType.canWordMarkdown.identifier)
+        doc.fileType = UTType.canWordMarkdown.identifier
+        doc.fileURL = projection.markdownURL // private AppKit identity; saves are intercepted below
+        doc.linkedAssetBaseURL = projection.markdownURL
+        doc.displayName = projection.title
+        doc.conversionNotice = "此文檔由 CAN CONTENT 管理（\(projection.branch)）。保存會建立版本。"
+        if let layout = projection.layout {
+            doc.initialLandscape = layout.landscape ?? false
+            var metrics = A4PageMetrics()
+            if let width = layout.pageWidthPt, let height = layout.pageHeightPt, width >= 200, height >= 200 {
+                metrics.width = min(width, height)
+                metrics.height = max(width, height)
+            }
+            let horizontal = [layout.marginLeftPt, layout.marginRightPt].compactMap { $0 }
+            let vertical = [layout.marginTopPt, layout.marginBottomPt].compactMap { $0 }
+            if !horizontal.isEmpty { metrics.marginH = min(160, max(20, horizontal.reduce(0, +) / Double(horizontal.count))) }
+            if !vertical.isEmpty { metrics.marginV = min(160, max(20, vertical.reduce(0, +) / Double(vertical.count))) }
+            metrics.landscape = doc.initialLandscape
+            doc.initialPageMetrics = metrics
+            doc.initialHeaderText = layout.headerText
+            doc.initialFooterText = layout.footerText
+            doc.initialDifferentFirstPage = layout.differentFirstPage ?? false
+            doc.initialDocGridLinePitchPt = layout.docGridLinePitchPt.map { CGFloat($0) }
+        }
+        doc.makeWindowControllers()
+        let baseline = try doc.data(ofType: UTType.canWordMarkdown.identifier)
+        doc.managed = ManagedBinding(projection: projection, revision: projection.revision, renderedMarkdown: baseline)
+        NSDocumentController.shared.addDocument(doc)
+        doc.showWindows()
+        doc.windowControllers.first?.window?.makeKeyAndOrderFront(nil)
+        return doc
+    }
+
+    override func save(to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType,
+                       completionHandler: @escaping (Error?) -> Void) {
+        guard managed != nil else {
+            super.save(to: url, ofType: typeName, for: saveOperation, completionHandler: completionHandler)
+            return
+        }
+        do {
+            switch saveOperation {
+            case .saveOperation, .autosaveInPlaceOperation:
+                try saveManagedVersion()
+            case .saveAsOperation, .saveToOperation:
+                // Save a separate export. Keep the editor bound to the original branch.
+                try data(ofType: typeName).write(to: url, options: .withoutOverwriting)
+            default:
+                // Managed drafts are explicitly committed, never written to a legacy file automatically.
+                break
+            }
+            completionHandler(nil)
+        } catch {
+            completionHandler(error)
+        }
+    }
+
+    private func saveManagedVersion() throws {
+        guard var link = managed else { return }
+        let new = try data(ofType: UTType.canWordMarkdown.identifier)
+        if new != link.renderedMarkdown {
+            let markdown = String(decoding: new, as: UTF8.self)
+            let previousRevision = link.revision
+            link.revision = try link.projection.commit(markdown: markdown, expected: previousRevision)
+            link.renderedMarkdown = new
+            managed = link
+            ContentWorkspaceWindow.didCommitProjection(link.projection, from: previousRevision)
+        }
+        updateChangeCount(.changeCleared)
+    }
+
     override func revert(toContentsOf url: URL, ofType typeName: String) throws {
+        if managed != nil {
+            throw BackendError(message: "請從版本與引用工作空間選擇要重新開啟的版本。")
+        }
         try super.revert(toContentsOf: url, ofType: typeName)
         let raw = loadedText.withLock { $0 }
         let attr = RichMarkdownCodec.attributedString(fromMarkdown: raw, baseURL: linkedAssetBaseURL ?? fileURL)
@@ -2252,9 +2338,20 @@ final class WritingDocument: NSDocument, NSTextViewDelegate, NSToolbarDelegate, 
                 hud.close()
             }
             do {
-                let text = sharedStorage.map { RichMarkdownCodec.markdown(from: $0) } ?? loadedText.withLock { $0 }
-                hud.update(progress: 0.55, stage: "Rust 引擎正在生成标准 OOXML (.docx)…")
-                try await Backend().exportMarkdown(text, documentURL: docURL, to: destination)
+                if managed != nil {
+                    try saveManagedVersion()
+                    if let managed {
+                        let projection = managed.projection
+                        let version = managed.revision
+                        try await Task.detached(priority: .userInitiated) {
+                            try projection.exportDOCX(revision: version, to: destination)
+                        }.value
+                    }
+                } else {
+                    let text = sharedStorage.map { RichMarkdownCodec.markdown(from: $0) } ?? loadedText.withLock { $0 }
+                    hud.update(progress: 0.55, stage: "Rust 引擎正在生成标准 OOXML (.docx)…")
+                    try await Backend().exportMarkdown(text, documentURL: docURL, to: destination)
+                }
                 hud.update(progress: 1.0, stage: "导出完成")
             } catch {
                 presentError(error)
@@ -2276,8 +2373,17 @@ final class WritingDocument: NSDocument, NSTextViewDelegate, NSToolbarDelegate, 
         panel.allowedContentTypes = [.canWordMarkdown]
         panel.nameFieldStringValue = fileURL?.deletingPathExtension().lastPathComponent ?? "未命名"
         guard panel.runModal() == .OK, let destination = panel.url else { return }
-        let text = sharedStorage.map { RichMarkdownCodec.markdown(from: $0) } ?? loadedText.withLock { $0 }
-        do { try Data(text.utf8).write(to: destination, options: .atomic) } catch { presentError(error) }
+        do {
+            if managed != nil {
+                try saveManagedVersion()
+                if let managed { try managed.projection.exportMarkdown(revision: managed.revision, to: destination) }
+            } else {
+                let text = sharedStorage.map { RichMarkdownCodec.markdown(from: $0) } ?? loadedText.withLock { $0 }
+                try Data(text.utf8).write(to: destination, options: .atomic)
+            }
+        } catch {
+            presentError(error)
+        }
     }
 
     // MARK: - Helpers & Chrome
@@ -2349,6 +2455,7 @@ final class WritingDocument: NSDocument, NSTextViewDelegate, NSToolbarDelegate, 
 
     private func insertImage(from url: URL) {
         let baseDir = (linkedAssetBaseURL ?? fileURL)?.deletingLastPathComponent()
+        let useManagedAssets = managed != nil
         Task.detached(priority: .userInitiated) {
             let decoded = await MainActor.run { RichMarkdownCodec.decodeFastImage(from: url) }
             guard let image = decoded else { return }
@@ -2356,31 +2463,51 @@ final class WritingDocument: NSDocument, NSTextViewDelegate, NSToolbarDelegate, 
             let storedPath: String
             if let baseDir {
                 let assetsDir = baseDir.appendingPathComponent("assets", isDirectory: true)
-                let dest = assetsDir.appendingPathComponent(url.lastPathComponent)
-                if (try? FileManager.default.createDirectory(at: assetsDir, withIntermediateDirectories: true)) != nil {
-                    if !FileManager.default.fileExists(atPath: dest.path) { try? FileManager.default.copyItem(at: url, to: dest) }
-                    storedPath = "assets/\(url.lastPathComponent)"
-                } else { storedPath = url.path }
+                let filename = useManagedAssets ? "\(UUID().uuidString)-\(url.lastPathComponent)" : url.lastPathComponent
+                let dest = assetsDir.appendingPathComponent(filename)
+                do {
+                    try FileManager.default.createDirectory(at: assetsDir, withIntermediateDirectories: true)
+                    if !FileManager.default.fileExists(atPath: dest.path) { try FileManager.default.copyItem(at: url, to: dest) }
+                    storedPath = "assets/\(filename)"
+                } catch {
+                    if useManagedAssets {
+                        _ = await MainActor.run { self.presentError(error) }
+                        return
+                    }
+                    storedPath = url.path
+                }
             } else { storedPath = url.path }
             await MainActor.run { self.insertAttachment(image: image, alt: alt, sourcePath: storedPath) }
         }
     }
 
     private func insertPastedImage(_ image: NSImage) {
-        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("CanWord-Pasted", isDirectory: true)
-        try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-        let dest = tempDir.appendingPathComponent("pasted-\(Int(Date().timeIntervalSince1970)).png")
-        if let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
-           let png = rep.representation(using: .png, properties: [:]) {
-            try? png.write(to: dest)
+        let assetRoot = managed?.projection.markdownURL.deletingLastPathComponent()
+        let folder = assetRoot?.appendingPathComponent("assets", isDirectory: true)
+            ?? FileManager.default.temporaryDirectory.appendingPathComponent("CanWord-Pasted", isDirectory: true)
+        let filename = "pasted-\(UUID().uuidString).png"
+        let destination = folder.appendingPathComponent(filename)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            guard let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+                  let png = rep.representation(using: .png, properties: [:]) else {
+                throw BackendError(message: "無法編碼剪貼簿圖片。")
+            }
+            try png.write(to: destination, options: .withoutOverwriting)
+            insertAttachment(image: image, alt: "图片", sourcePath: assetRoot == nil ? destination.path : "assets/\(filename)")
+        } catch {
+            presentError(error)
         }
-        insertAttachment(image: image, alt: "图片", sourcePath: dest.path)
     }
 
     private func insertCopiedImage(alt: String, sourcePath: String, fraction: CGFloat) {
         let baseDir = (linkedAssetBaseURL ?? fileURL)?.deletingLastPathComponent()
         guard let url = RichMarkdownCodec.resolveImageURL(sourcePath, baseDir: baseDir),
               let image = RichMarkdownCodec.decodeFastImage(from: url) else { return }
+        if managed != nil, sourcePath.hasPrefix("/") || sourcePath.hasPrefix("file://") {
+            insertImage(from: url)
+            return
+        }
         insertAttachment(image: image, alt: alt, sourcePath: sourcePath, fraction: fraction)
     }
 
@@ -2673,6 +2800,12 @@ final class WritingDocument: NSDocument, NSTextViewDelegate, NSToolbarDelegate, 
 
     #if DEBUG
     var testEditor: NSTextView? { paginatedCanvas?.firstEditor }
+
+    var testManagedRevision: String? { managed?.revision }
+
+    func testPasteManagedImage(_ image: NSImage) {
+        insertPastedImage(image)
+    }
 
     func testExportPDF(to destination: URL) throws {
         guard let canvas = paginatedCanvas else {

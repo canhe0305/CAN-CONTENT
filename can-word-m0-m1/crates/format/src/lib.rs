@@ -184,6 +184,11 @@ pub struct Document<'a> {
 }
 
 impl<'a> Document<'a> {
+    /// Exact bytes of the source front matter, including its line endings.
+    pub fn metadata_prefix(&self) -> &'a str {
+        &self.source[..self.body_start]
+    }
+
     pub fn parse(source: &'a str) -> Result<Self, Error> {
         if source.len() > MAX_MARKDOWN {
             return Err(Error::new("Markdown size limit exceeded"));

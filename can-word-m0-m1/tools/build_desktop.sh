@@ -26,6 +26,7 @@ mkdir -p "$parent"
 scratch=$(mktemp -d "/tmp/canword-build.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT HUP INT TERM
 
+export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-14.0}
 cargo build --locked --release -p can-engine-ffi
 CLANG_MODULE_CACHE_PATH=/tmp/canword-clang-cache \
     swift build --package-path apps/desktop --scratch-path target/desktop-swift -c "$configuration"

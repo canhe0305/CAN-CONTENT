@@ -49,6 +49,20 @@ M1 保留 blob、node、revision、branch 與 checkpoint 編碼和 ID。[M1 DDL]
 
 全文索引 `search.sqlite` 是派生資料。可執行 `reindex` 重建，或在所有視窗關閉後清除這個獨立檔案。引用、來源和關係存於 `content.sqlite`。
 
+## M2 SQLite schema v3
+
+[M2 DDL](../../crates/content/src/schema_m2.sql) 延續 v2 的文字及引用格式。
+
+| 表 | 內容 |
+| --- | --- |
+| `managed_documents` | 出現 UUID、匯入版本、來源格式、檔名及可選分頁提示 |
+| `asset_versions` | 宣告版本具有完整的資源清單，包括空清單 |
+| `revision_files` | 原件或資源的相對路徑、版本、檔案雜湊及長度 |
+| `attachment_blobs` | 最長 64 KiB 的二進位片段，按 BLAKE3 鍵去重 |
+| `file_chunks` | 每個檔案依順序連到二進位片段 |
+
+原件固定於匯入版本。資源清單沿最近的祖先版本繼承，新的完整清單和文稿同交易提交。獨立複製會延用資源片段並建立新的出現身份。`verify` 檢查檔案及片段雜湊，並驗證原件、版本與清單的連結。`gc --dry-run` 把未被引用的二進位片段列入估算。`pack` 登錄 v3 的五張表。`restore` 仍可讀 v2 格式並建立 v3 工作空間。
+
 ## 可攜交換格式 `can.workspace/v1`
 
 備份為 UTF-8 JSON Lines。首行 `type: "manifest"` 含 `workspace` 物件，其中有格式、SQLite schema 版本、workspace UUID、分段大小和外部來源 UUID 列表。後續 `type: "row"` 記錄包含 `table` 和 `fields`。欄位依各資料表明列的順序，值為 JSON 字串、整數、null 或 `{"hex":"…"}`，hex 為小寫。表清單、欄位與排序定義在 [portable.rs](../../crates/content/src/portable.rs)。結尾 `type: "end"` 含 `records` 和 `blake3`。摘要覆蓋首行及所有資料行的原始位元組（包括 LF）。各行限制 64 MiB。相同快照產生相同備份位元組。

@@ -4,7 +4,7 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
-blake3 = "1.8.9"
+blake3 = { version = "1.8.9", features = ["pure"] }
 rusqlite = { version = "0.43.0", features = ["bundled", "backup"], default-features = false }
 serde_json = "1"
 tempfile = "3"

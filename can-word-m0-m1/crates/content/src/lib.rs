@@ -1,7 +1,9 @@
 //! Local, versioned UTF-8 workspace for the CAN CONTENT.
+pub mod command;
 mod edit;
 mod embeds;
 mod index;
+mod managed;
 mod portable;
 mod reference;
 mod sources;
@@ -11,6 +13,10 @@ mod structure;
 pub use edit::{diff, utf16_to_utf8, utf8_to_utf16, EditPlan, Patch, Snapshot};
 pub use embeds::{Composed, EmbedEdit, Embedded};
 pub use index::{SearchHit, SearchReport, SearchScope};
+pub use managed::{
+    validate_path, Artifact, Checkout, DocumentFormat, ManagedDocument, Migration,
+    MAX_ATTACHMENT_BYTES, MAX_CAPTURE_BYTES,
+};
 pub use portable::{GcPreview, PackReport};
 pub use reference::{LinkMode, PinnedReference, Reference, Selection, Status};
 pub use sources::{Backlinks, Origin, Relation, RelationDraft, Source};

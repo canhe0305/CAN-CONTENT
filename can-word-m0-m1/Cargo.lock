@@ -87,11 +87,14 @@ dependencies = [
 name = "can-engine-ffi"
 version = "0.0.1"
 dependencies = [
+ "can-content",
  "can-format",
  "can-layout",
  "can-ooxml",
+ "serde",
  "serde_json",
  "sha2",
+ "tempfile",
 ]
 
 [[package]]

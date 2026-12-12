@@ -1,4 +1,7 @@
 //! In-process C-ABI bridge exposing Rust can-format, can-layout, and can-ooxml to native shells.
+mod content_abi;
+pub mod managed;
+
 use can_format::{Document, Inline, Kind, MAX_MARKDOWN};
 use can_layout::layout_document;
 use can_ooxml::{Package, MAX_PACKAGE};

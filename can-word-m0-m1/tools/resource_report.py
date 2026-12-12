@@ -48,6 +48,7 @@ def cargo_inventory(target):
         "can-format": {"can-document-core", "pulldown-cmark", "yaml-rust2"},
         "can-ooxml": {"can-format", "roxmltree", "zip"},
         "can-content": {"blake3", "rusqlite", "serde", "serde_json", "tempfile", "unicode-segmentation", "uuid"},
+        "can-engine-ffi": {"can-content", "can-format", "can-layout", "can-ooxml", "serde", "serde_json", "sha2", "tempfile"},
         "can-cli": {"can-content", "can-document-core", "can-format", "can-ooxml", "serde", "serde_json", "sha2", "tempfile"},
     }
     for name, expected in allowed.items():

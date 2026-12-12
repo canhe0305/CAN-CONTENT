@@ -87,6 +87,14 @@ struct ContentView: View {
             Spacer()
             Menu {
                 Button("開啟工作空間…") { Task { await model.chooseWorkspace() } }
+                Button("重新讀取分支") { Task { await model.switchBranch(model.branch) } }
+                    .disabled(model.snapshot == nil)
+                Divider()
+                Button("匯出目前版本為 DOCX…") { Task { await model.exportManagedDOCX() } }
+                    .disabled(model.snapshot == nil || model.dirty)
+                Button("還原原始文檔副本…") { Task { await model.restoreOriginalFiles() } }
+                    .disabled(model.snapshot == nil)
+                Divider()
                 Button("備份工作空間…") { Task { await model.chooseBackup() } }
                 Button("驗證並還原備份…") { Task { await model.chooseRestore() } }
                 Divider()
@@ -96,9 +104,13 @@ struct ContentView: View {
             }
             .fixedSize()
             .disabled(model.busy)
-            Button("匯入文字", systemImage: "arrow.down.doc") { Task { await model.chooseImport() } }
+            Button("納入文檔", systemImage: "arrow.down.doc") { Task { await model.chooseImport() } }
                 .buttonStyle(WorkbenchButton())
                 .disabled(model.busy)
+            Button("分頁編輯", systemImage: "doc.richtext", action: ContentWorkspaceWindow.showPagedDocument)
+                .buttonStyle(WorkbenchButton())
+                .disabled(!model.isHead || model.busy)
+                .help("以原生分頁編輯器編輯目前分支")
             Button("儲存版本", systemImage: "checkmark") { Task { await model.save() } }
                 .buttonStyle(WorkbenchButton(primary: true))
                 .disabled(!model.canSave)

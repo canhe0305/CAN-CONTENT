@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 pub(crate) const DB: &str = "content.sqlite";
 const APPLICATION_ID: u32 = 0x4343_5431; // CCT1
-pub(crate) const SCHEMA_VERSION: u32 = 2;
+pub(crate) const SCHEMA_VERSION: u32 = 3;
 
 pub struct Store {
     pub(crate) connection: Connection,
@@ -65,6 +65,7 @@ impl Store {
         let tx = begin(&mut connection)?;
         tx.execute_batch(include_str!("schema.sql"))?;
         upgrade_schema(&tx)?;
+        tx.execute_batch(include_str!("schema_m2.sql"))?;
         tx.pragma_update(None, "application_id", APPLICATION_ID)?;
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.execute(
@@ -105,20 +106,23 @@ impl Store {
         if application != APPLICATION_ID {
             return Err(Error::Corrupt("invalid CAN CONTENT database header".into()));
         }
-        if !matches!(version, 1 | SCHEMA_VERSION) {
+        if !matches!(version, 1 | 2 | SCHEMA_VERSION) {
             return Err(Error::Unsupported(format!(
                 "unsupported workspace schema {version}"
             )));
         }
         let journal: String = connection.pragma_query_value(None, "journal_mode", |r| r.get(0))?;
         require_wal(&journal)?;
-        if version == 1 {
+        if version < SCHEMA_VERSION {
             let tx = begin(&mut connection)?;
-            // A second process may have won the migration race while we waited for the lock.
+            // Other processes may migrate the database while this process waits on the writer lock.
             let version: u32 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
-            if version == 1 {
-                preserve_v1(directory)?;
-                upgrade_schema(&tx)?;
+            if matches!(version, 1 | 2) {
+                preserve_schema(directory, version)?;
+                if version == 1 {
+                    upgrade_schema(&tx)?;
+                }
+                tx.execute_batch(include_str!("schema_m2.sql"))?;
                 tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             } else if version != SCHEMA_VERSION {
                 return Err(Error::Unsupported(format!(
@@ -307,6 +311,7 @@ pub(crate) fn verify_connection(conn: &Connection, workspace: Uuid) -> Result<Ve
     crate::reference::verify_links(conn, workspace)?;
     crate::embeds::verify_embeds(conn, workspace)?;
     sources::verify_origins(conn)?;
+    crate::managed::verify_artifacts(conn)?;
     let count = |table| conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0));
     Ok(Verification {
         blobs: count("blobs")?,
@@ -322,8 +327,8 @@ pub(crate) fn verify_connection(conn: &Connection, workspace: Uuid) -> Result<Ve
     })
 }
 
-/// Run under the migration writer lock, reading the committed v1 state through a second connection.
-fn preserve_v1(directory: &Path) -> Result<()> {
+/// Read the committed pre-migration state through a second connection under the writer lock.
+fn preserve_schema(directory: &Path, source_version: u32) -> Result<()> {
     let source = Connection::open_with_flags(directory.join(DB), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     let copy = tempfile::NamedTempFile::new_in(directory)?;
     let mut target = Connection::open(copy.path())?;
@@ -333,14 +338,19 @@ fn preserve_v1(directory: &Path) -> Result<()> {
     }
     let check: String = target.query_row("PRAGMA quick_check(1)", [], |row| row.get(0))?;
     let version: u32 = target.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if check != "ok" || version != 1 {
+    if check != "ok" || version != source_version {
         return Err(Error::Corrupt(
             "could not validate the pre-migration backup".into(),
         ));
     }
     drop(target);
     copy.as_file().sync_all()?;
-    let path = directory.join(format!("m0-before-m1-{}.sqlite", Uuid::new_v4()));
+    let label = if source_version == 1 {
+        "m0-before-m1"
+    } else {
+        "m1-before-m2"
+    };
+    let path = directory.join(format!("{label}-{}.sqlite", Uuid::new_v4()));
     copy.persist_noclobber(path).map_err(|error| error.error)?;
     Ok(())
 }

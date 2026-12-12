@@ -35,6 +35,23 @@ struct CanWordApp: App {
                     exit(1)
                 }
             }
+        } else if CommandLine.arguments.dropFirst() == ["--managed-smoke"] {
+            let env = ProcessInfo.processInfo.environment
+            Task { @MainActor in
+                do {
+                    guard let source = env["CAN_CONTENT_SMOKE_DOCX"], let output = env["CAN_CONTENT_SMOKE_OUTPUT"] else {
+                        throw BackendError(message: "Set CAN_CONTENT_SMOKE_DOCX and CAN_CONTENT_SMOKE_OUTPUT.")
+                    }
+                    try await Workspace.managedSmoke(
+                        source: URL(fileURLWithPath: source), destination: URL(fileURLWithPath: output, isDirectory: true)
+                    )
+                    print("Verified native paginated Save through Rust, revision/asset recovery and exact untouched DOCX export.")
+                    exit(0)
+                } catch {
+                    FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8))
+                    exit(1)
+                }
+            }
         } else if CommandLine.arguments.count == 4, CommandLine.arguments[1] == "--smoke" {
             Self.runProjectSmoke(source: CommandLine.arguments[2], destination: CommandLine.arguments[3])
         } else if CommandLine.arguments.dropFirst() == ["--project-smoke"] {
@@ -72,6 +89,11 @@ struct CanWordApp: App {
                 .frame(minWidth: 740, minHeight: 520)
                 .onAppear {
                     NSApp.appearance = NSAppearance(named: .aqua)
+                    if DesktopBrand.hasContentWorkspace {
+                        ContentWorkspaceWindow.openPagedDocument = { projection in
+                            try WritingDocument.openManagedProjection(projection)
+                        }
+                    }
                 }
                 .onOpenURL { url in
                     model.handleIncomingURLs([url])
@@ -95,6 +117,7 @@ struct CanWordApp: App {
                     .disabled(model.hasDraft || model.busy)
                 if DesktopBrand.hasContentWorkspace {
                     Divider()
+                    Button("納入版本工作空間…", action: ContentWorkspaceWindow.importLegacyDocument)
                     Button("版本與引用工作空間…", action: ContentWorkspaceWindow.show)
                         .keyboardShortcut("k", modifiers: [.command, .shift])
                 }
@@ -518,6 +541,51 @@ final class Workspace {
             print("Verified the paginated editor's PDF export.")
         }
         print("Verified TextKit 2 multiline input, insertion, dirty tracking, Markdown reopen and literal DOCX export.")
+    }
+
+    static func managedSmoke(source: URL, destination: URL) async throws {
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
+        let projection = try ContentWorkspaceWindow.importForManagedSmoke(
+            source: source, workspace: destination.appendingPathComponent("workspace", isDirectory: true)
+        )
+        let original = try Data(contentsOf: source)
+        let untouched = destination.appendingPathComponent("Untouched.docx")
+        try projection.exportDOCX(revision: projection.revision, to: untouched)
+        guard try Data(contentsOf: untouched) == original else {
+            throw BackendError(message: "The untouched managed DOCX did not retain original bytes.")
+        }
+        let doc = try WritingDocument.openManagedProjection(projection)
+        guard let editor = doc.testEditor else { throw BackendError(message: "Managed paginated editor did not open.") }
+        let marker = "M2 原生編輯驗證\n"
+        editor.insertText(marker, replacementRange: NSRange(location: 0, length: 0))
+        let image = NSImage(size: NSSize(width: 8, height: 8), flipped: false) { rect in
+            NSColor.red.setFill()
+            rect.fill()
+            return true
+        }
+        doc.testPasteManagedImage(image)
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            doc.save(to: projection.markdownURL, ofType: UTType.canWordMarkdown.identifier, for: .saveOperation) { error in
+                if let error { continuation.resume(throwing: error) }
+                else { continuation.resume(returning: ()) }
+            }
+        }
+        guard let revision = doc.testManagedRevision, revision != projection.revision,
+              !doc.isDocumentEdited else {
+            throw BackendError(message: "Managed edit did not publish a new clean revision.")
+        }
+        let stored = try projection.currentMarkdown()
+        let fileProjection = try String(contentsOf: projection.markdownURL, encoding: .utf8)
+        guard stored.contains("M2 原生編輯驗證"), stored.contains("assets/pasted-"),
+              !fileProjection.contains("M2 原生編輯驗證"), try Data(contentsOf: source) == original else {
+            throw BackendError(message: "Managed editing wrote a copy instead of the authority or lost an asset.")
+        }
+        try projection.exportDOCX(revision: revision, to: destination.appendingPathComponent("Managed-edited.docx"))
+        let pdfURL = destination.appendingPathComponent("Managed-edited.pdf")
+        try doc.testExportPDF(to: pdfURL)
+        guard let pdf = CGPDFDocument(pdfURL as CFURL), pdf.numberOfPages > 0 else {
+            throw BackendError(message: "Managed PDF export did not produce a readable page.")
+        }
     }
 
     static func smoke(source: URL, destination: URL) async throws {

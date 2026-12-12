@@ -106,13 +106,13 @@ struct ContentPatch: Encodable, Sendable {
     static func between(_ base: String, _ edited: String) -> Self? {
         var beforeStart = base.startIndex
         var afterStart = edited.startIndex
-        var startBytes = 0
+        var startUnits = 0
         while beforeStart < base.endIndex, afterStart < edited.endIndex {
             let nextBefore = base.index(after: beforeStart)
             let nextAfter = edited.index(after: afterStart)
             let prefix = base[beforeStart..<nextBefore].utf8
             guard prefix.elementsEqual(edited[afterStart..<nextAfter].utf8) else { break }
-            startBytes += prefix.count
+            startUnits += base[beforeStart..<nextBefore].utf16.count
             beforeStart = nextBefore
             afterStart = nextAfter
         }
@@ -120,17 +120,17 @@ struct ContentPatch: Encodable, Sendable {
 
         var beforeEnd = base.endIndex
         var afterEnd = edited.endIndex
-        var suffixBytes = 0
+        var suffixUnits = 0
         while beforeEnd > beforeStart, afterEnd > afterStart {
             let previousBefore = base.index(before: beforeEnd)
             let previousAfter = edited.index(before: afterEnd)
             let suffix = base[previousBefore..<beforeEnd].utf8
             guard suffix.elementsEqual(edited[previousAfter..<afterEnd].utf8) else { break }
-            suffixBytes += suffix.count
+            suffixUnits += base[previousBefore..<beforeEnd].utf16.count
             beforeEnd = previousBefore
             afterEnd = previousAfter
         }
-        return Self(start: startBytes, end: base.utf8.count - suffixBytes, text: String(edited[afterStart..<afterEnd]))
+        return Self(start: startUnits, end: base.utf16.count - suffixUnits, text: String(edited[afterStart..<afterEnd]))
     }
 }
 
@@ -154,17 +154,24 @@ enum DemoError: LocalizedError {
 }
 
 struct ContentEngine: Sendable {
-    let executable: URL?
     let workspace: URL
+    private let session: NativeContentSession
+
+    init(workspace: URL) {
+        self.workspace = workspace
+        session = NativeContentSession(workspace: workspace)
+    }
 
     static func bundled() -> Self {
         let env = ProcessInfo.processInfo.environment
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let root = env["CAN_CONTENT_DEMO_HOME"].map { URL(fileURLWithPath: $0, isDirectory: true) }
             ?? appSupport.appendingPathComponent("CAN CONTENT", isDirectory: true)
-        let executable = env["CAN_CONTENT_ENGINE"].map { URL(fileURLWithPath: $0) }
-            ?? Bundle.main.url(forAuxiliaryExecutable: "canword-engine")
-        return Self(executable: executable, workspace: root.appendingPathComponent("workspace", isDirectory: true))
+        return Self(workspace: root.appendingPathComponent("workspace", isDirectory: true))
+    }
+
+    func createWorkspace() throws {
+        let _: Acknowledgement = try call("init")
     }
 
     func catalog() throws -> Catalog { try call("catalog") }
@@ -180,14 +187,60 @@ struct ContentEngine: Sendable {
     }
 
     func save(branch: String, base: String, patch: ContentPatch) throws -> Revision {
-        let answer: Commit = try temporaryFile(JSONEncoder().encode(patch)) { file in
-            try call("edit", ["--branch", branch, "--expected", base, "--patch", file.path])
-        }
+        let answer: Commit = try session.request([
+            "action": "edit_utf16", "branch": branch, "expected": base,
+            "start": patch.start, "end": patch.end, "text": patch.text
+        ])
         return answer.revision
     }
 
+    func byteRange(revision: String, selection: NSRange) throws -> Range<Int> {
+        let result: Coordinates = try session.request([
+            "action": "selection", "revision": revision,
+            "start": selection.location, "end": NSMaxRange(selection)
+        ])
+        return result.start..<result.end
+    }
+
     func importFile(_ file: URL, branch: String) throws {
-        let _: Commit = try call("import", [file.path, "--branch", branch])
+        let _: Commit = try session.request(["action": "migrate", "branch": branch, "source": file.path])
+    }
+
+    func projection(branch: String, revision: String) throws -> ManagedProjection {
+        let staging = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CAN CONTENT projection-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        do {
+            let destination = staging.appendingPathComponent("document", isDirectory: true)
+            let checkout: ProjectionReport = try session.request([
+                "action": "checkout", "revision": revision, "destination": destination.path
+            ])
+            return ManagedProjection(engine: self, branch: branch, checkout: checkout, staging: staging)
+        } catch {
+            try? FileManager.default.removeItem(at: staging)
+            throw error
+        }
+    }
+
+    func commitProjection(branch: String, revision: String, markdown: String, root: URL) throws -> Revision {
+        let answer: Commit = try session.request([
+            "action": "commit_projection", "branch": branch, "expected": revision,
+            "markdown": markdown, "assets_root": root.path
+        ])
+        return answer.revision
+    }
+
+    func exportDOCX(revision: String, to destination: URL) throws {
+        let _: Acknowledgement = try session.request([
+            "action": "export_docx", "revision": revision, "destination": destination.path
+        ])
+    }
+
+    func rollback(revision: String, to destination: URL) throws {
+        let _: Acknowledgement = try session.request([
+            "action": "rollback", "revision": revision, "destination": destination.path
+        ])
     }
 
     func createBranch(_ name: String, from revision: String) throws {
@@ -267,11 +320,11 @@ struct ContentEngine: Sendable {
         let home = workspace.deletingLastPathComponent()
         try files.createDirectory(at: home, withIntermediateDirectories: true)
         let staging = home.appendingPathComponent(".sample-\(UUID().uuidString)", isDirectory: true)
-        let sample = Self(executable: executable, workspace: staging)
+        let sample = Self(workspace: staging)
         defer { try? files.removeItem(at: staging) }
         let _: Acknowledgement = try sample.call("init")
         try temporaryFile(Data(Self.firstDraft.utf8)) { file in
-            try sample.importFile(file, branch: "main")
+            let _: Commit = try sample.call("import", [file.path, "--branch", "main"])
         }
         let first = try sample.inspect(branch: "main").snapshot
         try sample.checkpoint("first-draft", from: first.revision.id)
@@ -292,6 +345,7 @@ struct ContentEngine: Sendable {
                                range: start..<(start + first.text[sentence].utf8.count))
         }
         try sample.verify()
+        sample.session.close()
         do {
             try files.moveItem(at: staging, to: workspace)
         } catch let error as CocoaError where error.code == .fileWriteFileExists {
@@ -301,24 +355,9 @@ struct ContentEngine: Sendable {
     }
 
     private func call<T: Decodable>(_ operation: String, _ arguments: [String] = [], location: URL? = nil) throws -> T {
-        guard let executable, FileManager.default.isExecutableFile(atPath: executable.path) else {
-            throw DemoError.missingEngine
-        }
-        let process = Process()
-        process.executableURL = executable
-        process.arguments = ["content", operation, (location ?? workspace).path] + arguments
-        let stdout = Pipe()
-        process.standardOutput = stdout
-        process.standardError = FileHandle.standardError
-        try process.run()
-        let output = stdout.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        let report = try JSONDecoder().decode(Report<T>.self, from: output)
-        if let error = report.error { throw DemoError.engine(code: error.code, message: error.message) }
-        guard process.terminationStatus == 0, report.schemaVersion == 1, let data = report.data else {
-            throw DemoError.invalidResponse
-        }
-        return data
+        if let location { return try NativeContentSession.path(operation, at: location, arguments: arguments) }
+        if operation == "init" { return try NativeContentSession.path(operation, at: workspace, arguments: arguments) }
+        return try session.request(["action": "command", "operation": operation, "arguments": arguments])
     }
 
     private func temporaryFile<T>(_ data: Data, _ use: (URL) throws -> T) throws -> T {
@@ -333,15 +372,9 @@ struct ContentEngine: Sendable {
     private struct Commit: Decodable { let revision: Revision }
     private struct Sources: Decodable { let sources: [SourceRecord] }
     private struct History: Decodable { let revisions: [Revision] }
-    private struct Report<T: Decodable>: Decodable {
-        let schemaVersion: Int
-        let data: T?
-        let error: Problem?
-
-        struct Problem: Decodable {
-            let code: String
-            let message: String
-        }
+    private struct Coordinates: Decodable {
+        let start: Int
+        let end: Int
     }
 
     private static let opening = "同一份材料，可以從不同的位置開始閱讀。"
