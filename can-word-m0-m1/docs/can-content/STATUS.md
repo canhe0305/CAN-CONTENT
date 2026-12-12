@@ -1,14 +1,17 @@
 # CAN CONTENT 當前狀態與交接
 
-更新日期 2026-12-12。**M3.2 開發包 0.3.2** 已加入文字、表格和畫布切換、批次投影與獨立布局版本。91 項 Rust 測試、Swift 工作空間測試、解壓簽名檢查及 v2/v3/v4 回退通過。AppKit 啟動驗收受阻。詳見 [M3.2 操作及驗收](M3.2.md)。
+更新日期 2026-12-12。**M3.3 開發包 0.3.3** 支援未儲存草稿直接切換，表格多欄編輯及畫布新增、移動文字框。94 項 Rust 測試、Swift 無視窗測試、解壓簽名與 v2/v3/v4/v5 升級回退通過。桌面互動仍待實測。[使用及回退](M3.3.md)
+
+**M3.2 開發包 0.3.2** 已加入文字、表格和畫布切換、批次投影與獨立布局版本。91 項 Rust 測試、Swift 工作空間測試、解壓簽名檢查及 v2/v3/v4 回退通過。AppKit 啟動驗收受阻。詳見 [M3.2 操作及驗收](M3.2.md)。
 
 **M3.1 開發包 0.3.1** 已完成物件映射與回寫。85 項 Rust 測試、Swift 無視窗驗證及舊資料回退通過。AppKit 視窗驗收仍待補。上次通過完整桌面驗收的版本為 M2 macOS Demo 0.3.0。原 CAN WORD 的主線 checkout 仍在 `3c60cc2`。
 
 | 項目 | 位置或狀態 |
 | --- | --- |
 | 原始倉庫 | `~/Documents/GitHub/CAN-WORD` |
+| M3.3 功能 | `07baa17` · `can-word-m0-m1/target/m33-delivery/CAN-CONTENT-0.3.3-macOS-arm64.zip` |
 | M3.2 功能 | `c00b291` · `can-word-m0-m1/target/m32-delivery/CAN-CONTENT-0.3.2-macOS-arm64.zip` |
-| M3.2 開發分支／工作副本 | `CAN-CONTENT-M3.1` · `~/Documents/GitHub/CAN-CONTENT-M3.1`，自 `8ba4547` 分出，未合併 |
+| M3 開發分支／工作副本 | `CAN-CONTENT-M3.1` · `~/Documents/GitHub/CAN-CONTENT-M3.1`，自 `8ba4547` 分出，未合併 |
 | M3.1 核心／Swift | `f1f2be7` · `4560dc5` · [驗收、使用與回退](M3.1.md) |
 | M3.1 開發包 | `can-word-m0-m1/target/m31-delivery/CAN-CONTENT-0.3.1-macOS-arm64.zip` |
 | M2 舊分支／工作副本 | `CAN-CONTENT` · `~/.codex/worktrees/CAN-CONTENT/CAN-WORD` |
@@ -28,7 +31,7 @@
 
 ## 續做次序
 
-1. **M3.3**　沿用現有工作副本，補做 0.3.2 桌面實機驗收並擴充多欄表格、行列和單元格操作。保留 v5 備份與舊版回退。
+1. **M3.3**　用 0.3.3 實測中文輸入、鍵盤導覽、貼上、雙擊及拖動。再檢查大表性能、插刪行列與布局定位。保留 v6 備份與舊版回退。
 2. **M3.4–M3.5**　在現有 AppKit 中打通文本、基礎表格和序列畫布對同一內容版本的映射，再驗證可編輯 PPTX 新建匯出。對照軟體須能開啟，文本框和圖片須能編輯。
 3. **M4**：PPTX 原包局部回寫、XLSX 讀取及區域引用。沿用原包、版本和來源機制。
 

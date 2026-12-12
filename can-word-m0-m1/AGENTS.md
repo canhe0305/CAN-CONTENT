@@ -15,4 +15,4 @@
 - M3 保持同一 Rust 内容工作空间，在现有 Swift/AppKit 中接入文本、基础表格和序列画布的编辑映射。验收须检查三形态共享内容、常规切换无需生成 Office 文件、可编辑 PPTX 在对照软件中打开。M4 再做 PPTX 原包局部回写与 XLSX。继续保留原 DOCX、分页、导出、版本、引用及备份还原。
 - 使用副本验证迁移，使用隔离目录验证 App。更动涉及内容权威或格式时，重跑 [M2 验收](docs/can-content/M2-TESTS.md) 的相关项并记录新增证据。
 
-- M3.1 的 [物件映射与回写](docs/can-content/M3.1.md) 采用 v4。[M3.2](docs/can-content/M3.2.md) 新增 v5 布局历史、形态切换和批量投影。后续从本工作副本继续 M3.3。使用投影的 editable 和显示时的 revision，禁止用最新分支头替换过期预期版本。保留 M1/M2 工作副本、App 和迁移前快照。
+- M3.1 的 [物件映射与回写](docs/can-content/M3.1.md) 采用 v4。[M3.2](docs/can-content/M3.2.md) 新增 v5 布局历史、形态切换和批量投影。[M3.3](docs/can-content/M3.3.md) 的 v6 新增按分支和单元格地址记录的画布布局。三形态默认共享当前草稿。显式引用保留独立入口。使用投影的 editable 和显示时的 revision，禁止用最新分支头替换过期预期版本。保留 M1/M2 工作副本、App 和迁移前快照。
