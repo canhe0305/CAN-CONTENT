@@ -387,6 +387,17 @@ struct SlidesSmoke {
         step { model.noteToSlide("第二句提出本文的主要論點與方法。", page: 0, document: model.document) }
         try check(model.slidePlan.pages[0].filter { $0.only && !$0.notes }.count == 2,"sentence from the notes onto the slide")
         try check(model.slidePlan.pages.count == 1,"all on one slide")
+        // Typing on a slide keeps spaces; a box fits its text and shrinks with it; notes edit the paper.
+        step { model.draft = "# 題\n\n原本的一段文字。 <!-- can:100,100,400,300 -->\n\n<!-- can:note 提示 -->\n" }
+        var typed = model.slidePlan.pages[0][1]
+        try check(typed.height < 100,"a placed box fits its text")
+        step { model.editSlide(typed, value: "新 ", page: 0, document: model.document) }
+        typed = model.slidePlan.pages[0][1]
+        try check(model.slideWords(typed) == "新 ","a typed space stays")
+        step { model.editSlide(model.slidePlan.notes(0)[0], value: "提示 ", page: 0, document: model.document) }
+        try check(model.slideWords(model.slidePlan.notes(0)[0]) == "提示 ","a space in a prompt stays")
+        step { model.editPaper(typed, value: "論文改了。", document: model.document) }
+        try check(model.draft.contains("論文改了。 <!-- can:point~") && model.slidePlan.pages[0][1].point?.stale == true,"notes edit the paper")
         print("OK · dual editing, Unicode, CRLF, list, stale document, multi-image flow, free image and text placement, moving between slides, bold, italic, numbering, style sizes, several pictures per slide, automatic rebuild, save, reopen, DOCX, PPTX readback, new slide, Word marks, headings 3–6, tables, page breaks, multi-line paragraphs, strikethrough, underline, scripts, colour, links, Word view marks, undo across views, object copy, paste and delete, footnotes, quotes, contents, captions, tables, paragraph and page settings, highlight, clear formatting, outline, multi-line sbox placement and formatting, speaker notes, pinned slides, multiple selection, condensing, slide-only text")
     }
 }

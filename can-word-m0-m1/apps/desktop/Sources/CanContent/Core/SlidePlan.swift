@@ -201,7 +201,8 @@ extension DemoWorkspace {
         // A box only on the slide is removed with Delete, not by clearing it.
         if field.only && value.trimmingCharacters(in: .whitespaces).isEmpty { return }
         guard canWrite, expected == document, field.role != "image", !field.fixed,
-              let live = slidePlan.fields(page).first(where: { $0.line == field.line && $0.role == field.role }),
+              let live = (field.notes && slidePlan.pages.indices.contains(page) ? slidePlan.pages[page] : slidePlan.fields(page))
+                .first(where: { $0.line == field.line && $0.role == field.role }),
               live.start == field.start,
               let range = Range(NSRange(location: live.start, length: live.length), in: draft),
               draft[range].utf8.elementsEqual(live.text.utf8),
@@ -320,6 +321,22 @@ extension DemoWorkspace {
         return field.text
     }
 
+    /// Edit Word text from the speaker notes: notes show the paper's own words, so this changes the
+    /// paper (the slide follows, as for any Word edit).
+    func editPaper(_ field: SlideBlock, value: String, document expected: UUID) {
+        guard canWrite, expected == document, field.length > 0, !field.only, !field.fixed,
+              let range = Range(NSRange(location: field.start, length: field.length), in: draft),
+              draft[range].utf8.elementsEqual(field.text.utf8), value != field.text,
+              !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let before = slidePlan
+        // One paragraph stays one paragraph: blank lines would split it.
+        var text = value
+        while text.contains("\n\n") { text = text.replacingOccurrences(of: "\n\n", with: "\n") }
+        draft.replaceSubrange(range, with: text)
+        selection = NSRange(location: field.start + text.utf16.count, length: 0)
+        keepPages(before)
+    }
+
     /// Put the slide's own words into the paper, on request; the slide then follows Word again.
     func writeBack(_ field: SlideBlock, document expected: UUID) {
         guard canWrite, expected == document, field.rewritten, field.slideText,
@@ -383,8 +400,9 @@ extension DemoWorkspace {
         case .sentence(let k): point = " <!-- can:point=\(k) -->"
         case .full: point = " <!-- can:point=full -->"
         case .own(let text):
-            let safe = Self.commentSafe(text).trimmingCharacters(in: .whitespaces)
-            point = safe.isEmpty ? "" : " <!-- can:point~\(Self.textHash(field.text)):\(safe) -->"
+            // Spaces are kept: the words are saved as they are typed, a space included.
+            let safe = Self.commentSafe(text)
+            point = safe.trimmingCharacters(in: .whitespaces).isEmpty ? "" : " <!-- can:point~\(Self.textHash(field.text)):\(safe) -->"
         }
         let old = Self.pointPart(marks)
         let next = point + (old.isEmpty ? marks : marks.replacingOccurrences(of: old, with: ""))

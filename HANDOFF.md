@@ -1,10 +1,12 @@
-# CAN CONTENT 0.3.20 · Claude 工程交接
+# CAN CONTENT 0.3.21 · Claude 工程交接
 
-2026-12-13 ｜ macOS arm64，build 23 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
+2026-12-13 ｜ macOS arm64，build 24 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
 
 **先確認工作目錄。** 這是 CAN-WORD 倉庫的獨立 Git worktree。正式開發入口是下方目錄。不要在相鄰的 CAN-WORD/main 或舊 M2 工作樹上改本版本。M3.1 是分支名，目前功能進度是 M3.5。從本機工作樹繼續，未推送到遠端。
 
 **交接瞬間。** 上次看到測試分支 draft-4bc68b24 有未儲存的兩頁文字與一張測試圖，切回原分支的操作未確認完成。使用者可能已繼續操作。開始前確認畫面，保留任何未儲存變更。原長文稿只讀開啟，測試未寫回。不要為了跑測試重啟使用者的 App 或直接操作其資料庫。以下第一組指令可在不改動草稿的情況下執行。
+
+**0.3.21 更新（2026-12-13）。** (1) 擺放後的文字框高度貼合文字，會長也會縮（標記裡的 h 不再當作最小高度），匯出 PPTX 時外框也一樣。(2) 投影片文字可以打空格：存檔時不再去掉頭尾空格（setPoint、slide_line 只拿掉 `-->` 前的那一個空格）。(3) 講者備註可以編輯：點鉛筆或雙擊。提示只改備註；論文段落（全文、只留在 Word）改的是論文原文（editPaper），投影片跟著更新。(4) 縮放改成同一個手勢處理：按下時若在控制點上（contentShape 向外擴 12 pt，涵蓋凸出物件邊緣的控制點）就縮放，否則選取或移動；控制點本身不接收點擊。之前控制點有一半在可點範圍外，而且會和移動手勢搶。
 
 **0.3.20 更新（2026-12-13）。** 投影片是論文的濃縮。(1) 要點：正文段落 ≥ 80 字且至少兩句時，投影片只顯示一句（預設第一句），全文進講者備註（PPTX notesSlide）。尾端標記 ` <!-- can:point=K -->`／`=full`／`:自訂文字` 放在位置標記之前（can_conversion::point、Block.point、Block.full）；Swift setPoint，在投影片上編輯濃縮段落只會寫入自訂要點，論文不動；placeObjects 會保留要點標記。(2) 只在投影片的文字框：獨立一行 `<!-- can:only x,y,w,h 文字 -->`；講者提示：`<!-- can:note 文字 -->`。can_format 解析時略過這兩種行，所以不會進 DOCX；can_conversion 依行號插回投影片（slide_only），Block.only 為真。Word 編輯器把它們顯示成淡灰色，左側標「投影片」或「提示」。(3) 介面：Slides 標題列有「文字框」「圖片」按鈕，空白處雙擊也能新增文字框；選中物件時上方出現工具列（編輯、要點/全文、換一句、只留在 Word、刪除）；每頁下方的講者備註逐句列出，滑過一句可以「放上投影片」，也可以加入講者提示。(4) 從 PPTX 匯入的簡報：選擇其他要點句會改為另存新簡報；投影片上的改寫在匯出時直接寫進原簡報那一頁（patch 以 expected 比對）。(5) Word 是唯一來源：在投影片上編輯任何 Word 文字都只寫入投影片版本 ` <!-- can:point~hash:文字 -->`（hash 為原文的 FNV-1a，原文改過後 Point.stale 為真，工具列顯示「Word 已更新」），論文不變；工具列提供「還原原文」與「寫回 Word」。標題不把原文放進備註。投影片文字裡的 `<br>` 是換行（slide_spans），框高會計入換行（Block.breaks）。編輯框改用 TextEditor，Enter 換行，Esc 結束編輯。
 
@@ -44,7 +46,7 @@ cmp "$demo/new.pptx" "$demo/copy.pptx"
 cat "$demo/readback/document.md"
 ```
 
-無需 Office、模型、API 金鑰或 HUB。未修改的 PPTX 往返應位元組一致。需要開啟視窗時執行 `open "/Applications/CAN CONTENT.app"`。⌘N 新建、⌘O 匯入、⇧⌘I 插圖、⌘S 儲存版本、⌘E 匯出 PPTX。選「匯出」亦可取得 DOCX 或 Markdown 與附件。安裝包位於本機工程的 `target/current/CAN-CONTENT-0.3.20-macOS-arm64.zip`，不在 Git 內。
+無需 Office、模型、API 金鑰或 HUB。未修改的 PPTX 往返應位元組一致。需要開啟視窗時執行 `open "/Applications/CAN CONTENT.app"`。⌘N 新建、⌘O 匯入、⇧⌘I 插圖、⌘S 儲存版本、⌘E 匯出 PPTX。選「匯出」亦可取得 DOCX 或 Markdown 與附件。安裝包位於本機工程的 `target/current/CAN-CONTENT-0.3.21-macOS-arm64.zip`，不在 Git 內。
 
 ## 2. 使用者已定的方向
 

@@ -30,8 +30,9 @@ pub const LONG: usize = 80;
 
 /// A slide-only line: its position (None for a note), and where its text starts and ends in it.
 pub fn slide_line(line: &str) -> Option<(Option<[i64; 4]>, usize, usize)> {
-    let body = line.trim_end().strip_suffix("-->")?;
-    let end = body.trim_end().len();
+    // One space before `-->` belongs to the comment; spaces the writer typed are kept.
+    let body = line.trim_end_matches(['\r', '\n']).strip_suffix("-->")?;
+    let end = body.strip_suffix(' ').unwrap_or(body).len();
     if let Some(rest) = body.strip_prefix(ONLY) {
         let (coords, _) = rest.split_once(' ').unwrap_or((rest.trim_end(), ""));
         let v: Vec<i64> = coords
@@ -729,9 +730,9 @@ fn layout(page: &mut [Block<'_>]) -> bool {
         }
         if b.placed {
             if b.role != "image" {
-                // A placed text box grows downward when its text needs more room.
+                // A placed text box fits its text, as in Keynote: it grows and shrinks with it.
                 let rows = rows(b.weight, b.size, b.width - indent(b.role)) + b.breaks;
-                b.height = b.height.max(rows * (b.size * 3 / 2) + 10);
+                b.height = (rows * (b.size * 3 / 2) + 10).min(540 - b.y.clamp(0, 539));
             }
             continue;
         }
@@ -1357,7 +1358,7 @@ mod tests {
         let only = page.iter().find(|b| b.only && !b.notes).unwrap();
         assert_eq!(
             (only.x, only.y, only.width, only.height, only.placed),
-            (600, 100, 300, 60, true)
+            (600, 100, 300, 38, true)
         );
         assert_eq!(only.text, "**只在**投影片");
         assert!(only.spans[0].bold);

@@ -94,6 +94,8 @@ private struct SlideCard: View {
 
     @State private var prompt = ""
     @State private var addingPrompt = false
+    /// The note being edited, by its line.
+    @State private var noteEditing: Int?
 
     var body: some View {
         let notes = model.slides.notes(page)
@@ -184,7 +186,30 @@ private struct SlideCard: View {
             Text(tag).font(.system(size: 9, weight: .medium)).foregroundStyle(green)
                 .padding(.horizontal, 5).padding(.vertical, 1)
                 .background(Capsule().fill(green.opacity(0.1))).padding(.top, 2)
-            if block.only {
+            if noteEditing == block.line {
+                VStack(alignment: .leading, spacing: 4) {
+                    TextEditor(text: Binding(
+                        get: { liveNote(block).map(noteSource) ?? noteSource(block) },
+                        set: { value in
+                            guard let live = liveNote(block) else { return }
+                            if live.only { model.editSlide(live, value: value, page: page, document: document) }
+                            else { model.editPaper(live, value: value, document: document) }
+                        }))
+                        .font(.system(size: 12))
+                        .scrollContentBackground(.hidden)
+                        .frame(minHeight: 44, maxHeight: 160)
+                        .padding(4)
+                        .background(RoundedRectangle(cornerRadius: 5).fill(Color.white))
+                        .overlay(RoundedRectangle(cornerRadius: 5).stroke(green.opacity(0.5)))
+                        .onExitCommand { noteEditing = nil }
+                    HStack {
+                        Text(block.only ? "只在講者備註" : "改的是論文原文；投影片跟著更新")
+                            .font(.system(size: 10)).foregroundStyle(muted)
+                        Spacer()
+                        Button("完成") { noteEditing = nil }.controlSize(.small)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            } else if block.only {
                 Text(text).font(.system(size: 12)).foregroundStyle(Color(nsColor: slideInk).opacity(0.75))
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
@@ -197,9 +222,27 @@ private struct SlideCard: View {
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
+            if noteEditing != block.line {
+                Button { noteEditing = block.line } label: { Image(systemName: "pencil") }
+                    .buttonStyle(.borderless).foregroundStyle(muted).disabled(!model.canWrite)
+                    .help(block.only ? "編輯提示" : "編輯這段（改的是論文原文）")
+            }
             Menu { menu() } label: { Image(systemName: "ellipsis") }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
         }
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2) { if model.canWrite { noteEditing = block.line } }
+    }
+
+    /// The note's block in the current plan.
+    private func liveNote(_ b: SlideBlock) -> SlideBlock? {
+        guard model.slides.pages.indices.contains(page) else { return nil }
+        return model.slides.pages[page].first { $0.line == b.line }
+    }
+
+    /// The text a note is edited as: Markdown for Word text, the comment's words for a prompt.
+    private func noteSource(_ b: SlideBlock) -> String {
+        b.only ? DemoWorkspace.commentText(b.text) : b.text
     }
 
     /// Where each object is drawn, in slide points.
@@ -607,6 +650,8 @@ private struct FreeObject<Content: View>: View {
     @State private var pressed = false
     @State private var moved = false
     @State private var extend = false
+    /// The handle being dragged.
+    @State private var resizing: UnitPoint?
 
     /// The corners (pictures) or sides (text) that resize, as unit positions on the box.
     private var handles: [UnitPoint] {
@@ -630,18 +675,13 @@ private struct FreeObject<Content: View>: View {
             }
             .overlay {
                 if real && alone && isPicked && !moving {
+                    // Drawn only: the object's own gesture finds the handle under the pointer.
                     GeometryReader { box in
                         ForEach(handles.indices, id: \.self) { k in
                             let h = handles[k]
-                            handle()
-                                .position(x: h.x * box.size.width, y: h.y * box.size.height)
-                                // Before the move gesture of the object under it.
-                                .highPriorityGesture(resize(h))
-                                .onHover { inside in
-                                    if inside { (picture ? NSCursor.crosshair : NSCursor.resizeLeftRight).push() } else { NSCursor.pop() }
-                                }
+                            handle().position(x: h.x * box.size.width, y: h.y * box.size.height)
                         }
-                    }
+                    }.allowsHitTesting(false)
                 }
             }
             .overlay(alignment: .bottom) {
@@ -652,8 +692,17 @@ private struct FreeObject<Content: View>: View {
                         .background(Capsule().fill(green)).offset(y: 22).allowsHitTesting(false)
                 }
             }
-            .contentShape(Rectangle())
+            // With handles, the area to grab reaches past the edges, where the handles are.
+            .contentShape(Rectangle().inset(by: real && alone && isPicked ? -12 : 0))
             .onHover { hovering = $0 }
+            .onContinuousHover(coordinateSpace: .named("slide")) { phase in
+                guard real && alone && isPicked && !moving else { return }
+                if case .active(let at) = phase, handle(at: at) != nil {
+                    (picture ? NSCursor.crosshair : NSCursor.resizeLeftRight).set()
+                } else if case .active = phase {
+                    NSCursor.arrow.set()
+                }
+            }
             .offset(x: rect.minX * scale, y: rect.minY * scale)
             .modifier(BodyDrag(enabled: !isEditing, gesture: pressAndMove(real: real)))
             .simultaneousGesture(TapGesture(count: 2).onEnded {
@@ -708,7 +757,18 @@ private struct FreeObject<Content: View>: View {
             .frame(width: 24, height: 24).contentShape(Rectangle())
     }
 
-    /// Picks on press; a move starts after a few points, so a click never nudges anything.
+    /// The handle at a point of the slide (in view points), if any.
+    private func handle(at p: CGPoint) -> UnitPoint? {
+        handles.first { h in
+            let x = (base.minX + h.x * base.width) * scale, y = (base.minY + h.y * base.height) * scale
+            // Text resizes from anywhere along its side.
+            let dy = picture ? abs(p.y - y) : (p.y >= base.minY * scale - 4 && p.y <= base.maxY * scale + 4 ? 0 : 99)
+            return abs(p.x - x) <= 12 && dy <= 12
+        }
+    }
+
+    /// Picks on press; a move starts after a few points, so a click never nudges anything. Pressed
+    /// on a handle of the picked object, it resizes instead.
     private func pressAndMove(real: Bool) -> some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .named("slide"))
             .onChanged { value in
@@ -716,7 +776,15 @@ private struct FreeObject<Content: View>: View {
                     pressed = true
                     let flags = NSEvent.modifierFlags
                     extend = flags.contains(.shift) || flags.contains(.command)
-                    press(extend)
+                    if real && alone && picked && !moving && !extend, let h = handle(at: value.startLocation) {
+                        resizing = h
+                    } else {
+                        press(extend)
+                    }
+                }
+                if let h = resizing {
+                    resize(h, by: value.translation)
+                    return
                 }
                 guard real, !extend else { return }
                 if moved || hypot(value.translation.width, value.translation.height) > 3 {
@@ -725,9 +793,14 @@ private struct FreeObject<Content: View>: View {
                 }
             }
             .onEnded { _ in
+                pressed = false
+                if resizing != nil {
+                    resizing = nil
+                    commitResize()
+                    return
+                }
                 if moved { finish() }
                 release(moved, extend)
-                pressed = false
                 moved = false
             }
     }
@@ -735,38 +808,36 @@ private struct FreeObject<Content: View>: View {
     /// Resize from a corner or side; the opposite corner or side stays exactly where it is.
     /// Pictures follow the pointer along their diagonal, so the size changes smoothly whichever
     /// way the hand moves, and the proportions never change.
-    private func resize(_ h: UnitPoint) -> some Gesture {
-        DragGesture(minimumDistance: 0, coordinateSpace: .named("slide"))
-            .onChanged { value in
-                let sx: CGFloat = h.x < 0.5 ? -1 : 1, sy: CGFloat = h.y < 0.5 ? -1 : 1
-                // The fixed corner, and where the grabbed corner is now, in slide points.
-                let anchor = CGPoint(x: sx < 0 ? base.maxX : base.minX, y: sy < 0 ? base.maxY : base.minY)
-                let corner = CGPoint(x: (sx < 0 ? base.minX : base.maxX) + value.translation.width / scale,
-                                     y: (sy < 0 ? base.minY : base.maxY) + value.translation.height / scale)
-                // How far out from the anchor, measured towards the grabbed corner.
-                let out = CGPoint(x: sx * (corner.x - anchor.x), y: sy * (corner.y - anchor.y))
-                // Room on the slide in that direction.
-                let roomX = sx < 0 ? anchor.x : 960 - anchor.x, roomY = sy < 0 ? anchor.y : 540 - anchor.y
-                var w = base.width, height = base.height
-                if picture {
-                    let W = max(1, base.width), H = max(1, base.height)
-                    var t = (out.x * W + out.y * H) / (W * W + H * H)
-                    t = min(max(t, 16 / min(W, H)), roomX / W, roomY / H)
-                    w = W * t
-                    height = H * t
-                } else {
-                    w = min(max(40, out.x), roomX)
-                }
-                let x = sx < 0 ? anchor.x - w : anchor.x
-                let y = picture ? (sy < 0 ? anchor.y - height : anchor.y) : base.minY
-                live = CGRect(x: x, y: y, width: w, height: height)
-            }
-            .onEnded { _ in
-                guard let rect = live else { return }
-                model.placeObject(block, at: rect, document: document)
-                // The new size arrives with the plan; until then the object keeps it.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { live = nil }
-            }
+    private func resize(_ h: UnitPoint, by translation: CGSize) {
+        let sx: CGFloat = h.x < 0.5 ? -1 : 1, sy: CGFloat = h.y < 0.5 ? -1 : 1
+        // The fixed corner, and where the grabbed corner is now, in slide points.
+        let anchor = CGPoint(x: sx < 0 ? base.maxX : base.minX, y: sy < 0 ? base.maxY : base.minY)
+        let corner = CGPoint(x: (sx < 0 ? base.minX : base.maxX) + translation.width / scale,
+                             y: (sy < 0 ? base.minY : base.maxY) + translation.height / scale)
+        // How far out from the anchor, measured towards the grabbed corner.
+        let out = CGPoint(x: sx * (corner.x - anchor.x), y: sy * (corner.y - anchor.y))
+        // Room on the slide in that direction.
+        let roomX = sx < 0 ? anchor.x : 960 - anchor.x, roomY = sy < 0 ? anchor.y : 540 - anchor.y
+        var w = base.width, height = base.height
+        if picture {
+            let W = max(1, base.width), H = max(1, base.height)
+            var t = (out.x * W + out.y * H) / (W * W + H * H)
+            t = min(max(t, 16 / min(W, H)), roomX / W, roomY / H)
+            w = W * t
+            height = H * t
+        } else {
+            w = min(max(40, out.x), roomX)
+        }
+        let x = sx < 0 ? anchor.x - w : anchor.x
+        let y = picture ? (sy < 0 ? anchor.y - height : anchor.y) : base.minY
+        live = CGRect(x: x, y: y, width: w, height: height)
+    }
+
+    private func commitResize() {
+        guard let rect = live else { return }
+        model.placeObject(block, at: rect, document: document)
+        // The new size arrives with the plan; until then the object keeps it.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { live = nil }
     }
 }
 

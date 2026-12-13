@@ -127,12 +127,12 @@ fn a_moved_text_box_keeps_its_place_through_edits() {
         moved,
         fs::read_to_string(root.join("again/document.md")).unwrap()
     );
-    // A new deck from the same Markdown keeps the rectangle and reads back unchanged.
+    // A new deck from the same Markdown keeps the place; the box fits its text (one line).
     fs::write(root.join("again/new.md"), &moved).unwrap();
     run(root, "again/new.md", "new.pptx", true);
     run(root, "new.pptx", "third", true);
     assert_eq!(
-        moved,
+        moved.replace("360,60 -->", "360,38 -->"),
         fs::read_to_string(root.join("third/document.md")).unwrap()
     );
     // DOCX does not show the position comment.
