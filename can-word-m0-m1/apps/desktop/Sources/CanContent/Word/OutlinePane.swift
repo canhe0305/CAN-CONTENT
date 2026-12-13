@@ -11,11 +11,11 @@ struct OutlinePane: View {
         let current = model.currentHeading(in: items)
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("大綱").font(.system(size: 13, weight: .semibold))
+                Text("結構").font(mono(11, .semibold)).tracking(1)
                 Spacer()
-                Text("\(items.count) 個標題").font(.system(size: 11)).foregroundStyle(muted)
+                Text("\(items.count) 節").font(mono(10.5)).foregroundStyle(muted)
             }
-            .padding(.horizontal, 14).frame(height: 44)
+            .padding(.horizontal, 14).frame(height: 32)
             rule.frame(height: 1)
             if items.isEmpty {
                 Text("加上標題（⌥⌘1–3）後，\n文件的結構會列在這裡。")
@@ -26,7 +26,10 @@ struct OutlinePane: View {
                 ScrollViewReader { reader in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 1) {
-                            ForEach(items) { item in row(item, current: item == current).id(item.id) }
+                            let numbers = Self.numbers(items)
+                            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                                row(item, number: numbers[index], current: item == current).id(item.id)
+                            }
                         }
                         .padding(.vertical, 8)
                     }
@@ -36,24 +39,42 @@ struct OutlinePane: View {
                 }
             }
             rule.frame(height: 1)
-            Text("\(words) 字").font(.system(size: 11)).foregroundStyle(muted)
-                .padding(.horizontal, 14).frame(height: 30)
+            Text("\(words) 字").font(mono(10.5)).foregroundStyle(muted)
+                .padding(.horizontal, 14).frame(height: 26)
         }
         .frame(width: 220)
-        .background(paper)
+        .background(void)
     }
 
-    private func row(_ item: OutlineItem, current: Bool) -> some View {
+    /// Section numbers as a reader counts them: 01, 01.1, 01.1.1.
+    static func numbers(_ items: [OutlineItem]) -> [String] {
+        var counts = [0, 0, 0]
+        // A paper that starts at ## counts its ## sections as 01, 02.
+        let top = items.map(\.level).min() ?? 1
+        return items.map { item in
+            let level = min(3, max(1, item.level - top + 1))
+            counts[level - 1] += 1
+            for deeper in level..<3 { counts[deeper] = 0 }
+            let head = String(format: "%02d", counts[0])
+            return ([head] + counts[1..<level].map(String.init)).joined(separator: ".")
+        }
+    }
+
+    private func row(_ item: OutlineItem, number: String, current: Bool) -> some View {
         Button { model.jump(to: item) } label: {
-            Text(item.title)
-                .font(.system(size: item.level == 1 ? 13 : 12, weight: item.level == 1 ? .semibold : .regular))
-                .foregroundStyle(item.level == 3 ? muted : Color(red: 0.14, green: 0.18, blue: 0.15))
-                .lineLimit(2)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(number).font(mono(10, current ? .semibold : .regular))
+                    .foregroundStyle(current ? signal : muted.opacity(0.8))
+                Text(item.title)
+                    .font(.system(size: item.level == 1 ? 13 : 12, weight: item.level == 1 ? .semibold : .regular))
+                    .foregroundStyle(current ? ink : item.level == 3 ? muted : ink.opacity(0.78))
+                    .lineLimit(2)
+            }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.leading, 14 + CGFloat(item.level - 1) * 14).padding(.trailing, 10).padding(.vertical, 5)
-                .background(current ? green.opacity(0.11) : .clear)
+                .padding(.leading, 14 + CGFloat(item.level - 1) * 12).padding(.trailing, 10).padding(.vertical, 5)
+                .background(current ? Color.white.opacity(0.05) : .clear)
                 .overlay(alignment: .leading) {
-                    if current { green.frame(width: 3) }
+                    if current { signal.frame(width: 2) }
                 }
                 .contentShape(Rectangle())
         }

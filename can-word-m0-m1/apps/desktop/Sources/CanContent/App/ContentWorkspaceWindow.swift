@@ -113,15 +113,16 @@ public enum ContentWorkspaceWindow {
             self.model = model
             let window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 1190, height: 725),
-                styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                 backing: .buffered,
                 defer: false
             )
             window.title = "CAN CONTENT"
+            window.dressAsField()
             window.contentMinSize = NSSize(width: 940, height: 620)
             window.contentViewController = NSHostingController(
                 rootView: ContentView(model: model)
-                    .preferredColorScheme(.light)
+                    .preferredColorScheme(.dark)
             )
             window.setContentSize(NSSize(width: 1190, height: 725))
             window.isReleasedWhenClosed = false

@@ -1,10 +1,12 @@
-# CAN CONTENT 0.3.24 · Claude 工程交接
+# CAN CONTENT 0.3.25 · Claude 工程交接
 
-2026-12-13 ｜ macOS arm64，build 27 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
+2026-12-13 ｜ macOS arm64，build 28 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
 
 **先確認工作目錄。** 這是 CAN-WORD 倉庫的獨立 Git worktree。正式開發入口是下方目錄。不要在相鄰的 CAN-WORD/main 或舊 M2 工作樹上改本版本。M3.1 是分支名，目前功能進度是 M3.5。從本機工作樹繼續，未推送到遠端。
 
 **交接瞬間。** 上次看到測試分支 draft-4bc68b24 有未儲存的兩頁文字與一張測試圖，切回原分支的操作未確認完成。使用者可能已繼續操作。開始前確認畫面，保留任何未儲存變更。原長文稿只讀開啟，測試未寫回。不要為了跑測試重啟使用者的 App 或直接操作其資料庫。以下第一組指令可在不改動草稿的情況下執行。
+
+**0.3.25 更新（2026-12-13）。** 介面改成「場」（App/Field.swift）。使用者的方向：要媒體藝術、有激情，不要辦公用具；這個項目的出發點就是批判 Office 把物理世界（桌面、紙、資料夾、文具）整套模擬進數位世界。所以畫面以外的地方不再模擬桌面，而是顯示材料本身。(1) 深色場（void #0B0B0C）加細十字格；唯一的強調色是訊號紅 `signal`（#FF4F1F），用於游標、上了投影片的內容與正在發生的事。舊的 `green`／`paper`／`shell`／`rule`／`muted` 名稱保留，值改在 Field.swift。(2) 材料層 MaterialField：論文的 Markdown 原始碼（含隱藏標記 `<!-- can:… -->`，標記行以紅色顯示）帶行號，鋪在頁面與投影片底下，從目前投影片的段落開始；只在 slides 更新時重繪（DemoWorkspace.slidesSource）。(3) 左側「文件全貌」條 Spectrum（34 pt）：整份文件從上到下，白線＝標題，紅＝上了投影片的段落，紅頂灰塊＝濃縮成一句，灰＝只留在 Word，紅點＝只在投影片，紅線＝游標（移動時發出脈衝）。點一下或拖動跳到該段（AppKit StripClicks，視窗不在前景也接受第一下）。(4) Word 頁面拿掉陰影，改為裁切標記與「01 / 11」「210 × 297 MM」標示：頁面是一種格式，不是桌上的紙。編輯器保持淺色外觀（scroll.appearance = aqua），游標為訊號紅。(5) 頂列與標題列合一（透明標題列、fullSizeContentView，高 32 pt 對齊紅綠燈；不要加 NSToolbar，macOS 26 會把標題列撐到 66 pt 並蓋住頂列），命令用文字不用圖示：分支、結構、開啟、新增、01 WORD／02 兩者／03 SLIDES、圖片、匯出、···、版本、儲存版本（沒有可存的內容時只畫外框）。標題旁顯示版本號。DragArea 讓頂列空白處可拖動視窗、雙擊縮放。(6) 切換檢視或儲存版本時，一條紅線掃過場並寫出「→ SLIDES · 14 張」「版本 xxxxxxxx · 已寫入」（FormFlash；系統「減少動態效果」時不播）。(7) 格式列的文具圖示（螢光筆、橡皮擦、調色盤、文件、註記）改成字形：ab、Tₓ、●、A4、註¹、目錄、題。大綱改名「結構」，帶 01／01.1 編號。狀態列為等寬資料讀數。截圖測試在離屏 harness（scratchpad/sw/main8.swift）。
 
 **0.3.24 更新（2026-12-13）。** 一份論文一個檔案：`名稱.cantent`（套件，Finder 顯示為單一檔案；UTType `app.can.content.cantent`）。內容：`content.md`（論文 Markdown，App 外也能讀）、`assets/`（圖片，路徑和 content.md 的連結一致）、`history/`（版本庫，原本的 content store，是權威來源；`history/mirror.sha256` 記錄上次寫出的 content.md）。每次在 main 分支儲存版本後重寫 content.md 與 assets/。content.md 在 App 外改過時，下次開啟載入為未儲存草稿（看過一次就不再提示；捨棄後會用論文重寫 content.md）。新文件與匯入的 Word／PowerPoint／Markdown 都建立在「文件／CAN CONTENT」；「開啟」按鈕的箭頭列出最近的文件、重新命名、在 Finder 中顯示。第一次啟動會把舊的共用工作空間（Application Support/CAN CONTENT/workspace）裡每份非空文稿搬成各自的 .cantent（目前文字與圖片；舊版本記錄留在原資料庫，不刪除、不再開啟）。程式：Core/Cantent.swift；測試：content_m35_smoke 的 paper files 段落。`CAN_CONTENT_DEMO_HOME` 時檔案放在該目錄的 Papers/。
 
@@ -52,7 +54,7 @@ cmp "$demo/new.pptx" "$demo/copy.pptx"
 cat "$demo/readback/document.md"
 ```
 
-無需 Office、模型、API 金鑰或 HUB。未修改的 PPTX 往返應位元組一致。需要開啟視窗時執行 `open "/Applications/CAN CONTENT.app"`。⌘N 新建、⌘O 匯入、⇧⌘I 插圖、⌘S 儲存版本、⌘E 匯出 PPTX。選「匯出」亦可取得 DOCX 或 Markdown 與附件。安裝包位於本機工程的 `target/current/CAN-CONTENT-0.3.24-macOS-arm64.zip`，不在 Git 內。
+無需 Office、模型、API 金鑰或 HUB。未修改的 PPTX 往返應位元組一致。需要開啟視窗時執行 `open "/Applications/CAN CONTENT.app"`。⌘N 新建、⌘O 匯入、⇧⌘I 插圖、⌘S 儲存版本、⌘E 匯出 PPTX。選「匯出」亦可取得 DOCX 或 Markdown 與附件。安裝包位於本機工程的 `target/current/CAN-CONTENT-0.3.25-macOS-arm64.zip`，不在 Git 內。
 
 ## 2. 使用者已定的方向
 

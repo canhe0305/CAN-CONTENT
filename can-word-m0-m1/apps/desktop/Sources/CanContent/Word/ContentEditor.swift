@@ -34,6 +34,8 @@ struct ContentEditor: NSViewRepresentable {
         // A jump made before this editor existed is not replayed.
         context.coordinator.jumped = model.outlineJump?.count ?? 0
         scroll.borderType = .noBorder
+        // The page stays a light page inside the dark field: its selection, caret and find bar too.
+        scroll.appearance = NSAppearance(named: .aqua)
         scroll.drawsBackground = false
         scroll.autohidesScrollers = true
         scroll.scrollerStyle = .overlay
@@ -96,7 +98,7 @@ struct ContentEditor: NSViewRepresentable {
             view.replace(with: text)
         }
         view.style(model.slidePlan)
-        view.insertionPointColor = NSColor(srgbRed: 0.21, green: 0.36, blue: 0.29, alpha: 1)
+        view.insertionPointColor = signalNS
         if NSMaxRange(selection) <= text.utf16.count {
             view.setSelectedRange(selection)
             view.scrollRangeToVisible(selection)
@@ -457,18 +459,29 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
         defer { drawKeptInWord(rect) }
         let left = textContainerInset.width - A4.marginLeft
         let number: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: NSColor.tertiaryLabelColor]
+        // The page is a format the text is poured into, so it says which: no shadow pretending to be
+        // paper on a desk, but crop marks and its measurements, as a proof on the press would show.
+        let caption: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedSystemFont(ofSize: 9, weight: .regular),
+                                                      .foregroundColor: NSColor.white.withAlphaComponent(0.42)]
+        let size = "\(Int((A4.paper.width / A4.mm).rounded())) × \(Int((A4.paper.height / A4.mm).rounded())) MM"
         for k in 0..<pages {
             let sheet = NSRect(x: left, y: A4.top + CGFloat(k) * A4.pitch, width: A4.width, height: A4.height)
-            guard sheet.intersects(rect.insetBy(dx: -12, dy: -12)) else { continue }
-            NSGraphicsContext.saveGraphicsState()
-            let shadow = NSShadow()
-            shadow.shadowColor = NSColor.black.withAlphaComponent(0.09)
-            shadow.shadowBlurRadius = 6
-            shadow.shadowOffset = NSSize(width: 0, height: -2)
-            shadow.set()
+            guard sheet.intersects(rect.insetBy(dx: -24, dy: -24)) else { continue }
             NSColor.white.setFill()
             sheet.fill()
-            NSGraphicsContext.restoreGraphicsState()
+            let marks = NSBezierPath()
+            marks.lineWidth = 0.8
+            for (x, y, dx, dy) in [(sheet.minX, sheet.minY, -1.0, -1.0), (sheet.maxX, sheet.minY, 1.0, -1.0),
+                                   (sheet.minX, sheet.maxY, -1.0, 1.0), (sheet.maxX, sheet.maxY, 1.0, 1.0)] {
+                marks.move(to: NSPoint(x: x + dx * 5, y: y)); marks.line(to: NSPoint(x: x + dx * 17, y: y))
+                marks.move(to: NSPoint(x: x, y: y + dy * 5)); marks.line(to: NSPoint(x: x, y: y + dy * 17))
+            }
+            NSColor.white.withAlphaComponent(0.5).setStroke()
+            marks.stroke()
+            NSAttributedString(string: String(format: "%02d / %02d", k + 1, pages), attributes: caption)
+                .draw(at: NSPoint(x: sheet.minX + 22, y: sheet.minY - 15))
+            let measure = NSAttributedString(string: size, attributes: caption)
+            measure.draw(at: NSPoint(x: sheet.maxX - 22 - measure.size().width, y: sheet.minY - 15))
             guard A4.numbers else { continue }
             let label = NSAttributedString(string: "\(k + 1)", attributes: number)
             label.draw(at: NSPoint(x: sheet.midX - label.size().width / 2, y: sheet.maxY - A4.marginBottom / 2 - 6))
@@ -839,7 +852,7 @@ private extension DropEditor {
         guard let layoutManager, let textContainer, let length = textStorage?.length else { return }
         let origin = textContainerOrigin
         let tag: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 9, weight: .medium),
-                                                  .foregroundColor: NSColor(srgbRed: 0.21, green: 0.46, blue: 0.33, alpha: 0.9)]
+                                                  .foregroundColor: signalNS.withAlphaComponent(0.9)]
         for (range, label) in slideOnly where NSMaxRange(range) <= length {
             let glyphs = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
             let box = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
@@ -867,7 +880,7 @@ private extension DropEditor {
     func drawQuotesAndContents(_ dirty: NSRect) {
         guard let layoutManager, let textContainer, let length = textStorage?.length else { return }
         let origin = textContainerOrigin
-        NSColor(srgbRed: 0.21, green: 0.36, blue: 0.29, alpha: 0.45).setFill()
+        signalNS.withAlphaComponent(0.55).setFill()
         for line in quotes where NSMaxRange(line) <= length {
             let glyphs = layoutManager.glyphRange(forCharacterRange: line, actualCharacterRange: nil)
             let box = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)

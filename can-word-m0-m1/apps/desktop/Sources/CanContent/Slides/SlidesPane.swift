@@ -12,25 +12,25 @@ struct SlidesPane: View {
         let pickedLines = model.pickedLines
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Label("Slides", systemImage: "rectangle.on.rectangle")
-                    .font(.system(size: 15, weight: .semibold))
-                Text("\(model.activeSlide + 1) / \(count)").monospacedDigit().foregroundStyle(muted)
+                Text("SLIDES").font(mono(11, .semibold)).tracking(1)
+                Text(String(format: "%02d / %02d", model.activeSlide + 1, count)).font(mono(10.5)).foregroundStyle(muted)
                 Spacer()
-                Button("主題", systemImage: "paintpalette") { theming.toggle() }
-                    .buttonStyle(.plain).disabled(!model.canWrite)
+                Button("主題") { theming.toggle() }
+                    .buttonStyle(ChromeButton(on: theming)).disabled(!model.canWrite)
                     .help("投影片的背景顏色、文字顏色與字體（論文不受影響）")
                     .popover(isPresented: $theming, arrowEdge: .bottom) { ThemePanel(model: model) }
-                Button("文字框", systemImage: "character.textbox") {
+                Button("文字框") {
                     model.addTextBox(page: model.activeSlide, document: model.document)
-                }.buttonStyle(.plain).disabled(!model.canWrite || model.slides.pages.isEmpty)
+                }.buttonStyle(ChromeButton()).disabled(!model.canWrite || model.slides.pages.isEmpty)
                     .help("在目前這頁新增一個只在投影片上的文字框（不進論文）")
-                Button("圖片", systemImage: "photo") { chooseImages() }
-                    .buttonStyle(.plain).disabled(!model.canWrite)
+                Button("圖片") { chooseImages() }
+                    .buttonStyle(ChromeButton()).disabled(!model.canWrite)
                     .help("在目前這頁加入圖片")
-                Divider().frame(height: 16)
-                Button("新增投影片", systemImage: "plus") { model.appendSlide() }
-                    .buttonStyle(.plain).disabled(!model.canWrite)
-            }.padding(.horizontal, 20).frame(height: 44).background(paper)
+                Rectangle().fill(rule).frame(width: 1, height: 14)
+                Button("+ 投影片") { model.appendSlide() }
+                    .buttonStyle(ChromeButton()).disabled(!model.canWrite)
+                    .help("在最後新增一張投影片")
+            }.padding(.leading, 16).padding(.trailing, 10).frame(height: 32).background(void)
             rule.frame(height: 1)
             if let warning = model.slides.warning {
                 Label(warning, systemImage: "exclamationmark.triangle").font(.caption)
@@ -56,7 +56,7 @@ struct SlidesPane: View {
                 }
                 .onChange(of: model.document) { _, _ in reader.scrollTo(model.activeSlide, anchor: .top) }
             }
-        }.background(shell)
+        }
     }
 
     private func chooseImages() {
@@ -117,8 +117,7 @@ private struct SlideCard: View {
         let empty = notes.isEmpty && condensed.isEmpty
         return VStack(alignment: .leading, spacing: 8) {
             if !empty {
-                Label("講者備註", systemImage: "text.bubble")
-                    .font(.system(size: 11, weight: .medium)).foregroundStyle(muted)
+                Text("講者備註").font(mono(10, .medium)).tracking(0.6).foregroundStyle(muted)
             }
             ForEach(condensed) { b in
                 noteRow(b.full.map(\.text).joined(), tag: "全文", block: b) {
@@ -148,14 +147,14 @@ private struct SlideCard: View {
                 }
             } else if model.canWrite && document == model.document {
                 Button { addingPrompt = true } label: {
-                    Label("加入講者提示", systemImage: "plus.bubble").font(.system(size: 11))
+                    Text("+ 講者提示").font(mono(10.5))
                 }.buttonStyle(.plain).foregroundStyle(muted)
                     .help("寫一句只給自己看的提示，匯出時放進 PowerPoint／Keynote 的講者備註")
             }
         }
         .padding(.horizontal, 14).padding(.vertical, empty && !addingPrompt ? 6 : 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.white.opacity(empty ? 0.25 : 0.55))
+        .background(paper.opacity(empty ? 0.6 : 0.92))
         .overlay(Rectangle().stroke(rule, lineWidth: 1).allowsHitTesting(false))
     }
 
@@ -188,9 +187,9 @@ private struct SlideCard: View {
 
     private func noteRow<M: View>(_ text: String, tag: String, block: SlideBlock, @ViewBuilder menu: () -> M) -> some View {
         HStack(alignment: .top, spacing: 8) {
-            Text(tag).font(.system(size: 9, weight: .medium)).foregroundStyle(green)
+            Text(tag).font(mono(9, .medium)).foregroundStyle(tag == "只在 Word" ? muted : signal)
                 .padding(.horizontal, 5).padding(.vertical, 1)
-                .background(Capsule().fill(green.opacity(0.1))).padding(.top, 2)
+                .overlay(Rectangle().stroke(tag == "只在 Word" ? muted.opacity(0.5) : signal.opacity(0.6), lineWidth: 0.8)).padding(.top, 2)
             if noteEditing == block.line {
                 VStack(alignment: .leading, spacing: 4) {
                     TextEditor(text: Binding(
@@ -204,8 +203,8 @@ private struct SlideCard: View {
                         .scrollContentBackground(.hidden)
                         .frame(minHeight: 44, maxHeight: 160)
                         .padding(4)
-                        .background(RoundedRectangle(cornerRadius: 5).fill(Color.white))
-                        .overlay(RoundedRectangle(cornerRadius: 5).stroke(green.opacity(0.5)))
+                        .background(Rectangle().fill(void))
+                        .overlay(Rectangle().stroke(signal.opacity(0.6)))
                         .onExitCommand { noteEditing = nil }
                     HStack {
                         Text(block.only ? "只在講者備註" : "改的是論文原文；投影片跟著更新")
@@ -215,7 +214,7 @@ private struct SlideCard: View {
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             } else if block.only {
-                Text(text).font(.system(size: 12)).foregroundStyle(Color(nsColor: slideInk).opacity(0.75))
+                Text(text).font(.system(size: 12)).foregroundStyle(ink.opacity(0.75))
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 // A sentence at a time: point at one and put it on the slide.
@@ -328,7 +327,6 @@ private struct SlideCard: View {
             }
             .overlay(Rectangle().stroke(hovering ? green : active ? green.opacity(0.55) : rule,
                                         lineWidth: hovering ? 2 : 1).allowsHitTesting(false))
-            .shadow(color: .black.opacity(0.045), radius: 4, y: 2)
             .dropDestination(for: URL.self) { urls, location in
                 guard model.canWrite, document == model.document, !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return false }
                 // Pictures land where they are dropped, all on this slide.
@@ -639,16 +637,16 @@ private struct ObjectBar: View {
                 .disabled(blocks.allSatisfy { $0.fixed && $0.role != "image" && $0.role != "table" })
         }
         .padding(3)
-        .background(RoundedRectangle(cornerRadius: 7).fill(.regularMaterial))
-        .overlay(RoundedRectangle(cornerRadius: 7).stroke(rule, lineWidth: 1))
-        .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
-        .font(.system(size: 11))
+        .background(Rectangle().fill(void.opacity(0.94)))
+        .overlay(Rectangle().stroke(Color.white.opacity(0.16), lineWidth: 1))
+        .foregroundStyle(ink)
+        .font(mono(10.5, .medium))
     }
 
     private var divider: some View { Rectangle().fill(rule).frame(width: 1, height: 16).padding(.horizontal, 2) }
 
     private func item(_ title: String, _ icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Label(title, systemImage: icon).labelStyle(.titleAndIcon) }
+        Button(action: action) { Label(title, systemImage: icon).labelStyle(.titleOnly) }
             .buttonStyle(BarButton(on: false))
     }
 
@@ -666,8 +664,8 @@ private struct BarButton: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .padding(.horizontal, 7).padding(.vertical, 4)
-            .foregroundStyle(on ? Color.white : Color(nsColor: slideInk))
-            .background(RoundedRectangle(cornerRadius: 5).fill(on ? green : configuration.isPressed ? green.opacity(0.15) : .clear))
+            .foregroundStyle(on ? Color.black : ink)
+            .background(Rectangle().fill(on ? signal : configuration.isPressed ? signal.opacity(0.2) : .clear))
             .contentShape(Rectangle())
     }
 }
@@ -680,10 +678,10 @@ private struct SentenceRow: View {
     @State private var hovering = false
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(text).font(.system(size: 12)).foregroundStyle(Color(nsColor: slideInk).opacity(0.75))
+            Text(text).font(.system(size: 12)).foregroundStyle(ink.opacity(0.75))
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button(action: add) {
-                Label("放上投影片", systemImage: "plus").font(.system(size: 10, weight: .medium))
+                Text("+ 放上投影片").font(mono(10, .medium))
             }
             .buttonStyle(.borderless).foregroundStyle(green)
             .opacity(hovering && enabled ? 1 : 0).disabled(!enabled)

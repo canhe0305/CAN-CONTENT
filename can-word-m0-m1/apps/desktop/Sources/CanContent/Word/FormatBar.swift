@@ -8,8 +8,10 @@ struct FormatBar: View {
     var body: some View {
         // Scrolls sideways when the window is narrower than every command.
         ScrollView(.horizontal, showsIndicators: false) { commands }
-            .font(.system(size: 13))
-            .frame(height: 34).background(paper)
+            .font(.system(size: 12.5))
+            .foregroundStyle(ink.opacity(0.8))
+            .tint(ink.opacity(0.8))
+            .frame(height: 34).background(void)
     }
 
     private var commands: some View {
@@ -30,15 +32,15 @@ struct FormatBar: View {
                 Button { model.toggleScript("sup") } label: { Image(systemName: "textformat.superscript") }.help("上標（⌃⌘=）")
                 Button { model.toggleScript("sub") } label: { Image(systemName: "textformat.subscript") }.help("下標（⌃⌘-）")
                 Button { model.toggleLink() } label: { Image(systemName: "link") }.help("連結（⌘K）· 再按一次取消")
-                Button { model.toggleWrap("<mark>", "</mark>") } label: { Image(systemName: "highlighter") }.help("螢光標記（⇧⌘H）")
-                Button { model.clearFormatting() } label: { Image(systemName: "eraser") }.help("清除格式（⌃⌘0）")
+                Button { model.toggleWrap("<mark>", "</mark>") } label: { Text("ab").font(mono(11, .semibold)).padding(.horizontal, 2).background(signal.opacity(0.35)) }.help("螢光標記（⇧⌘H）")
+                Button { model.clearFormatting() } label: { Text("T\u{2093}").font(.system(size: 13, weight: .medium, design: .serif)) }.help("清除格式（⌃⌘0）")
                 Menu {
                     ForEach(textColors, id: \.1) { name, hex in
                         Button { model.setColor(hex) } label: { Label(name, systemImage: "circle.fill") }
                     }
                     Divider()
                     Button("移除顏色") { model.setColor(nil) }
-                } label: { Image(systemName: "paintpalette") }
+                } label: { Circle().fill(signal).frame(width: 9, height: 9) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("文字顏色")
                 rule.frame(width: 1, height: 18)
                 Button { model.align("left") } label: { Image(systemName: "text.alignleft") }.help("靠左（⌘{）")
@@ -72,15 +74,15 @@ struct FormatBar: View {
                     Button(model.layoutSetting("numbers") == nil ? "加上頁碼" : "移除頁碼") {
                         model.setLayout("numbers", model.layoutSetting("numbers") == nil ? "on" : nil)
                     }
-                } label: { Image(systemName: "doc.text") }
+                } label: { Text((model.layoutSetting("paper") ?? "a4").uppercased()).font(mono(11, .medium)) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("版面：紙張、方向、邊界、頁碼")
                 rule.frame(width: 1, height: 18)
-                Button { model.insertFootnote() } label: { Image(systemName: "note.text.badge.plus") }.help("插入註腳（⌥⌘F）")
-                Button { model.insertContents() } label: { Image(systemName: "list.bullet.indent") }.help("插入目錄")
+                Button { model.insertFootnote() } label: { Text("註¹").font(.system(size: 12, weight: .medium)) }.help("插入註腳（⌥⌘F）")
+                Button { model.insertContents() } label: { Text("目錄").font(.system(size: 12, weight: .medium)) }.help("插入目錄")
                 Menu {
                     Button("圖題（圖 1：…）") { model.insertCaption("圖") }
                     Button("表題（表 1：…）") { model.insertCaption("表") }
-                } label: { Image(systemName: "text.below.photo") }
+                } label: { Text("題").font(.system(size: 12, weight: .medium)) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("插入題注 · 自動編號")
                 Menu {
                     Button("插入表格") { model.insertTable() }
@@ -104,9 +106,9 @@ struct FormatBar: View {
 
     private func size(_ label: String, _ slot: Int) -> some View {
         HStack(spacing: 4) {
-            Text(label).foregroundStyle(muted)
+            Text(label).font(mono(10.5)).foregroundStyle(muted)
             Button { model.changeSize(slot, by: -1) } label: { Image(systemName: "minus") }.help("\(label)字號縮小")
-            Text("\(Int(model.slides.style[slot]))").monospacedDigit().frame(minWidth: 20)
+            Text("\(Int(model.slides.style[slot]))").font(mono(11, .semibold)).foregroundStyle(ink).frame(minWidth: 20)
             Button { model.changeSize(slot, by: 1) } label: { Image(systemName: "plus") }.help("\(label)字號放大")
         }
     }
