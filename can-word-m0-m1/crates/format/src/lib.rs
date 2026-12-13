@@ -921,9 +921,14 @@ fn project(events: &[Event<'_>], raw: &str) -> Kind {
         Tag::BlockQuote(None) => paragraphs(inner)
             .map(Kind::Quote)
             .unwrap_or_else(unsupported),
-        Tag::FootnoteDefinition(label) => paragraphs(inner)
-            .map(|content| Kind::FootnoteDef(label.to_string(), content))
-            .unwrap_or_else(unsupported),
+        // A footnote not yet written (`[^1]: ` alone) is still a footnote, empty for now.
+        Tag::FootnoteDefinition(label) => (if inner.is_empty() {
+            Some(Vec::new())
+        } else {
+            paragraphs(inner)
+        })
+        .map(|content| Kind::FootnoteDef(label.to_string(), content))
+        .unwrap_or_else(unsupported),
         _ => unsupported(),
     }
 }
@@ -1295,6 +1300,14 @@ pub fn escape_text(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_empty_footnote_is_still_a_footnote() {
+        let document = Document::parse("題[^1]\n\n[^1]: \n").unwrap();
+        assert!(
+            matches!(&document.blocks[1].kind, Kind::FootnoteDef(label, text) if label == "1" && text.is_empty())
+        );
+    }
 
     #[test]
     fn preserves_source_and_commonmark_spans() {

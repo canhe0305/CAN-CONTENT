@@ -1,10 +1,12 @@
-# CAN CONTENT 0.3.22 · Claude 工程交接
+# CAN CONTENT 0.3.23 · Claude 工程交接
 
-2026-12-13 ｜ macOS arm64，build 25 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
+2026-12-13 ｜ macOS arm64，build 26 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
 
 **先確認工作目錄。** 這是 CAN-WORD 倉庫的獨立 Git worktree。正式開發入口是下方目錄。不要在相鄰的 CAN-WORD/main 或舊 M2 工作樹上改本版本。M3.1 是分支名，目前功能進度是 M3.5。從本機工作樹繼續，未推送到遠端。
 
 **交接瞬間。** 上次看到測試分支 draft-4bc68b24 有未儲存的兩頁文字與一張測試圖，切回原分支的操作未確認完成。使用者可能已繼續操作。開始前確認畫面，保留任何未儲存變更。原長文稿只讀開啟，測試未寫回。不要為了跑測試重啟使用者的 App 或直接操作其資料庫。以下第一組指令可在不改動草稿的情況下執行。
+
+**0.3.23 更新（2026-12-13）。** 還沒寫內容的註腳（只有 `[^1]: `）不再被當成「Word 無法匯出」而擋住 DOCX 和 PPTX 匯出，現在算一個空白註腳（can_format 的 FootnoteDef 允許空內容）。下一步：每份論文一個 `.cantent` 文件（套件資料夾：content.md、media/、history.sqlite），使用者已同意。
 
 **0.3.22 更新（2026-12-13）。** (1) 投影片主題：Slides 工具列「主題」可選六組配色，或自訂背景、標題文字、內文文字顏色，以及標題字體、內文字體（黑體／宋體／楷體／系統）。設定存在文稿最後的 `<!-- can:theme bg= ink= title= head= font= -->` 一行，Word 與 DOCX 不受影響，匯出 PPTX 一併套用（表格保持白底黑字）。(2) 編輯文字框時直接看到格式（SlideTextView）：選取部分文字按 B／I／U／刪除線／上下標／顏色，只改這幾個字，而且只改投影片（存成投影片自己的文字 `can:point~hash:…`，論文不變）。存檔時把文字段交給引擎的 `can_content_markup` 轉回 Markdown。選取整個框（沒在編輯）按格式鍵，也只改投影片。(3) 投影片對齊：物件列的靠左／置中／靠右，或格式列的對齊按鈕（選取投影片物件時），只改投影片，記在行尾 `<!-- can:align=center -->`；只在投影片的文字框記在 `can:only x,y,w,h,center`。匯出新的 PPTX 寫 `algn`；既有簡報改對齊需重建。(4) 視窗標題不再顯示隱藏標記。
 
@@ -48,7 +50,7 @@ cmp "$demo/new.pptx" "$demo/copy.pptx"
 cat "$demo/readback/document.md"
 ```
 
-無需 Office、模型、API 金鑰或 HUB。未修改的 PPTX 往返應位元組一致。需要開啟視窗時執行 `open "/Applications/CAN CONTENT.app"`。⌘N 新建、⌘O 匯入、⇧⌘I 插圖、⌘S 儲存版本、⌘E 匯出 PPTX。選「匯出」亦可取得 DOCX 或 Markdown 與附件。安裝包位於本機工程的 `target/current/CAN-CONTENT-0.3.22-macOS-arm64.zip`，不在 Git 內。
+無需 Office、模型、API 金鑰或 HUB。未修改的 PPTX 往返應位元組一致。需要開啟視窗時執行 `open "/Applications/CAN CONTENT.app"`。⌘N 新建、⌘O 匯入、⇧⌘I 插圖、⌘S 儲存版本、⌘E 匯出 PPTX。選「匯出」亦可取得 DOCX 或 Markdown 與附件。安裝包位於本機工程的 `target/current/CAN-CONTENT-0.3.23-macOS-arm64.zip`，不在 Git 內。
 
 ## 2. 使用者已定的方向
 
