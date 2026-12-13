@@ -431,7 +431,7 @@ private struct SlideCard: View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
             if b.role == "list" { Text("•") }
             if b.role == "number" { Text("\(b.number).").monospacedDigit() }
-            if editing == b.line || b.length == 0 {
+            if b.length == 0 {
                 TextField(b.bold ? "輸入標題" : "輸入正文", text: Binding(
                     get: { model.slides.fields(page).first(where: { $0.line == b.line })?.text ?? b.text },
                     set: { model.editSlide(b, value: $0, page: page, document: document) }
@@ -440,6 +440,19 @@ private struct SlideCard: View {
                 .focused($focused, equals: b.line)
                 .disabled(!model.canWrite)
                 .accessibilityLabel("第 \(page + 1) 頁，\(b.heading ? "標題" : "正文")")
+            } else if editing == b.line {
+                // Return starts a new line; Esc or a click elsewhere ends the edit. Only the slide changes.
+                TextEditor(text: Binding(
+                    get: { model.slides.fields(page).first(where: { $0.line == b.line }).map(model.slideWords) ?? model.slideWords(b) },
+                    set: { model.editSlide(model.slides.fields(page).first(where: { $0.line == b.line }) ?? b, value: $0, page: page, document: document) }
+                ))
+                .scrollContentBackground(.hidden)
+                .scrollIndicators(.never)
+                .font(.system(size: size, weight: b.bold ? .bold : .regular))
+                .focused($focused, equals: b.line)
+                .disabled(!model.canWrite)
+                .padding(.leading, -5)
+                .accessibilityLabel("第 \(page + 1) 頁，\(b.heading ? "標題" : "正文")，只改投影片")
             } else {
                 // Shown as Word formats it; double-click to edit the Markdown.
                 RichLabel(spans: b.runs, size: size, heading: b.bold).allowsHitTesting(false)
@@ -465,14 +478,26 @@ private struct ObjectBar: View {
                 if b.role != "image" && b.role != "table" && !b.fixed {
                     item("編輯", "pencil") { edit(b.line) }
                 }
-                if let point = b.point, !b.only {
+                if b.rewritten {
+                    divider
+                    if b.point?.stale == true {
+                        Label("Word 已更新", systemImage: "exclamationmark.circle").foregroundStyle(.orange).padding(.horizontal, 4)
+                            .help("寫這段投影片文字之後，Word 裡的原文改過了")
+                    } else {
+                        tag("已改寫")
+                    }
+                    item("還原原文", "arrow.uturn.backward") { model.setPoint(b, .auto, document: document) }
+                        .help("丟掉投影片上的改寫，重新跟著 Word")
+                    item("寫回 Word", "arrow.up.doc") { model.writeBack(b, document: document) }
+                        .help("把投影片上的這段文字寫進論文")
+                } else if let point = b.point, !b.only, b.role == "body", point.count >= 2 || point.off {
                     divider
                     // Points or the whole paragraph, side by side: the current one is filled.
                     segment("要點", on: !point.off) { if point.off { model.setPoint(b, .sentence(0), document: document) } }
                     segment("全文", on: point.off) { if !point.off { model.setPoint(b, .full, document: document) } }
                     if !point.off && point.count >= 2 {
-                        item(point.own ? "改回原文句" : "換一句 \(point.index + 1)/\(point.count)", "arrow.triangle.2.circlepath") {
-                            model.setPoint(b, .sentence(point.own ? 0 : (point.index + 1) % point.count), document: document)
+                        item("換一句 \(point.index + 1)/\(point.count)", "arrow.triangle.2.circlepath") {
+                            model.setPoint(b, .sentence((point.index + 1) % point.count), document: document)
                         }
                     }
                 }
@@ -641,7 +666,10 @@ private struct FreeObject<Content: View>: View {
                     Button("在 Word 中編輯") { model.selection = NSRange(location: block.start, length: block.length) }
                 } else if !picture {
                     Button("編輯文字") { editing = block.line }.disabled(!model.canWrite)
-                    if let point = block.point {
+                    if block.rewritten {
+                        Button("還原成 Word 原文") { model.setPoint(block, .auto, document: document) }
+                        Button("寫回 Word") { model.writeBack(block, document: document) }
+                    } else if let point = block.point, block.role == "body" {
                         if point.off {
                             Button("只顯示要點（全文進講者備註）") { model.setPoint(block, .sentence(0), document: document) }
                         } else {

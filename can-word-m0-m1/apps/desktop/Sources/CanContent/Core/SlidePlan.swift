@@ -48,14 +48,15 @@ struct SlidePicture: Decodable, Equatable {
 /// How a long paragraph is condensed on its slide (can_conversion::Point).
 struct SlidePoint: Decodable, Equatable {
     var index = 0, count = 0
-    var own = false, off = false
-    private enum CodingKeys: String, CodingKey { case index, count, own, off }
+    var own = false, off = false, stale = false
+    private enum CodingKeys: String, CodingKey { case index, count, own, off, stale }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         index = try c.decodeIfPresent(Int.self, forKey: .index) ?? 0
         count = try c.decodeIfPresent(Int.self, forKey: .count) ?? 0
         own = try c.decodeIfPresent(Bool.self, forKey: .own) ?? false
         off = try c.decodeIfPresent(Bool.self, forKey: .off) ?? false
+        stale = try c.decodeIfPresent(Bool.self, forKey: .stale) ?? false
     }
 }
 
@@ -88,6 +89,10 @@ struct SlideBlock: Decodable, Identifiable {
     var id: Int { line }
     /// Shown condensed on the slide.
     var condensed: Bool { point.map { !$0.off } ?? false }
+    /// The slide shows its own words for this Word text.
+    var rewritten: Bool { point?.own == true }
+    /// Text whose slide words can differ from Word.
+    var slideText: Bool { length > 0 && !only && !notes && !fixed && role != "image" && role != "table" }
     private enum CodingKeys: String, CodingKey { case line, source, start, length, role, text, x, y, width, height, size, placed, number, level, spans, cells, marks, fixed, notes, picture, only, point, full }
     init(line: Int, source: Int, start: Int, length: Int, role: String, text: String,
          x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat, size: CGFloat, placed: Bool = false) {
@@ -185,9 +190,10 @@ extension DemoWorkspace {
     var activeSlide: Int { slidePlan.page(at: selection.location) }
 
     func editSlide(_ field: SlideBlock, value: String, page: Int, document expected: UUID) {
-        // A condensed paragraph: the words on the slide change, the paper does not.
-        if field.condensed {
-            if value != pointText(field) { setPoint(field, .own(value), document: expected) }
+        // Word text: the words on the slide change, the paper does not.
+        if field.slideText {
+            guard value != slideWords(field) else { return }
+            setPoint(field, value == field.text ? .auto : .own(value), document: expected)
             return
         }
         // Text inside a hidden comment: one line, and never the comment's end.
@@ -292,9 +298,45 @@ extension DemoWorkspace {
 
     /// Text that can live inside a hidden comment: one line, without the comment's end.
     static func commentSafe(_ text: String) -> String {
-        text.replacingOccurrences(of: "\r\n", with: " ").replacingOccurrences(of: "\n", with: " ")
-            .replacingOccurrences(of: "\r", with: " ").replacingOccurrences(of: "-->", with: "→")
+        text.replacingOccurrences(of: "\r\n", with: "<br>").replacingOccurrences(of: "\n", with: "<br>")
+            .replacingOccurrences(of: "\r", with: "<br>").replacingOccurrences(of: "-->", with: "→")
             .replacingOccurrences(of: "--", with: "—")
+    }
+
+    /// Comment text as it is edited: `<br>` is a line break.
+    static func commentText(_ text: String) -> String { text.replacingOccurrences(of: "<br>", with: "\n") }
+
+    /// can_conversion::text_hash.
+    static func textHash(_ text: String) -> String {
+        let h = text.utf8.reduce(UInt32(0x811c9dc5)) { ($0 ^ UInt32($1)) &* 0x0100_0193 }
+        return String(format: "%08x", h)
+    }
+
+    /// What the edit field shows for an object: the slide's own words, the sentence shown, or the
+    /// Word text as written.
+    func slideWords(_ field: SlideBlock) -> String {
+        if field.only { return Self.commentText(field.text) }
+        if field.rewritten || field.condensed { return pointText(field) }
+        return field.text
+    }
+
+    /// Put the slide's own words into the paper, on request; the slide then follows Word again.
+    func writeBack(_ field: SlideBlock, document expected: UUID) {
+        guard canWrite, expected == document, field.rewritten, field.slideText,
+              let span = Self.trailing(field, in: draft as NSString) else { return }
+        let source = NSMutableString(string: draft)
+        let marks = source.substring(with: span)
+        let part = Self.pointPart(marks)
+        let words = pointText(field)
+        let text = field.bold || field.role == "list" || field.role == "number"
+            ? words.replacingOccurrences(of: "\n", with: " ") : words
+        let before = slidePlan
+        source.replaceCharacters(in: span, with: marks.replacingOccurrences(of: part, with: ""))
+        source.replaceCharacters(in: NSRange(location: field.start, length: field.length), with: text)
+        draft = source as String
+        selection = NSRange(location: field.start + text.utf16.count, length: 0)
+        keepPages(before)
+        message = "已寫回 Word · ⌘Z 復原"
     }
 
     /// From the end of a text block to the end of its last line: its hidden trailing marks.
@@ -318,7 +360,10 @@ extension DemoWorkspace {
     func pointText(_ field: SlideBlock) -> String {
         if field.point?.own == true, let span = Self.trailing(field, in: draft as NSString) {
             let part = Self.pointPart((draft as NSString).substring(with: span))
-            if part.hasPrefix(" <!-- can:point:") { return String(part.dropFirst(16).dropLast(4)) }
+            if part.hasPrefix(" <!-- can:point:") { return Self.commentText(String(part.dropFirst(16).dropLast(4))) }
+            if part.hasPrefix(" <!-- can:point~"), let colon = part.dropFirst(16).firstIndex(of: ":") {
+                return Self.commentText(String(part[part.index(after: colon)...].dropLast(4)))
+            }
         }
         return field.runs.map(\.text).joined()
     }
@@ -326,7 +371,7 @@ extension DemoWorkspace {
     /// Show another sentence, the whole paragraph, or the writer's own words on the slide. The
     /// paragraph itself never changes.
     func setPoint(_ field: SlideBlock, _ choice: PointChoice, document expected: UUID) {
-        guard canWrite, expected == document, field.role == "body", !field.only, !field.notes, !field.fixed,
+        guard canWrite, expected == document, field.slideText,
               let range = Range(NSRange(location: field.start, length: field.length), in: draft),
               draft[range].utf8.elementsEqual(field.text.utf8),
               let span = Self.trailing(field, in: draft as NSString) else { return }
@@ -339,18 +384,20 @@ extension DemoWorkspace {
         case .full: point = " <!-- can:point=full -->"
         case .own(let text):
             let safe = Self.commentSafe(text).trimmingCharacters(in: .whitespaces)
-            point = safe.isEmpty ? "" : " <!-- can:point:\(safe) -->"
+            point = safe.isEmpty ? "" : " <!-- can:point~\(Self.textHash(field.text)):\(safe) -->"
         }
         let old = Self.pointPart(marks)
         let next = point + (old.isEmpty ? marks : marks.replacingOccurrences(of: old, with: ""))
         guard next != marks else { return }
         let caret = selection
         draft = (draft as NSString).replacingCharacters(in: span, with: next)
-        selection = caret.location <= field.end ? caret : NSRange(location: field.end, length: 0)
+        // The caret stays with the object, so its slide stays the current one.
+        selection = caret.location >= field.source && NSMaxRange(caret) <= field.end ? caret : NSRange(location: field.end, length: 0)
         keepPages(before)
         switch choice {
         case .full: message = "投影片顯示全文"
-        case .own: break
+        case .own: if !field.rewritten { message = "只改投影片 · 論文不變" }
+        case .auto where field.rewritten: message = "已還原成 Word 原文"
         default: message = "投影片只顯示要點 · 全文在講者備註"
         }
     }

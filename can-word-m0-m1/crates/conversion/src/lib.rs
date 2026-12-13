@@ -51,7 +51,29 @@ pub fn slide_line(line: &str) -> Option<(Option<[i64; 4]>, usize, usize)> {
 pub enum Choice<'a> {
     Sentence(usize),
     Full,
-    Own(&'a str),
+    /// The slide's own words, and a hash of the Word text they were written from (`~hhhhhhhh:`).
+    Own(&'a str, Option<u32>),
+}
+
+/// FNV-1a over UTF-8: notices when the Word text under the slide's own words has changed.
+pub fn text_hash(text: &str) -> u32 {
+    text.bytes().fold(0x811c_9dc5u32, |h, b| {
+        (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+    })
+}
+
+/// Runs of slide text, where `<br>` is a line break (comments hold one line).
+pub fn slide_spans(text: &str) -> Vec<Span> {
+    let mut out = Vec::new();
+    for (i, line) in text.split("<br>").enumerate() {
+        if i > 0 {
+            push_span(&mut out, Span::plain("\n"));
+        }
+        for s in spans(line) {
+            push_span(&mut out, s);
+        }
+    }
+    out
 }
 
 /// Split a trailing point marker from a text line.
@@ -64,7 +86,12 @@ pub fn point(line: &str) -> (&str, Option<Choice<'_>>) {
     };
     let spec = &rest[at + POINT.len()..];
     let choice = if let Some(own) = spec.strip_prefix(':') {
-        Choice::Own(own)
+        Choice::Own(own, None)
+    } else if let Some((hash, own)) = spec.strip_prefix('~').and_then(|s| s.split_once(':')) {
+        match u32::from_str_radix(hash, 16) {
+            Ok(h) => Choice::Own(own, Some(h)),
+            Err(_) => return (line, None),
+        }
     } else if spec == "=full" {
         Choice::Full
     } else if let Some(Ok(k)) = spec.strip_prefix('=').map(str::parse) {
@@ -92,7 +119,8 @@ fn sentences(text: &str) -> Vec<(usize, usize)> {
         i += 1;
         if end {
             // Closing quotes and brackets stay with their sentence.
-            while i < chars.len() && matches!(chars[i], '」' | '』' | '）' | ')' | '"' | '”' | '’') {
+            while i < chars.len() && matches!(chars[i], '」' | '』' | '）' | ')' | '"' | '”' | '’')
+            {
                 i += 1;
             }
             if chars[from..i].iter().any(|c| !c.is_whitespace()) {
@@ -145,6 +173,9 @@ pub struct Point {
     /// The whole paragraph is shown, by choice.
     #[serde(skip_serializing_if = "no")]
     pub off: bool,
+    /// The Word text changed after the slide's own words were written.
+    #[serde(skip_serializing_if = "no")]
+    pub stale: bool,
 }
 
 /// A Markdown image line. A free position on the slide is kept in the image title as
@@ -577,39 +608,64 @@ pub struct Block<'a> {
     pub full: Vec<Span>,
     #[serde(skip)]
     weight: i64,
+    #[serde(skip)]
+    breaks: i64,
 }
 
 impl Block<'_> {
-    /// Show one sentence of a long paragraph (or the writer's words) and keep the whole in `full`.
+    /// Show one sentence of a long paragraph, or the slide's own words for any text, and keep the
+    /// Word text in `full` (the speaker notes; not for headings).
     fn condense(&mut self, choice: Option<Choice<'_>>) {
+        let body = self.role == "body";
         let joined: String = self.spans.iter().map(|s| s.text.as_str()).collect();
-        let found = sentences(&joined);
-        let long = joined.chars().count() >= LONG && found.len() >= 2;
+        let found = if body { sentences(&joined) } else { Vec::new() };
+        let long = body && joined.chars().count() >= LONG && found.len() >= 2;
+        let at = |index| Point {
+            index,
+            count: found.len(),
+            own: false,
+            off: false,
+            stale: false,
+        };
         let (shown, point) = match choice {
-            Some(Choice::Own(own)) => (
-                spans(own),
-                Point { index: 0, count: found.len(), own: true, off: false },
+            Some(Choice::Own(own, hash)) => (
+                slide_spans(own),
+                Point {
+                    own: true,
+                    stale: hash.is_some_and(|h| h != text_hash(self.text)),
+                    ..at(0)
+                },
             ),
-            Some(Choice::Full) => {
-                self.point = Some(Point { index: 0, count: found.len(), own: false, off: true });
+            Some(Choice::Full) if body => {
+                self.point = Some(Point { off: true, ..at(0) });
                 return;
             }
             Some(Choice::Sentence(k)) if found.len() >= 2 => {
                 let k = k % found.len();
-                (slice(&self.spans, found[k].0, found[k].1), Point { index: k, count: found.len(), own: false, off: false })
+                (slice(&self.spans, found[k].0, found[k].1), at(k))
             }
-            _ if long => (
-                slice(&self.spans, found[0].0, found[0].1),
-                Point { index: 0, count: found.len(), own: false, off: false },
-            ),
+            _ if long => (slice(&self.spans, found[0].0, found[0].1), at(0)),
             _ => return,
         };
         if shown.is_empty() {
             return;
         }
-        self.full = std::mem::replace(&mut self.spans, shown);
-        self.weight = self.spans.iter().map(|s| weigh(&s.text)).sum();
+        let word = std::mem::replace(&mut self.spans, shown);
+        if !self.role.starts_with('h') {
+            self.full = word;
+        }
+        self.measure();
         self.point = Some(point);
+    }
+
+    /// Weight and line breaks of the text, for its height.
+    fn measure(&mut self) {
+        self.weight = self.spans.iter().map(|s| weigh(&s.text)).sum();
+        self.breaks = self
+            .spans
+            .iter()
+            .map(|s| s.text.matches('\n').count() as i64)
+            .sum();
     }
 }
 
@@ -674,7 +730,7 @@ fn layout(page: &mut [Block<'_>]) -> bool {
         if b.placed {
             if b.role != "image" {
                 // A placed text box grows downward when its text needs more room.
-                let rows = rows(b.weight, b.size, b.width - indent(b.role));
+                let rows = rows(b.weight, b.size, b.width - indent(b.role)) + b.breaks;
                 b.height = b.height.max(rows * (b.size * 3 / 2) + 10);
             }
             continue;
@@ -715,7 +771,7 @@ fn layout(page: &mut [Block<'_>]) -> bool {
                 })
                 .sum()
         } else {
-            rows(b.weight, b.size, b.width - indent(b.role)) * (b.size * 3 / 2) + 10
+            (rows(b.weight, b.size, b.width - indent(b.role)) + b.breaks) * (b.size * 3 / 2) + 10
         };
         y += b.height;
         if y > 500 || (heading && image && y > 146) {
@@ -907,15 +963,16 @@ impl<'a> Builder<'a> {
             point: None,
             full: Vec::new(),
             weight: 0,
+            breaks: 0,
         };
         if role != "image" && role != "table" {
             b.spans = spans(text);
-            b.weight = b.spans.iter().map(|s| weigh(&s.text)).sum();
+            b.measure();
             // Plain text needs no marks: one unmarked span that is the text itself.
             if b.spans != [Span::plain(text)] {
                 b.marks = marks(text);
             }
-            if role == "body" && !notes {
+            if !notes {
                 b.condense(choice);
             }
         }
@@ -934,6 +991,9 @@ impl<'a> Builder<'a> {
         let mut b = self.block(from, a, from + z, "body");
         b.only = true;
         b.notes = place.is_none();
+        b.spans = slide_spans(b.text);
+        b.marks.clear();
+        b.measure();
         if let Some(rect) = place {
             b.placed = true;
             (b.x, b.y, b.width, b.height) = inside(rect).into();
@@ -1275,12 +1335,30 @@ mod tests {
         let body = page.iter().find(|b| b.role == "body" && !b.only).unwrap();
         let shown: String = body.spans.iter().map(|s| s.text.as_str()).collect();
         assert_eq!(shown, "這是第一句，說明研究問題的背景與重要性。");
-        assert_eq!(body.point, Some(Point { index: 0, count: 3, own: false, off: false }));
-        assert_eq!(body.full.iter().map(|s| s.text.as_str()).collect::<String>(), long);
+        assert_eq!(
+            body.point,
+            Some(Point {
+                index: 0,
+                count: 3,
+                own: false,
+                off: false,
+                stale: false
+            })
+        );
+        assert_eq!(
+            body.full
+                .iter()
+                .map(|s| s.text.as_str())
+                .collect::<String>(),
+            long
+        );
         // The block still names the whole paragraph in the draft.
         assert_eq!(body.text, long);
         let only = page.iter().find(|b| b.only && !b.notes).unwrap();
-        assert_eq!((only.x, only.y, only.width, only.height, only.placed), (600, 100, 300, 60, true));
+        assert_eq!(
+            (only.x, only.y, only.width, only.height, only.placed),
+            (600, 100, 300, 60, true)
+        );
         assert_eq!(only.text, "**只在**投影片");
         assert!(only.spans[0].bold);
         let note = page.iter().find(|b| b.only && b.notes).unwrap();
@@ -1291,7 +1369,12 @@ mod tests {
             let p = plan(&md);
             let b = &p.pages[0][0];
             let shown: String = b.spans.iter().map(|s| s.text.as_str()).collect();
-            (shown, b.point.clone().unwrap(), b.full.is_empty(), b.text == long)
+            (
+                shown,
+                b.point.clone().unwrap(),
+                b.full.is_empty(),
+                b.text == long,
+            )
         };
         assert_eq!(pick("=1").0, "第二句提出本文的主要論點與方法。");
         let full = pick("=full");
@@ -1303,7 +1386,38 @@ mod tests {
         // A placed paragraph keeps its choice before the position.
         let md = format!("{long} <!-- can:point=2 --> <!-- can:10,20,300,60 -->\n");
         let both = plan(&md);
-        assert_eq!((both.pages[0][0].x, both.pages[0][0].point.clone().unwrap().index), (10, 2));
+        assert_eq!(
+            (
+                both.pages[0][0].x,
+                both.pages[0][0].point.clone().unwrap().index
+            ),
+            (10, 2)
+        );
+    }
+    #[test]
+    fn slide_words_never_change_the_paper() {
+        let h = text_hash("原文標題");
+        let md = format!("# 原文標題 <!-- can:point~{h:08x}:投影片標題 -->\n\n短句。 <!-- can:point~00000000:第一行<br>第二行 -->\n");
+        let p = plan(&md);
+        let (title, body) = (&p.pages[0][0], &p.pages[0][1]);
+        assert_eq!(
+            (title.text, title.spans[0].text.as_str()),
+            ("原文標題", "投影片標題")
+        );
+        assert!(title.full.is_empty() && !title.point.clone().unwrap().stale);
+        assert_eq!(body.text, "短句。");
+        assert_eq!(
+            body.spans
+                .iter()
+                .map(|s| s.text.as_str())
+                .collect::<String>(),
+            "第一行\n第二行"
+        );
+        assert!(body.point.clone().unwrap().stale);
+        assert_eq!(body.full[0].text, "短句。");
+        // A line break makes the box taller.
+        let one = plan("短句。 <!-- can:point:一行 -->\n").pages[0][0].height;
+        assert!(body.height > one);
     }
     #[test]
     fn utf16_spans() {

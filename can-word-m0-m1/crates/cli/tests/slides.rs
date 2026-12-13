@@ -371,6 +371,11 @@ fn condensed_paragraphs_and_slide_only_text() {
     let file = fs::File::open(root.join("paper.docx")).unwrap();
     let mut zip = zip::ZipArchive::new(file).unwrap();
     let mut doc = String::new();
-    std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut doc).unwrap();
-    assert!(doc.contains("第三句補充細節") && !doc.contains("只在投影片") && !doc.contains("這裡停一下"));
+    std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut doc)
+        .unwrap();
+    assert!(
+        doc.contains("第三句補充細節")
+            && !doc.contains("只在投影片")
+            && !doc.contains("這裡停一下")
+    );
 }

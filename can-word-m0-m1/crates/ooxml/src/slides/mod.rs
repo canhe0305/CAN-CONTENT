@@ -846,6 +846,8 @@ pub fn patch(raw: &[u8], md: &str) -> Result<Vec<u8>> {
         return fail("line structure changed; create a new presentation");
     }
     let mut edits = BTreeMap::<&str, Vec<(Range<usize>, String)>>::new();
+    // What the patched deck reads back as: the slide's own words in place of the Word text.
+    let mut expected: Vec<String> = new.iter().map(|l| l.to_string()).collect();
     // New hyperlinks per slide part: (relationship id, URL).
     let mut links = BTreeMap::<String, Vec<(String, String)>>::new();
     for obj in &before.objects {
@@ -873,9 +875,6 @@ pub fn patch(raw: &[u8], md: &str) -> Result<Vec<u8>> {
             move_frame(edits.entry(&obj.part).or_default(), source, frame, place)?;
             continue;
         }
-        if new[i].contains(can_conversion::POINT) && !old[i].contains(can_conversion::POINT) {
-            return fail("condensing text requires a new presentation");
-        }
         if new[i].ends_with(can_conversion::NOTES) {
             return fail("moving text to the speaker notes requires a new presentation");
         }
@@ -883,6 +882,27 @@ pub fn patch(raw: &[u8], md: &str) -> Result<Vec<u8>> {
             can_conversion::marker(old[i]),
             can_conversion::marker(new[i]),
         );
+        // In an imported deck the slide is the original: the slide's own words are its new text.
+        let shown = |line: &'_ str| -> std::result::Result<Option<String>, &'static str> {
+            match can_conversion::point(line) {
+                (_, None) => Ok(None),
+                (_, Some(can_conversion::Choice::Own(own, _))) if !own.contains("<br>") => {
+                    Ok(Some(format!("{}{own}", obj.prefix)))
+                }
+                _ => Err("condensing text requires a new presentation"),
+            }
+        };
+        let (was_own, now_own) = (shown(was)?, shown(now)?);
+        if let Some(own) = &now_own {
+            expected[i] = format!(
+                "{own}{}",
+                new_place
+                    .map(can_conversion::marker_text)
+                    .unwrap_or_default()
+            );
+        }
+        let was = was_own.as_deref().unwrap_or(was);
+        let now = now_own.as_deref().unwrap_or(now);
         if old_place != new_place {
             let place = new_place.ok_or("text position reset requires a new presentation")?;
             let frame = obj
@@ -1011,7 +1031,7 @@ pub fn patch(raw: &[u8], md: &str) -> Result<Vec<u8>> {
         *bytes = new_bytes;
     }
     let bytes = zip_parts(&package.parts)?;
-    if inspect(&bytes)?.markdown != md {
+    if inspect(&bytes)?.markdown != expected.join("\n") {
         return fail("unsupported structural or non-text change");
     }
     Ok(bytes)

@@ -22,7 +22,12 @@ struct SlidesSmoke {
         model.draft += "\n\n## 夜間\n\n- 設施\n"
         let list = model.slidePlan.pages[1][1]
         model.editSlide(list,value:"路燈",page:1,document:id)
-        try check(model.draft == "# 森林🌳\n邊界\n\n## 夜間\n\n- 路燈\n" && model.activeSlide == 1,"reverse")
+        // Words changed on a slide stay on the slide: the paper keeps its text.
+        let lamp = model.slidePlan.pages[1][1]
+        try check(model.draft.hasPrefix("# 森林🌳\n邊界\n\n## 夜間\n\n- 設施 <!-- can:point~") && lamp.runs.map(\.text).joined() == "路燈"
+                  && lamp.rewritten && model.activeSlide == 1,"slide words, paper unchanged")
+        model.writeBack(lamp, document: id)
+        try check(model.draft == "# 森林🌳\n邊界\n\n## 夜間\n\n- 路燈\n","write back to Word")
         model.editSlide(list,value:"錯誤",page:1,document:UUID())
         try check(!model.draft.contains("錯誤"),"old document")
         model.formatParagraph("- ")
@@ -35,17 +40,17 @@ struct SlidesSmoke {
         let neighbour = model.slidePlan.pages[1].first(where:{ $0.role == "image" && $0.line != picture.line })!
         let neighbourBox = model.fittedRect(neighbour).integral
         model.placeObject(picture,at:CGRect(x:610.4,y:-15,width:300,height:200),document:id)
-        let placed = model.slidePlan.pages[1].last!
+        let placed = model.slidePlan.pages[1].first(where:{ $0.line == picture.line })!
         try check(placed.placed && (placed.x,placed.y,placed.width,placed.height) == (610,0,300,200),"place image (kept on the slide)")
         try check(model.slidePlan.pages.count == 2,"placing keeps the slides")
         // As in Keynote, the other picture stays where it was (pinned), rather than taking the space.
         let pinned = model.slidePlan.pages[1].first(where:{ $0.line == neighbour.line })!
         try check(pinned.placed && abs(pinned.x - neighbourBox.minX) <= 1 && abs(pinned.width - neighbourBox.width) <= 1,"the other picture stays in place")
         model.placeObject(placed,at:CGRect(x:5000,y:5000,width:300,height:200),document:id)
-        let clamped = model.slidePlan.pages[1].last!
+        let clamped = model.slidePlan.pages[1].first(where:{ $0.line == picture.line })!
         try check(clamped.x == 660 && clamped.y == 340,"keep the whole picture on the slide")
         model.placeObject(clamped,at:CGRect(x:600,y:40,width:300,height:200),document:UUID())
-        try check(model.slidePlan.pages[1].last!.x == 660,"stale document cannot move")
+        try check(model.slidePlan.pages[1].first(where:{ $0.line == picture.line })!.x == 660,"stale document cannot move")
         // Several pictures on one slide: drop two, and move an automatic picture onto a slide with one.
         let slides = model.slidePlan.pages.count
         model.dropImages([png,png],page:0,at:CGPoint(x:480,y:300))
@@ -61,7 +66,7 @@ struct SlidesSmoke {
         try check(free.placed && free.x == 100 && free.text == item.text && model.draft.contains(item.text + " <!-- can:100,420,300,40 -->"),"place text")
         model.editSlide(free,value:"改字",page:1,document:id)
         let edited = model.slidePlan.pages[1].first(where:{ $0.line == item.line })!
-        try check(edited.text == "改字" && edited.placed && edited.x == 100,"edit placed text")
+        try check(edited.runs.map(\.text).joined() == "改字" && edited.text == item.text && edited.placed && edited.x == 100,"edit placed text on the slide")
         model.placeObject(edited,at:nil,document:id)
         try check(!model.slidePlan.pages[1].first(where:{ $0.line == item.line })!.placed,"reset text")
         model.placeObject(model.slidePlan.pages[1].first(where:{ $0.line == item.line })!,at:CGRect(x:100,y:420,width:300,height:40),document:id)
@@ -69,16 +74,16 @@ struct SlidesSmoke {
         let pagesBefore = model.slidePlan.pages.count
         let mover = model.slidePlan.pages[1].first(where:{ $0.placed && $0.role != "image" && !$0.heading })!
         model.moveObject(mover,from:1,by:-1,document:id)
-        try check(model.slidePlan.pages.count == pagesBefore && model.slidePlan.pages[0].contains(where:{ $0.text == "改字" && $0.placed }),"move to previous slide")
+        try check(model.slidePlan.pages.count == pagesBefore && model.slidePlan.pages[0].contains(where:{ $0.runs.map(\.text).joined() == "改字" && $0.placed }),"move to previous slide")
         try check(!model.draft.contains("\n\n\n"),"single blank line after move")
-        let back = model.slidePlan.pages[0].first(where:{ $0.text == "改字" })!
+        let back = model.slidePlan.pages[0].first(where:{ $0.runs.map(\.text).joined() == "改字" })!
         model.moveObject(back,from:0,by:1,document:id)
-        try check(model.slidePlan.pages[1].contains(where:{ $0.text == "改字" }),"move to next slide")
+        try check(model.slidePlan.pages[1].contains(where:{ $0.runs.map(\.text).joined() == "改字" }),"move to next slide")
         // Leftover hidden breaks are removed after moves.
         model.draft += "\n\n<!-- can:page -->\n"
-        model.moveObject(model.slidePlan.pages[1].first(where:{ $0.text == "改字" })!,from:1,by:-1,document:id)
+        model.moveObject(model.slidePlan.pages[1].first(where:{ $0.runs.map(\.text).joined() == "改字" })!,from:1,by:-1,document:id)
         try check(!model.draft.contains("<!-- can:page -->"),"tidy hidden breaks")
-        model.moveObject(model.slidePlan.pages[0].first(where:{ $0.text == "改字" })!,from:0,by:1,document:id)
+        model.moveObject(model.slidePlan.pages[0].first(where:{ $0.runs.map(\.text).joined() == "改字" })!,from:0,by:1,document:id)
         let heading = model.slidePlan.pages[1][0]
         let fixed = model.draft
         model.moveObject(heading,from:1,by:-1,document:id)
@@ -133,7 +138,7 @@ struct SlidesSmoke {
         try check(copy.draft == original && copy.slidePlan.pages.count == SlidePlan.read(original).pages.count,"reopen")
         model.draft = "# 🌳\r\n\r\n- 初稿"
         model.editSlide(model.slidePlan.pages[0][1],value:"修改",page:0,document:model.document)
-        try check(model.draft == "# 🌳\r\n\r\n- 修改","CRLF")
+        try check(model.draft.hasPrefix("# 🌳\r\n\r\n- 初稿 <!-- can:point~") && model.slidePlan.pages[0][1].runs.map(\.text).joined() == "修改","CRLF")
         model.draft = ""
         model.editSlide(model.slidePlan.fields(0)[1],value:"直接輸入",page:0,document:model.document)
         try check(model.slidePlan.pages[0][0].text == "直接輸入","body first")
@@ -359,6 +364,13 @@ struct SlidesSmoke {
         step { model.setPoint(cpara, .full, document: model.document) }
         cpara = model.slidePlan.pages[0].first(where:{ $0.role == "body" })!
         try check(!cpara.condensed && cpara.point?.off == true && cpara.placed,"whole paragraph on request")
+        // Word text changed after the slide's words were written: the slide says so.
+        step { model.setPoint(cpara, .auto, document: model.document) }
+        cpara = model.slidePlan.pages[0].first(where:{ $0.role == "body" && !$0.only })!
+        step { model.editSlide(cpara, value: "新寫法", page: 0, document: model.document) }
+        step { model.draft = model.draft.replacingOccurrences(of: "第一句說明", with: "第一句改寫說明") }
+        cpara = model.slidePlan.pages[0].first(where:{ $0.role == "body" && !$0.only })!
+        try check(cpara.rewritten && cpara.point?.stale == true && cpara.runs.map(\.text).joined() == "新寫法","Word changed under the slide's words")
         // Slide-only text boxes and presenter's notes.
         var boxLine: Int?
         step { boxLine = model.addTextBox(page: 0, document: model.document) }
@@ -366,10 +378,10 @@ struct SlidesSmoke {
         try check(sbox.line == boxLine && sbox.placed && sbox.text == "新文字" && model.slideEditRequest == sbox.line,"add a text sbox")
         step { model.editSlide(sbox, value: "只在\n投影片 -->", page: 0, document: model.document) }
         sbox = model.slidePlan.pages[0].first(where:{ $0.only && !$0.notes })!
-        try check(sbox.text == "只在 投影片 →","sbox text stays one safe line")
+        try check(sbox.text == "只在<br>投影片 →" && sbox.runs.map(\.text).joined() == "只在\n投影片 →","box text: a line break, never the comment's end")
         step { model.placeObject(sbox, at: CGRect(x: 600, y: 400, width: 300, height: 50), document: model.document) }
         sbox = model.slidePlan.pages[0].first(where:{ $0.only && !$0.notes })!
-        try check((sbox.x, sbox.y, sbox.width) == (600, 400, 300) && sbox.text == "只在 投影片 →","move a text sbox")
+        try check((sbox.x, sbox.y, sbox.width) == (600, 400, 300) && sbox.text == "只在<br>投影片 →","move a text sbox")
         step { model.addPrompt(page: 0, text: "這裡停一下", document: model.document) }
         try check(model.slidePlan.notes(0).contains { $0.only && $0.text == "這裡停一下" },"presenter's note")
         step { model.noteToSlide("第二句提出本文的主要論點與方法。", page: 0, document: model.document) }
