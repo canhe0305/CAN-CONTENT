@@ -44,6 +44,9 @@ private struct SlideCard: View {
     let document: UUID
     @State private var hovering = false
     @State private var width: CGFloat = 960
+    /// Keynote-style: click selects, drag moves, double-click edits text.
+    @State private var selected: Int?
+    @State private var editing: Int?
     @FocusState private var focused: Int?
 
     private func measure(_ value: CGFloat) {
@@ -54,6 +57,8 @@ private struct SlideCard: View {
         let blocks = model.slidePlan.fields(page)
         let active = page == model.activeSlide
         Color.white.aspectRatio(16.0 / 9.0, contentMode: .fit)
+            .contentShape(Rectangle())
+            .onTapGesture { selected = nil; editing = nil; focused = nil }
             .overlay {
                 GeometryReader { proxy in
                     let scale = proxy.size.width / 960
@@ -63,7 +68,8 @@ private struct SlideCard: View {
                             if field.role == "image" {
                                 let picture = DraftImages.path(field.text).flatMap { model.media.image($0) }
                                 FreeObject(model: model, block: field, page: page, document: document, scale: scale,
-                                           base: fitted(field, picture?.size), picture: true) { _ in
+                                           base: fitted(field, picture?.size), picture: true,
+                                           selected: $selected, editing: $editing) { _ in
                                     if let picture {
                                         Image(nsImage: picture).resizable().interpolation(.medium)
                                     } else {
@@ -74,7 +80,7 @@ private struct SlideCard: View {
                             } else {
                                 FreeObject(model: model, block: field, page: page, document: document, scale: scale,
                                            base: CGRect(x: field.x, y: field.y, width: field.width, height: field.height),
-                                           picture: false) { _ in
+                                           picture: false, selected: $selected, editing: $editing) { _ in
                                     object(field, scale: scale)
                                 }
                             }
@@ -97,36 +103,41 @@ private struct SlideCard: View {
                 model.dropImages(urls, page: page, at: CGPoint(x: location.x * scale, y: location.y * scale))
                 return true
             } isTargeted: { hovering = $0 }
-            .onChange(of: model.formatEpoch) { _, _ in focused = nil }
+            .onExitCommand { editing = nil; focused = nil; selected = nil }
+            .onChange(of: model.formatEpoch) { _, _ in editing = nil; focused = nil }
+            .onChange(of: editing) { _, line in
+                // The text field appears first, then takes focus.
+                if let line { DispatchQueue.main.async { focused = line } }
+            }
             .onChange(of: focused) { _, line in
+                guard let line else { editing = nil; return }
                 guard let block = blocks.first(where: { $0.line == line }), document == model.document else { return }
                 model.selection = NSRange(location: block.end, length: 0)
             }
     }
 
     @ViewBuilder private func object(_ b: SlideBlock, scale: CGFloat) -> some View {
+        let size = max(10, b.size * scale)
         HStack(alignment: .firstTextBaseline, spacing: 4) {
-                if b.role == "list" { Text("•") }
-                if b.role == "number" { Text("\(b.number).").monospacedDigit() }
-                ZStack(alignment: .topLeading) {
-                    TextField(b.heading ? "輸入標題" : "輸入正文", text: Binding(
-                        get: { model.slidePlan.fields(page).first(where: { $0.line == b.line })?.text ?? b.text },
-                        set: { model.editSlide(b, value: $0, page: page, document: document) }
-                    ), axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .focused($focused, equals: b.line)
-                    .disabled(!model.canWrite)
-                    // Formatted text shows bold and italic until it is clicked for editing.
-                    .opacity(focused != b.line && b.text.contains("*") ? 0.001 : 1)
-                    .accessibilityLabel("第 \(page + 1) 頁，\(b.heading ? "標題" : "正文")")
-                    if focused != b.line && b.text.contains("*") {
-                        RichLabel(text: b.text, size: max(10, b.size * scale), heading: b.heading).allowsHitTesting(false)
-                    }
-                }
+            if b.role == "list" { Text("•") }
+            if b.role == "number" { Text("\(b.number).").monospacedDigit() }
+            if editing == b.line || b.length == 0 {
+                TextField(b.heading ? "輸入標題" : "輸入正文", text: Binding(
+                    get: { model.slidePlan.fields(page).first(where: { $0.line == b.line })?.text ?? b.text },
+                    set: { model.editSlide(b, value: $0, page: page, document: document) }
+                ), axis: .vertical)
+                .textFieldStyle(.plain)
+                .focused($focused, equals: b.line)
+                .disabled(!model.canWrite)
+                .accessibilityLabel("第 \(page + 1) 頁，\(b.heading ? "標題" : "正文")")
+            } else {
+                // Shown as formatted text; double-click to edit the Markdown.
+                RichLabel(text: b.text, size: size, heading: b.heading).allowsHitTesting(false)
             }
-            .font(.system(size: max(10, b.size * scale), weight: b.heading ? .bold : .regular))
-            .padding(.vertical, 3 * scale)
-            .background(focused == b.line ? green.opacity(0.06) : Color.clear)
+        }
+        .font(.system(size: size, weight: b.heading ? .bold : .regular))
+        .padding(.vertical, 3 * scale)
+        .background(editing == b.line ? green.opacity(0.06) : Color.clear)
     }
 }
 
@@ -138,10 +149,10 @@ private func fitted(_ block: SlideBlock, _ size: CGSize?) -> CGRect {
     return CGRect(x: box.midX - w / 2, y: box.midY - h / 2, width: w, height: h)
 }
 
-/// Any object on a slide behaves like a canvas item. Pictures move by dragging their body and
-/// keep their aspect ratio; text boxes move by the grip on their left and change width on the right,
-/// so typing and selecting text still work. Releasing beyond the top or bottom edge moves the
-/// object to the previous or next slide. The Markdown changes only when a gesture ends.
+/// Any object on a slide behaves like a Keynote object: click to select, drag anywhere on it to
+/// move, drag the handle to resize (pictures keep their aspect ratio, text changes width),
+/// double-click text to edit. Releasing beyond the top or bottom edge moves the object to the
+/// previous or next slide. The Markdown changes only when a gesture ends.
 private struct FreeObject<Content: View>: View {
     @Bindable var model: DemoWorkspace
     let block: SlideBlock
@@ -150,6 +161,8 @@ private struct FreeObject<Content: View>: View {
     let scale: CGFloat
     let base: CGRect
     let picture: Bool
+    @Binding var selected: Int?
+    @Binding var editing: Int?
     @ViewBuilder let content: (CGSize) -> Content
     @State private var move = CGSize.zero
     @State private var grow: CGFloat = 0
@@ -160,36 +173,45 @@ private struct FreeObject<Content: View>: View {
         let height = picture ? base.height * width / max(1, base.width) : base.height
         let live = CGRect(x: base.minX + move.width, y: base.minY + move.height, width: width, height: height)
         let real = block.length > 0 && model.canWrite
-        let selected = model.selection.location == block.start && model.selection.length == block.length && picture
-        let show = real && (selected || hovering || move != .zero || grow != 0)
+        let isEditing = editing == block.line
+        let isSelected = selected == block.line && !isEditing
+        let dragging = move != .zero || grow != 0
         content(live.size)
             .frame(width: live.width * scale, height: live.height * scale, alignment: .topLeading)
-            .overlay(Rectangle().stroke(green.opacity(picture ? 1 : 0.5), style: StrokeStyle(lineWidth: 1, dash: picture ? [] : [4, 3]))
-                .opacity(show ? 1 : 0).allowsHitTesting(false))
+            .overlay {
+                Rectangle()
+                    .stroke(green.opacity(isSelected || dragging ? 1 : 0.35), lineWidth: isSelected || dragging ? 1.5 : 1)
+                    .opacity(real && (isSelected || dragging || (hovering && !isEditing)) ? 1 : 0)
+                    .allowsHitTesting(false)
+            }
             .overlay(alignment: picture ? .bottomTrailing : .trailing) {
-                if show {
-                    handle(picture ? "arrow.up.left.and.arrow.down.right" : "arrow.left.and.right")
-                        .offset(x: 7, y: picture ? 7 : 0)
+                if real && (isSelected || dragging) {
+                    handle()
+                        .offset(x: 5, y: picture ? 5 : 0)
                         .gesture(DragGesture(minimumDistance: 1)
                             .onChanged { grow = $0.translation.width / scale }
                             .onEnded { _ in commit(live) })
                         .help(picture ? "拖動調整大小" : "拖動調整寬度")
                 }
             }
-            .overlay(alignment: .topLeading) {
-                if show && !picture {
-                    handle("arrow.up.and.down.and.arrow.left.and.right")
-                        .offset(x: -20, y: 0)
-                        .gesture(drag(live))
-                        .help("拖動移動文字框")
-                }
-            }
             .contentShape(Rectangle())
             .onHover { hovering = $0 }
             .offset(x: live.minX * scale, y: live.minY * scale)
-            .modifier(BodyDrag(enabled: picture && real, gesture: drag(live)))
-            .onTapGesture { if picture { model.selection = NSRange(location: block.start, length: block.length) } }
+            .modifier(BodyDrag(enabled: real && !isEditing, gesture: drag(live)))
+            .onTapGesture(count: 2) {
+                guard model.canWrite, !picture else { return }
+                selected = block.line
+                editing = block.line
+            }
+            .onTapGesture {
+                selected = block.line
+                if editing != block.line { editing = nil }
+                if picture { model.selection = NSRange(location: block.start, length: block.length) }
+            }
             .contextMenu {
+                if !picture {
+                    Button("編輯文字") { selected = block.line; editing = block.line }.disabled(!model.canWrite)
+                }
                 Button("回到自動版式") { model.placeObject(block, at: nil, document: document) }
                     .disabled(!block.placed || !real)
                 Divider()
@@ -200,15 +222,15 @@ private struct FreeObject<Content: View>: View {
             }
     }
 
-    private func handle(_ symbol: String) -> some View {
-        Image(systemName: symbol).font(.system(size: 8, weight: .bold)).foregroundStyle(green)
-            .frame(width: 14, height: 14).background(.white).overlay(Rectangle().stroke(green, lineWidth: 1))
+    private func handle() -> some View {
+        Rectangle().fill(.white).frame(width: 10, height: 10).overlay(Rectangle().stroke(green, lineWidth: 1.5))
     }
 
     private func drag(_ live: CGRect) -> some Gesture {
-        DragGesture(minimumDistance: 2)
+        DragGesture(minimumDistance: 3)
             .onChanged { value in
                 guard block.length > 0, model.canWrite else { return }
+                selected = block.line
                 move = CGSize(width: value.translation.width / scale, height: value.translation.height / scale)
             }
             .onEnded { _ in

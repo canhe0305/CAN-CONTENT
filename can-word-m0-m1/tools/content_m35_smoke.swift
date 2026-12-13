@@ -34,15 +34,15 @@ struct SlidesSmoke {
         let picture = model.slidePlan.pages[1].last!
         model.placeObject(picture,at:CGRect(x:610.4,y:-15,width:300,height:200),document:id)
         let placed = model.slidePlan.pages[1].last!
-        try check(placed.placed && (placed.x,placed.y,placed.width,placed.height) == (610,-15,300,200),"place image")
+        try check(placed.placed && (placed.x,placed.y,placed.width,placed.height) == (610,0,300,200),"place image (kept on the slide)")
         try check(model.slidePlan.pages.count == 2,"placing keeps the slides")
         // The placed picture leaves the picture area to the remaining automatic one.
         try check(model.slidePlan.pages[1].first(where:{ $0.role == "image" && !$0.placed }).map { $0.width == 418 && $0.height == 340 } == true,"placed picture leaves the area")
         model.placeObject(placed,at:CGRect(x:5000,y:5000,width:300,height:200),document:id)
         let clamped = model.slidePlan.pages[1].last!
-        try check(clamped.x == 936 && clamped.y == 516,"keep a corner on the slide")
+        try check(clamped.x == 660 && clamped.y == 340,"keep the whole picture on the slide")
         model.placeObject(clamped,at:CGRect(x:600,y:40,width:300,height:200),document:UUID())
-        try check(model.slidePlan.pages[1].last!.x == 936,"stale document cannot move")
+        try check(model.slidePlan.pages[1].last!.x == 660,"stale document cannot move")
         // Several pictures on one slide: drop two, and move an automatic picture onto a slide with one.
         let slides = model.slidePlan.pages.count
         model.dropImages([png,png],page:0,at:CGPoint(x:480,y:300))
@@ -106,7 +106,7 @@ struct SlidesSmoke {
         try engine.importFile(out,branch:"roundtrip")
         let read = try engine.inspect(branch:"roundtrip").snapshot.text
         try check(read.contains("改字") && read.contains("森林🌳") && SlidePlan.read(read).pages.count == SlidePlan.read(original).pages.count,"pptx roundtrip")
-        try check(read.contains("\"can:936,516,300,200\")") && SlidePlan.read(read).pages[1].contains(where:{ $0.role == "image" && $0.placed }),"placed image roundtrip")
+        try check(read.contains("\"can:660,340,300,200\")") && SlidePlan.read(read).pages[1].contains(where:{ $0.role == "image" && $0.placed }),"placed image roundtrip")
         try check(read.contains("改字 <!-- can:100,420,300,46 -->"),"placed text roundtrip (grown for 24 pt text)")
         try check(read.contains("1. 邊*界*") && read.contains("<!-- can:style h1=48 h2=29 body=24 -->"),"formatting roundtrip")
         // Imported deck: a text edit patches the original, a structural edit rebuilds automatically.

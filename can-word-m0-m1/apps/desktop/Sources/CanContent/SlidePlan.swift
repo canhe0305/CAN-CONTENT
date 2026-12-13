@@ -111,9 +111,10 @@ extension DemoWorkspace {
               draft[range].utf8.elementsEqual(field.text.utf8) else { return }
         let before = slidePlan
         let place = rect.map { r -> [Int] in
-            let w = Int(r.width.rounded()).clamped(8, 3840), h = Int(r.height.rounded()).clamped(8, 2160)
-            // Keep at least a corner on the slide so the object can always be grabbed again.
-            return [Int(r.minX.rounded()).clamped(24 - w, 936), Int(r.minY.rounded()).clamped(24 - h, 516), w, h]
+            // Keep the whole object on the slide (as can_conversion::inside), shrinking it when larger.
+            let k = min(1, 960 / max(1, r.width), 540 / max(1, r.height))
+            let w = Int((r.width * k).rounded()).clamped(8, 960), h = Int((r.height * k).rounded()).clamped(8, 540)
+            return [Int(r.minX.rounded()).clamped(0, 960 - w), Int(r.minY.rounded()).clamped(0, 540 - h), w, h]
         }
         if field.role == "image" {
             guard let parts = DraftImages.parts(field.text) else { return }

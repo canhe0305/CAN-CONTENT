@@ -172,6 +172,17 @@ pub struct Block<'a> {
     weight: i64,
 }
 
+/// Keep a placed object wholly on the 960 × 540 slide, shrinking it (aspect kept) when larger,
+/// so nothing can be lost off the edge.
+pub fn inside([x, y, w, h]: [i64; 4]) -> [i64; 4] {
+    let scale = (960.0 / w as f64).min(540.0 / h as f64).min(1.0);
+    let (w, h) = (
+        ((w as f64) * scale).round().max(1.0) as i64,
+        ((h as f64) * scale).round().max(1.0) as i64,
+    );
+    [x.clamp(0, 960 - w), y.clamp(0, 540 - h), w, h]
+}
+
 fn indent(role: &str) -> i64 {
     match role {
         "list" => 23,
@@ -327,8 +338,8 @@ pub fn plan(md: &str) -> Plan<'_> {
             },
             weight,
         });
-        if let (Some([x, y, w, h]), Some(b)) = (place, current.last_mut()) {
-            (b.x, b.y, b.width, b.height) = (x, y, w, h);
+        if let (Some(rect), Some(b)) = (place, current.last_mut()) {
+            (b.x, b.y, b.width, b.height) = inside(rect).into();
         }
         if !layout(&mut current) {
             if current.len() > 1 {
@@ -431,7 +442,10 @@ mod tests {
         assert_eq!(p.pages.len(), 1);
         let pic = &p.pages[0][2];
         assert!(pic.placed);
-        assert_eq!((pic.x, pic.y, pic.width, pic.height), (600, -20, 300, 200));
+        // Off-slide parts are pulled back onto the slide.
+        assert_eq!((pic.x, pic.y, pic.width, pic.height), (600, 0, 300, 200));
+        assert_eq!(inside([409, 516, 418, 418]), [409, 122, 418, 418]);
+        assert_eq!(inside([0, 0, 1920, 540]), [0, 0, 960, 270]);
         assert_eq!(p.pages[0][1].width, 856);
         let auto = plan("# T\n\n正文\n\n![x](assets/a.png)");
         assert_eq!(auto.pages[0][1].width, 404);

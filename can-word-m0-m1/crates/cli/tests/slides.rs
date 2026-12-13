@@ -85,7 +85,7 @@ fn a_moved_picture_is_written_back_and_read_again() {
     run(root, "moved.pptx", "again", true);
     let again = root.join("again/document.md");
     assert_eq!(moved, fs::read_to_string(&again).unwrap());
-    let twice = moved.replace("600,40,300,200", "-30,300,150,100");
+    let twice = moved.replace("600,40,300,200", "30,300,150,100");
     fs::write(&again, &twice).unwrap();
     assert_eq!(
         run(root, "again/document.md", "twice.pptx", true)["operation"],
