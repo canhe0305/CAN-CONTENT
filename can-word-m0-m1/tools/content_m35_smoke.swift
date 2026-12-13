@@ -32,12 +32,15 @@ struct SlidesSmoke {
         try check(model.slidePlan.pages.count == 2 && model.slidePlan.pages[1].filter({ $0.role == "image" }).count == 2,"two pictures share the slide")
         // Free placement: drag a picture to a new rectangle, then store and reopen it.
         let picture = model.slidePlan.pages[1].last!
+        let neighbour = model.slidePlan.pages[1].first(where:{ $0.role == "image" && $0.line != picture.line })!
+        let neighbourBox = model.fittedRect(neighbour).integral
         model.placeObject(picture,at:CGRect(x:610.4,y:-15,width:300,height:200),document:id)
         let placed = model.slidePlan.pages[1].last!
         try check(placed.placed && (placed.x,placed.y,placed.width,placed.height) == (610,0,300,200),"place image (kept on the slide)")
         try check(model.slidePlan.pages.count == 2,"placing keeps the slides")
-        // The placed picture leaves the picture area to the remaining automatic one.
-        try check(model.slidePlan.pages[1].first(where:{ $0.role == "image" && !$0.placed }).map { $0.width == 418 && $0.height == 340 } == true,"placed picture leaves the area")
+        // As in Keynote, the other picture stays where it was (pinned), rather than taking the space.
+        let pinned = model.slidePlan.pages[1].first(where:{ $0.line == neighbour.line })!
+        try check(pinned.placed && abs(pinned.x - neighbourBox.minX) <= 1 && abs(pinned.width - neighbourBox.width) <= 1,"the other picture stays in place")
         model.placeObject(placed,at:CGRect(x:5000,y:5000,width:300,height:200),document:id)
         let clamped = model.slidePlan.pages[1].last!
         try check(clamped.x == 660 && clamped.y == 340,"keep the whole picture on the slide")
@@ -47,7 +50,8 @@ struct SlidesSmoke {
         let slides = model.slidePlan.pages.count
         model.dropImages([png,png],page:0,at:CGPoint(x:480,y:300))
         try check(model.slidePlan.pages.count == slides && model.slidePlan.pages[0].filter({ $0.role == "image" && $0.placed }).count == 2,"drop two pictures on one slide")
-        let lone = model.slidePlan.pages[1].first(where:{ $0.role == "image" && !$0.placed })!
+        // (The other picture on slide 2 was pinned in place when the first one was moved.)
+        let lone = model.slidePlan.pages[1].first(where:{ $0.role == "image" && $0.x != 660 })!
         model.moveObject(lone,from:1,by:-1,document:id)
         try check(model.slidePlan.pages[0].filter({ $0.role == "image" }).count == 3 && model.slidePlan.pages[0].allSatisfy({ $0.role != "image" || $0.placed }),"move picture onto a slide with pictures")
         // Text boxes: place, keep the marker out of the slide text, edit, reset.
@@ -63,7 +67,7 @@ struct SlidesSmoke {
         model.placeObject(model.slidePlan.pages[1].first(where:{ $0.line == item.line })!,at:CGRect(x:100,y:420,width:300,height:40),document:id)
         // Move between slides: the line travels, its position comes along, headings stay.
         let pagesBefore = model.slidePlan.pages.count
-        let mover = model.slidePlan.pages[1].first(where:{ $0.placed && $0.role != "image" })!
+        let mover = model.slidePlan.pages[1].first(where:{ $0.placed && $0.role != "image" && !$0.heading })!
         model.moveObject(mover,from:1,by:-1,document:id)
         try check(model.slidePlan.pages.count == pagesBefore && model.slidePlan.pages[0].contains(where:{ $0.text == "改字" && $0.placed }),"move to previous slide")
         try check(!model.draft.contains("\n\n\n"),"single blank line after move")
@@ -300,7 +304,7 @@ struct SlidesSmoke {
         step { model.draft = "# 段落\n\n第一行文字\n第二行文字\n\n下一段\n" }
         let lines = model.slidePlan.pages[0].first(where:{ $0.text.hasPrefix("第一行") })!
         step { model.placeObject(lines,at:CGRect(x:80,y:300,width:500,height:80),document:model.document) }
-        try check(model.draft == "# 段落\n\n第一行文字\n第二行文字 <!-- can:80,300,500,80 -->\n\n下一段\n","place multi-line paragraph")
+        try check(model.draft.contains("\n第一行文字\n第二行文字 <!-- can:80,300,500,80 -->\n\n"),"place multi-line paragraph")
         try check(model.slidePlan.pages[0].contains(where:{ $0.placed && $0.x == 80 && $0.text.hasPrefix("第一行") }),"multi-line paragraph is placed")
         // The caret at the end of a box over two lines (as after editing it on a slide): bold takes the whole box.
         let box = model.slidePlan.pages[0].first(where:{ $0.text.hasPrefix("第一行") })!
@@ -318,6 +322,26 @@ struct SlidesSmoke {
         try check(model.draft == "# 題目\n\n重點\n\n完整的論證。\n" && model.slidePlan.notes(0).isEmpty,"put a note back on the slide")
         model.undo.undo()
         try check(model.draft.hasSuffix("完整的論證。 <!-- can:notes -->\n"),"undo puts it back in the notes")
-        print("OK · dual editing, Unicode, CRLF, list, stale document, multi-image flow, free image and text placement, moving between slides, bold, italic, numbering, style sizes, several pictures per slide, automatic rebuild, save, reopen, DOCX, PPTX readback, new slide, Word marks, headings 3–6, tables, page breaks, multi-line paragraphs, strikethrough, underline, scripts, colour, links, Word view marks, undo across views, object copy, paste and delete, footnotes, quotes, contents, captions, tables, paragraph and page settings, highlight, clear formatting, outline, multi-line box placement and formatting, speaker notes")
+        // Keynote-style placing: moving one object pins the rest of its slide, in one undo step.
+        step { model.draft = "# 題\n\n甲\n\n乙\n\n丙\n" }
+        let first = model.slidePlan.pages[0].first(where:{ $0.text == "甲" })!
+        let restBefore = model.slidePlan.pages[0].filter { $0.text == "乙" || $0.text == "丙" }.map { CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height) }
+        step { model.placeObject(first, at: CGRect(x: 500, y: 300, width: 300, height: 60), document: model.document) }
+        let rest = model.slidePlan.pages[0].filter { $0.text == "乙" || $0.text == "丙" }
+        try check(rest.allSatisfy(\.placed) && rest.map { CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height).origin } == restBefore.map(\.origin),"moving one object leaves the others in place")
+        model.undo.undo()
+        try check(model.draft == "# 題\n\n甲\n\n乙\n\n丙\n","one undo step restores the slide")
+        // Several picked: format, nudge and delete act on all of them.
+        let pair = model.slidePlan.pages[0].filter { $0.text == "乙" || $0.text == "丙" }.map(\.line)
+        model.pick(page: 0, lines: pair)
+        step { model.toggleInline("**") }
+        try check(model.draft.contains("**乙**") && model.draft.contains("**丙**") && !model.draft.contains("**甲**"),"bold every picked object")
+        step { model.nudge(dx: 10, dy: 0) }
+        let nudged = model.slidePlan.pages[0].filter { pair.contains($0.line) }
+        try check(nudged.count == 2 && nudged.allSatisfy { $0.placed && $0.x == 62 },"nudge picked objects")
+        model.pick(page: 0, lines: pair)
+        step { model.deleteObject() }
+        try check(!model.draft.contains("乙") && !model.draft.contains("丙") && model.draft.contains("甲"),"delete every picked object")
+        print("OK · dual editing, Unicode, CRLF, list, stale document, multi-image flow, free image and text placement, moving between slides, bold, italic, numbering, style sizes, several pictures per slide, automatic rebuild, save, reopen, DOCX, PPTX readback, new slide, Word marks, headings 3–6, tables, page breaks, multi-line paragraphs, strikethrough, underline, scripts, colour, links, Word view marks, undo across views, object copy, paste and delete, footnotes, quotes, contents, captions, tables, paragraph and page settings, highlight, clear formatting, outline, multi-line box placement and formatting, speaker notes, pinned slides, multiple selection")
     }
 }

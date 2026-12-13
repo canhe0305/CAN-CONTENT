@@ -180,37 +180,134 @@ extension DemoWorkspace {
     /// Store a free position for an object, in points on the 960 × 540 slide; nil returns it to the
     /// automatic layout. Pictures keep it in the image title, text in a trailing `<!-- can:… -->`.
     func placeObject(_ field: SlideBlock, at rect: CGRect?, document expected: UUID) {
-        guard canWrite, expected == document, field.length > 0, !field.fixed,
-              let range = Range(NSRange(location: field.start, length: field.length), in: draft),
-              draft[range].utf8.elementsEqual(field.text.utf8) else { return }
+        placeObjects([(field, rect)], document: expected)
+    }
+
+    /// Place several objects in one edit (one undo step). The first time an object on a slide is
+    /// placed by hand, the others on that slide are pinned where they are, as in Keynote: moving one
+    /// never makes the rest flow into its old place.
+    func placeObjects(_ items: [(SlideBlock, CGRect?)], document expected: UUID) {
+        // Tables and Word image directives keep their place; they change in Word.
+        let items = items.filter { $0.0.length > 0 && !$0.0.fixed }
+        guard canWrite, expected == document, !items.isEmpty else { return }
         let before = slidePlan
-        let place = rect.map { r -> [Int] in
-            // Keep the whole object on the slide (as can_conversion::inside), shrinking it when larger.
-            let k = min(1, 960 / max(1, r.width), 540 / max(1, r.height))
-            let w = Int((r.width * k).rounded()).clamped(8, 960), h = Int((r.height * k).rounded()).clamped(8, 540)
-            return [Int(r.minX.rounded()).clamped(0, 960 - w), Int(r.minY.rounded()).clamped(0, 540 - h), w, h]
+        var all = items
+        if items.contains(where: { $0.1 != nil }) {
+            let moved = Set(items.map(\.0.line))
+            let pages = Set(items.compactMap { item in slidePlan.pages.firstIndex { $0.contains { $0.line == item.0.line } } })
+            for page in pages.sorted() {
+                for b in slidePlan.pages[page] where !b.placed && !b.fixed && !b.notes && b.length > 0 && !moved.contains(b.line) {
+                    all.append((b, fittedRect(b)))
+                }
+            }
         }
-        if field.role == "image" {
-            guard let parts = DraftImages.parts(field.text) else { return }
-            let line = DraftImages.line(alt: parts.alt, path: parts.path, place: place)
-            guard line != field.text else { return }
-            draft.replaceSubrange(range, with: line)
-            selection = NSRange(location: field.start, length: line.utf16.count)
-        } else {
-            // The marker sits between the text and the end of its last line (a paragraph may run
-            // over several lines).
-            let source = draft as NSString
-            var end = NSMaxRange(source.lineRange(for: NSRange(location: min(field.end, source.length), length: 0)))
-            while end > field.end, let c = Unicode.Scalar(source.character(at: end - 1)), c == "\n" || c == "\r" { end -= 1 }
-            let marker = place.map { " <!-- can:\($0[0]),\($0[1]),\($0[2]),\($0[3]) -->" } ?? ""
-            guard end >= field.end else { return }
-            let span = NSRange(location: field.end, length: end - field.end)
-            guard source.substring(with: span) != marker else { return }
-            draft = source.replacingCharacters(in: span, with: marker)
-            selection = NSRange(location: field.end, length: 0)
+        let source = NSMutableString(string: draft)
+        var changed = false
+        // From the end, so earlier offsets stay valid.
+        for (field, rect) in all.sorted(by: { $0.0.start > $1.0.start }) {
+            guard field.length > 0, !field.fixed, NSMaxRange(NSRange(location: field.start, length: field.length)) <= source.length,
+                  source.substring(with: NSRange(location: field.start, length: field.length)) == field.text else { continue }
+            let place = rect.map { r -> [Int] in
+                // Keep the whole object on the slide (as can_conversion::inside), shrinking it when larger.
+                let k = min(1, 960 / max(1, r.width), 540 / max(1, r.height))
+                let w = Int((r.width * k).rounded()).clamped(8, 960), h = Int((r.height * k).rounded()).clamped(8, 540)
+                return [Int(r.minX.rounded()).clamped(0, 960 - w), Int(r.minY.rounded()).clamped(0, 540 - h), w, h]
+            }
+            if field.role == "image" {
+                guard let parts = DraftImages.parts(field.text) else { continue }
+                let line = DraftImages.line(alt: parts.alt, path: parts.path, place: place)
+                guard line != field.text else { continue }
+                source.replaceCharacters(in: NSRange(location: field.start, length: field.length), with: line)
+            } else {
+                // The marker sits between the text and the end of its last line (a paragraph may run
+                // over several lines).
+                var end = NSMaxRange(source.lineRange(for: NSRange(location: min(field.end, source.length), length: 0)))
+                while end > field.end, let c = Unicode.Scalar(source.character(at: end - 1)), c == "\n" || c == "\r" { end -= 1 }
+                let marker = place.map { " <!-- can:\($0[0]),\($0[1]),\($0[2]),\($0[3]) -->" } ?? ""
+                guard end >= field.end else { continue }
+                let span = NSRange(location: field.end, length: end - field.end)
+                guard source.substring(with: span) != marker else { continue }
+                source.replaceCharacters(in: span, with: marker)
+            }
+            changed = true
+        }
+        guard changed else { return }
+        let caret = items[0].0
+        draft = source as String
+        if let now = slidePlan.pages.joined().first(where: { $0.line == caret.line }) {
+            selection = NSRange(location: now.start, length: now.length)
         }
         keepPages(before)
-        message = place == nil ? "已回到自動版式" : "已移動 · ⌘S 儲存"
+        message = items.allSatisfy({ $0.1 == nil }) ? "已回到自動版式" : "已移動 · ⌘Z 復原"
+    }
+
+    /// Every object on a slide back to the automatic layout.
+    func resetSlide(_ page: Int, document expected: UUID) {
+        guard slidePlan.pages.indices.contains(page) else { return }
+        placeObjects(slidePlan.pages[page].filter { $0.placed && !$0.fixed }.map { ($0, nil) }, document: expected)
+    }
+
+    /// The objects picked on one slide, in the current plan.
+    var pickedBlocks: [SlideBlock] {
+        guard let picked = pickedObject, picked.document == document, slidePlan.pages.indices.contains(picked.page) else { return [] }
+        let lines = pickedLines.union([picked.line])
+        return slidePlan.pages[picked.page].filter { lines.contains($0.line) && $0.length > 0 }
+    }
+
+    /// Pick an object on a slide: alone, or added to (or taken from) the others with Shift or ⌘.
+    func pick(page: Int, line: Int?, extend: Bool) {
+        guard let line else {
+            if pickedObject?.page == page || !extend { pickedObject = nil; pickedLines = [] }
+            return
+        }
+        if extend, let picked = pickedObject, picked.page == page, picked.document == document {
+            var lines = pickedLines.union([picked.line])
+            if lines.contains(line), lines.count > 1 { lines.remove(line) } else { lines.insert(line) }
+            pickedLines = lines
+            pickedObject = PickedObject(document: document, page: page, line: lines.contains(line) ? line : lines.first!)
+        } else {
+            if pickedLines != [line] { pickedLines = [line] }
+            let next = PickedObject(document: document, page: page, line: line)
+            if pickedObject != next { pickedObject = next }
+        }
+        // The text of the last one picked is the selection, so the format bar changes it.
+        if let b = slidePlan.pages.indices.contains(page) ? slidePlan.pages[page].first(where: { $0.line == pickedObject?.line }) : nil,
+           b.length > 0 {
+            let range = NSRange(location: b.start, length: b.length)
+            if selection != range { selectionFromSlides = true; selection = range }
+        }
+    }
+
+    /// Pick several objects at once (a drag around them on the slide).
+    func pick(page: Int, lines: [Int]) {
+        guard let first = lines.first else { pickedObject = nil; pickedLines = []; return }
+        pickedLines = Set(lines)
+        pickedObject = PickedObject(document: document, page: page, line: first)
+    }
+
+    /// Arrow keys: move the picked objects by a point, or ten with Shift.
+    func nudge(dx: CGFloat, dy: CGFloat) {
+        let blocks = pickedBlocks.filter { !$0.fixed }
+        guard !blocks.isEmpty else { return }
+        placeObjects(blocks.map { ($0, fittedRect($0).offsetBy(dx: dx, dy: dy)) }, document: document)
+    }
+
+    /// Run a format command on every picked text object (when more than one is picked); false
+    /// when there is nothing to fan out to, so the command acts on the selection as usual.
+    func fanOut(_ command: () -> Void) -> Bool {
+        guard !fanning, pickedLines.count > 1 else { return false }
+        let blocks = pickedBlocks.filter { $0.role != "image" && !$0.fixed }.sorted { $0.start > $1.start }
+        guard blocks.count > 1 else { return false }
+        fanning = true
+        defer { fanning = false }
+        let lines = blocks.map(\.line)
+        // From the last, so the offsets of the earlier ones still hold.
+        for line in lines {
+            guard let b = slidePlan.pages.joined().first(where: { $0.line == line }) else { continue }
+            selection = NSRange(location: b.start, length: b.length)
+            command()
+        }
+        return true
     }
 
     /// Keep a paragraph in Word only (off the slide, in its speaker notes), or put it back on the
@@ -386,24 +483,36 @@ extension DemoWorkspace {
 
     func copyObject() {
         guard let (_, block) = liveObject() else { return }
-        let text = (draft as NSString).substring(with: objectRange(block)).trimmingCharacters(in: .newlines)
+        let blocks = pickedBlocks.count > 1 ? pickedBlocks.sorted { $0.start < $1.start } : [block]
+        let text = blocks.map { (draft as NSString).substring(with: objectRange($0)).trimmingCharacters(in: .newlines) }
+            .joined(separator: "\n\n")
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
         message = "已複製物件"
     }
 
     func deleteObject() {
-        guard canWrite, let (_, block) = liveObject(), !block.fixed || block.role == "image" || block.role == "table" else { return }
-        let source = draft as NSString
-        var cut = objectRange(block)
-        // Take one neighbouring blank line so paragraphs stay separated by exactly one.
-        if NSMaxRange(cut) < source.length {
-            let next = source.lineRange(for: NSRange(location: NSMaxRange(cut), length: 0))
-            if source.substring(with: next).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { cut.length += next.length }
+        guard canWrite, let (_, block) = liveObject() else { return }
+        let removable = { (b: SlideBlock) in !b.fixed || b.role == "image" || b.role == "table" }
+        let blocks = (pickedBlocks.count > 1 ? pickedBlocks : [block]).filter(removable)
+        guard !blocks.isEmpty else { return }
+        let source = NSMutableString(string: draft)
+        var first = source.length
+        // From the end, so earlier offsets stay valid; all in one edit, one undo step.
+        for b in blocks.sorted(by: { $0.start > $1.start }) {
+            var cut = objectRange(b)
+            // Take one neighbouring blank line so paragraphs stay separated by exactly one.
+            if NSMaxRange(cut) < source.length {
+                let next = source.lineRange(for: NSRange(location: NSMaxRange(cut), length: 0))
+                if source.substring(with: next).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { cut.length += next.length }
+            }
+            source.replaceCharacters(in: cut, with: "")
+            first = cut.location
         }
         pickedObject = nil
-        draft = source.replacingCharacters(in: cut, with: "")
-        selection = NSRange(location: min(cut.location, draft.utf16.count), length: 0)
+        pickedLines = []
+        draft = source as String
+        selection = NSRange(location: min(first, draft.utf16.count), length: 0)
         tidyPageMarkers()
         formatEpoch += 1
         message = "已刪除物件 · ⌘Z 復原"

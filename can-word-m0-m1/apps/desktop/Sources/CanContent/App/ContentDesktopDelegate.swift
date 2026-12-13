@@ -141,10 +141,21 @@ final class ContentDesktopDelegate: NSObject, NSApplicationDelegate, NSMenuItemV
         }
     }
 
-    /// Delete or Backspace removes the selected slide object when no text is being edited.
+    /// Delete or Backspace removes the selected slide objects when no text is being edited; the
+    /// arrow keys move them a point (ten with Shift), as in Keynote.
     private func watchObjectKeys(){
         NSEvent.addLocalMonitorForEvents(matching:.keyDown){ [weak self] event in
-            guard let self, event.keyCode == 51 || event.keyCode == 117,
+            guard let self else { return event }
+            let arrows:[UInt16:(CGFloat,CGFloat)] = [123:(-1,0),124:(1,0),125:(0,1),126:(0,-1)]
+            if let (dx,dy)=arrows[event.keyCode],
+               event.modifierFlags.intersection([.command,.option,.control]).isEmpty,
+               !self.typingTarget, NSApp.keyWindow === self.mainWindow,
+               let model=self.model, model.canEditObject {
+                let step:CGFloat = event.modifierFlags.contains(.shift) ? 10 : 1
+                model.nudge(dx:dx*step,dy:dy*step)
+                return nil
+            }
+            guard event.keyCode == 51 || event.keyCode == 117,
                   event.modifierFlags.intersection([.command,.option,.control,.shift]).isEmpty,
                   !self.typingTarget, NSApp.keyWindow === self.mainWindow,
                   let model=self.model, model.canEditObject else { return event }

@@ -93,11 +93,13 @@ extension DemoWorkspace {
     }
 
     func align(_ value: String) {
+        if fanOut({ align(value) }) { return }
         setParagraph("align", value == "left" ? nil : value)
     }
 
     /// Line spacing as a multiple (1, 1.15, 1.5, 2); single spacing needs no setting.
     func lineSpacing(_ multiple: Double) {
+        if fanOut({ lineSpacing(multiple) }) { return }
         setParagraph("line", multiple == 1 ? nil : String(Int((multiple * 240).rounded())))
     }
 
@@ -158,6 +160,7 @@ extension DemoWorkspace {
     /// off the selection, or the caret's paragraph, and its paragraph settings; links stay.
     func clearFormatting() {
         guard canWrite else { return }
+        if fanOut({ clearFormatting() }) { return }
         let source = draft as NSString
         let paragraphs = selectedParagraphs()
         let target = selection.length > 0 ? selection

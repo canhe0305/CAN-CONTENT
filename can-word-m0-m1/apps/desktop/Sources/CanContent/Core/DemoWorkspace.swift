@@ -75,6 +75,10 @@ final class DemoWorkspace {
     }()
     /// The slide object selected in Slides, for copy, cut, paste and delete.
     var pickedObject: PickedObject?
+    /// Every object picked on that slide (Shift- or ⌘-click, or a drag around them); holds
+    /// pickedObject's line too.
+    var pickedLines: Set<Int> = []
+    @ObservationIgnored var fanning = false
     /// The clipboard for slide objects; tests use a private one.
     @ObservationIgnored var pasteboard = NSPasteboard.general
     /// Set when a slide changed the selection, so the slide list does not scroll under the pointer.

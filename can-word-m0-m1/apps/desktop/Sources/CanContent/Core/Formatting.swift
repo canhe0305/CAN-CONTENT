@@ -28,6 +28,7 @@ extension DemoWorkspace {
     /// already wrapped, inside or just outside the selection.
     func toggleWrap(_ open: String, _ close: String) {
         guard canWrite else { return }
+        if fanOut({ toggleWrap(open, close) }) { return }
         // A slide text field that is being edited shows raw Markdown; end editing so the result shows.
         formatEpoch += 1
         guard let target = target() else { return }
@@ -56,6 +57,7 @@ extension DemoWorkspace {
 
     /// Superscript and subscript exclude each other: switching replaces the other one.
     func toggleScript(_ tag: String) {
+        if fanOut({ toggleScript(tag) }) { return }
         let other = tag == "sup" ? "sub" : "sup"
         if let target = target() {
             let source = draft as NSString
@@ -95,6 +97,7 @@ extension DemoWorkspace {
     /// Colour the selection (nil removes it); a coloured selection is recoloured, not nested.
     func setColor(_ hex: String?) {
         guard canWrite else { return }
+        if fanOut({ setColor(hex) }) { return }
         formatEpoch += 1
         guard var target = target() else { return }
         let source = draft as NSString

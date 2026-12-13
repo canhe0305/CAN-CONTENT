@@ -8,6 +8,7 @@ struct SlidesPane: View {
         let count = max(1, model.slides.pages.count)
         let active = model.activeSlide
         let picked = model.pickedObject
+        let pickedLines = model.pickedLines
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Label("Slides", systemImage: "rectangle.on.rectangle")
@@ -27,7 +28,8 @@ struct SlidesPane: View {
                     LazyVStack(spacing: 22) {
                         ForEach(0..<count, id: \.self) { page in
                             SlideCard(model: model, page: page, document: model.document, active: page == active,
-                                      picked: picked?.page == page && picked?.document == model.document ? picked?.line : nil)
+                                      picked: picked?.page == page && picked?.document == model.document
+                                        ? pickedLines.union([picked!.line]) : [])
                                 .id(page)
                         }
                     }
@@ -51,15 +53,22 @@ private struct SlideCard: View {
     let document: UUID
     /// Passed in rather than read here, so typing redraws one header, not every slide.
     let active: Bool
-    /// The object picked on this slide, if any: passed in so a click elsewhere redraws only the
-    /// slides whose selection changes.
-    let picked: Int?
+    /// The objects picked on this slide: passed in so a click elsewhere redraws only the slides
+    /// whose selection changes.
+    let picked: Set<Int>
     @State private var hovering = false
     @State private var width: CGFloat = 960
-    /// Keynote-style: click selects, drag moves, double-click edits text.
-    @State private var selected: Int?
+    /// Double-click edits text in place.
     @State private var editing: Int?
     @FocusState private var focused: Int?
+    /// A move under way: the objects, and how far they have gone, in slide points.
+    @State private var moving: Set<Int> = []
+    @State private var offset: CGSize?
+    /// Alignment guides the move snapped to, in slide points.
+    @State private var guideX: CGFloat?
+    @State private var guideY: CGFloat?
+    /// A drag around objects on the empty slide, to pick them all.
+    @State private var marquee: CGRect?
 
     private func measure(_ value: CGFloat) {
         if abs(value - width) > 0.5 { DispatchQueue.main.async { width = value } }
@@ -101,41 +110,52 @@ private struct SlideCard: View {
         .overlay(Rectangle().stroke(rule, lineWidth: 1).allowsHitTesting(false))
     }
 
+    /// Where each object is drawn, in slide points.
+    private func rect(_ b: SlideBlock) -> CGRect {
+        if b.role == "image" { return fitted(b, b.imagePath.flatMap { model.media.image($0) }?.size) }
+        return CGRect(x: b.x, y: b.y, width: b.width, height: b.height)
+    }
+
     private var slide: some View {
         let blocks = model.slides.fields(page)
+        let rects = Dictionary(blocks.map { ($0.line, rect($0)) }, uniquingKeysWith: { a, _ in a })
+        // When the plan brings the moved objects to their new place, the live offset ends.
+        let placement = blocks.map { "\($0.line):\(Int($0.x)),\(Int($0.y)),\(Int($0.width))" }.joined(separator: ";")
         return Color.white.aspectRatio(16.0 / 9.0, contentMode: .fit)
             .contentShape(Rectangle())
-            .onTapGesture { selected = nil; editing = nil; focused = nil }
+            .gesture(marqueeGesture(blocks, rects))
             .overlay {
                 GeometryReader { proxy in
                     let scale = proxy.size.width / 960
                     let _ = measure(proxy.size.width)
                     ZStack(alignment: .topLeading) {
                         ForEach(blocks) { field in
-                            if field.role == "image" {
-                                let picture = field.imagePath.flatMap { model.media.image($0) }
-                                FreeObject(model: model, block: field, page: page, document: document, scale: scale,
-                                           base: fitted(field, picture?.size), picture: true,
-                                           selected: $selected, editing: $editing) { _ in
-                                    if let picture {
-                                        Image(nsImage: picture).resizable().interpolation(.medium)
+                            let picture = field.role == "image"
+                            let base = rects[field.line] ?? .zero
+                            let shift = moving.contains(field.line) ? offset : nil
+                            FreeObject(model: model, block: field, page: page, document: document, scale: scale,
+                                       base: shift.map { base.offsetBy(dx: $0.width, dy: $0.height) } ?? base,
+                                       picture: picture, picked: picked.contains(field.line), alone: picked.count == 1,
+                                       moving: shift != nil, editing: $editing,
+                                       press: { extend in press(field, extend: extend) },
+                                       release: { moved, extend in release(field, moved: moved, extend: extend) },
+                                       move: { t in moveBy(t, blocks: blocks, rects: rects) },
+                                       finish: { finishMove(blocks: blocks, rects: rects) }) { _ in
+                                if picture {
+                                    if let image = field.imagePath.flatMap({ model.media.image($0) }) {
+                                        Image(nsImage: image).resizable().interpolation(.medium)
                                     } else {
                                         Label("圖片未載入", systemImage: "photo").foregroundStyle(muted)
                                             .frame(maxWidth: .infinity, maxHeight: .infinity).background(shell)
                                     }
-                                }
-                            } else {
-                                FreeObject(model: model, block: field, page: page, document: document, scale: scale,
-                                           base: CGRect(x: field.x, y: field.y, width: field.width, height: field.height),
-                                           picture: false, selected: $selected, editing: $editing) { _ in
-                                    if field.role == "table" {
-                                        SlideTable(block: field, scale: scale)
-                                    } else {
-                                        object(field, scale: scale)
-                                    }
+                                } else if field.role == "table" {
+                                    SlideTable(block: field, scale: scale)
+                                } else {
+                                    object(field, scale: scale)
                                 }
                             }
                         }
+                        guides(scale: scale)
                     }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     // Drags are measured on the slide, not on the object that moves under the pointer.
                     .coordinateSpace(name: "slide")
@@ -156,17 +176,8 @@ private struct SlideCard: View {
                 model.dropImages(urls, page: page, at: CGPoint(x: location.x * scale, y: location.y * scale))
                 return true
             } isTargeted: { hovering = $0 }
-            .onExitCommand { editing = nil; focused = nil; selected = nil }
-            .onChange(of: selected) { _, line in
-                if let line {
-                    let next = PickedObject(document: document, page: page, line: line)
-                    if model.pickedObject != next { model.pickedObject = next }
-                } else if picked != nil { model.pickedObject = nil }
-            }
-            .onChange(of: picked) { _, line in
-                // One selection across all slides.
-                if selected != line { selected = line }
-            }
+            .onExitCommand { editing = nil; focused = nil; model.pick(page: page, line: nil, extend: false) }
+            .onChange(of: placement) { _, _ in moving = []; offset = nil }
             .onChange(of: model.formatEpoch) { _, _ in editing = nil; focused = nil }
             .onChange(of: editing) { _, line in
                 // The text field appears first, then takes focus.
@@ -178,6 +189,115 @@ private struct SlideCard: View {
                 // The caret at the end of the box: the format bar then applies to the whole box.
                 let caret = NSRange(location: block.end, length: 0)
                 if model.selection != caret { model.selectionFromSlides = true; model.selection = caret }
+            }
+    }
+
+    /// The guides a move snapped to, and the rectangle of a drag around objects.
+    @ViewBuilder private func guides(scale: CGFloat) -> some View {
+        let tint = Color(red: 0.93, green: 0.30, blue: 0.45)
+        if let x = guideX {
+            Rectangle().fill(tint).frame(width: 1, height: 540 * scale).offset(x: x * scale).allowsHitTesting(false)
+        }
+        if let y = guideY {
+            Rectangle().fill(tint).frame(width: 960 * scale, height: 1).offset(y: y * scale).allowsHitTesting(false)
+        }
+        if let m = marquee {
+            Rectangle().fill(green.opacity(0.08)).overlay(Rectangle().stroke(green.opacity(0.7), lineWidth: 1))
+                .frame(width: m.width, height: m.height).offset(x: m.minX, y: m.minY).allowsHitTesting(false)
+        }
+    }
+
+    /// Pressing an object picks it at once (no wait for a double-click). In a group already
+    /// picked it keeps the group, so the group can be dragged; Shift or ⌘ adds or removes it.
+    private func press(_ field: SlideBlock, extend: Bool) {
+        if editing != field.line { editing = nil }
+        // Keys now go to the slide objects (arrows, Delete), not to the Word text beside them.
+        if let window = NSApp.keyWindow, window.firstResponder is NSTextView { window.makeFirstResponder(nil) }
+        if extend || !picked.contains(field.line) || picked.count == 1 {
+            model.pick(page: page, line: field.line, extend: extend)
+        }
+    }
+
+    /// A click (no move) on one of several picked objects picks it alone.
+    private func release(_ field: SlideBlock, moved: Bool, extend: Bool) {
+        if !moved, !extend, picked.count > 1, picked.contains(field.line) {
+            model.pick(page: page, line: field.line, extend: false)
+        }
+    }
+
+    /// Move the picked objects with the pointer, snapping their edges and centres to the slide's
+    /// centre and margins and to the other objects; ⌘ held moves freely.
+    private func moveBy(_ t: CGSize, blocks: [SlideBlock], rects: [Int: CGRect]) {
+        guard model.canWrite else { return }
+        if moving.isEmpty {
+            moving = Set(blocks.filter { (model.pickedLines.contains($0.line) || model.pickedObject?.line == $0.line)
+                                         && $0.length > 0 && !$0.fixed }.map(\.line))
+            guard !moving.isEmpty else { return }
+        }
+        let group = moving.compactMap { rects[$0] }.reduce(CGRect.null) { $0.union($1) }
+        guard !group.isNull else { return }
+        var dx = min(max(t.width, -group.minX), 960 - group.maxX), dy = t.height
+        guideX = nil; guideY = nil
+        if !NSEvent.modifierFlags.contains(.command) {
+            let others = blocks.filter { !moving.contains($0.line) }.compactMap { rects[$0.line] }
+            let threshold = 6 / max(0.1, width / 960)
+            func snap(_ edges: [CGFloat], _ targets: [CGFloat]) -> (CGFloat, CGFloat)? {
+                var best: (CGFloat, CGFloat)?
+                for e in edges { for t in targets where abs(t - e) < threshold && abs(t - e) < abs(best?.0 ?? .infinity) { best = (t - e, t) } }
+                return best
+            }
+            let xs: [CGFloat] = [480, 52, 908] + others.flatMap { [$0.minX, $0.midX, $0.maxX] }
+            let ys: [CGFloat] = [270, 44, 496] + others.flatMap { [$0.minY, $0.midY, $0.maxY] }
+            let moved = group.offsetBy(dx: dx, dy: dy)
+            if let (d, at) = snap([moved.minX, moved.midX, moved.maxX], xs) { dx += d; guideX = at }
+            if let (d, at) = snap([moved.minY, moved.midY, moved.maxY], ys) { dy += d; guideY = at }
+        }
+        offset = CGSize(width: dx, height: dy)
+    }
+
+    /// Drop: one edit for the whole group (one undo step). A single object let go beyond the top
+    /// or bottom edge goes to the previous or next slide.
+    private func finishMove(blocks: [SlideBlock], rects: [Int: CGRect]) {
+        guideX = nil; guideY = nil
+        guard let offset, !moving.isEmpty else { moving = []; self.offset = nil; return }
+        let group = blocks.filter { moving.contains($0.line) }
+        if group.count == 1, let b = group.first, let r = rects[b.line], !b.heading {
+            let mid = r.midY + offset.height
+            if mid > 560, page + 1 < model.slides.pages.count {
+                moving = []; self.offset = nil
+                model.moveObject(b, from: page, by: 1, document: document)
+                return
+            }
+            if mid < -20, page > 0 {
+                moving = []; self.offset = nil
+                model.moveObject(b, from: page, by: -1, document: document)
+                return
+            }
+        }
+        model.placeObjects(group.compactMap { b in rects[b.line].map { (b, $0.offsetBy(dx: offset.width, dy: offset.height)) } },
+                           document: document)
+        // The new places arrive with the plan (see `placement`); this is the fallback.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { moving = []; self.offset = nil }
+    }
+
+    /// Drag on the empty slide to pick every object the rectangle touches; click to pick none.
+    private func marqueeGesture(_ blocks: [SlideBlock], _ rects: [Int: CGRect]) -> some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { value in
+                guard hypot(value.translation.width, value.translation.height) > 3 else { return }
+                let a = value.startLocation, b = value.location
+                marquee = CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
+            }
+            .onEnded { _ in
+                editing = nil; focused = nil
+                guard let m = marquee else {
+                    model.pick(page: page, line: nil, extend: false)
+                    return
+                }
+                marquee = nil
+                let k = 960 / max(1, width)
+                let area = CGRect(x: m.minX * k, y: m.minY * k, width: m.width * k, height: m.height * k)
+                model.pick(page: page, lines: blocks.filter { $0.length > 0 && (rects[$0.line].map { $0.intersects(area) } ?? false) }.map(\.line))
             }
     }
 
@@ -214,10 +334,10 @@ private func fitted(_ block: SlideBlock, _ size: CGSize?) -> CGRect {
     return CGRect(x: box.midX - w / 2, y: box.midY - h / 2, width: w, height: h)
 }
 
-/// Any object on a slide behaves like a Keynote object: click to select, drag anywhere on it to
-/// move, drag a handle to resize (pictures from any corner, keeping their proportions; text from
-/// either side, changing its width), double-click text to edit. Releasing beyond the top or bottom
-/// edge moves the object to the previous or next slide. The Markdown changes only when a gesture ends.
+/// Any object on a slide behaves like a Keynote object: press to pick it (Shift or ⌘ to add it to
+/// others), drag to move all picked objects, drag a handle to resize (pictures from any corner,
+/// keeping their proportions; text from either side), double-click text to edit. The Markdown
+/// changes only when a gesture ends.
 private struct FreeObject<Content: View>: View {
     @Bindable var model: DemoWorkspace
     let block: SlideBlock
@@ -226,14 +346,23 @@ private struct FreeObject<Content: View>: View {
     let scale: CGFloat
     let base: CGRect
     let picture: Bool
-    @Binding var selected: Int?
+    let picked: Bool
+    /// The only object picked: it shows resize handles.
+    let alone: Bool
+    /// Part of a move under way (the slide moves it).
+    let moving: Bool
     @Binding var editing: Int?
+    let press: (Bool) -> Void
+    let release: (Bool, Bool) -> Void
+    let move: (CGSize) -> Void
+    let finish: () -> Void
     @ViewBuilder let content: (CGSize) -> Content
-    /// The rectangle while a move or resize is under way, in slide points.
+    /// The rectangle while a resize is under way, in slide points.
     @State private var live: CGRect?
     @State private var hovering = false
-    /// Set during a resize, to show the size.
-    @State private var resizing = false
+    @State private var pressed = false
+    @State private var moved = false
+    @State private var extend = false
 
     /// The corners (pictures) or sides (text) that resize, as unit positions on the box.
     private var handles: [UnitPoint] {
@@ -245,18 +374,18 @@ private struct FreeObject<Content: View>: View {
         // Tables and Word image directives are shown here but changed in Word.
         let real = block.length > 0 && model.canWrite && !block.fixed
         let isEditing = editing == block.line
-        let isSelected = selected == block.line && !isEditing
-        let dragging = live != nil
+        let isPicked = picked && !isEditing
+        let active = isPicked || moving || live != nil
         content(rect.size)
             .frame(width: rect.width * scale, height: rect.height * scale, alignment: .topLeading)
             .overlay {
                 Rectangle()
-                    .stroke(green.opacity(isSelected || dragging ? 1 : 0.35), lineWidth: isSelected || dragging ? 1.5 : 1)
-                    .opacity(real && (isSelected || dragging || (hovering && !isEditing)) ? 1 : 0)
+                    .stroke(green.opacity(active ? 1 : 0.35), lineWidth: active ? 1.5 : 1)
+                    .opacity(real && (active || (hovering && !isEditing)) ? 1 : 0)
                     .allowsHitTesting(false)
             }
             .overlay {
-                if real && (isSelected || dragging) {
+                if real && alone && isPicked && !moving {
                     GeometryReader { box in
                         ForEach(handles.indices, id: \.self) { k in
                             let h = handles[k]
@@ -272,7 +401,7 @@ private struct FreeObject<Content: View>: View {
                 }
             }
             .overlay(alignment: .bottom) {
-                if resizing, let r = live {
+                if let r = live {
                     Text("\(Int(r.width.rounded())) × \(Int(r.height.rounded()))")
                         .font(.system(size: 11, weight: .medium).monospacedDigit()).foregroundStyle(.white)
                         .padding(.horizontal, 6).padding(.vertical, 2)
@@ -282,41 +411,32 @@ private struct FreeObject<Content: View>: View {
             .contentShape(Rectangle())
             .onHover { hovering = $0 }
             .offset(x: rect.minX * scale, y: rect.minY * scale)
-            .modifier(BodyDrag(enabled: real && !isEditing, gesture: drag()))
-            .onTapGesture(count: 2) {
+            .modifier(BodyDrag(enabled: !isEditing, gesture: pressAndMove(real: real)))
+            .simultaneousGesture(TapGesture(count: 2).onEnded {
                 guard model.canWrite, !picture, !block.fixed else { return }
-                selected = block.line
                 editing = block.line
-            }
-            .onTapGesture {
-                if selected != block.line { selected = block.line }
-                if editing != block.line { editing = nil }
-                // Select the object's text, so the format bar (bold, colour…) changes this box.
-                let range = NSRange(location: block.start, length: block.length)
-                if block.length > 0, model.selection != range {
-                    model.selectionFromSlides = true
-                    model.selection = range
-                }
-            }
+            })
             .onChange(of: base) { _, _ in live = nil }
             .contextMenu {
                 if block.fixed {
                     Button("在 Word 中編輯") { model.selection = NSRange(location: block.start, length: block.length) }
                 } else if !picture {
-                    Button("編輯文字") { selected = block.line; editing = block.line }.disabled(!model.canWrite)
+                    Button("編輯文字") { editing = block.line }.disabled(!model.canWrite)
                     if !block.bold {
                         Button("只留在 Word（移到講者備註）") { model.keepInWord(block, true, document: document) }
                             .disabled(!real)
                     }
                 }
-                Button("複製") { selected = block.line; model.pickedObject = PickedObject(document: document, page: page, line: block.line); model.copyObject() }
-                Button("剪下") { model.pickedObject = PickedObject(document: document, page: page, line: block.line); model.cutObject() }
+                Button("複製") { if !picked { press(false) }; model.copyObject() }
+                Button("剪下") { if !picked { press(false) }; model.cutObject() }
                     .disabled(!model.canWrite || (block.fixed && !picture && block.role != "table"))
-                Button("刪除") { model.pickedObject = PickedObject(document: document, page: page, line: block.line); model.deleteObject() }
+                Button("刪除") { if !picked { press(false) }; model.deleteObject() }
                     .disabled(!model.canWrite || (block.fixed && !picture && block.role != "table"))
                 Divider()
                 Button("回到自動版式") { model.placeObject(block, at: nil, document: document) }
                     .disabled(!block.placed || !real)
+                Button("整頁回到自動版式") { model.resetSlide(page, document: document) }
+                    .disabled(!model.canWrite)
                 Divider()
                 Button("移到上一頁") { model.moveObject(block, from: page, by: -1, document: document) }
                     .disabled(!real || block.heading || page == 0)
@@ -331,27 +451,27 @@ private struct FreeObject<Content: View>: View {
             .frame(width: 24, height: 24).contentShape(Rectangle())
     }
 
-    private func drag() -> some Gesture {
-        DragGesture(minimumDistance: 2, coordinateSpace: .named("slide"))
+    /// Picks on press; a move starts after a few points, so a click never nudges anything.
+    private func pressAndMove(real: Bool) -> some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .named("slide"))
             .onChanged { value in
-                guard block.length > 0, model.canWrite else { return }
-                if selected != block.line { selected = block.line }
-                let dx = value.translation.width / scale, dy = value.translation.height / scale
-                // Sideways it stays on the slide; up or down it may go past an edge to change slide.
-                let x = min(max(0, base.minX + dx), 960 - base.width)
-                live = CGRect(x: x, y: base.minY + dy, width: base.width, height: base.height)
+                if !pressed {
+                    pressed = true
+                    let flags = NSEvent.modifierFlags
+                    extend = flags.contains(.shift) || flags.contains(.command)
+                    press(extend)
+                }
+                guard real, !extend else { return }
+                if moved || hypot(value.translation.width, value.translation.height) > 3 {
+                    moved = true
+                    move(CGSize(width: value.translation.width / scale, height: value.translation.height / scale))
+                }
             }
             .onEnded { _ in
-                guard let rect = live else { return }
-                if rect.midY > 560, !block.heading, page + 1 < model.slides.pages.count {
-                    model.moveObject(block, from: page, by: 1, document: document)
-                    live = nil
-                } else if rect.midY < -20, !block.heading, page > 0 {
-                    model.moveObject(block, from: page, by: -1, document: document)
-                    live = nil
-                } else {
-                    commit(rect)
-                }
+                if moved { finish() }
+                release(moved, extend)
+                pressed = false
+                moved = false
             }
     }
 
@@ -361,7 +481,6 @@ private struct FreeObject<Content: View>: View {
     private func resize(_ h: UnitPoint) -> some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .named("slide"))
             .onChanged { value in
-                if selected != block.line { selected = block.line }
                 let sx: CGFloat = h.x < 0.5 ? -1 : 1, sy: CGFloat = h.y < 0.5 ? -1 : 1
                 // The fixed corner, and where the grabbed corner is now, in slide points.
                 let anchor = CGPoint(x: sx < 0 ? base.maxX : base.minX, y: sy < 0 ? base.maxY : base.minY)
@@ -384,18 +503,13 @@ private struct FreeObject<Content: View>: View {
                 let x = sx < 0 ? anchor.x - w : anchor.x
                 let y = picture ? (sy < 0 ? anchor.y - height : anchor.y) : base.minY
                 live = CGRect(x: x, y: y, width: w, height: height)
-                resizing = true
             }
             .onEnded { _ in
-                resizing = false
-                if let rect = live { commit(rect) }
+                guard let rect = live else { return }
+                model.placeObject(block, at: rect, document: document)
+                // The new size arrives with the plan; until then the object keeps it.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { live = nil }
             }
-    }
-
-    private func commit(_ rect: CGRect) {
-        model.placeObject(block, at: rect, document: document)
-        // The new place arrives with the plan; until then the object stays where it was dropped.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { live = nil }
     }
 }
 

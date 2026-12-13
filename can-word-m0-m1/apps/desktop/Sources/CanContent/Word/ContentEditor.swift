@@ -157,6 +157,8 @@ struct ContentEditor: NSViewRepresentable {
             view.reveal(view.selectedRange())
             guard !updating else { return }
             parent.model.selectionFromSlides = false
+            // Writing in Word: format commands act here, not on objects picked on a slide.
+            if !parent.model.pickedLines.isEmpty { parent.model.pickedLines = [] }
             parent.selection = view.selectedRange()
         }
     }
