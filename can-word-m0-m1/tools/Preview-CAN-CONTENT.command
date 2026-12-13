@@ -4,8 +4,8 @@ set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 app="/Applications/CAN CONTENT.app"
 if [ "${1:-}" = "--check" ] || [ ! -d "$app" ]; then
-    archive="$root/target/current/CAN-CONTENT-0.3.5-macOS-arm64.zip"
-    expected=95259c2d5eaf32449d332e8615970455d1da6ce29e5cdbf0b23dabb9af75420d
+    archive="$root/target/current/CAN-CONTENT-0.3.6-macOS-arm64.zip"
+    expected=cf16a342ab95af5cbb3a1350761102c245dc894a0489a3b8c37861ce182029c7
     [ "$(shasum -a 256 "$archive" | cut -d' ' -f1)" = "$expected" ] || exit 1
     preview=$(mktemp -d /tmp/can-content-preview.XXXXXXXX)
     trap 'rm -rf "$preview"' EXIT

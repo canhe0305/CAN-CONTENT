@@ -940,7 +940,8 @@ fn inline_spans<'a>(
             }
             Event::Start(Tag::Image {
                 dest_url, title, ..
-            }) if title.is_empty()
+            // A `can:` title is a slide position (see can-conversion); Word layout ignores it.
+            }) if (title.is_empty() || title.starts_with("can:"))
                 && until.is_none()
                 && state == [0; 3]
                 && style_stack.is_empty() =>

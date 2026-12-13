@@ -182,7 +182,8 @@ final class DemoWorkspace {
         let branch = branch
         let text = draft
         let revision: Revision
-        let pending = media.pending.filter { text.contains("](" + $0 + ")") }
+        // A placed picture ends with a position title, so match the path as well as the plain form.
+        let pending = media.pending.filter { text.contains("](" + $0 + ")") || text.contains("](" + $0 + " \"can:") }
         let root = media.root
         if !pending.isEmpty && sheetVersion == nil {
             guard let layout = await perform({ try engine.sheetLayout(branch: branch, revision: current.revision.id) }) else { return false }

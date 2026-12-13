@@ -12,7 +12,7 @@ if [ "$#" -gt 1 ]; then
     printf 'Usage: sh tools/build_content_demo.sh [--debug] [NEW_APP_PATH]\n' >&2
     exit 2
 fi
-out=${1:-"$root/target/content-m3.5/CAN CONTENT.app"}
+out=${1:-"$root/target/content-m3.6/CAN CONTENT.app"}
 case "$out" in
     *.app) ;;
     *) printf 'Application path must end in .app\n' >&2; exit 2 ;;
@@ -40,8 +40,8 @@ cp apps/desktop/Info.plist "$bundle/Contents/Info.plist"
     -c 'Set :CFBundleExecutable CanContent' \
     -c 'Set :CFBundleIdentifier app.can.content' \
     -c 'Set :CFBundleIconFile ContentIcon' \
-    -c 'Set :CFBundleShortVersionString 0.3.5' \
-    -c 'Set :CFBundleVersion 8' \
+    -c 'Set :CFBundleShortVersionString 0.3.6' \
+    -c 'Set :CFBundleVersion 9' \
     -c 'Set :CFBundleURLTypes:0:CFBundleURLName app.can.content' \
     -c 'Set :CFBundleURLTypes:0:CFBundleURLSchemes:0 cancontent' \
     -c 'Set :CFBundleDocumentTypes:0:LSHandlerRank Alternate' \

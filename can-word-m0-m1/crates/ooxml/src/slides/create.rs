@@ -133,6 +133,11 @@ fn jpeg(b: &[u8]) -> Result<(i64, i64)> {
     fail("invalid or unsupported JPEG dimensions")
 }
 
+/// Pictures laid out by the plan; import leaves their position to the plan.
+pub(crate) const AUTO: &str = "CAN:image";
+/// Pictures the user placed; import records their position in the Markdown.
+pub(crate) const PLACED: &str = "CAN:placed";
+
 /// 960 x 540 points. The editor can reposition every object separately.
 pub fn generate(md: &str, read: impl Fn(&Path) -> Result<Vec<u8>>) -> Result<Vec<u8>> {
     if md.len() > can_format::MAX_MARKDOWN {
@@ -157,11 +162,8 @@ pub fn generate(md: &str, read: impl Fn(&Path) -> Result<Vec<u8>>) -> Result<Vec
             let line = block.text;
             let id = i + 2;
             if block.role == "image" {
-                let image = &line[2..];
-                let (alt, path) = image
-                    .strip_suffix(')')
-                    .and_then(|s| s.split_once("]("))
-                    .ok_or("invalid Markdown image")?;
+                let can_conversion::Image { alt, path, place } =
+                    can_conversion::image(line).ok_or("invalid Markdown image")?;
                 if !path.starts_with("assets/")
                     || path.contains(['\\', ':', '%', '(', ')'])
                     || path.split('/').any(|s| matches!(s, "" | "." | ".."))
@@ -191,9 +193,14 @@ pub fn generate(md: &str, read: impl Fn(&Path) -> Result<Vec<u8>>) -> Result<Vec
                 if cw == 0 || ch == 0 {
                     return fail("unsupported image aspect ratio");
                 }
-                let g = geometry(left + (mw - cw) / 2, top + (mh - ch) / 2, cw, ch);
+                // A placed picture keeps exactly the rectangle stored in the Markdown.
+                let g = match place {
+                    Some([x, y, w, h]) => geometry(x, y, w, h),
+                    None => geometry(left + (mw - cw) / 2, top + (mh - ch) / 2, cw, ch),
+                };
                 let alt = escape(alt)?;
-                shapes.push_str(&format!(r#"<p:pic><p:nvPicPr><p:cNvPr id="{id}" name="Picture {num}" descr="{alt}"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId2"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>{g}</p:spPr></p:pic>"#));
+                let kind = if place.is_some() { PLACED } else { AUTO };
+                shapes.push_str(&format!(r#"<p:pic><p:nvPicPr><p:cNvPr id="{id}" name="{kind}" descr="{alt}"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId2"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>{g}</p:spPr></p:pic>"#));
                 continue;
             }
             let (role, text, size) = (block.role, block.text, block.size);

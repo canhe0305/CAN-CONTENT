@@ -21,11 +21,27 @@ final class DraftImages {
     }
 
     static func path(_ value: String) -> String? {
-        guard value.hasPrefix("!["), value.hasSuffix(")"), let r = value.range(of: "](") else { return nil }
-        let p = String(value[r.upperBound...].dropLast())
-        guard p.hasPrefix("assets/"), !p.contains("\\"), !p.contains(":"),
+        guard let p = parts(value)?.path, p.hasPrefix("assets/"), !p.contains("\\"), !p.contains(":"),
               !p.split(separator:"/").contains("..") else { return nil }
         return p
+    }
+
+    /// `![alt](path)` or `![alt](path "can:x,y,w,h")`; the same rule as can_conversion::image.
+    static func parts(_ value: String) -> (alt: String, path: String, place: [Int]?)? {
+        guard value.hasPrefix("!["), value.hasSuffix(")"), let r = value.range(of: "](") else { return nil }
+        let alt = String(value[value.index(value.startIndex, offsetBy: 2)..<r.lowerBound])
+        let rest = value[r.upperBound...].dropLast()
+        guard let space = rest.firstIndex(of: " ") else { return (alt, String(rest), nil) }
+        let title = rest[rest.index(after: space)...]
+        guard title.hasPrefix("\"can:"), title.hasSuffix("\"") else { return nil }
+        let numbers = title.dropFirst(5).dropLast().split(separator: ",").compactMap { Int($0) }
+        guard numbers.count == 4 else { return nil }
+        return (alt, String(rest[..<space]), numbers)
+    }
+
+    static func line(alt: String, path: String, place: [Int]?) -> String {
+        guard let p = place, p.count == 4 else { return "![\(alt)](\(path))" }
+        return "![\(alt)](\(path) \"can:\(p[0]),\(p[1]),\(p[2]),\(p[3])\")"
     }
 
     func image(_ path: String) -> NSImage? {

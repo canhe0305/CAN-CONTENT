@@ -4,6 +4,51 @@ use serde::Serialize;
 
 pub const MAX_SLIDES: usize = 1500;
 
+/// A Markdown image line. A free position on the slide is kept in the image title as
+/// `"can:x,y,w,h"` (points on the 960 × 540 slide); Word readers ignore the title.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Image<'a> {
+    pub alt: &'a str,
+    pub path: &'a str,
+    pub place: Option<[i64; 4]>,
+}
+
+/// Parse `![alt](path)` or `![alt](path "can:x,y,w,h")`. Any other title is rejected.
+pub fn image(line: &str) -> Option<Image<'_>> {
+    let (alt, rest) = line
+        .strip_prefix("![")?
+        .strip_suffix(')')?
+        .split_once("](")?;
+    let (path, place) = match rest.split_once(' ') {
+        None => (rest, None),
+        Some((path, title)) => {
+            let nums = title.strip_prefix("\"can:")?.strip_suffix('"')?;
+            let v: Vec<i64> = nums
+                .split(',')
+                .map(|n| n.trim().parse().ok())
+                .collect::<Option<_>>()?;
+            let [x, y, w, h] = <[i64; 4]>::try_from(v).ok()?;
+            if !(1..=3840).contains(&w)
+                || !(1..=2160).contains(&h)
+                || x.abs() > 3840
+                || y.abs() > 2160
+            {
+                return None;
+            }
+            (path, Some([x, y, w, h]))
+        }
+    };
+    (!path.is_empty() && !alt.contains(['[', ']'])).then_some(Image { alt, path, place })
+}
+
+/// Write an image line, with or without a free position.
+pub fn image_line(alt: &str, path: &str, place: Option<[i64; 4]>) -> String {
+    match place {
+        Some([x, y, w, h]) => format!("![{alt}]({path} \"can:{x},{y},{w},{h}\")"),
+        None => format!("![{alt}]({path})"),
+    }
+}
+
 #[derive(Serialize, Debug)]
 pub struct Plan<'a> {
     pub version: u32,
@@ -24,16 +69,21 @@ pub struct Block<'a> {
     pub width: i64,
     pub height: i64,
     pub size: i64,
+    /// True when the user placed this image freely; text layout ignores it.
+    pub placed: bool,
     #[serde(skip)]
     weight: i64,
 }
 
 fn layout(page: &mut [Block<'_>]) -> bool {
     let title = page[0].role.starts_with('h');
-    let image = page.iter().any(|b| b.role == "image");
-    let alone = page.len() == 1 + usize::from(title);
+    let image = page.iter().any(|b| b.role == "image" && !b.placed);
+    let alone = page.iter().filter(|b| !b.placed).count() == 1 + usize::from(title);
     let mut y = 44;
     for b in page {
+        if b.placed {
+            continue;
+        }
         if b.role == "image" {
             b.x = if alone { 52 } else { 490 };
             b.y = if title { 150 } else { 44 };
@@ -102,6 +152,11 @@ pub fn plan(md: &str) -> Plan<'_> {
             break;
         }
         let text = &line[prefix..];
+        let place = if role == "image" {
+            image(line).and_then(|i| i.place)
+        } else {
+            None
+        };
         let weight = text
             .chars()
             .map(|c| match c {
@@ -122,8 +177,12 @@ pub fn plan(md: &str) -> Plan<'_> {
             width: 0,
             height: 0,
             size,
+            placed: place.is_some(),
             weight,
         });
+        if let (Some([x, y, w, h]), Some(b)) = (place, current.last_mut()) {
+            (b.x, b.y, b.width, b.height) = (x, y, w, h);
+        }
         if !layout(&mut current) {
             if current.len() > 1 {
                 let last = current.pop().unwrap();
@@ -173,6 +232,31 @@ mod tests {
             .iter()
             .all(|pg| pg.iter().filter(|b| b.role == "image").count() <= 1
                 && pg.iter().all(|b| b.y + b.height <= 500)));
+    }
+    #[test]
+    fn placed_images_keep_their_position_and_free_the_text() {
+        let line = image_line("圖", "assets/a.png", Some([600, -20, 300, 200]));
+        assert_eq!(line, "![圖](assets/a.png \"can:600,-20,300,200\")");
+        assert_eq!(
+            image(&line),
+            Some(Image {
+                alt: "圖",
+                path: "assets/a.png",
+                place: Some([600, -20, 300, 200])
+            })
+        );
+        assert_eq!(image("![x](assets/a.png)").unwrap().place, None);
+        assert!(image("![x](assets/a.png \"other\")").is_none());
+        assert!(image("![x](assets/a.png \"can:1,2,0,4\")").is_none());
+        let src = format!("# T\n\n正文\n\n{line}");
+        let p = plan(&src);
+        assert_eq!(p.pages.len(), 1);
+        let pic = &p.pages[0][2];
+        assert!(pic.placed);
+        assert_eq!((pic.x, pic.y, pic.width, pic.height), (600, -20, 300, 200));
+        assert_eq!(p.pages[0][1].width, 856);
+        let auto = plan("# T\n\n正文\n\n![x](assets/a.png)");
+        assert_eq!(auto.pages[0][1].width, 404);
     }
     #[test]
     fn reports_invalid_without_losing_text() {

@@ -5,7 +5,25 @@ struct SlideBlock: Decodable, Identifiable {
     let line, source, start, length: Int
     let role, text: String
     let x, y, width, height, size: CGFloat
+    /// Set when the user placed the picture freely on the slide.
+    var placed: Bool = false
     var id: Int { line }
+    private enum CodingKeys: String, CodingKey { case line, source, start, length, role, text, x, y, width, height, size, placed }
+    init(line: Int, source: Int, start: Int, length: Int, role: String, text: String,
+         x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat, size: CGFloat, placed: Bool = false) {
+        (self.line, self.source, self.start, self.length, self.role, self.text) = (line, source, start, length, role, text)
+        (self.x, self.y, self.width, self.height, self.size, self.placed) = (x, y, width, height, size, placed)
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(line: try c.decode(Int.self, forKey: .line), source: try c.decode(Int.self, forKey: .source),
+                  start: try c.decode(Int.self, forKey: .start), length: try c.decode(Int.self, forKey: .length),
+                  role: try c.decode(String.self, forKey: .role), text: try c.decode(String.self, forKey: .text),
+                  x: try c.decode(CGFloat.self, forKey: .x), y: try c.decode(CGFloat.self, forKey: .y),
+                  width: try c.decode(CGFloat.self, forKey: .width), height: try c.decode(CGFloat.self, forKey: .height),
+                  size: try c.decode(CGFloat.self, forKey: .size),
+                  placed: try c.decodeIfPresent(Bool.self, forKey: .placed) ?? false)
+    }
     var end: Int { start + length }
     var heading: Bool { role == "h1" || role == "h2" }
 }
@@ -54,6 +72,10 @@ struct SlidePlan: Decodable {
     }
 }
 
+private extension Int {
+    func clamped(_ low: Int, _ high: Int) -> Int { Swift.min(Swift.max(self, low), high) }
+}
+
 extension DemoWorkspace {
     var activeSlide: Int { slidePlan.page(at: selection.location) }
 
@@ -72,6 +94,24 @@ extension DemoWorkspace {
         }
         draft.replaceSubrange(range, with: replacement)
         selection = NSRange(location: live.start + replacement.utf16.count, length: 0)
+    }
+
+    /// Store a free position for a picture, in points on the 960 × 540 slide. nil returns it to the automatic layout.
+    func placeImage(_ field: SlideBlock, at rect: CGRect?, document expected: UUID) {
+        guard canWrite, expected == document, field.role == "image",
+              let range = Range(NSRange(location: field.start, length: field.length), in: draft),
+              draft[range].utf8.elementsEqual(field.text.utf8),
+              let parts = DraftImages.parts(field.text) else { return }
+        let place = rect.map { r -> [Int] in
+            let w = Int(r.width.rounded()).clamped(8, 3840), h = Int(r.height.rounded()).clamped(8, 2160)
+            // Keep at least a corner on the slide so the picture can always be grabbed again.
+            return [Int(r.minX.rounded()).clamped(24 - w, 936), Int(r.minY.rounded()).clamped(24 - h, 516), w, h]
+        }
+        let line = DraftImages.line(alt: parts.alt, path: parts.path, place: place)
+        guard line != field.text else { return }
+        draft.replaceSubrange(range, with: line)
+        selection = NSRange(location: field.start, length: line.utf16.count)
+        message = place == nil ? "圖片已回到自動版式" : "已移動圖片 · ⌘S 儲存"
     }
 
     func appendSlide() {

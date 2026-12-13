@@ -68,6 +68,47 @@ fn markdown_and_assets_survive_both_directions() {
     );
 }
 #[test]
+fn a_moved_picture_is_written_back_and_read_again() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    fixture(root);
+    let doc = root.join("project/document.md");
+    let md = fs::read_to_string(&doc).unwrap();
+    let image = "![圖示](assets/image1.png)";
+    // Moving a picture in an existing deck edits only its frame.
+    let moved = md.replace(image, "![圖示](assets/image1.png \"can:600,40,300,200\")");
+    fs::write(&doc, &moved).unwrap();
+    assert_eq!(
+        run(root, "project/document.md", "moved.pptx", true)["operation"],
+        "patch"
+    );
+    run(root, "moved.pptx", "again", true);
+    let again = root.join("again/document.md");
+    assert_eq!(moved, fs::read_to_string(&again).unwrap());
+    let twice = moved.replace("600,40,300,200", "-30,300,150,100");
+    fs::write(&again, &twice).unwrap();
+    assert_eq!(
+        run(root, "again/document.md", "twice.pptx", true)["operation"],
+        "patch"
+    );
+    run(root, "twice.pptx", "third", true);
+    assert_eq!(
+        twice,
+        fs::read_to_string(root.join("third/document.md")).unwrap()
+    );
+    // A new deck keeps the placed rectangle exactly.
+    fs::write(root.join("placed.md"), &twice).unwrap();
+    run(root, "placed.md", "placed.pptx", true);
+    run(root, "placed.pptx", "fourth", true);
+    assert_eq!(
+        twice,
+        fs::read_to_string(root.join("fourth/document.md")).unwrap()
+    );
+    // Resetting to automatic layout needs a rebuilt deck, never a silent loss.
+    fs::write(&again, &md).unwrap();
+    run(root, "again/document.md", "reset.pptx", false);
+}
+#[test]
 fn never_overwrite_or_lose_an_unmapped_edit() {
     let tmp = tempdir().unwrap();
     let root = tmp.path();

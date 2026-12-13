@@ -42,6 +42,29 @@ pub struct Object {
     pub prefix: String,
     pub rect: Option<[i64; 4]>,
     range: Option<Range<usize>>,
+    frame: Option<Frame>,
+}
+/// Where a picture's position lives in the slide XML, so a move can be written back.
+#[derive(Debug)]
+struct Frame {
+    off: Range<usize>,
+    ext: Range<usize>,
+    /// The `CAN:image` name, renamed when the picture becomes placed.
+    auto: Option<Range<usize>>,
+}
+const EMU: i64 = 12700;
+fn points(rect: [i64; 4]) -> [i64; 4] {
+    rect.map(|v| (v as f64 / EMU as f64).round() as i64)
+}
+fn frame(shape: Node<'_, '_>, name: Option<roxmltree::Attribute<'_, '_>>) -> Option<Frame> {
+    let xf = child(child(shape, P, "spPr")?, A, "xfrm")?;
+    Some(Frame {
+        off: child(xf, A, "off")?.range(),
+        ext: child(xf, A, "ext")?.range(),
+        auto: name
+            .filter(|n| n.value() == create::AUTO)
+            .map(|n| n.range_value()),
+    })
 }
 impl Object {
     pub fn editable(&self) -> bool {
@@ -149,6 +172,7 @@ fn project(p: &Package) -> Result<Projection> {
             }
             let name = nv.attribute("name").unwrap_or_default();
             let mut range = None;
+            let mut place = None;
             let mut prefix = "";
             let value = if image {
                 let Some(rid) = shape
@@ -187,7 +211,16 @@ fn project(p: &Package) -> Result<Projection> {
                     .attribute("descr")
                     .unwrap_or("")
                     .replace(['\r', '\n', ']', '['], " ");
-                format!("![{alt}]({path})")
+                // Pictures laid out by CAN follow the plan; any other picture keeps its own frame.
+                let at = rect(shape)
+                    .map(points)
+                    .filter(|_| name != create::AUTO)
+                    .filter(|r| {
+                        can_conversion::image(&can_conversion::image_line("", "p", Some(*r)))
+                            .is_some()
+                    });
+                place = frame(shape, nv.attribute_node("name"));
+                can_conversion::image_line(&alt, path, at)
             } else {
                 let Some(body) = child(shape, P, "txBody") else {
                     out.warnings
@@ -261,6 +294,7 @@ fn project(p: &Package) -> Result<Projection> {
                 prefix: prefix.into(),
                 rect: rect(shape),
                 range,
+                frame: place,
             });
             out.markdown.push_str(prefix);
             out.markdown.push_str(&value);
@@ -315,6 +349,46 @@ pub fn patch(raw: &[u8], md: &str) -> Result<Vec<u8>> {
         if old[i] == new[i] {
             continue;
         }
+        if let Some(frame) = &obj.frame {
+            let (Some(was), Some(now)) =
+                (can_conversion::image(old[i]), can_conversion::image(new[i]))
+            else {
+                return fail("a picture line can only change its position");
+            };
+            let Some([x, y, w, h]) = now.place else {
+                return fail("picture position reset requires a new presentation");
+            };
+            if (was.alt, was.path) != (now.alt, now.path) {
+                return fail("replacing a picture requires a new presentation");
+            }
+            let source =
+                std::str::from_utf8(&package.parts[&obj.part]).map_err(|_| "invalid slide XML")?;
+            let tag = |r: &Range<usize>| -> String {
+                source[r.start + 1..r.end]
+                    .split(|c: char| c.is_whitespace() || c == '/' || c == '>')
+                    .next()
+                    .unwrap_or_default()
+                    .to_string()
+            };
+            let changes = edits.entry(&obj.part).or_default();
+            if let Some(name) = &frame.auto {
+                changes.push((name.clone(), create::PLACED.into()));
+            }
+            changes.push((
+                frame.off.clone(),
+                format!(r#"<{} x="{}" y="{}"/>"#, tag(&frame.off), x * EMU, y * EMU),
+            ));
+            changes.push((
+                frame.ext.clone(),
+                format!(
+                    r#"<{} cx="{}" cy="{}"/>"#,
+                    tag(&frame.ext),
+                    w * EMU,
+                    h * EMU
+                ),
+            ));
+            continue;
+        }
         let range = obj
             .range
             .clone()
@@ -336,7 +410,8 @@ pub fn patch(raw: &[u8], md: &str) -> Result<Vec<u8>> {
             .or_default()
             .push((range, escape(text)?));
     }
-    for (part, changes) in edits {
+    for (part, mut changes) in edits {
+        changes.sort_by_key(|c| c.0.start);
         let bytes = package.parts.get_mut(part).ok_or("missing slide part")?;
         let mut new_bytes = Vec::new();
         let mut start = 0;
