@@ -480,6 +480,8 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
     static let figureLine: CGFloat = 156
     /// Paragraphs kept in Word only (the slide's speaker notes), marked in the left margin.
     var keptInWord: [NSRange] = []
+    /// Lines only on the slides (text boxes, presenter's notes), labelled in the margin.
+    var slideOnly: [(range: NSRange, label: String)] = []
     private var quotes: [NSRange] = []
     private var contents: [(NSRange, [(level: Int, text: String)])] = []
     /// Each table's rows (the border row second) and its column edges, for the grid.
@@ -533,11 +535,14 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
         figures.removeAll(keepingCapacity: true)
         quotes.removeAll(keepingCapacity: true)
         contents.removeAll(keepingCapacity: true)
-        let keptBefore = keptInWord
-        defer { if keptInWord != keptBefore { setNeedsDisplay(visibleRect) } }
+        let keptBefore = keptInWord, onlyBefore = slideOnly.map(\.range)
+        defer { if keptInWord != keptBefore || slideOnly.map(\.range) != onlyBefore { setNeedsDisplay(visibleRect) } }
         // A partial restyle replaces only the marks inside it; the full one after a pause redoes all.
-        if touched == nil { keptInWord.removeAll(keepingCapacity: true) }
-        else { keptInWord.removeAll { NSIntersectionRange($0, limit).length > 0 || NSMaxRange($0) > storage.length } }
+        if touched == nil { keptInWord.removeAll(keepingCapacity: true); slideOnly.removeAll(keepingCapacity: true) }
+        else {
+            keptInWord.removeAll { NSIntersectionRange($0, limit).length > 0 || NSMaxRange($0) > storage.length }
+            slideOnly.removeAll { NSIntersectionRange($0.range, limit).length > 0 || NSMaxRange($0.range) > storage.length }
+        }
         let headings = plan.pages.joined().filter { $0.length > 0 && ($0.heading || ($0.role == "h3" && $0.level <= 3)) }
             .map { (level: $0.role == "h1" ? 1 : $0.role == "h2" ? 2 : 3, text: $0.runs.map(\.text).joined()) }
         storage.beginEditing()
@@ -546,8 +551,15 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
             for b in page where b.end <= storage.length {
                 if b.role == "image", let path = b.imagePath { figures.append((NSRange(location: b.start, length: b.length), path)) }
                 guard inside(NSRange(location: b.source, length: b.end - b.source)) else { continue }
-                if b.notes { keptInWord.append(NSRange(location: b.start, length: b.length)) }
-                if (b.placed || b.notes) && b.role != "image" {
+                if b.only {
+                    // Only on the slides: the comment around it hidden, the words quiet, labelled.
+                    slideOnly.append((NSRange(location: b.source, length: b.end - b.source), b.notes ? "提示" : "投影片"))
+                    storage.addAttributes([.foregroundColor: NSColor.tertiaryLabelColor, .font: NSFont.systemFont(ofSize: 2), .canHide: true],
+                                          range: NSRange(location: b.source, length: b.start - b.source))
+                    storage.addAttributes([.foregroundColor: NSColor.secondaryLabelColor, .font: NSFont.systemFont(ofSize: 11)],
+                                          range: NSRange(location: b.start, length: b.length))
+                } else if b.notes { keptInWord.append(NSRange(location: b.start, length: b.length)) }
+                if b.role != "image" {
                     // The slide position (or notes) comment stays in the text but out of the way.
                     var end = NSMaxRange((storage.string as NSString).lineRange(for: NSRange(location: b.end, length: 0)))
                     while end > b.end, let c = Unicode.Scalar((storage.string as NSString).character(at: end - 1)),
@@ -824,8 +836,19 @@ private extension DropEditor {
     /// Paragraphs kept in Word only: a dotted line in the margin. Drawn with the background, as the
     /// text itself is clipped to its column.
     private func drawKeptInWord(_ dirty: NSRect) {
-        guard !keptInWord.isEmpty, let layoutManager, let textContainer, let length = textStorage?.length else { return }
+        guard let layoutManager, let textContainer, let length = textStorage?.length else { return }
         let origin = textContainerOrigin
+        let tag: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 9, weight: .medium),
+                                                  .foregroundColor: NSColor(srgbRed: 0.21, green: 0.46, blue: 0.33, alpha: 0.9)]
+        for (range, label) in slideOnly where NSMaxRange(range) <= length {
+            let glyphs = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            let box = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
+            let text = NSAttributedString(string: label, attributes: tag)
+            let size = text.size()
+            let at = NSPoint(x: max(2, origin.x - 6 - size.width), y: origin.y + box.minY + max(0, (min(box.height, 18) - size.height) / 2))
+            if NSRect(origin: at, size: size).intersects(dirty) { text.draw(at: at) }
+        }
+        guard !keptInWord.isEmpty else { return }
         let dots = NSBezierPath()
         dots.lineWidth = 2
         dots.setLineDash([2, 3], count: 2, phase: 0)

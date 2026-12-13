@@ -342,6 +342,39 @@ struct SlidesSmoke {
         model.pick(page: 0, lines: pair)
         step { model.deleteObject() }
         try check(!model.draft.contains("乙") && !model.draft.contains("丙") && model.draft.contains("甲"),"delete every picked object")
-        print("OK · dual editing, Unicode, CRLF, list, stale document, multi-image flow, free image and text placement, moving between slides, bold, italic, numbering, style sizes, several pictures per slide, automatic rebuild, save, reopen, DOCX, PPTX readback, new slide, Word marks, headings 3–6, tables, page breaks, multi-line paragraphs, strikethrough, underline, scripts, colour, links, Word view marks, undo across views, object copy, paste and delete, footnotes, quotes, contents, captions, tables, paragraph and page settings, highlight, clear formatting, outline, multi-line box placement and formatting, speaker notes, pinned slides, multiple selection")
+        // Condensing: a long paragraph shows one sentence; the paper never changes.
+        let longText = "第一句說明研究問題的背景與重要性。第二句提出本文的主要論點與方法，並交代材料來源。第三句補充細節與限制，讓論證更完整也更清楚，最後回到結論與後續章節的安排，並列出可以繼續研究的方向。"
+        step { model.draft = "# 題\n\n\(longText)\n" }
+        var cpara = model.slidePlan.pages[0].first(where:{ $0.role == "body" })!
+        try check(cpara.condensed && cpara.runs.map(\.text).joined() == "第一句說明研究問題的背景與重要性。" && cpara.full.map(\.text).joined() == longText,"long paragraph condensed")
+        step { model.setPoint(cpara, .sentence(1), document: model.document) }
+        cpara = model.slidePlan.pages[0].first(where:{ $0.role == "body" })!
+        try check(cpara.runs.map(\.text).joined().hasPrefix("第二句") && model.draft.contains(longText + " <!-- can:point=1 -->"),"another sentence")
+        step { model.editSlide(cpara, value: "我的要點", page: 0, document: model.document) }
+        cpara = model.slidePlan.pages[0].first(where:{ $0.role == "body" })!
+        try check(cpara.runs.map(\.text).joined() == "我的要點" && cpara.point?.own == true && model.draft.contains(longText),"own words, paper unchanged")
+        step { model.placeObject(cpara, at: CGRect(x: 100, y: 200, width: 400, height: 60), document: model.document) }
+        cpara = model.slidePlan.pages[0].first(where:{ $0.role == "body" })!
+        try check(cpara.placed && cpara.point?.own == true && model.pointText(cpara) == "我的要點","placing keeps the choice")
+        step { model.setPoint(cpara, .full, document: model.document) }
+        cpara = model.slidePlan.pages[0].first(where:{ $0.role == "body" })!
+        try check(!cpara.condensed && cpara.point?.off == true && cpara.placed,"whole paragraph on request")
+        // Slide-only text boxes and presenter's notes.
+        var boxLine: Int?
+        step { boxLine = model.addTextBox(page: 0, document: model.document) }
+        var sbox = model.slidePlan.pages[0].first(where:{ $0.only && !$0.notes })!
+        try check(sbox.line == boxLine && sbox.placed && sbox.text == "新文字" && model.slideEditRequest == sbox.line,"add a text sbox")
+        step { model.editSlide(sbox, value: "只在\n投影片 -->", page: 0, document: model.document) }
+        sbox = model.slidePlan.pages[0].first(where:{ $0.only && !$0.notes })!
+        try check(sbox.text == "只在 投影片 →","sbox text stays one safe line")
+        step { model.placeObject(sbox, at: CGRect(x: 600, y: 400, width: 300, height: 50), document: model.document) }
+        sbox = model.slidePlan.pages[0].first(where:{ $0.only && !$0.notes })!
+        try check((sbox.x, sbox.y, sbox.width) == (600, 400, 300) && sbox.text == "只在 投影片 →","move a text sbox")
+        step { model.addPrompt(page: 0, text: "這裡停一下", document: model.document) }
+        try check(model.slidePlan.notes(0).contains { $0.only && $0.text == "這裡停一下" },"presenter's note")
+        step { model.noteToSlide("第二句提出本文的主要論點與方法。", page: 0, document: model.document) }
+        try check(model.slidePlan.pages[0].filter { $0.only && !$0.notes }.count == 2,"sentence from the notes onto the slide")
+        try check(model.slidePlan.pages.count == 1,"all on one slide")
+        print("OK · dual editing, Unicode, CRLF, list, stale document, multi-image flow, free image and text placement, moving between slides, bold, italic, numbering, style sizes, several pictures per slide, automatic rebuild, save, reopen, DOCX, PPTX readback, new slide, Word marks, headings 3–6, tables, page breaks, multi-line paragraphs, strikethrough, underline, scripts, colour, links, Word view marks, undo across views, object copy, paste and delete, footnotes, quotes, contents, captions, tables, paragraph and page settings, highlight, clear formatting, outline, multi-line sbox placement and formatting, speaker notes, pinned slides, multiple selection, condensing, slide-only text")
     }
 }

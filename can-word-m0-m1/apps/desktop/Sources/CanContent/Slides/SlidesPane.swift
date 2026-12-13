@@ -15,6 +15,14 @@ struct SlidesPane: View {
                     .font(.system(size: 15, weight: .semibold))
                 Text("\(model.activeSlide + 1) / \(count)").monospacedDigit().foregroundStyle(muted)
                 Spacer()
+                Button("文字框", systemImage: "character.textbox") {
+                    model.addTextBox(page: model.activeSlide, document: model.document)
+                }.buttonStyle(.plain).disabled(!model.canWrite || model.slides.pages.isEmpty)
+                    .help("在目前這頁新增一個只在投影片上的文字框（不進論文）")
+                Button("圖片", systemImage: "photo") { chooseImages() }
+                    .buttonStyle(.plain).disabled(!model.canWrite)
+                    .help("在目前這頁加入圖片")
+                Divider().frame(height: 16)
                 Button("新增投影片", systemImage: "plus") { model.appendSlide() }
                     .buttonStyle(.plain).disabled(!model.canWrite)
             }.padding(.horizontal, 20).frame(height: 44).background(paper)
@@ -45,6 +53,16 @@ struct SlidesPane: View {
             }
         }.background(shell)
     }
+
+    private func chooseImages() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.png, .jpeg, .heic, .tiff]
+        panel.allowsMultipleSelection = true
+        panel.prompt = "加入投影片"
+        guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
+        if model.slides.pages.isEmpty { model.insertImages(panel.urls) }
+        else { model.dropImages(panel.urls, page: model.activeSlide, at: CGPoint(x: 480, y: 290)) }
+    }
 }
 
 private struct SlideCard: View {
@@ -74,40 +92,114 @@ private struct SlideCard: View {
         if abs(value - width) > 0.5 { DispatchQueue.main.async { width = value } }
     }
 
+    @State private var prompt = ""
+    @State private var addingPrompt = false
+
     var body: some View {
         let notes = model.slides.notes(page)
+        let condensed = model.slides.fields(page).filter(\.condensed)
         VStack(alignment: .leading, spacing: 0) {
             slide
-            if !notes.isEmpty { notesList(notes) }
+            notesArea(notes, condensed)
         }
     }
 
-    /// Paragraphs kept in Word only: the slide's speaker notes, under it. Click to find one in
-    /// Word; put it back on the slide from its menu.
-    private func notesList(_ notes: [SlideBlock]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Label("講者備註 · 只在 Word", systemImage: "text.bubble")
-                .font(.system(size: 11, weight: .medium)).foregroundStyle(muted)
-            ForEach(notes) { note in
-                Text(note.runs.map(\.text).joined())
-                    .font(.system(size: 12)).foregroundStyle(Color(nsColor: slideInk).opacity(0.75))
-                    .lineLimit(3).frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        model.selectionFromSlides = true
-                        model.selection = NSRange(location: note.start, length: note.length)
+    /// The slide's speaker notes: the whole of each condensed paragraph, paragraphs kept in Word
+    /// only, and the presenter's own notes. Any of them can be put on the slide as a text box.
+    private func notesArea(_ notes: [SlideBlock], _ condensed: [SlideBlock]) -> some View {
+        let empty = notes.isEmpty && condensed.isEmpty
+        return VStack(alignment: .leading, spacing: 8) {
+            if !empty {
+                Label("講者備註", systemImage: "text.bubble")
+                    .font(.system(size: 11, weight: .medium)).foregroundStyle(muted)
+            }
+            ForEach(condensed) { b in
+                noteRow(b.full.map(\.text).joined(), tag: "全文", block: b) {
+                    Button("投影片顯示全文") { model.setPoint(b, .full, document: document) }
+                    Button("在 Word 中選取") { select(b) }
+                }
+            }
+            ForEach(notes) { b in
+                if b.only {
+                    noteRow(b.text, tag: "提示", block: b) {
+                        Button("刪除提示") { model.pick(page: page, line: b.line, extend: false); model.deleteObject() }
                     }
-                    .contextMenu {
-                        Button("放回投影片") { model.keepInWord(note, false, document: document) }.disabled(!model.canWrite)
-                        Button("在 Word 中選取") { model.selection = NSRange(location: note.start, length: note.length) }
+                } else {
+                    noteRow(b.runs.map(\.text).joined(), tag: "只在 Word", block: b) {
+                        Button("整段放回投影片") { model.keepInWord(b, false, document: document) }
+                        Button("在 Word 中選取") { select(b) }
                     }
-                    .help("只在 Word 與講者備註中；右鍵可放回投影片")
+                }
+            }
+            if addingPrompt {
+                HStack(spacing: 6) {
+                    TextField("寫給自己的提示，只出現在講者備註…", text: $prompt)
+                        .textFieldStyle(.roundedBorder).font(.system(size: 12))
+                        .onSubmit(addPrompt)
+                    Button("加入", action: addPrompt).disabled(prompt.trimmingCharacters(in: .whitespaces).isEmpty)
+                    Button("取消") { addingPrompt = false; prompt = "" }.buttonStyle(.plain).foregroundStyle(muted)
+                }
+            } else if model.canWrite && document == model.document {
+                Button { addingPrompt = true } label: {
+                    Label("加入講者提示", systemImage: "plus.bubble").font(.system(size: 11))
+                }.buttonStyle(.plain).foregroundStyle(muted)
+                    .help("寫一句只給自己看的提示，匯出時放進 PowerPoint／Keynote 的講者備註")
             }
         }
-        .padding(.horizontal, 14).padding(.vertical, 10)
+        .padding(.horizontal, 14).padding(.vertical, empty && !addingPrompt ? 6 : 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.white.opacity(0.55))
+        .background(Color.white.opacity(empty ? 0.25 : 0.55))
         .overlay(Rectangle().stroke(rule, lineWidth: 1).allowsHitTesting(false))
+    }
+
+    /// Sentences of a paragraph, ending at 。！？!?；.
+    static func sentences(_ text: String) -> [String] {
+        var out: [String] = [], current = ""
+        for c in text {
+            current.append(c)
+            if "。！？!?；".contains(c) {
+                let t = current.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !t.isEmpty { out.append(t) }
+                current = ""
+            }
+        }
+        let t = current.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !t.isEmpty { out.append(t) }
+        return out
+    }
+
+    private func addPrompt() {
+        model.addPrompt(page: page, text: prompt, document: document)
+        prompt = ""
+        addingPrompt = false
+    }
+
+    private func select(_ b: SlideBlock) {
+        model.selectionFromSlides = true
+        model.selection = NSRange(location: b.start, length: b.length)
+    }
+
+    private func noteRow<M: View>(_ text: String, tag: String, block: SlideBlock, @ViewBuilder menu: () -> M) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Text(tag).font(.system(size: 9, weight: .medium)).foregroundStyle(green)
+                .padding(.horizontal, 5).padding(.vertical, 1)
+                .background(Capsule().fill(green.opacity(0.1))).padding(.top, 2)
+            if block.only {
+                Text(text).font(.system(size: 12)).foregroundStyle(Color(nsColor: slideInk).opacity(0.75))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                // A sentence at a time: point at one and put it on the slide.
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(Self.sentences(text).enumerated()), id: \.offset) { _, sentence in
+                        SentenceRow(text: sentence, enabled: model.canWrite) {
+                            model.noteToSlide(sentence, page: page, document: document)
+                        }
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Menu { menu() } label: { Image(systemName: "ellipsis") }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        }
     }
 
     /// Where each object is drawn, in slide points.
@@ -124,6 +216,13 @@ private struct SlideCard: View {
         return Color.white.aspectRatio(16.0 / 9.0, contentMode: .fit)
             .contentShape(Rectangle())
             .gesture(marqueeGesture(blocks, rects))
+            .simultaneousGesture(SpatialTapGesture(count: 2).onEnded { tap in
+                // Double-click on the empty slide: a new text box there.
+                guard model.canWrite, document == model.document, !model.slides.pages.isEmpty else { return }
+                let k = 960 / max(1, width)
+                let x = min(max(0, tap.location.x * k - 150), 660), y = min(max(0, tap.location.y * k - 25), 480)
+                model.addTextBox(page: page, at: CGRect(x: x, y: y, width: 300, height: 50), document: document)
+            })
             .overlay {
                 GeometryReader { proxy in
                     let scale = proxy.size.width / 960
@@ -156,6 +255,19 @@ private struct SlideCard: View {
                             }
                         }
                         guides(scale: scale)
+                        if picked.count >= 1, editing == nil, moving.isEmpty, model.canWrite, document == model.document {
+                            let chosen = blocks.filter { picked.contains($0.line) }
+                            if let box = Self.union(chosen.compactMap { rects[$0.line] }) {
+                                ObjectBar(model: model, blocks: chosen, page: page, document: document,
+                                          edit: { editing = $0 })
+                                    .fixedSize()
+                                    .alignmentGuide(.leading) { _ in -box.minX * scale }
+                                    .alignmentGuide(.top) { d in
+                                        // Above the object, or below it near the top of the slide.
+                                        box.minY * scale > d.height + 8 ? -(box.minY * scale - d.height - 6) : -(box.maxY * scale + 6)
+                                    }
+                            }
+                        }
                     }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     // Drags are measured on the slide, not on the object that moves under the pointer.
                     .coordinateSpace(name: "slide")
@@ -179,6 +291,15 @@ private struct SlideCard: View {
             .onExitCommand { editing = nil; focused = nil; model.pick(page: page, line: nil, extend: false) }
             .onChange(of: placement) { _, _ in moving = []; offset = nil }
             .onChange(of: model.formatEpoch) { _, _ in editing = nil; focused = nil }
+            .onChange(of: model.slideEditRequest) { _, line in
+                // A new text box: edit it at once, its sample words selected to type over.
+                guard let line, blocks.contains(where: { $0.line == line }) else { return }
+                model.slideEditRequest = nil
+                editing = line
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                    NSApp.sendAction(#selector(NSResponder.selectAll(_:)), to: nil, from: nil)
+                }
+            }
             .onChange(of: editing) { _, line in
                 // The text field appears first, then takes focus.
                 if let line { DispatchQueue.main.async { focused = line } }
@@ -190,6 +311,10 @@ private struct SlideCard: View {
                 let caret = NSRange(location: block.end, length: 0)
                 if model.selection != caret { model.selectionFromSlides = true; model.selection = caret }
             }
+    }
+
+    static func union(_ rects: [CGRect]) -> CGRect? {
+        rects.isEmpty ? nil : rects.dropFirst().reduce(rects[0]) { $0.union($1) }
     }
 
     /// The guides a move snapped to, and the rectangle of a drag around objects.
@@ -326,6 +451,100 @@ private struct SlideCard: View {
     }
 }
 
+/// The buttons for the picked objects, over them: what can be done, without a menu or a shortcut.
+private struct ObjectBar: View {
+    @Bindable var model: DemoWorkspace
+    let blocks: [SlideBlock]
+    let page: Int
+    let document: UUID
+    let edit: (Int) -> Void
+
+    var body: some View {
+        HStack(spacing: 2) {
+            if blocks.count == 1, let b = blocks.first {
+                if b.role != "image" && b.role != "table" && !b.fixed {
+                    item("編輯", "pencil") { edit(b.line) }
+                }
+                if let point = b.point, !b.only {
+                    divider
+                    // Points or the whole paragraph, side by side: the current one is filled.
+                    segment("要點", on: !point.off) { if point.off { model.setPoint(b, .sentence(0), document: document) } }
+                    segment("全文", on: point.off) { if !point.off { model.setPoint(b, .full, document: document) } }
+                    if !point.off && point.count >= 2 {
+                        item(point.own ? "改回原文句" : "換一句 \(point.index + 1)/\(point.count)", "arrow.triangle.2.circlepath") {
+                            model.setPoint(b, .sentence(point.own ? 0 : (point.index + 1) % point.count), document: document)
+                        }
+                    }
+                }
+                if !b.only && !b.bold && b.role != "image" && b.role != "table" && !b.fixed {
+                    divider
+                    item("只留在 Word", "text.bubble") { model.keepInWord(b, true, document: document) }
+                }
+                if b.only { tag("只在投影片") }
+            } else {
+                tag("已選 \(blocks.count) 個")
+            }
+            divider
+            item("刪除", "trash") { model.deleteObject() }
+                .disabled(blocks.allSatisfy { $0.fixed && $0.role != "image" && $0.role != "table" })
+        }
+        .padding(3)
+        .background(RoundedRectangle(cornerRadius: 7).fill(.regularMaterial))
+        .overlay(RoundedRectangle(cornerRadius: 7).stroke(rule, lineWidth: 1))
+        .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
+        .font(.system(size: 11))
+    }
+
+    private var divider: some View { Rectangle().fill(rule).frame(width: 1, height: 16).padding(.horizontal, 2) }
+
+    private func item(_ title: String, _ icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Label(title, systemImage: icon).labelStyle(.titleAndIcon) }
+            .buttonStyle(BarButton(on: false))
+    }
+
+    private func segment(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(title, action: action).buttonStyle(BarButton(on: on))
+    }
+
+    private func tag(_ title: String) -> some View {
+        Text(title).foregroundStyle(muted).padding(.horizontal, 6)
+    }
+}
+
+private struct BarButton: ButtonStyle {
+    let on: Bool
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .padding(.horizontal, 7).padding(.vertical, 4)
+            .foregroundStyle(on ? Color.white : Color(nsColor: slideInk))
+            .background(RoundedRectangle(cornerRadius: 5).fill(on ? green : configuration.isPressed ? green.opacity(0.15) : .clear))
+            .contentShape(Rectangle())
+    }
+}
+
+/// One sentence of the speaker notes; on hover, a button puts it on the slide.
+private struct SentenceRow: View {
+    let text: String
+    let enabled: Bool
+    let add: () -> Void
+    @State private var hovering = false
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(text).font(.system(size: 12)).foregroundStyle(Color(nsColor: slideInk).opacity(0.75))
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button(action: add) {
+                Label("放上投影片", systemImage: "plus").font(.system(size: 10, weight: .medium))
+            }
+            .buttonStyle(.borderless).foregroundStyle(green)
+            .opacity(hovering && enabled ? 1 : 0).disabled(!enabled)
+            .help("把這句做成投影片上的文字框（論文不變）")
+        }
+        .padding(.horizontal, 4).padding(.vertical, 1)
+        .background(RoundedRectangle(cornerRadius: 4).fill(hovering ? green.opacity(0.07) : .clear))
+        .onHover { hovering = $0 }
+    }
+}
+
 /// The picture fitted inside its automatic box, or its placed rectangle.
 private func fitted(_ block: SlideBlock, _ size: CGSize?) -> CGRect {
     let box = CGRect(x: block.x, y: block.y, width: block.width, height: block.height)
@@ -422,7 +641,17 @@ private struct FreeObject<Content: View>: View {
                     Button("在 Word 中編輯") { model.selection = NSRange(location: block.start, length: block.length) }
                 } else if !picture {
                     Button("編輯文字") { editing = block.line }.disabled(!model.canWrite)
-                    if !block.bold {
+                    if let point = block.point {
+                        if point.off {
+                            Button("只顯示要點（全文進講者備註）") { model.setPoint(block, .sentence(0), document: document) }
+                        } else {
+                            Button("投影片顯示全文") { model.setPoint(block, .full, document: document) }
+                            if point.count >= 2 {
+                                Button("換一句要點") { model.setPoint(block, .sentence(point.own ? 0 : (point.index + 1) % point.count), document: document) }
+                            }
+                        }
+                    }
+                    if !block.bold && !block.only {
                         Button("只留在 Word（移到講者備註）") { model.keepInWord(block, true, document: document) }
                             .disabled(!real)
                     }

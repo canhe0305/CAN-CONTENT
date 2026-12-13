@@ -17,6 +17,135 @@ pub const MAX_PICTURES: usize = 4;
 pub const PAGE: &str = "<!-- can:page -->";
 /// Trailing mark of a paragraph kept in Word only: off the slide, in the speaker notes.
 pub const NOTES: &str = " <!-- can:notes -->";
+/// A text box only on the slide, not in the paper: `<!-- can:only x,y,w,h text -->`.
+pub const ONLY: &str = "<!-- can:only ";
+/// A presenter's note only on the slide: `<!-- can:note text -->`.
+pub const NOTE: &str = "<!-- can:note ";
+/// A long paragraph shows one sentence on its slide; the whole paragraph goes to the speaker
+/// notes. A trailing ` <!-- can:point=K -->` picks the sentence (from 0), ` <!-- can:point=full -->`
+/// shows the whole paragraph, ` <!-- can:point:text -->` shows the writer's own words.
+pub const POINT: &str = " <!-- can:point";
+/// Paragraphs at least this long (characters) are condensed by default.
+pub const LONG: usize = 80;
+
+/// A slide-only line: its position (None for a note), and where its text starts and ends in it.
+pub fn slide_line(line: &str) -> Option<(Option<[i64; 4]>, usize, usize)> {
+    let body = line.trim_end().strip_suffix("-->")?;
+    let end = body.trim_end().len();
+    if let Some(rest) = body.strip_prefix(ONLY) {
+        let (coords, _) = rest.split_once(' ').unwrap_or((rest.trim_end(), ""));
+        let v: Vec<i64> = coords
+            .split(',')
+            .map(|n| n.trim().parse().ok())
+            .collect::<Option<_>>()?;
+        let place = <[i64; 4]>::try_from(v).ok().filter(valid)?;
+        let start = (ONLY.len() + coords.len() + 1).min(end);
+        return Some((Some(place), start, end.max(start)));
+    }
+    body.strip_prefix(NOTE)
+        .map(|_| (None, NOTE.len().min(end), end.max(NOTE.len().min(end))))
+}
+
+/// How a paragraph is condensed on its slide.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Choice<'a> {
+    Sentence(usize),
+    Full,
+    Own(&'a str),
+}
+
+/// Split a trailing point marker from a text line.
+pub fn point(line: &str) -> (&str, Option<Choice<'_>>) {
+    let Some(rest) = line.strip_suffix(" -->") else {
+        return (line, None);
+    };
+    let Some(at) = rest.rfind(POINT) else {
+        return (line, None);
+    };
+    let spec = &rest[at + POINT.len()..];
+    let choice = if let Some(own) = spec.strip_prefix(':') {
+        Choice::Own(own)
+    } else if spec == "=full" {
+        Choice::Full
+    } else if let Some(Ok(k)) = spec.strip_prefix('=').map(str::parse) {
+        Choice::Sentence(k)
+    } else {
+        return (line, None);
+    };
+    (&line[..at], Some(choice))
+}
+
+/// Where sentences end in a text, as character offsets.
+fn sentences(text: &str) -> Vec<(usize, usize)> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = Vec::new();
+    let mut from = 0;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let end = match c {
+            '。' | '！' | '？' | '!' | '?' | '；' => true,
+            '.' => chars.get(i + 1).is_none_or(|n| n.is_whitespace()),
+            '\n' => true,
+            _ => false,
+        };
+        i += 1;
+        if end {
+            // Closing quotes and brackets stay with their sentence.
+            while i < chars.len() && matches!(chars[i], '」' | '』' | '）' | ')' | '"' | '”' | '’') {
+                i += 1;
+            }
+            if chars[from..i].iter().any(|c| !c.is_whitespace()) {
+                out.push((from, i));
+            }
+            from = i;
+        }
+    }
+    if chars[from..].iter().any(|c| !c.is_whitespace()) {
+        out.push((from, chars.len()));
+    }
+    // Footnote numbers and other short pieces are not sentences of their own.
+    out.retain(|&(a, b)| chars[a..b].iter().filter(|c| !c.is_whitespace()).count() > 3);
+    out
+}
+
+/// The runs between two character offsets of their joined text, without surrounding spaces.
+fn slice(spans: &[Span], from: usize, to: usize) -> Vec<Span> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    for s in spans {
+        let n = s.text.chars().count();
+        let (a, b) = (from.max(at), to.min(at + n));
+        if a < b {
+            let text: String = s.text.chars().skip(a - at).take(b - a).collect();
+            push_span(&mut out, Span { text, ..s.clone() });
+        }
+        at += n;
+    }
+    if let Some(first) = out.first_mut() {
+        first.text = first.text.trim_start().to_string();
+    }
+    if let Some(last) = out.last_mut() {
+        last.text = last.text.trim_end().to_string();
+    }
+    out.retain(|s| !s.text.is_empty());
+    out
+}
+
+/// How a paragraph shows on its slide when condensed.
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct Point {
+    /// The sentence shown, from 0.
+    pub index: usize,
+    /// Sentences to choose from.
+    pub count: usize,
+    /// The writer's own words are shown.
+    #[serde(skip_serializing_if = "no")]
+    pub own: bool,
+    /// The whole paragraph is shown, by choice.
+    #[serde(skip_serializing_if = "no")]
+    pub off: bool,
+}
 
 /// A Markdown image line. A free position on the slide is kept in the image title as
 /// `"can:x,y,w,h"` (points on the 960 × 540 slide); Word readers ignore the title.
@@ -437,8 +566,51 @@ pub struct Block<'a> {
     pub notes: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub picture: Option<Picture>,
+    /// Only on the slide (a text box or a presenter's note), not in the paper.
+    #[serde(skip_serializing_if = "no")]
+    pub only: bool,
+    /// A long paragraph condensed to one sentence (or the writer's words) on the slide.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub point: Option<Point>,
+    /// The whole paragraph when condensed: it goes to the speaker notes.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub full: Vec<Span>,
     #[serde(skip)]
     weight: i64,
+}
+
+impl Block<'_> {
+    /// Show one sentence of a long paragraph (or the writer's words) and keep the whole in `full`.
+    fn condense(&mut self, choice: Option<Choice<'_>>) {
+        let joined: String = self.spans.iter().map(|s| s.text.as_str()).collect();
+        let found = sentences(&joined);
+        let long = joined.chars().count() >= LONG && found.len() >= 2;
+        let (shown, point) = match choice {
+            Some(Choice::Own(own)) => (
+                spans(own),
+                Point { index: 0, count: found.len(), own: true, off: false },
+            ),
+            Some(Choice::Full) => {
+                self.point = Some(Point { index: 0, count: found.len(), own: false, off: true });
+                return;
+            }
+            Some(Choice::Sentence(k)) if found.len() >= 2 => {
+                let k = k % found.len();
+                (slice(&self.spans, found[k].0, found[k].1), Point { index: k, count: found.len(), own: false, off: false })
+            }
+            _ if long => (
+                slice(&self.spans, found[0].0, found[0].1),
+                Point { index: 0, count: found.len(), own: false, off: false },
+            ),
+            _ => return,
+        };
+        if shown.is_empty() {
+            return;
+        }
+        self.full = std::mem::replace(&mut self.spans, shown);
+        self.weight = self.spans.iter().map(|s| weigh(&s.text)).sum();
+        self.point = Some(point);
+    }
 }
 
 fn is_zero(v: &u8) -> bool {
@@ -696,6 +868,11 @@ impl<'a> Builder<'a> {
         } else {
             marker(raw)
         };
+        let (text, choice) = if role == "image" || role == "table" {
+            (text, None)
+        } else {
+            point(text)
+        };
         let [h1, h2, body] = self.sizes;
         let size = match role {
             "h1" => h1,
@@ -726,6 +903,9 @@ impl<'a> Builder<'a> {
             fixed: false,
             notes,
             picture: None,
+            only: false,
+            point: None,
+            full: Vec::new(),
             weight: 0,
         };
         if role != "image" && role != "table" {
@@ -735,11 +915,30 @@ impl<'a> Builder<'a> {
             if b.spans != [Span::plain(text)] {
                 b.marks = marks(text);
             }
+            if role == "body" && !notes {
+                b.condense(choice);
+            }
         }
         if let Some(rect) = place {
             (b.x, b.y, b.width, b.height) = inside(rect).into();
         }
         b
+    }
+
+    /// A text box or a presenter's note that exists only on the slide.
+    fn slide_only(&mut self, from: usize, end: usize) {
+        let md = self.ix.md;
+        let Some((place, a, z)) = slide_line(&md[from..end]) else {
+            return;
+        };
+        let mut b = self.block(from, a, from + z, "body");
+        b.only = true;
+        b.notes = place.is_none();
+        if let Some(rect) = place {
+            b.placed = true;
+            (b.x, b.y, b.width, b.height) = inside(rect).into();
+        }
+        self.pager.push(b);
     }
 
     fn picture(&mut self, from: usize, end: usize) {
@@ -798,6 +997,8 @@ impl<'a> Builder<'a> {
         if literal {
             b.spans = vec![Span::plain(b.text)];
             b.marks.clear();
+            b.full.clear();
+            b.point = None;
         }
         if run.len() > 1 && !fits_alone(&b) {
             for &(from, end) in run {
@@ -912,19 +1113,24 @@ pub fn plan(md: &str) -> Plan<'_> {
         sizes,
         pager: Pager::new(),
     };
+    // Hidden slide breaks and slide-only lines are not Word blocks; find them by line.
+    let mut hidden = builder
+        .ix
+        .lines(0..md.len())
+        .into_iter()
+        .filter(|&(from, end)| md[from..end].trim() == PAGE || slide_line(&md[from..end]).is_some())
+        .collect::<Vec<_>>()
+        .into_iter()
+        .peekable();
     match Document::parse(md) {
         Ok(doc) => {
-            // Hidden slide breaks are not Word blocks; find them by line.
-            let mut breaks = builder
-                .ix
-                .lines(0..md.len())
-                .into_iter()
-                .filter(|&(from, end)| md[from..end].trim() == PAGE)
-                .map(|(from, _)| from)
-                .peekable();
             for block in &doc.blocks {
-                while breaks.next_if(|&at| at < block.range.start).is_some() {
-                    builder.pager.flush();
+                while let Some((from, end)) = hidden.next_if(|&(at, _)| at < block.range.start) {
+                    if md[from..end].trim() == PAGE {
+                        builder.pager.flush();
+                    } else {
+                        builder.slide_only(from, end);
+                    }
                 }
                 if builder.pager.full {
                     break;
@@ -975,6 +1181,7 @@ pub fn plan(md: &str) -> Plan<'_> {
             }
         }
         Err(error) => {
+            hidden = Vec::new().into_iter().peekable();
             // Word cannot read the draft either; preview it line by line and say why.
             builder.pager.warning = Some(format!("Word 也無法讀取這份文稿：{}", error.message));
             for (from, end) in builder.ix.lines(0..md.len()) {
@@ -982,7 +1189,9 @@ pub fn plan(md: &str) -> Plan<'_> {
                 if line.trim().is_empty() || style(line).is_some() {
                     continue;
                 }
-                if line == "---" || line.trim() == PAGE {
+                if slide_line(line).is_some() {
+                    builder.slide_only(from, end);
+                } else if line == "---" || line.trim() == PAGE {
                     builder.pager.flush();
                 } else if image(line).is_some() {
                     builder.picture(from, end);
@@ -993,6 +1202,11 @@ pub fn plan(md: &str) -> Plan<'_> {
                     break;
                 }
             }
+        }
+    }
+    for (from, end) in hidden {
+        if md[from..end].trim() != PAGE && !builder.pager.full {
+            builder.slide_only(from, end);
         }
     }
     let mut pager = builder.pager;
@@ -1050,6 +1264,46 @@ mod tests {
         assert_eq!(shown.y, plan("# 題目\n\n重點\n").pages[0][1].y);
         // A heading cannot be a note; the marker is then just text Word ignores.
         assert!(!plan("# 題 <!-- can:notes -->\n").pages[0][0].notes);
+    }
+    #[test]
+    fn slide_only_lines_and_condensed_paragraphs() {
+        let long = "這是第一句，說明研究問題的背景與重要性。第二句提出本文的主要論點與方法。第三句補充細節與限制，讓論證更完整也更清楚，並說明後續章節如何逐步展開這些問題與材料，最後回到結論。";
+        let src = format!("# 題\n\n{long}\n\n<!-- can:only 600,100,300,60 **只在**投影片 -->\n\n<!-- can:note 停一下 -->\n");
+        let p = plan(&src);
+        assert_eq!(p.pages.len(), 1);
+        let page = &p.pages[0];
+        let body = page.iter().find(|b| b.role == "body" && !b.only).unwrap();
+        let shown: String = body.spans.iter().map(|s| s.text.as_str()).collect();
+        assert_eq!(shown, "這是第一句，說明研究問題的背景與重要性。");
+        assert_eq!(body.point, Some(Point { index: 0, count: 3, own: false, off: false }));
+        assert_eq!(body.full.iter().map(|s| s.text.as_str()).collect::<String>(), long);
+        // The block still names the whole paragraph in the draft.
+        assert_eq!(body.text, long);
+        let only = page.iter().find(|b| b.only && !b.notes).unwrap();
+        assert_eq!((only.x, only.y, only.width, only.height, only.placed), (600, 100, 300, 60, true));
+        assert_eq!(only.text, "**只在**投影片");
+        assert!(only.spans[0].bold);
+        let note = page.iter().find(|b| b.only && b.notes).unwrap();
+        assert_eq!(note.text, "停一下");
+        // Choices: another sentence, the whole paragraph, the writer's words.
+        let pick = |m: &str| {
+            let md = format!("{long} <!-- can:point{m} -->\n");
+            let p = plan(&md);
+            let b = &p.pages[0][0];
+            let shown: String = b.spans.iter().map(|s| s.text.as_str()).collect();
+            (shown, b.point.clone().unwrap(), b.full.is_empty(), b.text == long)
+        };
+        assert_eq!(pick("=1").0, "第二句提出本文的主要論點與方法。");
+        let full = pick("=full");
+        assert!(full.2 && full.1.off);
+        let own = pick(":自己的話");
+        assert_eq!((own.0.as_str(), own.1.own, own.3), ("自己的話", true, true));
+        // Short paragraphs stay whole.
+        assert!(plan("短句一。短句二。\n").pages[0][0].point.is_none());
+        // A placed paragraph keeps its choice before the position.
+        let md = format!("{long} <!-- can:point=2 --> <!-- can:10,20,300,60 -->\n");
+        let both = plan(&md);
+        assert_eq!((both.pages[0][0].x, both.pages[0][0].point.clone().unwrap().index), (10, 2));
     }
     #[test]
     fn utf16_spans() {

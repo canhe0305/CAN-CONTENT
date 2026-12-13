@@ -231,7 +231,11 @@ impl<'a> Document<'a> {
                 continue;
             }
             // The slide style line (see can-conversion::style) has no Word meaning.
-            if (raw.starts_with("<!-- can:style ") && raw.ends_with("-->"))
+            // Slide-only lines: a text box on a slide, a presenter's note. Not part of the paper.
+            if ((raw.starts_with("<!-- can:style ")
+                || raw.starts_with("<!-- can:only ")
+                || raw.starts_with("<!-- can:note "))
+                && raw.ends_with("-->"))
                 || layout_spec(raw).is_some()
                 || raw.trim() == "<!-- can:page -->"
             {

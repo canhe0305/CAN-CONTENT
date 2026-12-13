@@ -78,6 +78,8 @@ final class DemoWorkspace {
     /// Every object picked on that slide (Shift- or ⌘-click, or a drag around them); holds
     /// pickedObject's line too.
     var pickedLines: Set<Int> = []
+    /// A slide object to start editing (a new text box), taken by its slide.
+    var slideEditRequest: Int? = nil
     @ObservationIgnored var fanning = false
     /// The clipboard for slide objects; tests use a private one.
     @ObservationIgnored var pasteboard = NSPasteboard.general

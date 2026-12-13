@@ -353,7 +353,7 @@ pub fn generate(md: &str, read: impl Fn(&Path) -> Result<Vec<u8>>) -> Result<Vec
     let with_notes: Vec<usize> = pages
         .iter()
         .enumerate()
-        .filter(|(_, page)| page.iter().any(|b| b.notes))
+        .filter(|(_, page)| page.iter().any(|b| b.notes || !b.full.is_empty()))
         .map(|(i, _)| i + 1)
         .collect();
     scaffold(&mut parts, pages.len(), plan.sizes, &with_notes);
@@ -376,6 +376,10 @@ pub fn generate(md: &str, read: impl Fn(&Path) -> Result<Vec<u8>>) -> Result<Vec
             if block.notes {
                 notes.push(runs_xml(&block.spans, 12, false, &mut note_links)?);
                 continue;
+            }
+            // A condensed paragraph: one sentence on the slide, the whole of it in the notes.
+            if !block.full.is_empty() {
+                notes.push(runs_xml(&block.full, 12, false, &mut note_links)?);
             }
             if block.role == "table" {
                 shapes.push_str(&table_xml(id, block, &mut links)?);

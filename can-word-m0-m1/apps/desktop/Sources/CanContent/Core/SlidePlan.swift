@@ -45,6 +45,20 @@ struct SlidePicture: Decodable, Equatable {
     let alt, path: String
 }
 
+/// How a long paragraph is condensed on its slide (can_conversion::Point).
+struct SlidePoint: Decodable, Equatable {
+    var index = 0, count = 0
+    var own = false, off = false
+    private enum CodingKeys: String, CodingKey { case index, count, own, off }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        index = try c.decodeIfPresent(Int.self, forKey: .index) ?? 0
+        count = try c.decodeIfPresent(Int.self, forKey: .count) ?? 0
+        own = try c.decodeIfPresent(Bool.self, forKey: .own) ?? false
+        off = try c.decodeIfPresent(Bool.self, forKey: .off) ?? false
+    }
+}
+
 struct SlideBlock: Decodable, Identifiable {
     let line, source, start, length: Int
     let role, text: String
@@ -66,8 +80,15 @@ struct SlideBlock: Decodable, Identifiable {
     /// Kept in Word only: off the slide, in its speaker notes.
     var notes: Bool = false
     var picture: SlidePicture? = nil
+    /// Only on the slide (a text box, or a presenter's note), not in the paper.
+    var only: Bool = false
+    /// A long paragraph shown as one sentence (or the writer's words); `full` is the whole of it.
+    var point: SlidePoint? = nil
+    var full: [SlideSpan] = []
     var id: Int { line }
-    private enum CodingKeys: String, CodingKey { case line, source, start, length, role, text, x, y, width, height, size, placed, number, level, spans, cells, marks, fixed, notes, picture }
+    /// Shown condensed on the slide.
+    var condensed: Bool { point.map { !$0.off } ?? false }
+    private enum CodingKeys: String, CodingKey { case line, source, start, length, role, text, x, y, width, height, size, placed, number, level, spans, cells, marks, fixed, notes, picture, only, point, full }
     init(line: Int, source: Int, start: Int, length: Int, role: String, text: String,
          x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat, size: CGFloat, placed: Bool = false) {
         (self.line, self.source, self.start, self.length, self.role, self.text) = (line, source, start, length, role, text)
@@ -90,6 +111,9 @@ struct SlideBlock: Decodable, Identifiable {
         fixed = try c.decodeIfPresent(Bool.self, forKey: .fixed) ?? false
         notes = try c.decodeIfPresent(Bool.self, forKey: .notes) ?? false
         picture = try c.decodeIfPresent(SlidePicture.self, forKey: .picture)
+        only = try c.decodeIfPresent(Bool.self, forKey: .only) ?? false
+        point = try c.decodeIfPresent(SlidePoint.self, forKey: .point)
+        full = try c.decodeIfPresent([SlideSpan].self, forKey: .full) ?? []
     }
     var end: Int { start + length }
     /// h1 and h2 open slides; Word headings 3–6 sit inside one.
@@ -161,6 +185,15 @@ extension DemoWorkspace {
     var activeSlide: Int { slidePlan.page(at: selection.location) }
 
     func editSlide(_ field: SlideBlock, value: String, page: Int, document expected: UUID) {
+        // A condensed paragraph: the words on the slide change, the paper does not.
+        if field.condensed {
+            if value != pointText(field) { setPoint(field, .own(value), document: expected) }
+            return
+        }
+        // Text inside a hidden comment: one line, and never the comment's end.
+        let value = field.only ? Self.commentSafe(value) : value
+        // A box only on the slide is removed with Delete, not by clearing it.
+        if field.only && value.trimmingCharacters(in: .whitespaces).isEmpty { return }
         guard canWrite, expected == document, field.role != "image", !field.fixed,
               let live = slidePlan.fields(page).first(where: { $0.line == field.line && $0.role == field.role }),
               live.start == field.start,
@@ -218,14 +251,19 @@ extension DemoWorkspace {
                 let line = DraftImages.line(alt: parts.alt, path: parts.path, place: place)
                 guard line != field.text else { continue }
                 source.replaceCharacters(in: NSRange(location: field.start, length: field.length), with: line)
+            } else if field.only {
+                // A slide-only box keeps its position inside its own comment; it is always placed.
+                guard let place, field.start > field.source else { continue }
+                let head = NSRange(location: field.source, length: field.start - field.source)
+                let line = Self.onlyPrefix + "\(place[0]),\(place[1]),\(place[2]),\(place[3]) "
+                guard source.substring(with: head) != line else { continue }
+                source.replaceCharacters(in: head, with: line)
             } else {
                 // The marker sits between the text and the end of its last line (a paragraph may run
-                // over several lines).
-                var end = NSMaxRange(source.lineRange(for: NSRange(location: min(field.end, source.length), length: 0)))
-                while end > field.end, let c = Unicode.Scalar(source.character(at: end - 1)), c == "\n" || c == "\r" { end -= 1 }
-                let marker = place.map { " <!-- can:\($0[0]),\($0[1]),\($0[2]),\($0[3]) -->" } ?? ""
-                guard end >= field.end else { continue }
-                let span = NSRange(location: field.end, length: end - field.end)
+                // over several lines), after the paragraph's condensing choice if it has one.
+                guard let span = Self.trailing(field, in: source) else { continue }
+                let marker = Self.pointPart(source.substring(with: span))
+                    + (place.map { " <!-- can:\($0[0]),\($0[1]),\($0[2]),\($0[3]) -->" } ?? "")
                 guard source.substring(with: span) != marker else { continue }
                 source.replaceCharacters(in: span, with: marker)
             }
@@ -241,10 +279,136 @@ extension DemoWorkspace {
         message = items.allSatisfy({ $0.1 == nil }) ? "已回到自動版式" : "已移動 · ⌘Z 復原"
     }
 
-    /// Every object on a slide back to the automatic layout.
+    /// Every object on a slide back to the automatic layout (text boxes only on the slide stay).
     func resetSlide(_ page: Int, document expected: UUID) {
         guard slidePlan.pages.indices.contains(page) else { return }
-        placeObjects(slidePlan.pages[page].filter { $0.placed && !$0.fixed }.map { ($0, nil) }, document: expected)
+        placeObjects(slidePlan.pages[page].filter { $0.placed && !$0.fixed && !$0.only }.map { ($0, nil) }, document: expected)
+    }
+
+    // MARK: Condensing, slide-only text and presenter's notes
+
+    static let onlyPrefix = "<!-- can:only "
+    static let notePrefix = "<!-- can:note "
+
+    /// Text that can live inside a hidden comment: one line, without the comment's end.
+    static func commentSafe(_ text: String) -> String {
+        text.replacingOccurrences(of: "\r\n", with: " ").replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ").replacingOccurrences(of: "-->", with: "→")
+            .replacingOccurrences(of: "--", with: "—")
+    }
+
+    /// From the end of a text block to the end of its last line: its hidden trailing marks.
+    static func trailing(_ field: SlideBlock, in source: NSString) -> NSRange? {
+        guard field.end <= source.length else { return nil }
+        var end = NSMaxRange(source.lineRange(for: NSRange(location: field.end, length: 0)))
+        while end > field.end, let c = Unicode.Scalar(source.character(at: end - 1)), c == "\n" || c == "\r" { end -= 1 }
+        return end >= field.end ? NSRange(location: field.end, length: end - field.end) : nil
+    }
+
+    /// The condensing choice among trailing marks (` <!-- can:point… -->`), or "".
+    static func pointPart(_ marks: String) -> String {
+        guard let from = marks.range(of: " <!-- can:point"),
+              let close = marks.range(of: " -->", range: from.upperBound..<marks.endIndex) else { return "" }
+        return String(marks[from.lowerBound..<close.upperBound])
+    }
+
+    enum PointChoice: Equatable { case auto, sentence(Int), full, own(String) }
+
+    /// The words shown on the slide for a condensed paragraph, as they can be edited.
+    func pointText(_ field: SlideBlock) -> String {
+        if field.point?.own == true, let span = Self.trailing(field, in: draft as NSString) {
+            let part = Self.pointPart((draft as NSString).substring(with: span))
+            if part.hasPrefix(" <!-- can:point:") { return String(part.dropFirst(16).dropLast(4)) }
+        }
+        return field.runs.map(\.text).joined()
+    }
+
+    /// Show another sentence, the whole paragraph, or the writer's own words on the slide. The
+    /// paragraph itself never changes.
+    func setPoint(_ field: SlideBlock, _ choice: PointChoice, document expected: UUID) {
+        guard canWrite, expected == document, field.role == "body", !field.only, !field.notes, !field.fixed,
+              let range = Range(NSRange(location: field.start, length: field.length), in: draft),
+              draft[range].utf8.elementsEqual(field.text.utf8),
+              let span = Self.trailing(field, in: draft as NSString) else { return }
+        let before = slidePlan
+        let marks = (draft as NSString).substring(with: span)
+        let point: String
+        switch choice {
+        case .auto: point = ""
+        case .sentence(let k): point = " <!-- can:point=\(k) -->"
+        case .full: point = " <!-- can:point=full -->"
+        case .own(let text):
+            let safe = Self.commentSafe(text).trimmingCharacters(in: .whitespaces)
+            point = safe.isEmpty ? "" : " <!-- can:point:\(safe) -->"
+        }
+        let old = Self.pointPart(marks)
+        let next = point + (old.isEmpty ? marks : marks.replacingOccurrences(of: old, with: ""))
+        guard next != marks else { return }
+        let caret = selection
+        draft = (draft as NSString).replacingCharacters(in: span, with: next)
+        selection = caret.location <= field.end ? caret : NSRange(location: field.end, length: 0)
+        keepPages(before)
+        switch choice {
+        case .full: message = "投影片顯示全文"
+        case .own: break
+        default: message = "投影片只顯示要點 · 全文在講者備註"
+        }
+    }
+
+    /// Where a new line for a slide goes: after the slide's last line.
+    private func endOfSlide(_ page: Int) -> Int? {
+        guard slidePlan.pages.indices.contains(page), let last = slidePlan.pages[page].max(by: { $0.end < $1.end }) else { return nil }
+        let source = draft as NSString
+        let lineEnd = NSMaxRange(source.lineRange(for: NSRange(location: min(last.end, source.length), length: 0)))
+        // Before the line break that ends the last line.
+        var at = lineEnd
+        while at > last.end, let c = Unicode.Scalar(source.character(at: at - 1)), c == "\n" || c == "\r" { at -= 1 }
+        return at
+    }
+
+    /// Add a line only the slide has, after the slide's last line; returns its text's offset.
+    @discardableResult
+    private func insertSlideLine(_ line: String, page: Int, document expected: UUID) -> Int? {
+        guard canWrite, expected == document else { return nil }
+        let before = slidePlan
+        let at: Int
+        if let end = endOfSlide(page) { at = end } else { at = (draft as NSString).length }
+        let insert = (at == 0 ? "" : "\n\n") + line
+        draft = (draft as NSString).replacingCharacters(in: NSRange(location: at, length: 0), with: insert)
+        keepPages(before)
+        return at + insert.utf16.count
+    }
+
+    /// A new text box only on this slide (not in the paper), in the middle; returns its line.
+    @discardableResult
+    func addTextBox(page: Int, text: String = "新文字", at rect: CGRect? = nil, edit: Bool = true, document expected: UUID) -> Int? {
+        let r = rect ?? CGRect(x: 280, y: 230, width: 400, height: 60)
+        let line = Self.onlyPrefix + "\(Int(r.minX)),\(Int(r.minY)),\(Int(r.width)),\(Int(r.height)) \(Self.commentSafe(text)) -->"
+        guard let end = insertSlideLine(line, page: page, document: expected) else { return nil }
+        let start = end - line.utf16.count
+        guard let box = slidePlan.pages.joined().first(where: { $0.only && $0.source == start }) else { return nil }
+        let page = slidePlan.pages.firstIndex { $0.contains { $0.line == box.line } } ?? page
+        pick(page: page, line: box.line, extend: false)
+        if edit { slideEditRequest = box.line }
+        message = "已新增文字框 · 只在投影片，不進論文"
+        return box.line
+    }
+
+    /// A presenter's note on this slide, for the speaker notes only.
+    func addPrompt(page: Int, text: String, document expected: UUID) {
+        let safe = Self.commentSafe(text).trimmingCharacters(in: .whitespaces)
+        guard !safe.isEmpty, insertSlideLine(Self.notePrefix + safe + " -->", page: page, document: expected) != nil else { return }
+        message = "已加入提示 · 只在講者備註"
+    }
+
+    /// Put words from the speaker notes on the slide, as a text box of their own.
+    func noteToSlide(_ text: String, page: Int, document expected: UUID) {
+        let plain = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !plain.isEmpty else { return }
+        let count = slidePlan.pages.indices.contains(page) ? slidePlan.pages[page].filter(\.only).count : 0
+        let y = CGFloat(300 + (count % 4) * 50)
+        addTextBox(page: page, text: plain.count > 120 ? String(plain.prefix(120)) + "…" : plain,
+                   at: CGRect(x: 120, y: y, width: 720, height: 44), edit: false, document: expected)
     }
 
     /// The objects picked on one slide, in the current plan.

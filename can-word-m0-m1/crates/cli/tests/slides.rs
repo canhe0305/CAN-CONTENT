@@ -337,3 +337,40 @@ fn paragraphs_kept_in_word_become_speaker_notes() {
     run(root, "project/document.md", "patched.pptx", false);
     assert!(!root.join("patched.pptx").exists());
 }
+
+#[test]
+fn condensed_paragraphs_and_slide_only_text() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let long = "第一句說明研究問題的背景與重要性。第二句提出本文的主要論點與方法，並交代材料來源。第三句補充細節與限制，讓論證更完整也更清楚，最後回到結論與後續章節的安排，並列出可以繼續研究的方向。";
+    fs::write(
+        root.join("talk.md"),
+        format!("# 題目\n\n{long}\n\n<!-- can:only 600,300,300,60 只在投影片 -->\n\n<!-- can:note 這裡停一下 -->\n"),
+    )
+    .unwrap();
+    assert_eq!(run(root, "talk.md", "talk.pptx", true)["slides"], 1);
+    let file = fs::File::open(root.join("talk.pptx")).unwrap();
+    let mut zip = zip::ZipArchive::new(file).unwrap();
+    let mut read = |name: &str| {
+        let mut s = String::new();
+        std::io::Read::read_to_string(&mut zip.by_name(name).unwrap(), &mut s).unwrap();
+        s
+    };
+    let slide = read("ppt/slides/slide1.xml");
+    assert!(slide.contains("第一句說明研究問題的背景與重要性。") && !slide.contains("第二句"));
+    assert!(slide.contains("只在投影片") && !slide.contains("這裡停一下"));
+    let notes = read("ppt/notesSlides/notesSlide1.xml");
+    assert!(notes.contains("第二句提出本文的主要論點") && notes.contains("這裡停一下"));
+    // The paper has the whole paragraph and nothing that is only on the slide.
+    let r = Command::new(env!("CARGO_BIN_EXE_canword"))
+        .current_dir(root)
+        .args(["new", "talk.md", "--out", "paper.docx"])
+        .output()
+        .unwrap();
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stdout));
+    let file = fs::File::open(root.join("paper.docx")).unwrap();
+    let mut zip = zip::ZipArchive::new(file).unwrap();
+    let mut doc = String::new();
+    std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut doc).unwrap();
+    assert!(doc.contains("第三句補充細節") && !doc.contains("只在投影片") && !doc.contains("這裡停一下"));
+}

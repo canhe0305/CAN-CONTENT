@@ -873,6 +873,9 @@ pub fn patch(raw: &[u8], md: &str) -> Result<Vec<u8>> {
             move_frame(edits.entry(&obj.part).or_default(), source, frame, place)?;
             continue;
         }
+        if new[i].contains(can_conversion::POINT) && !old[i].contains(can_conversion::POINT) {
+            return fail("condensing text requires a new presentation");
+        }
         if new[i].ends_with(can_conversion::NOTES) {
             return fail("moving text to the speaker notes requires a new presentation");
         }
