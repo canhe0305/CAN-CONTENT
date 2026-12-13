@@ -464,3 +464,58 @@ fn footnotes_quotes_and_contents_export_and_come_back() {
     assert!(md.contains("[^1]: 第一個註腳"), "{md}");
     assert!(!md.contains("\n---\n"), "{md}");
 }
+
+#[test]
+fn headers_footers_and_page_number_formats() {
+    let temp = TempDir::new().unwrap();
+    let source = temp.path().join("thesis.md");
+    fs::write(
+        &source,
+        "# 論文\n\n正文\n\n<!-- can:header 我的論文 & 題目 -->\n\n<!-- can:footer 國立大學 -->\n\n<!-- can:layout numbers=right numstyle=total numstart=3 cover=on -->\n",
+    )
+    .unwrap();
+    let docx = temp.path().join("thesis.docx");
+    exec("new", &source, &docx, true);
+    let package = Package::read(&fs::read(&docx).unwrap()).unwrap();
+    let parts = package.parts();
+    let main = std::str::from_utf8(&parts[package.main_part()]).unwrap();
+    assert!(
+        !main.contains("我的論文") && !main.contains("國立大學"),
+        "{main}"
+    );
+    assert!(main.contains("<w:headerReference") && main.contains("<w:footerReference"));
+    assert!(
+        main.contains(r#"<w:pgNumType w:start="3"/>"#) && main.contains("<w:titlePg/>"),
+        "{main}"
+    );
+    let header = std::str::from_utf8(&parts["word/header1.xml"]).unwrap();
+    assert!(header.contains("我的論文 &amp; 題目"), "{header}");
+    let footer = std::str::from_utf8(&parts["word/footer1.xml"]).unwrap();
+    assert!(
+        footer.contains("國立大學")
+            && footer.contains(" PAGE ")
+            && footer.contains(" NUMPAGES ")
+            && footer.contains(r#"<w:jc w:val="right"/>"#),
+        "{footer}"
+    );
+}
+
+#[test]
+fn cross_references_export_as_numbers() {
+    let temp = TempDir::new().unwrap();
+    let source = temp.path().join("thesis.md");
+    fs::write(
+        &source,
+        "# 論文\n\n如[[圖：流程]]和 **[[表：樣本]]** 所示。\n\n圖：架構\n\n圖：流程\n\n表：樣本\n",
+    )
+    .unwrap();
+    let docx = temp.path().join("thesis.docx");
+    exec("new", &source, &docx, true);
+    let package = Package::read(&fs::read(&docx).unwrap()).unwrap();
+    let parts = package.parts();
+    let main = std::str::from_utf8(&parts[package.main_part()]).unwrap();
+    assert!(
+        main.contains("如圖 2和") && main.contains(">表 1<") && !main.contains("[["),
+        "{main}"
+    );
+}

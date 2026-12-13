@@ -1461,8 +1461,10 @@ pub fn plan(md: &str) -> Plan<'_> {
         .collect::<Vec<_>>()
         .into_iter()
         .peekable();
+    let mut numbers = can_format::CaptionNumbers::new();
     match Document::parse(md) {
         Ok(doc) => {
+            numbers = can_format::caption_numbers(&doc.blocks);
             for block in &doc.blocks {
                 while let Some((from, end)) = hidden.next_if(|&(at, _)| at < block.range.start) {
                     if md[from..end].trim() == PAGE {
@@ -1550,6 +1552,20 @@ pub fn plan(md: &str) -> Plan<'_> {
     }
     let mut pager = builder.pager;
     pager.flush();
+    // A cross-reference reads as its caption's number on the slide, as in Word.
+    if !numbers.is_empty() || md.contains("[[") {
+        let fix = |spans: &mut Vec<Span>| {
+            for s in spans.iter_mut() {
+                if let Some(done) = can_format::resolve_refs(&s.text, &numbers) {
+                    s.text = done;
+                }
+            }
+        };
+        for block in pager.pages.iter_mut().flatten() {
+            fix(&mut block.spans);
+            block.cells.iter_mut().flatten().for_each(fix);
+        }
+    }
     Plan {
         version: 1,
         pages: pager.pages,
@@ -1721,6 +1737,32 @@ mod tests {
         );
         assert!(theme("<!-- can:theme bg=12 -->").is_none());
     }
+    #[test]
+    fn cross_references_read_as_caption_numbers() {
+        let p = plan("# 題\n\n圖：甲\n\n圖：研究流程\n\n如[[圖：研究流程]]與[[表：無]]所示\n");
+        let text: String = p
+            .pages
+            .iter()
+            .flatten()
+            .flat_map(|b| b.spans.iter())
+            .map(|s| s.text.as_str())
+            .collect();
+        assert!(text.contains("如圖 2與表 ?所示"), "{text}");
+    }
+
+    #[test]
+    fn header_and_footer_lines_stay_off_slides() {
+        let p = plan("# 題\n\n文\n\n<!-- can:header 我的論文 -->\n\n<!-- can:footer 學校 -->\n");
+        assert_eq!(p.pages.len(), 1);
+        assert!(
+            p.pages[0]
+                .iter()
+                .all(|b| !b.text.contains("論文") && !b.text.contains("學校")),
+            "{:?}",
+            p.pages
+        );
+    }
+
     #[test]
     fn shapes_lie_in_layers() {
         let md = "# 題\n\n文字\n\n<!-- can:shape 600,100,200,120,FF3D8F,ellipse -->\n\n<!-- can:shape 0,0,960,540,FAE040 -->\n\n<!-- can:shape 10,10,50,50,5473FA,front -->\n\n<!-- can:shape 1,2,3 -->\n";

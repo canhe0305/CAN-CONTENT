@@ -1,4 +1,5 @@
 import AppKit
+import PDFKit
 
 @main
 struct SlidesSmoke {
@@ -541,6 +542,51 @@ struct SlidesSmoke {
         // A page break: Word starts a new page, the slides a new slide.
         step { model.selection = NSRange(location: 6, length: 0); model.insertPageBreak(); model.draft += "後文\n" }
         try check(model.draft.contains("大字與小字\n\n::pagebreak\n\n") && model.slidePlan.pages.count == 2,"page break")
+        // Header, footer and page numbers: hidden lines Word, the page view and the PDF read.
+        step { model.setPageWords("header", "我的論文"); model.setPageWords("footer", "學校") }
+        step { model.setLayout("numbers", "right"); model.setLayout("numstyle", "page"); model.setLayout("numstart", "3") }
+        try check(model.pageWords("header") == "我的論文" && model.draft.contains("<!-- can:header 我的論文 -->")
+                  && model.draft.contains("<!-- can:footer 學校 -->") && model.slidePlan.pages.count == 2
+                  && !model.slidePlan.pages.joined().contains { $0.text.contains("我的論文") },"header and footer stay off the slides")
+        step { model.draft += "\n<!-- can:only 500,100,300,60 只在投影片 -->\n" }
+        let pdfData = PaperPrint.pdf(model)
+        if let out = ProcessInfo.processInfo.environment["CAN_PDF_OUT"] { try? pdfData?.write(to: URL(fileURLWithPath: out)) }
+        let pdfText = pdfData.flatMap { PDFDocument(data: $0) }
+        try check(pdfText?.pageCount == 2,"a PDF page for each page (\(pdfText?.pageCount ?? -1))")
+        let pageOne = pdfText?.page(at: 0)?.string ?? ""
+        let pageTwo = pdfText?.page(at: 1)?.string ?? ""
+        try check(pageOne.contains("與") && pageOne.contains("我的論文") && pageOne.contains("學校") && pageOne.contains("第 3 頁")
+                  && pageTwo.contains("後") && pageTwo.contains("第 4 頁") && !pageOne.contains("pagebreak")
+                  && !(pageOne + pageTwo).contains("只在投影片") && !(pageOne + pageTwo).contains("can:"),"the PDF has the paper only: \(pageOne) | \(pageTwo)")
+        let mediaBox = pdfText?.page(at: 0)?.bounds(for: .mediaBox) ?? .zero
+        try check(abs(mediaBox.width - 595.3) < 1 && abs(mediaBox.height - 841.9) < 1,"A4 PDF pages (\(mediaBox))")
+        step { model.setPageWords("header", nil); model.setPageWords("footer", ""); model.setLayout("numbers", nil); model.setLayout("numstyle", nil); model.setLayout("numstart", nil) }
+        try check(!model.draft.contains("can:header") && !model.draft.contains("can:footer") && !model.draft.contains("can:layout"),"remove header, footer and numbers")
+        // Citations: APA entries make their citations; the list sits under 參考文獻, in order.
+        try check(DemoWorkspace.citation("王小明、李大華（2020）。研究。出版社。") == "（王小明、李大華，2020）"
+                  && DemoWorkspace.citation("Smith, J., Lee, K., & Chen, M. (2019). T. J.") == "(Smith et al., 2019)"
+                  && DemoWorkspace.citation("Smith, J., & Lee, K. (2020, May). T.") == "(Smith & Lee, 2020)"
+                  && DemoWorkspace.citation("World Health Organization. (2021). R.") == "(World Health Organization, 2021)","citations from APA entries")
+        step { model.draft = "# 題\n\n正文\n\n[^1]: 註\n\n<!-- can:layout numbers=on -->\n"; model.selection = NSRange(location: 7, length: 0) }
+        var cited = ""
+        step {
+            cited = model.addReference(DemoWorkspace.NewSource(authors: "李大華", year: "2018", title: "方法", source: "出版社")) ?? ""
+            model.addReference(DemoWorkspace.NewSource(authors: "Smith, J.; Lee, K.", year: "2020", title: "Title", source: "Journal, 1(2), 3–4"))
+            model.addReference(DemoWorkspace.NewSource(authors: "王小明", year: "2019", title: "研究", source: "期刊"))
+        }
+        step { model.selection = NSRange(location: 7, length: 0); model.cite(cited) }
+        try check(cited == "（李大華，2018）" && model.draft.hasPrefix("# 題\n\n正文（李大華，2018）\n\n## 參考文獻\n\n")
+                  && model.references().map(\.citation) == ["（王小明，2019）", "（李大華，2018）", "(Smith & Lee, 2020)"]
+                  && model.draft.contains("Smith, J., & Lee, K. (2020). Title. Journal, 1(2), 3–4.")
+                  && model.draft.contains("<!-- can:p left=480;hang=480 -->\n王小明（2019）。研究。期刊。")
+                  && model.draft.hasSuffix("\n\n[^1]: 註\n\n<!-- can:layout numbers=on -->\n"),"add sources in order: \(model.draft)")
+        // Cross-references: they read as the caption's number, in the slides, Word and the PDF.
+        step { model.draft = "# 題\n\n圖：架構\n\n圖：研究流程\n\n表：樣本\n\n如下\n"; model.selection = NSRange(location: model.draft.utf16.count - 1, length: 0) }
+        try check(model.captionTargets().map { "\($0.label)\($0.number)\($0.words)" } == ["圖1架構", "圖2研究流程", "表1樣本"],"caption targets")
+        step { model.insertCrossReference("圖", "研究流程") }
+        try check(model.draft.hasSuffix("如下[[圖：研究流程]]\n") && model.slidePlan.pages.joined().contains { $0.runs.map(\.text).joined() == "如下圖 2" },"cross-reference on the slide")
+        let refPDF = PaperPrint.pdf(model).flatMap { PDFDocument(data: $0) }?.string ?? ""
+        try check(refPDF.contains("2") && !refPDF.contains("[[") && !refPDF.contains("研究流程]]"),"cross-reference in the PDF: \(refPDF)")
         // Alignment on the slide only: the paper's text and its own alignment stay.
         step { model.draft = "# 題\n\n文字\n\n<!-- can:only 500,100,300,60 框 -->\n" }
         let alignBoxes = model.slidePlan.pages[0].filter { $0.text == "文字" || $0.text == "框" }

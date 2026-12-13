@@ -12,6 +12,18 @@ pub struct Metadata {
     pub styles: BTreeMap<String, Style>,
     /// Page numbers at the foot of each page (`numbers=on` in the layout line).
     pub page_numbers: bool,
+    /// Where the number sits: `left`, `center` or `right`.
+    pub number_align: String,
+    /// How it reads: `plain` (1), `dash` (- 1 -), `page` (第 1 頁) or `total` (1 / 9).
+    pub number_style: String,
+    /// The first page's number, when not 1.
+    pub number_start: Option<u32>,
+    /// The first page (a cover) has no header, footer or number.
+    pub cover: bool,
+    /// Words at the top of every page (`<!-- can:header … -->`).
+    pub header: Option<String>,
+    /// Words at the foot of every page (`<!-- can:footer … -->`).
+    pub footer: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -129,7 +141,7 @@ fn read_yaml(source: &str) -> Result<Option<Metadata>, Error> {
     Ok(Some(Metadata {
         page,
         styles,
-        page_numbers: false,
+        ..Metadata::default()
     }))
 }
 

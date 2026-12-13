@@ -5,7 +5,11 @@ mod serialization;
 
 use can_document_core::valid_id;
 use pulldown_cmark::{Alignment, Event, Options, Parser, Tag, TagEnd};
-use std::{collections::BTreeSet, fmt, ops::Range};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+    ops::Range,
+};
 
 pub use extensions::Image;
 pub use metadata::{length, Metadata, Page, Style};
@@ -210,6 +214,14 @@ impl<'a> Document<'a> {
         if let Some(spec) = source[offset..].lines().filter_map(layout_spec).next_back() {
             apply_layout(&mut metadata, spec);
         }
+        metadata.header = source[offset..]
+            .lines()
+            .filter_map(|l| page_text(l, "header"))
+            .next_back();
+        metadata.footer = source[offset..]
+            .lines()
+            .filter_map(|l| page_text(l, "footer"))
+            .next_back();
         let mut document = Self {
             source,
             body_start: offset,
@@ -239,6 +251,8 @@ impl<'a> Document<'a> {
                 || raw.starts_with("<!-- can:shape "))
                 && raw.ends_with("-->"))
                 || layout_spec(raw).is_some()
+                || page_text(raw, "header").is_some()
+                || page_text(raw, "footer").is_some()
                 || raw.trim() == "<!-- can:page -->"
             {
                 continue;
@@ -331,6 +345,10 @@ impl<'a> Document<'a> {
         if pending.is_some() {
             return Err(Error::new("dangling block ID"));
         }
+        let numbers = caption_numbers(&document.blocks);
+        for block in &mut document.blocks {
+            resolve_block(&mut block.kind, &numbers);
+        }
         Ok(document)
     }
 
@@ -388,6 +406,13 @@ fn layout_spec(line: &str) -> Option<&str> {
         .map(str::trim)
 }
 
+/// The words of a header or footer line, `<!-- can:header 論文題目 -->`.
+pub fn page_text(line: &str, which: &str) -> Option<String> {
+    let rest = line.trim().strip_prefix("<!-- can:")?.strip_prefix(which)?;
+    let text = rest.strip_prefix(' ')?.strip_suffix("-->")?.trim();
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
 /// Paper (a4, a5, b5, letter), orientation, margins in millimetres (one value, or top,right,
 /// bottom,left) and page numbers. Values that make no sense are ignored.
 fn apply_layout(metadata: &mut Metadata, spec: &str) {
@@ -431,7 +456,20 @@ fn apply_layout(metadata: &mut Metadata, spec: &str) {
                 };
                 metadata.page.margin = m.map(|v| (v * MM) as i64);
             }
-            "numbers" => metadata.page_numbers = matches!(value, "on" | "true" | "1"),
+            "numbers" => {
+                metadata.page_numbers =
+                    matches!(value, "on" | "true" | "1" | "left" | "center" | "right");
+                if matches!(value, "left" | "center" | "right") {
+                    metadata.number_align = value.to_owned();
+                }
+            }
+            "numstyle" if matches!(value, "plain" | "dash" | "page" | "total") => {
+                metadata.number_style = value.to_owned()
+            }
+            "numstart" => {
+                metadata.number_start = value.parse().ok().filter(|n| (0..=9999).contains(n))
+            }
+            "cover" => metadata.cover = matches!(value, "on" | "true" | "1"),
             _ => {}
         }
     }
@@ -1006,6 +1044,124 @@ fn list(events: &[Event<'_>]) -> Option<Vec<Vec<Inline>>> {
 }
 
 /// One or more plain paragraphs, joined by line breaks.
+/// Each caption's number, by its label and words, as Word's SEQ field counts them.
+pub type CaptionNumbers = BTreeMap<(String, String), usize>;
+
+/// The numbers of the captions in `blocks`, per label, in order.
+pub fn caption_numbers(blocks: &[Block<'_>]) -> CaptionNumbers {
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut out = CaptionNumbers::new();
+    for block in blocks {
+        if let Kind::Caption(label, items) = &block.kind {
+            let n = counts.entry(label.clone()).or_insert(0);
+            *n += 1;
+            out.entry((label.clone(), plain_words(items).trim().to_owned()))
+                .or_insert(*n);
+        }
+    }
+    out
+}
+
+fn plain_words(items: &[Inline]) -> String {
+    let mut out = String::new();
+    for item in items {
+        match item {
+            Inline::Text(text, _) => out.push_str(text),
+            Inline::Link { content, .. } => out.push_str(&plain_words(content)),
+            Inline::Break => out.push(' '),
+            Inline::Image(_) | Inline::Footnote(_) => {}
+        }
+    }
+    out
+}
+
+/// The caption a cross-reference names: `[[圖：研究流程]]` is (圖, 研究流程).
+pub fn caption_ref(inner: &str) -> Option<(&'static str, &str)> {
+    CAPTION_LABELS.iter().find_map(|(label, _)| {
+        let rest = inner.strip_prefix(label)?;
+        let rest = rest.strip_prefix('：').or_else(|| rest.strip_prefix(':'))?;
+        Some((*label, rest.trim()))
+    })
+}
+
+/// How a cross-reference reads: `圖 1`, `Figure 2`; `圖 ?` when no caption has those words.
+pub fn caption_ref_text(label: &str, words: &str, numbers: &CaptionNumbers) -> String {
+    match numbers.get(&(label.to_owned(), words.to_owned())) {
+        Some(n) => format!("{label} {n}"),
+        None => format!("{label} ?"),
+    }
+}
+
+/// Text with each `[[圖：…]]` read as its caption's number; None when it has none.
+pub fn resolve_refs(text: &str, numbers: &CaptionNumbers) -> Option<String> {
+    if !text.contains("[[") {
+        return None;
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    let mut changed = false;
+    while let Some(open) = rest.find("[[") {
+        let after = &rest[open + 2..];
+        let Some(close) = after.find("]]") else {
+            break;
+        };
+        out.push_str(&rest[..open]);
+        if let Some((label, words)) = caption_ref(&after[..close]) {
+            out.push_str(&caption_ref_text(label, words, numbers));
+            changed = true;
+        } else {
+            out.push_str(&rest[open..open + 2 + close + 2]);
+        }
+        rest = &after[close + 2..];
+    }
+    out.push_str(rest);
+    changed.then_some(out)
+}
+
+fn resolve_inlines(items: &mut Vec<Inline>, numbers: &CaptionNumbers) {
+    // Markdown may split the brackets into several texts; join texts that look the same first.
+    let mut joined: Vec<Inline> = Vec::with_capacity(items.len());
+    for item in items.drain(..) {
+        match (joined.last_mut(), item) {
+            (Some(Inline::Text(text, marks)), Inline::Text(more, more_marks))
+                if *marks == more_marks =>
+            {
+                text.push_str(&more)
+            }
+            (_, item) => joined.push(item),
+        }
+    }
+    for item in &mut joined {
+        match item {
+            Inline::Text(text, _) => {
+                if let Some(done) = resolve_refs(text, numbers) {
+                    *text = done;
+                }
+            }
+            Inline::Link { content, .. } => resolve_inlines(content, numbers),
+            _ => {}
+        }
+    }
+    *items = joined;
+}
+
+fn resolve_block(kind: &mut Kind, numbers: &CaptionNumbers) {
+    match kind {
+        Kind::Paragraph(items)
+        | Kind::Heading(_, items)
+        | Kind::Quote(items)
+        | Kind::FootnoteDef(_, items)
+        | Kind::Caption(_, items) => resolve_inlines(items, numbers),
+        Kind::List { items, .. } => items.iter_mut().for_each(|i| resolve_inlines(i, numbers)),
+        Kind::Table(table) => table
+            .rows
+            .iter_mut()
+            .flatten()
+            .for_each(|c| resolve_inlines(&mut c.content, numbers)),
+        _ => {}
+    }
+}
+
 /// The labels a caption may start with, and what follows each.
 pub const CAPTION_LABELS: [(&str, &str); 4] = [
     ("圖", "："),

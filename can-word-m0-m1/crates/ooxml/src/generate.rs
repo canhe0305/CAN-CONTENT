@@ -137,13 +137,81 @@ pub(crate) fn generate_with_template(
         }
     }
 
-    // Page numbers, centred at the foot of the page, unless a template brings its own footer.
-    if document.metadata.page_numbers && !sect_refs.contains("footerReference") {
+    // Header words, unless a template brings its own header.
+    let meta = &document.metadata;
+    if let Some(words) = meta.header.as_deref() {
+        if !sect_refs.contains("headerReference") {
+            let rid = writer.relationship("header", "header1.xml", false)?;
+            let mut text = String::new();
+            push_xml(&mut text, words)?;
+            writer.parts.insert(
+                "word/header1.xml".into(),
+                format!(
+                    r#"{DECL}<w:hdr xmlns:w="{W}" xmlns:r="{R}"><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:sz w:val="18"/><w:szCs w:val="18"/></w:rPr><w:t xml:space="preserve">{text}</w:t></w:r></w:p></w:hdr>"#
+                )
+                .into_bytes(),
+            );
+            write!(
+                template_overrides,
+                r#"<Override PartName="/word/header1.xml" ContentType="{BASE}header+xml"/>"#
+            )?;
+            write!(
+                sect_refs,
+                r#"<w:headerReference w:type="default" r:id="rId{rid}"/>"#
+            )?;
+        }
+    }
+    // Footer words and page numbers, unless a template brings its own footer.
+    if (meta.page_numbers || meta.footer.is_some()) && !sect_refs.contains("footerReference") {
         let rid = writer.relationship("footer", "footer1.xml", false)?;
+        let field = |code: &str| {
+            format!(
+                r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> {code} </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>"#
+            )
+        };
+        let words = |s: &str| -> Result<String> {
+            let mut out = String::new();
+            push_xml(&mut out, s)?;
+            Ok(format!(
+                r#"<w:r><w:t xml:space="preserve">{out}</w:t></w:r>"#
+            ))
+        };
+        let mut runs = String::new();
+        if let Some(text) = meta.footer.as_deref() {
+            runs.push_str(&words(text)?);
+            if meta.page_numbers {
+                runs.push_str(&words("  ·  ")?);
+            }
+        }
+        if meta.page_numbers {
+            match meta.number_style.as_str() {
+                "dash" => {
+                    runs.push_str(&words("- ")?);
+                    runs.push_str(&field("PAGE"));
+                    runs.push_str(&words(" -")?);
+                }
+                "page" => {
+                    runs.push_str(&words("第 ")?);
+                    runs.push_str(&field("PAGE"));
+                    runs.push_str(&words(" 頁")?);
+                }
+                "total" => {
+                    runs.push_str(&field("PAGE"));
+                    runs.push_str(&words(" / ")?);
+                    runs.push_str(&field("NUMPAGES"));
+                }
+                _ => runs.push_str(&field("PAGE")),
+            }
+        }
+        let jc = match meta.number_align.as_str() {
+            "left" => "left",
+            "right" => "right",
+            _ => "center",
+        };
         writer.parts.insert(
             "word/footer1.xml".into(),
             format!(
-                r#"{DECL}<w:ftr xmlns:w="{W}" xmlns:r="{R}"><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p></w:ftr>"#
+                r#"{DECL}<w:ftr xmlns:w="{W}" xmlns:r="{R}"><w:p><w:pPr><w:jc w:val="{jc}"/></w:pPr>{runs}</w:p></w:ftr>"#
             )
             .into_bytes(),
         );
@@ -171,7 +239,10 @@ pub(crate) fn generate_with_template(
         twips(page.margin[2]),
         twips(page.margin[3])
     )?;
-    if preserve_title_pg {
+    if let Some(start) = document.metadata.number_start {
+        write!(main, r#"<w:pgNumType w:start="{start}"/>"#)?;
+    }
+    if preserve_title_pg || document.metadata.cover {
         main.push_str("<w:titlePg/>");
     }
     if let Some(pitch) = preserve_doc_grid_pitch {

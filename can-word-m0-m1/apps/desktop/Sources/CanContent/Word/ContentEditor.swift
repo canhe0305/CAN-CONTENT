@@ -194,6 +194,8 @@ private enum A4 {
     nonisolated(unsafe) static var paper = CGSize(width: 210 * mm, height: 297 * mm)
     nonisolated(unsafe) static var margins: [CGFloat] = Array(repeating: 25 * mm, count: 4)
     nonisolated(unsafe) static var numbers = false
+    /// Header and footer words, and how the page numbers read.
+    nonisolated(unsafe) static var words = PageWords()
     static var width: CGFloat { paper.width * scale }
     static var height: CGFloat { paper.height * scale }
     static var marginTop: CGFloat { margins[0] * scale }
@@ -229,12 +231,51 @@ private enum A4 {
                 case 4: margins = v
                 default: break
                 }
-            case "numbers": numbers = ["on", "true", "1"].contains(value)
+            case "numbers": numbers = ["on", "true", "1", "left", "center", "right"].contains(value)
             default: break
             }
         }
         if landscape { size = CGSize(width: size.height, height: size.width) }
         return (size, margins, numbers)
+    }
+}
+
+/// What a page carries besides the text: header and footer words, and its number.
+struct PageWords: Equatable {
+    var header: String?
+    var footer: String?
+    /// left, center or right.
+    var align = "center"
+    /// plain, dash, page or total.
+    var style = "plain"
+    var start = 1
+    /// The first page (a cover) shows none of it.
+    var cover = false
+
+    init() {}
+    init(_ pairs: [(String, String)], header: String?, footer: String?) {
+        self.header = header
+        self.footer = footer
+        for (key, value) in pairs {
+            switch key {
+            case "numbers" where ["left", "center", "right"].contains(value): align = value
+            case "numstyle" where ["plain", "dash", "page", "total"].contains(value): style = value
+            case "numstart": start = Int(value).map { min(max($0, 0), 9999) } ?? 1
+            case "cover": cover = ["on", "true", "1"].contains(value)
+            default: break
+            }
+        }
+    }
+
+    /// The number as it reads on page `k` (from 0) of `count`.
+    func number(_ k: Int, of count: Int) -> String {
+        let n = start + k
+        switch style {
+        case "dash": return "- \(n) -"
+        case "page": return "第 \(n) 頁"
+        case "total": return "\(n) / \(start + count - 1)"
+        default: return "\(n)"
+        }
     }
 }
 
@@ -258,6 +299,8 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
     weak var workspace: DemoWorkspace?
     private var pages = 1
     nonisolated(unsafe) private var isPaged = false
+    /// A copy laid out for a PDF or the printer: only what goes on paper.
+    var forPaper = false
     /// The paragraph with the caret, whose syntax is shown.
     nonisolated(unsafe) private var revealed = NSRange(location: NSNotFound, length: 0)
 
@@ -425,7 +468,8 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
     }
 
     /// Take a new paper size or margins: the page body changes width and the pages are redrawn.
-    func usePaper(_ setting: (CGSize, [CGFloat], Bool)) {
+    func usePaper(_ setting: (CGSize, [CGFloat], Bool), _ words: PageWords = PageWords()) {
+        if words != A4.words { A4.words = words; needsDisplay = true }
         guard setting.0 != A4.paper || setting.1 != A4.margins || setting.2 != A4.numbers else { return }
         (A4.paper, A4.margins, A4.numbers) = setting
         guard paged, let layoutManager, let textContainer else { return }
@@ -493,7 +537,7 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
             drawKeptInWord(rect)
             return
         }
-        defer { drawKeptInWord(rect) }
+        defer { if !forPaper { drawKeptInWord(rect) } }
         let left = textContainerInset.width - A4.marginLeft
         let number: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: NSColor.tertiaryLabelColor]
         // The page is a format the text is poured into, so it says which: no shadow pretending to be
@@ -506,6 +550,8 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
             guard sheet.intersects(rect.insetBy(dx: -24, dy: -24)) else { continue }
             NSColor.white.setFill()
             sheet.fill()
+            drawPageWords(k, sheet: sheet)
+            if forPaper { continue }
             let marks = NSBezierPath()
             marks.lineWidth = 0.8
             for (x, y, dx, dy) in [(sheet.minX, sheet.minY, -1.0, -1.0), (sheet.maxX, sheet.minY, 1.0, -1.0),
@@ -519,10 +565,28 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
                 .draw(at: NSPoint(x: sheet.minX + 22, y: sheet.minY - 15))
             let measure = NSAttributedString(string: size, attributes: caption)
             measure.draw(at: NSPoint(x: sheet.maxX - 22 - measure.size().width, y: sheet.minY - 15))
-            guard A4.numbers else { continue }
-            let label = NSAttributedString(string: "\(k + 1)", attributes: number)
-            label.draw(at: NSPoint(x: sheet.midX - label.size().width / 2, y: sheet.maxY - A4.marginBottom / 2 - 6))
         }
+        _ = number
+    }
+
+    /// The header at the top of a page, the footer words and number at its foot, as Word prints them.
+    private func drawPageWords(_ k: Int, sheet: NSRect) {
+        let words = A4.words
+        if words.cover && k == 0 { return }
+        let style: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 9 * A4.scale),
+                                                    .foregroundColor: NSColor(white: 0.25, alpha: 1)]
+        if let header = words.header {
+            let text = NSAttributedString(string: header, attributes: style)
+            text.draw(at: NSPoint(x: sheet.midX - text.size().width / 2, y: sheet.minY + A4.marginTop / 2 - text.size().height / 2))
+        }
+        var foot = words.footer ?? ""
+        if A4.numbers { foot += (foot.isEmpty ? "" : "  ·  ") + words.number(k, of: pages) }
+        guard !foot.isEmpty else { return }
+        let text = NSAttributedString(string: foot, attributes: style)
+        let w = text.size().width
+        let x = words.align == "left" ? sheet.minX + A4.marginLeft
+            : words.align == "right" && A4.numbers ? sheet.maxX - A4.marginRight - w : sheet.midX - w / 2
+        text.draw(at: NSPoint(x: x, y: sheet.maxY - A4.marginBottom / 2 - text.size().height / 2))
     }
 
     var figures: [(NSRange, String)] = []
@@ -538,6 +602,14 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
     private var tables: [(rows: [NSRange], edges: [CGFloat])] = []
     /// Where each caption's number goes (the colon after its label), the number, and its font.
     private var captions: [(Int, String, NSFont)] = []
+
+    /// Where each cross-reference's label ends, its number, its font, and whether no caption matches.
+    private var refs: [(Int, String, NSFont, Bool)] = []
+    static let refPattern = try! NSRegularExpression(pattern: #"\[\[([^\[\]\n]{2,200})\]\]"#)
+    static let refColor = NSColor(srgbRed: 0.18, green: 0.36, blue: 0.92, alpha: 1)
+
+    /// A caption's words as the cross-references name them: without formatting marks.
+    static func plainCaption(_ words: String) -> String { DemoWorkspace.plainWords(words) }
 
     /// The label of a caption line: `圖：`, `表：`, `Figure:` or `Table:` at its start.
     static func captionLabel(_ line: String) -> String? {
@@ -605,6 +677,9 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
                     // A shape on a slide: nothing to read in the paper, only its label in the margin.
                     slideOnly.append((NSRange(location: b.source, length: b.end - b.source), "形狀"))
                     storage.addAttributes([.foregroundColor: NSColor.tertiaryLabelColor, .font: NSFont.systemFont(ofSize: 2), .canHide: true],
+                                          range: NSRange(location: b.source, length: b.end - b.source))
+                } else if b.only && forPaper {
+                    storage.addAttributes([.font: NSFont.systemFont(ofSize: 2), .canHide: true],
                                           range: NSRange(location: b.source, length: b.end - b.source))
                 } else if b.only {
                     // Only on the slides: the comment around it hidden, the words quiet, labelled.
@@ -676,12 +751,22 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
         // Captions are numbered from the start of the document, per label, as Word's SEQ field does.
         var scan = 0
         var counts: [String: Int] = [:]
+        // Each caption's number by its label and words, for the cross-references to it.
+        var numbers: [String: Int] = [:]
         captions.removeAll(keepingCapacity: true)
         tables.removeAll(keepingCapacity: true)
         var paper: [(String, String)] = []
+        var pageWords = PageWords()
         while scan < text.length {
             let line = text.lineRange(for: NSRange(location: scan, length: 0))
             let value = text.substring(with: line)
+            if let words = DemoWorkspace.pageText(value, "header") ?? DemoWorkspace.pageText(value, "footer") {
+                // Header and footer words: drawn on every page, the line itself hidden.
+                if value.hasPrefix(DemoWorkspace.headerPrefix) { pageWords.header = words } else { pageWords.footer = words }
+                hideSettings(line, in: storage)
+                scan = NSMaxRange(line)
+                continue
+            }
             if let pairs = DemoWorkspace.settings(value, prefix: DemoWorkspace.layoutPrefix, separator: " ") {
                 paper = pairs
                 hideSettings(line, in: storage)
@@ -729,8 +814,30 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
                 let last = NSRange(location: line.location + label.utf16.count - 1, length: 1)
                 storage.addAttribute(.kern, value: (" \(number) " as NSString).size(withAttributes: [.font: font]).width, range: last)
                 captions.append((NSMaxRange(last), number, font))
+                let words = Self.plainCaption(String(value.trimmingCharacters(in: .newlines).dropFirst(label.count + 1)))
+                if numbers[label + "\u{1F}" + words] == nil { numbers[label + "\u{1F}" + words] = counts[label]! }
             }
             scan = NSMaxRange(line)
+        }
+        // A cross-reference, `[[圖：研究流程]]`, reads as its caption's label and number: the label
+        // stays, the rest is hidden, and draw() writes the number after the label.
+        refs.removeAll(keepingCapacity: true)
+        if text.range(of: "[[").location != NSNotFound {
+            for m in Self.refPattern.matches(in: storage.string, range: NSRange(location: 0, length: text.length)) {
+                let inner = text.substring(with: m.range(at: 1))
+                guard let label = Self.captionLabel(inner) else { continue }
+                let words = Self.plainCaption(String(inner.dropFirst(label.count + 1)))
+                let number = numbers[label + "\u{1F}" + words].map { " \($0)" } ?? " ?"
+                let labelEnd = m.range.location + 2 + label.utf16.count
+                let font = storage.attribute(.font, at: labelEnd - 1, effectiveRange: nil) as? NSFont ?? NSFont.systemFont(ofSize: bodySize)
+                storage.addAttribute(.canHide, value: true, range: NSRange(location: m.range.location, length: 2))
+                storage.addAttribute(.canHide, value: true, range: NSRange(location: labelEnd, length: NSMaxRange(m.range) - labelEnd))
+                storage.addAttribute(.foregroundColor, value: forPaper ? NSColor.black : Self.refColor,
+                                     range: NSRange(location: m.range.location + 2, length: label.utf16.count))
+                storage.addAttribute(.kern, value: (number as NSString).size(withAttributes: [.font: font]).width,
+                                     range: NSRange(location: labelEnd - 1, length: 1))
+                refs.append((labelEnd - 1, number, font, number == " ?"))
+            }
         }
         var at = limit.location
         while at < NSMaxRange(limit) {
@@ -758,6 +865,10 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
                 // A page break: a quiet mark here, a new page in the page view and in Word.
                 storage.addAttributes([.font: NSFont.monospacedSystemFont(ofSize: 10, weight: .medium),
                                        .foregroundColor: signalNS.withAlphaComponent(0.8), .canPageBreak: true], range: line)
+                if forPaper {
+                    // On paper the break is only a new page: its words are not printed.
+                    storage.addAttribute(.canHide, value: true, range: NSRange(location: line.location, length: value.trimmingCharacters(in: .newlines).utf16.count))
+                }
             }
             if value.hasPrefix("<!-- can:style ") || value.hasPrefix("<!-- can:theme ") || value.trimmingCharacters(in: .whitespacesAndNewlines) == "<!-- can:page -->" {
                 // Settings and slide breaks: hidden, and the line itself nearly closed.
@@ -768,7 +879,7 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
             at = NSMaxRange(line)
         }
         storage.endEditing()
-        usePaper(A4.read(paper))
+        usePaper(A4.read(paper), PageWords(paper, header: pageWords.header, footer: pageWords.footer))
         typingAttributes = attributes
         // Only what is on screen: marking the whole view would lay out the whole document.
         setNeedsDisplay(visibleRect)
@@ -895,6 +1006,76 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
 }
 
 private extension DropEditor {
+    /// Lay the whole text out on its sheets; the rectangle of each sheet in the view.
+    func sheetsForPaper() -> [NSRect] {
+        guard let layoutManager, let textContainer else { return [] }
+        setFrameSize(NSSize(width: A4.width + 24, height: frame.height))
+        placePages()
+        textContainer.containerSize = NSSize(width: A4.contentWidth, height: .greatestFiniteMagnitude)
+        layoutManager.ensureLayout(for: textContainer)
+        let bottom = layoutManager.usedRect(for: textContainer).maxY + textContainerInset.height
+        let count = max(1, Int(((bottom - A4.top) / A4.pitch).rounded(.up)))
+        pages = count
+        setFrameSize(NSSize(width: A4.width + 24, height: A4.top + CGFloat(count) * A4.pitch))
+        let left = textContainerInset.width - A4.marginLeft
+        return (0..<count).map { NSRect(x: left, y: A4.top + CGFloat($0) * A4.pitch, width: A4.width, height: A4.height) }
+    }
+}
+
+/// The paper as Word would print it: a fresh page view of the draft, without the caret's
+/// syntax, the slide-only lines or the marks of the editor, one sheet per PDF page.
+@MainActor enum PaperPrint {
+    /// A PDF of the paper, or nil when there is nothing to lay out.
+    static func pdf(_ model: DemoWorkspace) -> Data? {
+        let view = DropEditor(usingTextLayoutManager: false)
+        view.frame = NSRect(x: 0, y: 0, width: 800, height: 400)
+        view.isVerticallyResizable = true
+        view.isHorizontallyResizable = false
+        view.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        view.textContainer?.widthTracksTextView = false
+        view.textContainer?.lineFragmentPadding = 0
+        view.drawsBackground = false
+        view.isRichText = false
+        view.isEditable = false
+        view.appearance = NSAppearance(named: .aqua)
+        view.workspace = model
+        view.forPaper = true
+        view.prepare()
+        view.paged = true
+        view.string = model.draft
+        view.style(model.slidePlan)
+        let sheets = view.sheetsForPaper()
+        guard !sheets.isEmpty else { return nil }
+        // Each sheet is drawn at the paper's own size, in points, as vectors.
+        let data = NSMutableData()
+        var box = CGRect(origin: .zero, size: A4.paper)
+        guard let consumer = CGDataConsumer(data: data as CFMutableData),
+              let pdf = CGContext(consumer: consumer, mediaBox: &box, nil) else { return nil }
+        let context = NSGraphicsContext(cgContext: pdf, flipped: true)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        // System colours (captions, quiet text) resolve as on a light page, whatever the app's look.
+        NSAppearance(named: .aqua)!.performAsCurrentDrawingAppearance {
+        for sheet in sheets {
+            pdf.beginPDFPage(nil)
+            pdf.saveGState()
+            // Flip to the view's top-down coordinates, at the paper's scale, the sheet at the origin.
+            pdf.translateBy(x: 0, y: box.height)
+            pdf.scaleBy(x: 1 / A4.scale, y: -1 / A4.scale)
+            pdf.translateBy(x: -sheet.minX, y: -sheet.minY)
+            pdf.clip(to: sheet)
+            view.draw(sheet)
+            pdf.restoreGState()
+            pdf.endPDFPage()
+        }
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        pdf.closePDF()
+        return data as Data
+    }
+}
+
+private extension DropEditor {
     /// The rule at a quotation's left, and the table of contents under each `::toc`.
     /// Paragraphs kept in Word only: a dotted line in the margin. Drawn with the background, as the
     /// text itself is clipped to its column.
@@ -965,6 +1146,14 @@ private extension DropEditor {
             let label = NSAttributedString(string: number, attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor])
             let at = NSPoint(x: origin.x + box.minX - label.size().width - font.pointSize * 0.25, y: origin.y + box.minY)
             if NSRect(origin: at, size: label.size()).intersects(dirty) { label.draw(at: at) }
+        }
+        for (at, number, font, missing) in refs where at < length {
+            let glyph = layoutManager.glyphIndexForCharacter(at: at)
+            let box = layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: textContainer)
+            let char = (textStorage!.string as NSString).substring(with: NSRange(location: at, length: 1)) as NSString
+            let label = NSAttributedString(string: number, attributes: [.font: font, .foregroundColor: missing ? NSColor.systemRed : forPaper ? NSColor.black : Self.refColor])
+            let point = NSPoint(x: origin.x + box.minX + char.size(withAttributes: [.font: font]).width, y: origin.y + box.minY)
+            if NSRect(origin: point, size: label.size()).intersects(dirty) { label.draw(at: point) }
         }
         for (line, entries) in contents where NSMaxRange(line) <= length {
             let glyphs = layoutManager.glyphRange(forCharacterRange: line, actualCharacterRange: nil)
@@ -1097,7 +1286,7 @@ private extension DropEditor {
             case "after": if let v = points(value) { style.paragraphSpacing = v }
             case "left": left = points(value) ?? 0
             case "first": first = points(value) ?? 0
-            case "hanging": first = -(points(value) ?? 0)
+            case "hang", "hanging": first = -(points(value) ?? 0)
             case "right": style.tailIndent = -(points(value) ?? 0)
             default: break
             }

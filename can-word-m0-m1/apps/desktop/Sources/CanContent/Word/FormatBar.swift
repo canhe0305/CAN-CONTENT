@@ -9,6 +9,8 @@ struct FormatBar: View {
     @Bindable var model: DemoWorkspace
     let layout: PaneLayout
     @State private var defaults = false
+    @State private var citing = false
+    @State private var referring = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -202,6 +204,12 @@ struct FormatBar: View {
             Button("表題（表 1：…）") { model.insertCaption("表") }
         }
         word("目錄", help: "插入目錄") { model.insertContents() }
+        Button { citing.toggle() } label: { Text("引用").font(.system(size: 12, weight: .medium)) }
+            .help("插入文獻引用（APA）· 參考文獻自動排在文末")
+            .popover(isPresented: $citing, arrowEdge: .bottom) { CitePicker(model: model) { citing = false } }
+        Button { referring.toggle() } label: { Text("交互參照").font(.system(size: 12, weight: .medium)) }
+            .help("插入「見圖 1」這類參照 · 圖表移動時編號跟著更新")
+            .popover(isPresented: $referring, arrowEdge: .bottom) { RefPicker(model: model) { referring = false } }
         Button {
             NSApp.sendAction(#selector(NSTextView.performFindPanelAction(_:)), to: nil, from: FindTag())
         } label: { Image(systemName: "magnifyingglass") }.help("尋找與取代（⌘F）")
@@ -297,15 +305,196 @@ struct PageMenus: View {
                     Button(t + "（" + (marginDetail[t] ?? "") + "）") { model.setLayout("margin", v) }
                 }
             }
-            Button { model.setLayout("numbers", numbers ? nil : "on") } label: {
-                Text(numbers ? "✓ 頁碼" : "頁碼").font(.system(size: 12, weight: .medium))
-            }.buttonStyle(.plain).help(numbers ? "移除頁碼" : "在頁面底部加上頁碼")
+            Button { editing.toggle() } label: {
+                Text(numbers || model.pageWords("header") != nil || model.pageWords("footer") != nil ? "✓ 頁首頁尾與頁碼" : "頁首頁尾與頁碼")
+                    .font(.system(size: 12, weight: .medium))
+            }
+            .buttonStyle(.plain).help("每一頁上方與下方的文字，和頁碼的樣式、位置、起始")
+            .popover(isPresented: $editing, arrowEdge: .bottom) { PageWordsEditor(model: model) }
         }
     }
+
+    @State private var editing = false
 
     private func pick<Items: View>(_ title: String, help: String, @ViewBuilder _ items: () -> Items) -> some View {
         Menu { items() } label: { Text(title).font(.system(size: 12, weight: .medium)) }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help(help)
+    }
+}
+
+/// Cite a source from the paper's list, or add a new one to it.
+private struct CitePicker: View {
+    @Bindable var model: DemoWorkspace
+    let done: () -> Void
+    @State private var search = ""
+    @State private var adding = false
+    @State private var new = DemoWorkspace.NewSource()
+
+    var body: some View {
+        let all = model.references()
+        let shown = search.isEmpty ? all : all.filter { $0.entry.localizedCaseInsensitiveContains(search) }
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("引用文獻").font(.system(size: 13, weight: .semibold))
+                Spacer()
+                Text("APA 第 7 版").font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+            if !all.isEmpty && !adding {
+                TextField("搜尋作者、年份或標題", text: $search).textFieldStyle(.roundedBorder)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(shown, id: \.entry) { r in
+                            Button { model.cite(r.citation); done() } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(r.citation).font(.system(size: 12, weight: .semibold))
+                                    Text(r.entry).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 5).padding(.horizontal, 6)
+                                .contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                }.frame(maxHeight: 240)
+                Button("＋ 新增一筆文獻") { adding = true }
+            } else {
+                if all.isEmpty { Text("還沒有參考文獻。填好下面幾欄，會在文末建立「參考文獻」並插入引用。").font(.system(size: 11)).foregroundStyle(.secondary) }
+                field("作者", "王小明；李大華 或 Smith, J.; Lee, K.", $new.authors)
+                field("年份", "2020", $new.year)
+                field("標題", "書名或文章標題", $new.title)
+                field("出處", "期刊、卷期頁碼或出版社", $new.source)
+                field("網址", "https://doi.org/…（可不填）", $new.link)
+                let preview = DemoWorkspace.entry(new)
+                if !new.authors.isEmpty {
+                    Text(preview).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                HStack {
+                    if !all.isEmpty { Button("返回清單") { adding = false } }
+                    Spacer()
+                    Button("加入並引用") {
+                        if let c = model.addReference(new) { model.cite(c) }
+                        done()
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(new.authors.trimmingCharacters(in: .whitespaces).isEmpty || new.title.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+            Text("文末的參考文獻依中文筆畫、英文字母排序，Word 與 PDF 一起帶出。").font(.system(size: 10.5)).foregroundStyle(.secondary)
+        }
+        .padding(16).frame(width: 420)
+    }
+
+    private func field(_ label: String, _ hint: String, _ text: Binding<String>) -> some View {
+        HStack(spacing: 10) {
+            Text(label).font(.system(size: 12, weight: .medium)).frame(width: 34, alignment: .leading)
+            TextField(hint, text: text).textFieldStyle(.roundedBorder)
+        }
+    }
+}
+
+/// Point to a figure or table: the reference reads `圖 2` and follows the caption's number.
+private struct RefPicker: View {
+    @Bindable var model: DemoWorkspace
+    let done: () -> Void
+
+    var body: some View {
+        let targets = model.captionTargets()
+        VStack(alignment: .leading, spacing: 8) {
+            Text("交互參照").font(.system(size: 13, weight: .semibold))
+            if targets.isEmpty {
+                Text("文中還沒有圖題或表題。先用「題注」加上「圖：…」或「表：…」，這裡就能選。")
+                    .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(Array(targets.enumerated()), id: \.offset) { _, t in
+                            Button { model.insertCrossReference(t.label, t.words); done() } label: {
+                                HStack(spacing: 8) {
+                                    Text("\(t.label) \(t.number)").font(.system(size: 12, weight: .semibold)).frame(width: 64, alignment: .leading)
+                                    Text(t.words).font(.system(size: 12)).lineLimit(1)
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.vertical, 5).padding(.horizontal, 6).contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                }.frame(maxHeight: 260)
+            }
+            Text("插入後顯示為「圖 2」；圖表增減或移動，編號自動跟著改。").font(.system(size: 10.5)).foregroundStyle(.secondary)
+        }
+        .padding(16).frame(width: 360)
+    }
+}
+
+/// Header and footer words, and the page numbers: what each page carries besides the text.
+private struct PageWordsEditor: View {
+    @Bindable var model: DemoWorkspace
+    @State private var header = ""
+    @State private var footer = ""
+
+    var body: some View {
+        let numbers = model.layoutSetting("numbers")
+        let on = numbers != nil
+        let style = model.layoutSetting("numstyle") ?? "plain"
+        let align = ["left", "right"].contains(numbers ?? "") ? numbers! : "center"
+        let start = Int(model.layoutSetting("numstart") ?? "") ?? 1
+        VStack(alignment: .leading, spacing: 12) {
+            Text("頁首頁尾與頁碼").font(.system(size: 13, weight: .semibold))
+            row("頁首") {
+                TextField("每一頁上方，例如論文題目", text: $header).onSubmit { model.setPageWords("header", header) }
+            }
+            row("頁尾") {
+                TextField("每一頁下方，例如學校名稱", text: $footer).onSubmit { model.setPageWords("footer", footer) }
+            }
+            Divider()
+            row("頁碼") {
+                Picker("", selection: Binding(get: { on ? style : "none" }, set: { v in
+                    if v == "none" { model.setLayout("numbers", nil); return }
+                    if !on { model.setLayout("numbers", "on") }
+                    model.setLayout("numstyle", v == "plain" ? nil : v)
+                })) {
+                    Text("不加").tag("none")
+                    Text("1").tag("plain")
+                    Text("- 1 -").tag("dash")
+                    Text("第 1 頁").tag("page")
+                    Text("1 / 總頁數").tag("total")
+                }.labelsHidden().pickerStyle(.segmented)
+            }
+            row("位置") {
+                Picker("", selection: Binding(get: { align }, set: { v in model.setLayout("numbers", v == "center" ? "on" : v) })) {
+                    Text("靠左").tag("left")
+                    Text("置中").tag("center")
+                    Text("靠右").tag("right")
+                }.labelsHidden().pickerStyle(.segmented).disabled(!on)
+            }
+            row("起始") {
+                Stepper(value: Binding(get: { start }, set: { v in model.setLayout("numstart", v == 1 ? nil : String(v)) }), in: 0...999) {
+                    Text("第一頁是 \(start)").font(.system(size: 12)).monospacedDigit()
+                }.disabled(!on)
+            }
+            Toggle("封面（第一頁）不顯示頁首、頁尾和頁碼", isOn: Binding(
+                get: { model.layoutSetting("cover") == "on" },
+                set: { model.setLayout("cover", $0 ? "on" : nil) }))
+                .font(.system(size: 12))
+            Text("按 Return 套用文字。頁面和匯出的 Word、PDF 都一樣。")
+                .font(.system(size: 11)).foregroundStyle(.secondary)
+        }
+        .padding(16)
+        .frame(width: 400)
+        .onAppear {
+            header = model.pageWords("header") ?? ""
+            footer = model.pageWords("footer") ?? ""
+        }
+        .onDisappear {
+            model.setPageWords("header", header)
+            model.setPageWords("footer", footer)
+        }
+    }
+
+    private func row<Content: View>(_ label: String, @ViewBuilder _ content: () -> Content) -> some View {
+        HStack(spacing: 10) {
+            Text(label).font(.system(size: 12, weight: .medium)).frame(width: 34, alignment: .leading)
+            content()
+        }
     }
 }
 

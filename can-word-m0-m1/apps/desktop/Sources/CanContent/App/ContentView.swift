@@ -197,6 +197,8 @@ struct ContentView: View {
                 Button("PowerPoint（.pptx）…") { Task {await model.exportCurrent("pptx")} }
                 Button("Markdown 與素材…") { Task {await model.exportCurrent("md")} }
                 Button("Word（.docx）…") { Task {await model.exportCurrent("docx")} }
+                Button("PDF（論文頁面）…") { model.exportPDF() }
+                Button("列印論文…") { model.printPaper() }
                 Divider()
                 Button("以基本版式重建 PPTX…") { Task {await model.exportCurrent("pptx",rebuild:true)} }
             } label: { Text("匯出").font(mono(11.5, .medium)) }

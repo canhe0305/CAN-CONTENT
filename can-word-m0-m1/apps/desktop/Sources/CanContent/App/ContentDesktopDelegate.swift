@@ -48,6 +48,8 @@ final class ContentDesktopDelegate: NSObject, NSApplicationDelegate, NSMenuItemV
     @objc private func open(){Task {await model?.chooseImport()}}
     @objc private func save(){ContentWorkspaceWindow.saveVersion()}
     @objc private func export(){Task {await model?.exportCurrent("pptx")}}
+    @objc private func exportPDF(){model?.exportPDF()}
+    @objc private func printPaper(){model?.printPaper()}
     @objc private func images(){model?.chooseImages()}
     @objc private func heading1(){model?.formatParagraph("# ")}
     @objc private func heading2(){model?.formatParagraph("## ")}
@@ -179,7 +181,7 @@ final class ContentDesktopDelegate: NSObject, NSApplicationDelegate, NSMenuItemV
         app.addItem(withTitle:"隱藏 CAN CONTENT",action:#selector(NSApplication.hide(_:)),keyEquivalent:"h")
         app.addItem(withTitle:"結束 CAN CONTENT",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
         let file=menu("檔案")
-        for (title,selector,key) in [("新增文稿",#selector(newFile),"n"),("開啟…",#selector(open),"o"),("儲存版本",#selector(save),"s"),("插入圖片…",#selector(images),"I"),("匯出 PowerPoint…",#selector(export),"e")] {
+        for (title,selector,key) in [("新增文稿",#selector(newFile),"n"),("開啟…",#selector(open),"o"),("儲存版本",#selector(save),"s"),("插入圖片…",#selector(images),"I"),("匯出 PowerPoint…",#selector(export),"e"),("匯出 PDF…",#selector(exportPDF),""),("列印論文…",#selector(printPaper),"p")] {
             file.addItem(withTitle:title,action:selector,keyEquivalent:key).target=self
         }
         file.addItem(.separator())

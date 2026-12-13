@@ -1,10 +1,12 @@
-# CAN CONTENT 0.3.31 · Claude 工程交接
+# CAN CONTENT 0.3.32 · Claude 工程交接
 
-2026-12-13 ｜ macOS arm64，build 34 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
+2026-12-13 ｜ macOS arm64，build 35 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
 
 **先確認工作目錄。** 這是 CAN-WORD 倉庫的獨立 Git worktree。正式開發入口是下方目錄。不要在相鄰的 CAN-WORD/main 或舊 M2 工作樹上改本版本。M3.1 是分支名，目前功能進度是 M3.5。從本機工作樹繼續，未推送到遠端。
 
 **交接瞬間。** 上次看到測試分支 draft-4bc68b24 有未儲存的兩頁文字與一張測試圖，切回原分支的操作未確認完成。使用者可能已繼續操作。開始前確認畫面，保留任何未儲存變更。原長文稿只讀開啟，測試未寫回。不要為了跑測試重啟使用者的 App 或直接操作其資料庫。以下第一組指令可在不改動草稿的情況下執行。
+
+**0.3.32 更新（2026-12-14）。** Word 寫論文（第二批）。(1) **PDF 與列印**（`Word/PaperOutput.swift`、`PaperPrint.pdf`）：「匯出」選單的「PDF（論文頁面）…」與「列印論文…」（⌘P）。另開一個不顯示的分頁編輯器（`forPaper`），只畫紙上的東西：不顯示游標段落的語法、只在投影片的文字框與提示、分頁記號字樣、裁切標記與頁面標籤；每頁以紙張實際大小（點）向量輸出，系統色在淺色外觀下解析。列印把同一份 PDF 交給 PDFKit 的列印對話框。(2) **頁首、頁尾、頁碼格式**：隱藏行 `<!-- can:header 文字 -->`、`<!-- can:footer 文字 -->`（`can_format::page_text`），版面行新增 `numbers=left|center|right`、`numstyle=plain|dash|page|total`（1、- 1 -、第 1 頁、1 / 總頁數）、`numstart=N`、`cover=on`（第一頁不顯示）。DOCX 寫 `header1.xml`／`footer1.xml`、`PAGE`／`NUMPAGES` 欄位、`pgNumType w:start`、`titlePg`；頁面檢視與 PDF 同樣畫出（`PageWords`）。版面列「頁首頁尾與頁碼」開設定面板。(3) **文獻引用**（`Core/References.swift`）：Word 插入列「引用」：從文末「參考文獻」清單選一筆插入引用，或填作者、年份、標題、出處、網址新增一筆（APA 7：中文「王小明（2020）。標題。出處。」、英文「Smith, J., & Lee, K. (2020). Title. Source.」）。清單自動排序（中文依筆畫在前、英文依字母在後），每筆上方 `<!-- can:p left=480;hang=480 -->` 懸掛縮排（Word 檢視也認 `hang`）；沒有清單時建在文末、註腳與設定行之前。引用是一般文字（（王小明等人，2020）、(Smith & Lee, 2020)、三位以上「等人」／et al.），Word、投影片、PDF 都照寫。(4) **交互參照**：`[[圖：研究流程]]` 讀作「圖 2」，跟著題注編號（`can_format::caption_numbers`、`resolve_refs`；DOCX 寫成文字、投影片在 `plan()` 最後替換 runs；Word 檢視隱藏括號與題注文字，在標籤後畫編號，藍色；找不到的題注顯示紅色「?」）。插入列「交互參照」列出文中所有圖題、表題。限制：交互參照在 DOCX 是靜態文字而不是 REF 欄位；PDF 圖片沿用 Word 檢視的縮圖大小。
 
 **0.3.31 更新（2026-12-14）。** Slides 可以拿去用（第一批）。(1) **放映**（`Slides/Show.swift`）：投影片欄「放映」選單：從頭、從這一張、排練。兩個螢幕時觀眾畫面在另一個螢幕、講者畫面（目前、下一張、講者備註、計時、時鐘）在 App 所在螢幕；單螢幕只有觀眾畫面；排練只開講者畫面。→↓空白 Return PageDown 下一張，←↑ Delete PageUp 上一張，Home／End，B 黑幕、W 白幕，Esc／Q 結束（`ShowState.key`，`NSEvent` 本地監聽）。唯讀繪製共用 `SlideRender`（`Slides/SlideArt.swift`）。(2) **投影片管理**：只看 Slides 時左側縮圖列（`SlideStrip`），點一下前往（`goToSlide`），拖曳排序（`moveSlide`），右鍵上移／下移／複製／刪除整張（`duplicateSlide`、`deleteSlide`）。整張搬動用 `slideRanges` 切出每張在論文裡的範圍再重組，非第一張且開頭不是標題或分頁記號時補 `<!-- can:page -->`；複製與刪除會連同 Word 段落（訊息有說，⌘Z 可復原）。(3) **縮放**：投影片欄的 −／符合寬度／+ 與觸控板捏合（`CANSlidesZoom`）。(4) **排列**：物件工具列與格式列的「排列」：靠左、水平置中、靠右、靠上、垂直置中、靠下、水平／垂直平均分布（`arrangePicked`；單選時對齊投影片）。(5) **形狀**：`can:shape` 新增 `round`、`line`、`arrow`、`back`、`flip`、`stroke=RRGGBB`、`weight=N`、`alpha=N`；PPTX 用 `roundRect`、`p:cxnSp` 線條加 `tailEnd`／`headEnd` 箭頭、`a:alpha`。直線存成 1 pt 高，畫面上給 16 pt 可點範圍（`drawnRect`、`storedShapeRect`）。(6) 物件工具列固定在投影片上方，不再蓋住內容。(7) 修正：在有多張投影片時新增形狀、文字框或背景，會因 `insertSlideLine` 呼叫 `keepPages`（以行號比對，插入後行號位移）而多出空白投影片；已拿掉並加測試。
 
@@ -78,7 +80,7 @@ cmp "$demo/new.pptx" "$demo/copy.pptx"
 cat "$demo/readback/document.md"
 ```
 
-無需 Office、模型、API 金鑰或 HUB。未修改的 PPTX 往返應位元組一致。需要開啟視窗時執行 `open "/Applications/CAN CONTENT.app"`。⌘N 新建、⌘O 匯入、⇧⌘I 插圖、⌘S 儲存版本、⌘E 匯出 PPTX。選「匯出」亦可取得 DOCX 或 Markdown 與附件。安裝包位於本機工程的 `target/current/CAN-CONTENT-0.3.31-macOS-arm64.zip`，不在 Git 內。
+無需 Office、模型、API 金鑰或 HUB。未修改的 PPTX 往返應位元組一致。需要開啟視窗時執行 `open "/Applications/CAN CONTENT.app"`。⌘N 新建、⌘O 匯入、⇧⌘I 插圖、⌘S 儲存版本、⌘E 匯出 PPTX。選「匯出」亦可取得 DOCX 或 Markdown 與附件。安裝包位於本機工程的 `target/current/CAN-CONTENT-0.3.32-macOS-arm64.zip`，不在 Git 內。
 
 ## 2. 使用者已定的方向
 

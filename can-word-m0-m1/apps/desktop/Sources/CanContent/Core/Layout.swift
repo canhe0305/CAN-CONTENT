@@ -138,6 +138,40 @@ extension DemoWorkspace {
 
     /// Set one page setting; the line sits at the end of the draft, after the style line, and
     /// goes when nothing differs from Word's defaults.
+    static let headerPrefix = "<!-- can:header "
+    static let footerPrefix = "<!-- can:footer "
+
+    /// The words of a header or footer line (as can_format::page_text reads them).
+    nonisolated static func pageText(_ line: String, _ which: String) -> String? {
+        let t = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard t.hasPrefix("<!-- can:\(which) "), t.hasSuffix("-->") else { return nil }
+        let words = t.dropFirst("<!-- can:\(which) ".count).dropLast(3).trimmingCharacters(in: .whitespaces)
+        return words.isEmpty ? nil : words
+    }
+
+    /// The header or footer words now set.
+    func pageWords(_ which: String) -> String? {
+        draft.components(separatedBy: "\n").compactMap { Self.pageText($0, which) }.last
+    }
+
+    /// Set the words at the top (header) or foot (footer) of every page; nil or empty removes them.
+    func setPageWords(_ which: String, _ words: String?) {
+        guard canWrite else { return }
+        let clean = words.map { Self.commentSafe($0).trimmingCharacters(in: .whitespaces) }.flatMap { $0.isEmpty ? nil : $0 }
+        guard clean != pageWords(which) else { return }
+        var lines = draft.components(separatedBy: "\n")
+        lines.removeAll { Self.pageText($0, which) != nil }
+        while let last = lines.last, last.trimmingCharacters(in: .whitespaces).isEmpty { lines.removeLast() }
+        var text = lines.joined(separator: "\n")
+        if let clean { text += (text.isEmpty ? "" : "\n\n") + "<!-- can:\(which) \(clean) -->" }
+        if !text.isEmpty { text += "\n" }
+        let caret = min(selection.location, text.utf16.count)
+        draft = text
+        selection = NSRange(location: caret, length: 0)
+        formatEpoch += 1
+        message = which == "header" ? (clean == nil ? "已移除頁首" : "已設定頁首 · 每一頁上方") : (clean == nil ? "已移除頁尾文字" : "已設定頁尾 · 每一頁下方")
+    }
+
     func setLayout(_ key: String, _ value: String?) {
         guard canWrite else { return }
         var pairs = layoutSettings
@@ -156,7 +190,7 @@ extension DemoWorkspace {
         draft = text
         selection = NSRange(location: caret, length: 0)
         formatEpoch += 1
-        message = "版面已更新 · 匯出 Word 時套用"
+        message = "版面已更新 · 頁面與匯出的 Word 都套用"
     }
 
     // MARK: Clear formatting
