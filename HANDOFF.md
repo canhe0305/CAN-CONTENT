@@ -1,12 +1,12 @@
-# CAN CONTENT 0.3.7 · Claude 工程交接
+# CAN CONTENT 0.3.8 · Claude 工程交接
 
-2026-12-13 ｜ macOS arm64，build 10 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
+2026-12-13 ｜ macOS arm64，build 11 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
 
 **先確認工作目錄。** 這是 CAN-WORD 倉庫的獨立 Git worktree。正式開發入口是下方目錄。不要在相鄰的 CAN-WORD/main 或舊 M2 工作樹上改本版本。M3.1 是分支名，目前功能進度是 M3.5。從本機工作樹繼續，未推送到遠端。
 
 **交接瞬間。** 上次看到測試分支 draft-4bc68b24 有未儲存的兩頁文字與一張測試圖，切回原分支的操作未確認完成。使用者可能已繼續操作。開始前確認畫面，保留任何未儲存變更。原長文稿只讀開啟，測試未寫回。不要為了跑測試重啟使用者的 App 或直接操作其資料庫。以下第一組指令可在不改動草稿的情況下執行。
 
-**0.3.6 更新（2026-12-13）。** 右側 Slides 的圖片可以自由拖動、縮放，像畫布一樣。位置記在圖片標題 `"can:x,y,w,h"`，以 960 × 540 點為單位。解析由 can_conversion::image 和 image_line 負責，Swift 端的對應是 DraftImages.parts。已擺放的圖片不影響文字版位。既有 PPTX 只改寫該圖片的 a:off／a:ext。CAN 新建的圖片命名為 CAN:image（自動）或 CAN:placed（已擺放），其他來源的圖片匯入時會帶出原本的位置。DOCX 匯出會略過 `can:` 標題。文字框也能自由擺放（行尾 `<!-- can:x,y,w,h -->`，由 can_conversion::marker／marker_text 解析）。CAN 新建的已擺放文字框命名為 `CAN:role@`。物件可以搬到上一頁或下一頁（DemoWorkspace.moveObject），每頁仍限一張圖片，以免擺放一張圖片時其他頁面跟著重排。0.3.7 新增通用格式列（FormatBar.swift 是介面，Formatting.swift 是 toggleInline、toggleNumbered、changeSize 這些模型操作）。粗體和斜體由 can_conversion::runs 處理；編號清單的角色是 number，PPTX 用 buAutoNum 的 startAt 記住起始數字；樣式字號由 can_conversion::style／style_line 處理，新建的 PPTX 把字號記在母片 cSld 的 name 上（`CAN:style h1=… h2=… body=…`）。工具列提供 Word｜兩者｜Slides 三種檢視（⌘1／⌘2／⌘3，ContentView.swift 的 PaneLayout，以 AppStorage 記住）。切換只改變顯示內容，不轉換草稿。0.3.6 已安裝並驗證，0.3.5 已刪除。使用者已確定：Word 是寫論文用，不需要畫布功能。自由移動只放在 Slides。
+**0.3.6 更新（2026-12-13）。** 右側 Slides 的圖片可以自由拖動、縮放，像畫布一樣。位置記在圖片標題 `"can:x,y,w,h"`，以 960 × 540 點為單位。解析由 can_conversion::image 和 image_line 負責，Swift 端的對應是 DraftImages.parts。已擺放的圖片不影響文字版位。既有 PPTX 只改寫該圖片的 a:off／a:ext。CAN 新建的圖片命名為 CAN:image（自動）或 CAN:placed（已擺放），其他來源的圖片匯入時會帶出原本的位置。DOCX 匯出會略過 `can:` 標題。文字框也能自由擺放（行尾 `<!-- can:x,y,w,h -->`，由 can_conversion::marker／marker_text 解析）。CAN 新建的已擺放文字框命名為 `CAN:role@`。物件可以搬到上一頁或下一頁（DemoWorkspace.moveObject），每頁仍限一張圖片，以免擺放一張圖片時其他頁面跟著重排。0.3.7 新增通用格式列（FormatBar.swift 是介面，Formatting.swift 是 toggleInline、toggleNumbered、changeSize 這些模型操作）。粗體和斜體由 can_conversion::runs 處理；編號清單的角色是 number，PPTX 用 buAutoNum 的 startAt 記住起始數字；樣式字號由 can_conversion::style／style_line 處理，新建的 PPTX 把字號記在母片 cSld 的 name 上（`CAN:style h1=… h2=… body=…`）。0.3.8：managed.rs 的 export_pptx 照 CAN WORD 的順序處理（原檔 → 寫回原檔 → 自動 rebuilt，並回傳 reason）。slides::patch 改寫帶格式的文字框時會重建該段落的 runs（Runs、with_flags），沿用第一段的 rPr。擺放後的圖片可以共用一頁；隱藏的換頁記號是 can_conversion::PAGE。DemoWorkspace.keepPages 只能用在不改行數的編輯。拖放圖片時用 dropImages。快捷鍵定義在 ContentDesktopDelegate 的「格式」和「顯示」選單：⌘I 是斜體，插圖改成 ⇧⌘I。工具列提供 Word｜兩者｜Slides 三種檢視（⌘1／⌘2／⌘3，ContentView.swift 的 PaneLayout，以 AppStorage 記住）。切換只改變顯示內容，不轉換草稿。0.3.6 已安裝並驗證，0.3.5 已刪除。使用者已確定：Word 是寫論文用，不需要畫布功能。自由移動只放在 Slides。
 
 ## 1. 一分鐘確認本機版本與轉換
 
@@ -28,7 +28,7 @@ cmp "$demo/new.pptx" "$demo/copy.pptx"
 cat "$demo/readback/document.md"
 ```
 
-無需 Office、模型、API 金鑰或 HUB。未修改的 PPTX 往返應位元組一致。需要開啟視窗時執行 `open "/Applications/CAN CONTENT.app"`。⌘N 新建、⌘O 匯入、⌘I 插圖、⌘S 儲存版本、⌘E 匯出 PPTX。選「匯出」亦可取得 DOCX 或 Markdown 與附件。安裝包位於本機工程的 `target/current/CAN-CONTENT-0.3.7-macOS-arm64.zip`，不在 Git 內。
+無需 Office、模型、API 金鑰或 HUB。未修改的 PPTX 往返應位元組一致。需要開啟視窗時執行 `open "/Applications/CAN CONTENT.app"`。⌘N 新建、⌘O 匯入、⇧⌘I 插圖、⌘S 儲存版本、⌘E 匯出 PPTX。選「匯出」亦可取得 DOCX 或 Markdown 與附件。安裝包位於本機工程的 `target/current/CAN-CONTENT-0.3.8-macOS-arm64.zip`，不在 Git 內。
 
 ## 2. 使用者已定的方向
 
@@ -53,7 +53,7 @@ cat "$demo/readback/document.md"
 
 ## 4. 已驗證及未完成
 
-- 111 項 Rust 通過，0 失敗，2 忽略。fmt、Clippy 和 Swift 33／34／35 通過。實機驗證左側輸入產生兩頁，第二頁改中文字、連續輸入回寫左側，Word 貼入 PNG 後右側顯示圖片。12,969 字文稿可預覽 27 頁。修正縮排阻擋匯出，已用獨立樣本驗證 Tab 和空格往返。未將使用者長稿另行匯出。
+- 112 項 Rust 通過，0 失敗，2 忽略。fmt、Clippy 和 Swift 33／34／35 通過。實機驗證左側輸入產生兩頁，第二頁改中文字、連續輸入回寫左側，Word 貼入 PNG 後右側顯示圖片。12,969 字文稿可預覽 27 頁。修正縮排阻擋匯出，已用獨立樣本驗證 Tab 和空格往返。未將使用者長稿另行匯出。
 - Word 保留 Markdown 標記，尚無完整 Word 分頁。兩級標題或獨立三條短橫起新頁，超長單段需拆開。每頁一圖，第二張自動換頁。程式碼圍欄、表格等仍有匯出限制。Slides 是基本版式，未還原外部簡報的母版與動畫。
 - 對既有簡報，普通匯出保留原包，只支援簡單單段文字回寫。新增圖片、增刪頁等結構變動請另選基本版式重建，會失去原版式。未驗證 Microsoft Office 實際顯示、Windows、Finder 跨視窗滑鼠拖放及長文中文輸入法壓力。
 - 建議下一輪先回歸跨窗拖圖、圖片重開、中文組字、撤銷及段落重排時的游標，再比較原始 PPTX 的文字框位置與預覽。全篇每次編輯重算計畫，先量測長文延遲，再決定是否做增量更新。等待使用者試用回饋，避免擴大本輪範圍。

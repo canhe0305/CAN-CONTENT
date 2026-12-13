@@ -218,7 +218,9 @@ impl<'a> Document<'a> {
                 continue;
             }
             // The slide style line (see can-conversion::style) has no Word meaning.
-            if raw.starts_with("<!-- can:style ") && raw.ends_with("-->") {
+            if (raw.starts_with("<!-- can:style ") && raw.ends_with("-->"))
+                || raw.trim() == "<!-- can:page -->"
+            {
                 continue;
             }
             if let Some(spec) = raw

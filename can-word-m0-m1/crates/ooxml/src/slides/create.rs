@@ -193,9 +193,16 @@ pub fn generate(md: &str, read: impl Fn(&Path) -> Result<Vec<u8>>) -> Result<Vec
                 } else {
                     ("jpg", jpeg(&bytes)?)
                 };
-                let file = format!("media/image{num}.{ext}");
+                // Several pictures on one slide each get their own part and relationship.
+                let pictures = links.len() - 1;
+                let file = if pictures == 0 {
+                    format!("media/image{num}.{ext}")
+                } else {
+                    format!("media/image{num}-{}.{ext}", pictures + 1)
+                };
                 parts.insert(format!("ppt/{file}"), bytes);
                 links.push(("image", format!("../{file}")));
+                let rid = format!("rId{}", links.len());
                 let (top, left, mw, mh) = (block.y, block.x, block.width, block.height);
                 let (cw, ch) = if mw * h < mh * w {
                     (mw, mw * h / w)
@@ -212,7 +219,7 @@ pub fn generate(md: &str, read: impl Fn(&Path) -> Result<Vec<u8>>) -> Result<Vec
                 };
                 let alt = escape(alt)?;
                 let kind = if place.is_some() { PLACED } else { AUTO };
-                shapes.push_str(&format!(r#"<p:pic><p:nvPicPr><p:cNvPr id="{id}" name="{kind}" descr="{alt}"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId2"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>{g}</p:spPr></p:pic>"#));
+                shapes.push_str(&format!(r#"<p:pic><p:nvPicPr><p:cNvPr id="{id}" name="{kind}" descr="{alt}"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>{g}</p:spPr></p:pic>"#));
                 continue;
             }
             let (role, text, size) = (block.role, block.text, block.size);

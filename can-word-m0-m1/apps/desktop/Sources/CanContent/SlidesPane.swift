@@ -43,7 +43,12 @@ private struct SlideCard: View {
     let page: Int
     let document: UUID
     @State private var hovering = false
+    @State private var width: CGFloat = 960
     @FocusState private var focused: Int?
+
+    private func measure(_ value: CGFloat) {
+        if abs(value - width) > 0.5 { DispatchQueue.main.async { width = value } }
+    }
 
     var body: some View {
         let blocks = model.slidePlan.fields(page)
@@ -52,6 +57,7 @@ private struct SlideCard: View {
             .overlay {
                 GeometryReader { proxy in
                     let scale = proxy.size.width / 960
+                    let _ = measure(proxy.size.width)
                     ZStack(alignment: .topLeading) {
                         ForEach(blocks) { field in
                             if field.role == "image" {
@@ -84,11 +90,11 @@ private struct SlideCard: View {
             .overlay(Rectangle().stroke(hovering ? green : active ? green.opacity(0.55) : rule,
                                         lineWidth: hovering ? 2 : 1).allowsHitTesting(false))
             .shadow(color: .black.opacity(0.045), radius: 4, y: 2)
-            .dropDestination(for: URL.self) { urls, _ in
+            .dropDestination(for: URL.self) { urls, location in
                 guard model.canWrite, document == model.document, !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return false }
-                let end = model.slidePlan.pages.indices.contains(page) ? model.slidePlan.pages[page].last?.end ?? 0 : 0
-                model.selection = NSRange(location: end, length: 0)
-                model.insertImages(urls)
+                // Pictures land where they are dropped, all on this slide.
+                let scale = 960 / max(1, width)
+                model.dropImages(urls, page: page, at: CGPoint(x: location.x * scale, y: location.y * scale))
                 return true
             } isTargeted: { hovering = $0 }
             .onChange(of: focused) { _, line in

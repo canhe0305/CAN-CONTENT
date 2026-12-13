@@ -35,12 +35,20 @@ struct SlidesSmoke {
         model.placeObject(picture,at:CGRect(x:610.4,y:-15,width:300,height:200),document:id)
         let placed = model.slidePlan.pages[1].last!
         try check(placed.placed && (placed.x,placed.y,placed.width,placed.height) == (610,-15,300,200),"place image")
+        try check(model.slidePlan.pages.count == 3 && model.draft.contains("<!-- can:page -->"),"placing keeps the next picture's slide")
         try check(model.slidePlan.pages[1].first(where:{ $0.role == "list" || $0.role == "body" })?.width == 856,"text ignores placed image")
         model.placeObject(placed,at:CGRect(x:5000,y:5000,width:300,height:200),document:id)
         let clamped = model.slidePlan.pages[1].last!
         try check(clamped.x == 936 && clamped.y == 516,"keep a corner on the slide")
         model.placeObject(clamped,at:CGRect(x:600,y:40,width:300,height:200),document:UUID())
         try check(model.slidePlan.pages[1].last!.x == 936,"stale document cannot move")
+        // Several pictures on one slide: drop two, and move an automatic picture onto a slide with one.
+        let slides = model.slidePlan.pages.count
+        model.dropImages([png,png],page:0,at:CGPoint(x:480,y:300))
+        try check(model.slidePlan.pages.count == slides && model.slidePlan.pages[0].filter({ $0.role == "image" && $0.placed }).count == 2,"drop two pictures on one slide")
+        let lone = model.slidePlan.pages[2].first(where:{ $0.role == "image" })!
+        model.moveObject(lone,from:2,by:-1,document:id)
+        try check(model.slidePlan.pages[1].filter({ $0.role == "image" }).count == 2 && model.slidePlan.pages[1].allSatisfy({ $0.role != "image" || $0.placed }),"move picture onto a slide with one")
         // Text boxes: place, keep the marker out of the slide text, edit, reset.
         let item = model.slidePlan.pages[1].first(where:{ $0.role == "body" || $0.role == "list" })!
         model.placeObject(item,at:CGRect(x:100,y:420,width:300,height:40),document:id)
@@ -91,13 +99,28 @@ struct SlidesSmoke {
         try engine.exportDOCX(revision:saved,to:folder.appendingPathComponent("test.docx"))
         try engine.importFile(out,branch:"roundtrip")
         let read = try engine.inspect(branch:"roundtrip").snapshot.text
-        try check(read.contains("改字") && read.contains("森林🌳") && SlidePlan.read(read).pages.count == 3,"pptx roundtrip")
+        try check(read.contains("改字") && read.contains("森林🌳") && SlidePlan.read(read).pages.count == SlidePlan.read(original).pages.count,"pptx roundtrip")
         try check(read.contains("\"can:936,516,300,200\")") && SlidePlan.read(read).pages[1].last!.placed,"placed image roundtrip")
         try check(read.contains("改字 <!-- can:100,420,300,46 -->"),"placed text roundtrip (grown for 24 pt text)")
         try check(read.contains("1. 邊*界*") && read.contains("<!-- can:style h1=48 h2=29 body=24 -->"),"formatting roundtrip")
+        // Imported deck: a text edit patches the original, a structural edit rebuilds automatically.
+        let deck = DemoWorkspace(engine:engine)
+        await deck.start()
+        await deck.switchBranch("roundtrip")
+        try check(deck.branch == "roundtrip","open imported deck")
+        let firstText = deck.slidePlan.pages.joined().first(where:{ $0.role == "body" || $0.role == "list" })!
+        deck.editSlide(firstText,value:"原地修改",page:deck.slidePlan.page(at:firstText.start),document:deck.document)
+        try check(await deck.save(),"save imported edit")
+        let kept = try engine.exportSlides(revision:deck.snapshot!.revision.id,to:folder.appendingPathComponent("kept.pptx"),rebuild:false)
+        try check(kept.mode == "preserve","patch imported deck: \(kept.mode) \(kept.reason ?? "")")
+        deck.draft += "\n\n## 新增一頁\n"
+        try check(await deck.save(),"save structural edit")
+        let rebuilt = try engine.exportSlides(revision:deck.snapshot!.revision.id,to:folder.appendingPathComponent("rebuilt.pptx"),rebuild:false)
+        try check(rebuilt.mode == "rebuilt" && rebuilt.reason != nil,"automatic rebuild")
+        await deck.switchBranch(model.branch)
         let copy = DemoWorkspace(engine:engine)
         await copy.start()
-        try check(copy.draft == original && copy.slidePlan.pages.count == 3,"reopen")
+        try check(copy.draft == original && copy.slidePlan.pages.count == SlidePlan.read(original).pages.count,"reopen")
         model.draft = "# 🌳\r\n\r\n- 初稿"
         model.editSlide(model.slidePlan.pages[0][1],value:"修改",page:0,document:model.document)
         try check(model.draft == "# 🌳\r\n\r\n- 修改","CRLF")
@@ -106,6 +129,6 @@ struct SlidesSmoke {
         try check(model.slidePlan.pages[0][0].text == "直接輸入","body first")
         model.appendSlide()
         try check(model.activeSlide == 1,"append")
-        print("OK · dual editing, Unicode, CRLF, list, stale document, multi-image flow, free image and text placement, moving between slides, bold, italic, numbering, style sizes, save, reopen, DOCX, PPTX readback, new slide")
+        print("OK · dual editing, Unicode, CRLF, list, stale document, multi-image flow, free image and text placement, moving between slides, bold, italic, numbering, style sizes, several pictures per slide, automatic rebuild, save, reopen, DOCX, PPTX readback, new slide")
     }
 }

@@ -155,15 +155,60 @@ fn formatting_numbers_and_sizes_survive_both_directions() {
         md,
         fs::read_to_string(root.join("back/document.md")).unwrap()
     );
-    // Formatted text is read-only in place; plain edits elsewhere still patch.
+    // Formatted text is rewritten in place as new runs; the original layout stays.
     let doc = root.join("back/document.md");
     fs::write(&doc, md.replace("第三項", "改過")).unwrap();
     assert_eq!(
         run(root, "back/document.md", "g.pptx", true)["operation"],
         "patch"
     );
-    fs::write(&doc, md.replace("粗體", "改")).unwrap();
-    run(root, "back/document.md", "h.pptx", false);
+    let edits = [
+        md.replace("**粗體**", "**改**變"),
+        md.replace("正文 **粗體** 與 *斜體* 和 ***兩者***", "全部 *重寫*"),
+        md.replace("3. 第三項", "3. 加 **粗**"),
+        md.replace("# 標題", "# 標題 *斜*"),
+    ];
+    for (i, edited) in edits.iter().enumerate() {
+        fs::write(&doc, edited).unwrap();
+        let out = format!("h{i}.pptx");
+        assert_eq!(
+            run(root, "back/document.md", &out, true)["operation"],
+            "patch",
+            "{edited}"
+        );
+        run(root, &out, &format!("r{i}"), true);
+        assert_eq!(
+            edited,
+            &fs::read_to_string(root.join(format!("r{i}/document.md"))).unwrap()
+        );
+    }
+}
+#[test]
+fn several_pictures_share_a_slide() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    fixture(root);
+    fs::copy(
+        root.join("assets/image1.png"),
+        root.join("assets/image2.png"),
+    )
+    .unwrap();
+    let md = "# 兩張\n\n![a](assets/image1.png \"can:60,150,300,200\")\n\n![b](assets/image2.png \"can:500,150,300,200\")\n\n<!-- can:page -->\n\n第二頁\n";
+    fs::write(root.join("two.md"), md).unwrap();
+    assert_eq!(run(root, "two.md", "two.pptx", true)["slides"], 2);
+    run(root, "two.pptx", "two", true);
+    let back = fs::read_to_string(root.join("two/document.md")).unwrap();
+    // Both pictures come back on slide one with their rectangles; the hidden break reads back as ---.
+    assert!(
+        back.starts_with(
+            "# 兩張\n\n![a](assets/image1.png \"can:60,150,300,200\")\n\n![b](assets/image"
+        ),
+        "{back}"
+    );
+    assert!(
+        back.contains("\"can:500,150,300,200\")\n\n---\n\n第二頁"),
+        "{back}"
+    );
 }
 #[test]
 fn never_overwrite_or_lose_an_unmapped_edit() {

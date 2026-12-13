@@ -4,6 +4,9 @@ use serde::Serialize;
 
 pub const MAX_SLIDES: usize = 1500;
 
+/// An explicit slide break that Word and DOCX do not show (`---` is a visible rule in Word).
+pub const PAGE: &str = "<!-- can:page -->";
+
 /// A Markdown image line. A free position on the slide is kept in the image title as
 /// `"can:x,y,w,h"` (points on the 960 × 540 slide); Word readers ignore the title.
 #[derive(Debug, PartialEq, Eq)]
@@ -224,9 +227,11 @@ pub fn plan(md: &str) -> Plan<'_> {
         if line.trim().is_empty() || style(line).is_some() {
             continue;
         }
+        let brk = line == "---" || line.trim() == PAGE;
         if ["\x60\x60\x60", "~~~", "<!--", "|", "### "]
             .iter()
             .any(|p| line.starts_with(p))
+            && line.trim() != PAGE
             || (i == 0 && line == "---")
         {
             warning.get_or_insert_with(|| format!("第 {} 行的結構無法以基本版式匯出", i + 1));
@@ -246,16 +251,17 @@ pub fn plan(md: &str) -> Plan<'_> {
         } else {
             ("body", 0, normal)
         };
+        // An automatic picture gets a slide of its own next to text; placed pictures share a slide.
+        let auto_image = role == "image" && image(line).is_some_and(|i| i.place.is_none());
         if !current.is_empty()
-            && (line == "---"
+            && (brk
                 || role.starts_with('h')
                 || current.len() >= 20
-                // One picture per slide, placed or not, so moving one never reflows the others.
-                || (role == "image" && current.iter().any(|b| b.role == "image")))
+                || (auto_image && current.iter().any(|b| b.role == "image" && !b.placed)))
         {
             pages.push(std::mem::take(&mut current));
         }
-        if line == "---" {
+        if brk {
             continue;
         }
         if pages.len() >= MAX_SLIDES {
@@ -400,9 +406,18 @@ mod tests {
             ("a <!-- can:1,2,3 -->", None)
         );
         assert_eq!(marker("a <!-- note -->").1, None);
-        // Placing a picture never pulls the next picture onto its slide.
-        let two = "# T\n\n![a](assets/a.png \"can:1,1,10,10\")\n\n![b](assets/b.png)";
-        assert_eq!(plan(two).pages.len(), 2);
+        // Placed pictures share a slide; an explicit hidden break still separates them.
+        let two =
+            "# T\n\n![a](assets/a.png \"can:1,1,10,10\")\n\n![b](assets/b.png \"can:20,1,10,10\")";
+        assert_eq!(plan(two).pages.len(), 1);
+        let split = two.replace("\n\n![b]", &format!("\n\n{PAGE}\n\n![b]"));
+        let p = plan(&split);
+        assert_eq!(p.pages.len(), 2);
+        assert!(p.warning.is_none());
+        assert_eq!(
+            plan("![a](assets/a.png)\n\n![b](assets/b.png)").pages.len(),
+            2
+        );
     }
     #[test]
     fn formatting_numbers_and_style_sizes() {

@@ -330,9 +330,12 @@ struct ContentEngine: Sendable {
         if try catalog().branches.isEmpty { try blank(branch: "main") }
     }
 
-    func exportSlides(revision: String, to url: URL, rebuild: Bool) throws {
-        let _: Acknowledgement = try session.request(["action":"export_pptx", "revision":revision,
-            "destination":url.path, "rebuild":rebuild])
+    /// mode is original, preserve (patched original), new, or rebuilt (the original could not take the edit).
+    struct SlideExport: Decodable { let mode: String; let reason: String? }
+
+    @discardableResult
+    func exportSlides(revision: String, to url: URL, rebuild: Bool) throws -> SlideExport {
+        try session.request(["action":"export_pptx", "revision":revision, "destination":url.path, "rebuild":rebuild])
     }
 
     func exportFolder(revision: String, to url: URL) throws {

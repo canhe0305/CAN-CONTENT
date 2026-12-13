@@ -20,7 +20,6 @@ private enum InspectorTab: String, CaseIterable {
 /// One draft, three views. Switching only changes what is shown; the draft is never converted.
 enum PaneLayout: String, CaseIterable {
     case word = "Word", both = "兩者", slides = "Slides"
-    var key: KeyEquivalent { switch self { case .word: "1"; case .both: "2"; case .slides: "3" } }
 }
 
 struct ContentView: View {
@@ -112,12 +111,6 @@ struct ContentView: View {
             }
             .pickerStyle(.segmented).labelsHidden().fixedSize()
             .help("Word（⌘1）· 兩者（⌘2）· Slides（⌘3）")
-            .background {
-                // Hidden buttons give the views their keyboard shortcuts.
-                ForEach(PaneLayout.allCases, id: \.self) { item in
-                    Button(item.rawValue) { layout = item }.keyboardShortcut(item.key, modifiers: .command).hidden()
-                }
-            }
             Spacer()
             Text(model.title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
             if !model.isHead && model.snapshot != nil {

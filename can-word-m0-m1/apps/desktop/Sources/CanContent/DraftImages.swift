@@ -146,6 +146,44 @@ extension DemoWorkspace {
         } catch { self.error=error.localizedDescription }
     }
 
+    /// Drop pictures onto a slide: they become placed objects around the drop point and share that slide.
+    /// Placed pictures take no room in the flow, so no other slide changes.
+    func dropImages(_ urls: [URL], page: Int, at point: CGPoint) {
+        guard canWrite, mode != .table, form == nil, !urls.isEmpty, slidePlan.pages.indices.contains(page) || slidePlan.pages.isEmpty else { return }
+        do {
+            guard urls.count <= 12 else { throw DemoError.engine(code:"limit",message:"每次最多插入 12 張圖片。") }
+            var lines: [String] = []
+            for (n, url) in urls.enumerated() {
+                let tag = try media.stage(url)
+                guard let parts = DraftImages.parts(tag) else { continue }
+                let size = media.image(parts.path)?.size ?? CGSize(width: 4, height: 3)
+                var w = min(360, 860 / CGFloat(min(urls.count, 3))), h = w * size.height / max(1, size.width)
+                if h > 300 { w *= 300 / h; h = 300 }
+                let x = point.x - w / 2 + CGFloat(n) * 28, y = point.y - h / 2 + CGFloat(n) * 28
+                lines.append(DraftImages.line(alt: parts.alt, path: parts.path, place: [Int(x), Int(y), Int(w), Int(h)]))
+            }
+            let source = draft as NSString
+            var at = source.length
+            if let anchor = slidePlan.pages.indices.contains(page) ? slidePlan.pages[page].last : nil {
+                at = NSMaxRange(source.lineRange(for: NSRange(location: anchor.start, length: 0)))
+                while at > anchor.end, let c = Unicode.Scalar(source.character(at: at - 1)), c == "\n" || c == "\r" { at -= 1 }
+            }
+            let block = (at == 0 ? "" : "\n\n") + lines.joined(separator: "\n\n")
+            draft = source.replacingCharacters(in: NSRange(location: at, length: 0), with: block)
+            selection = NSRange(location: at + block.utf16.count, length: 0)
+            message = "已放上 \(lines.count) 張圖片 · ⌘S 儲存"
+        } catch { self.error = error.localizedDescription }
+    }
+
+    static func rebuildReason(_ raw: String?) -> String {
+        let r = raw ?? ""
+        for (key, text) in [("pictures were added", "新增或更換了圖片"), ("line structure", "增刪了段落或頁面"),
+                            ("position reset", "物件回到自動版式"), ("replacing a picture", "更換了圖片"),
+                            ("block type", "改變了段落類型"), ("position comes from the layout", "移動了由版式決定位置的物件"),
+                            ("complex text", "修改了多段落或含欄位的文字")] where r.contains(key) { return text }
+        return "結構有變動"
+    }
+
     static func imageBlock(_ tags:[String],before:String,after:String)->String {
         (before.isEmpty || before.last?.isNewline == true ? "" : "\n") + tags.joined(separator:"\n\n") +
         (after.first?.isNewline == true ? "" : "\n")
@@ -164,11 +202,14 @@ extension DemoWorkspace {
         else {panel.allowedContentTypes=[UTType(filenameExtension:"pptx") ?? .data]}
         guard panel.runModal() == .OK, let dest=panel.url else{return}
         let engine=engine
-        if await perform({
-            if folder {try engine.exportFolder(revision:id,to:dest)}
-            else {try engine.exportSlides(revision:id,to:dest,rebuild:rebuild)}
-        }) != nil {
+        if let result = await perform({ () -> ContentEngine.SlideExport? in
+            if folder {try engine.exportFolder(revision:id,to:dest); return nil}
+            return try engine.exportSlides(revision:id,to:dest,rebuild:rebuild)
+        }) {
             message="已匯出 " + dest.lastPathComponent
+            if let r = result, r.mode == "rebuilt" {
+                message = "已匯出 \(dest.lastPathComponent) · 這次修改（\(Self.rebuildReason(r.reason))）無法套用在原簡報上，已改用基本版式重建。原檔仍可從「還原原始文檔副本」取回。"
+            }
             NSWorkspace.shared.activateFileViewerSelecting([dest])
         }
     }

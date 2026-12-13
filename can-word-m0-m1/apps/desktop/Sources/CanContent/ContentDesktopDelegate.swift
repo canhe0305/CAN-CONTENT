@@ -46,6 +46,17 @@ final class ContentDesktopDelegate: NSObject, NSApplicationDelegate {
     @objc private func save(){ContentWorkspaceWindow.saveVersion()}
     @objc private func export(){Task {await model?.exportCurrent("pptx")}}
     @objc private func images(){model?.chooseImages()}
+    @objc private func heading1(){model?.formatParagraph("# ")}
+    @objc private func heading2(){model?.formatParagraph("## ")}
+    @objc private func bullets(){model?.formatParagraph("- ")}
+    @objc private func numbers(){model?.toggleNumbered()}
+    @objc private func bold(){model?.toggleInline("**")}
+    @objc private func italic(){model?.toggleInline("*")}
+    @objc private func bigger(){model?.changeSize(2,by:1)}
+    @objc private func smaller(){model?.changeSize(2,by:-1)}
+    @objc private func showView(_ item:NSMenuItem){
+        UserDefaults.standard.set(PaneLayout.allCases[item.tag].rawValue,forKey:"CANContentPaneLayout")
+    }
 
     private func installMenu(){
         let bar=NSMenu()
@@ -60,7 +71,7 @@ final class ContentDesktopDelegate: NSObject, NSApplicationDelegate {
         app.addItem(withTitle:"隱藏 CAN CONTENT",action:#selector(NSApplication.hide(_:)),keyEquivalent:"h")
         app.addItem(withTitle:"結束 CAN CONTENT",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
         let file=menu("檔案")
-        for (title,selector,key) in [("新增文稿",#selector(newFile),"n"),("開啟…",#selector(open),"o"),("儲存版本",#selector(save),"s"),("插入圖片…",#selector(images),"i"),("匯出 PowerPoint…",#selector(export),"e")] {
+        for (title,selector,key) in [("新增文稿",#selector(newFile),"n"),("開啟…",#selector(open),"o"),("儲存版本",#selector(save),"s"),("插入圖片…",#selector(images),"I"),("匯出 PowerPoint…",#selector(export),"e")] {
             file.addItem(withTitle:title,action:selector,keyEquivalent:key).target=self
         }
         file.addItem(.separator())
@@ -68,6 +79,25 @@ final class ContentDesktopDelegate: NSObject, NSApplicationDelegate {
         let edit=menu("編輯")
         for (t,s,k) in [("復原","undo:","z"),("重做","redo:","Z"),("剪下","cut:","x"),("複製","copy:","c"),("貼上","paste:","v"),("全選","selectAll:","a")] {
             edit.addItem(withTitle:t,action:NSSelectorFromString(s),keyEquivalent:k)
+        }
+        // Shortcuts follow Pages and Word: ⌘B ⌘I, ⇧⌘7 / ⇧⌘8 lists, ⌥⌘1 / ⌥⌘2 headings, ⌘+ / ⌘− text size.
+        let format=menu("格式")
+        let formats:[(String,Selector,String,NSEvent.ModifierFlags)]=[
+            ("粗體",#selector(bold),"b",[.command]),("斜體",#selector(italic),"i",[.command]),
+            ("主標題",#selector(heading1),"1",[.command,.option]),("小標題",#selector(heading2),"2",[.command,.option]),
+            ("項目符號",#selector(bullets),"8",[.command,.shift]),("編號清單",#selector(numbers),"7",[.command,.shift]),
+            ("放大正文",#selector(bigger),"+",[.command]),("縮小正文",#selector(smaller),"-",[.command])]
+        for (i,(title,selector,key,mods)) in formats.enumerated() {
+            if i == 2 || i == 6 { format.addItem(.separator()) }
+            let item=format.addItem(withTitle:title,action:selector,keyEquivalent:key)
+            item.keyEquivalentModifierMask=mods
+            item.target=self
+        }
+        let view=menu("顯示")
+        for (i,layout) in PaneLayout.allCases.enumerated() {
+            let item=view.addItem(withTitle:layout.rawValue,action:#selector(showView(_:)),keyEquivalent:String(i+1))
+            item.tag=i
+            item.target=self
         }
         let windows=menu("視窗")
         windows.addItem(withTitle:"最小化",action:#selector(NSWindow.performMiniaturize(_:)),keyEquivalent:"m")

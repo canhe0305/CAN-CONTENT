@@ -44,6 +44,51 @@ pub struct Object {
     range: Option<Range<usize>>,
     frame: Option<Frame>,
     image: bool,
+    /// One paragraph of plain runs: rewritten as new runs when formatted text changes.
+    runs: Option<Runs>,
+}
+#[derive(Debug)]
+struct Runs {
+    /// From the first `a:r` to the end of the last one.
+    span: Range<usize>,
+    /// The first run's properties, the template for every new run.
+    template: Option<Range<usize>>,
+    heading: bool,
+}
+/// Copy a run property element with bold and italic set; bold None keeps the template's.
+fn with_flags(template: &str, prefix: &str, bold: Option<bool>, italic: bool) -> String {
+    let tag = format!("<{prefix}:rPr");
+    let base = if template.starts_with(&tag) {
+        template.to_string()
+    } else {
+        format!("{tag}/>")
+    };
+    let head_end = base.find('>').unwrap_or(base.len());
+    let (head, rest) = base.split_at(head_end);
+    let mut head = head.trim_end_matches('/').to_string();
+    let closing = if base[..head_end].ends_with('/') {
+        "/"
+    } else {
+        ""
+    };
+    for key in [" b=\"", " i=\""] {
+        if key == " b=\"" && bold.is_none() {
+            continue;
+        }
+        if let Some(at) = head.find(key) {
+            let end = head[at + key.len()..]
+                .find('"')
+                .map_or(head.len(), |e| at + key.len() + e + 1);
+            head.replace_range(at..end, "");
+        }
+    }
+    let mut flags = String::new();
+    if let Some(b) = bold {
+        flags.push_str(if b { r#" b="1""# } else { r#" b="0""# });
+    }
+    flags.push_str(if italic { r#" i="1""# } else { r#" i="0""# });
+    head.insert_str(tag.len(), &flags);
+    format!("{head}{closing}{rest}")
 }
 /// Where an object's position lives in the slide XML, so a move can be written back.
 #[derive(Debug)]
@@ -229,6 +274,7 @@ fn project(p: &Package) -> Result<Projection> {
             let name = nv.attribute("name").unwrap_or_default();
             let mut range = None;
             let mut prefix = String::new();
+            let mut rich_runs = None;
             let value = if image {
                 let Some(rid) = shape
                     .descendants()
@@ -287,6 +333,8 @@ fn project(p: &Package) -> Result<Projection> {
                 let mut runs = 0;
                 let mut paragraphs = 0;
                 let mut simple = true;
+                let mut span: Option<Range<usize>> = None;
+                let mut template = None;
                 for para in body.children().filter(|n| n.has_tag_name((A, "p"))) {
                     if paragraphs > 0 {
                         text.push_str("  \n");
@@ -319,6 +367,13 @@ fn project(p: &Package) -> Result<Projection> {
                                 }
                                 _ => pieces.push((value.into(), bold, italic)),
                             }
+                            if let Some(run) = elem.parent().filter(|r| r.has_tag_name((A, "r"))) {
+                                let r = run.range();
+                                if span.is_none() {
+                                    template = child(run, A, "rPr").map(|p| p.range());
+                                }
+                                span = Some(span.map_or(r.clone(), |s| s.start..r.end));
+                            }
                             if elem.parent().is_some_and(|r| r.has_tag_name((A, "r")))
                                 && elem.children().count() == 1
                             {
@@ -335,6 +390,10 @@ fn project(p: &Package) -> Result<Projection> {
                 if text.trim().is_empty() {
                     continue;
                 }
+                let rich = (paragraphs == 1 && simple && !text.contains(['\n', '\r']))
+                    .then_some(span)
+                    .flatten();
+                rich_runs = rich.map(|span| (span, template.clone()));
                 if runs != 1 || paragraphs != 1 || !simple || text.contains(['\n', '\r']) {
                     range = None;
                     out.warnings.insert(format!(
@@ -423,6 +482,11 @@ fn project(p: &Package) -> Result<Projection> {
                 range,
                 frame: place,
                 image,
+                runs: rich_runs.map(|(span, template)| Runs {
+                    span,
+                    template,
+                    heading: prefix.starts_with('#'),
+                }),
             });
             out.markdown.push_str(&prefix);
             out.markdown.push_str(&value);
@@ -519,10 +583,6 @@ pub fn patch(raw: &[u8], md: &str) -> Result<Vec<u8>> {
         if was == now {
             continue;
         }
-        let range = obj
-            .range
-            .clone()
-            .ok_or("complex text or picture cannot be edited in place")?;
         let text = now
             .strip_prefix(&obj.prefix)
             .filter(|t| !t.trim().is_empty())
@@ -535,10 +595,39 @@ pub fn patch(raw: &[u8], md: &str) -> Result<Vec<u8>> {
         {
             return fail("ambiguous block change");
         }
-        edits
-            .entry(&obj.part)
-            .or_default()
-            .push((range, escape(text)?));
+        let formatted = text.contains('*') || old[i].contains('*');
+        match (&obj.range, &obj.runs) {
+            (Some(range), _) if !formatted => {
+                edits
+                    .entry(&obj.part)
+                    .or_default()
+                    .push((range.clone(), escape(text)?));
+            }
+            (_, Some(runs)) => {
+                // Rebuild the runs of the paragraph from the Markdown, keeping the first run's properties.
+                let xml = std::str::from_utf8(source).map_err(|_| "invalid slide XML")?;
+                let prefix = xml[runs.span.start + 1..]
+                    .split_once(':')
+                    .map(|(p, _)| p)
+                    .filter(|p| p.len() < 12 && !p.contains(['<', '>', ' ']))
+                    .unwrap_or("a");
+                let template = runs.template.clone().map_or("", |r| &xml[r]);
+                let mut out = String::new();
+                for (part, bold, italic) in can_conversion::runs(text) {
+                    let props =
+                        with_flags(template, prefix, (!runs.heading).then_some(bold), italic);
+                    out.push_str(&format!(
+                        "<{prefix}:r>{props}<{prefix}:t>{}</{prefix}:t></{prefix}:r>",
+                        escape(part)?
+                    ));
+                }
+                edits
+                    .entry(&obj.part)
+                    .or_default()
+                    .push((runs.span.clone(), out));
+            }
+            _ => return fail("complex text cannot be edited in place"),
+        }
     }
     for (part, mut changes) in edits {
         changes.sort_by_key(|c| c.0.start);
@@ -638,7 +727,14 @@ mod tests {
         let read = inspect(&bytes).unwrap();
         assert!(!read.objects[2].editable());
         assert_eq!(read.warnings.len(), 2);
-        assert!(patch(&bytes, &read.markdown.replace("Hello", "changed")).is_err());
+        // Split runs are rewritten from the first run's properties; the unknown object stays.
+        let changed = read.markdown.replace("Hello", "changed");
+        let rewritten = patch(&bytes, &changed).unwrap();
+        assert_eq!(inspect(&rewritten).unwrap().markdown, changed);
+        assert!(
+            String::from_utf8_lossy(&Package::read_as(&rewritten, PPTX).unwrap().parts[PART])
+                .contains("<p:graphicFrame/>")
+        );
         let edited = patch(&bytes, &read.markdown.replace("First", "Title")).unwrap();
         assert_eq!(
             deck.parts[PART],

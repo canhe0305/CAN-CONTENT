@@ -8,15 +8,14 @@ struct FormatBar: View {
     var body: some View {
         HStack(spacing: 14) {
             Group {
-                Button("H1") { model.formatParagraph("# ") }.help("主標題 · 開始新投影片")
-                Button("H2") { model.formatParagraph("## ") }.help("小標題 · 開始新投影片")
-                Button { model.formatParagraph("- ") } label: { Image(systemName: "list.bullet") }.help("項目符號")
-                Button { model.toggleNumbered() } label: { Image(systemName: "list.number") }.help("編號清單")
+                Button("H1") { model.formatParagraph("# ") }.help("主標題（⌥⌘1）· 開始新投影片")
+                Button("H2") { model.formatParagraph("## ") }.help("小標題（⌥⌘2）· 開始新投影片")
+                Button { model.formatParagraph("- ") } label: { Image(systemName: "list.bullet") }.help("項目符號（⇧⌘8）")
+                Button { model.toggleNumbered() } label: { Image(systemName: "list.number") }.help("編號清單（⇧⌘7）")
                 rule.frame(width: 1, height: 18)
-                Button { model.toggleInline("**") } label: { Image(systemName: "bold") }
-                    .keyboardShortcut("b", modifiers: .command).help("粗體（⌘B）· 未選取時套用整段")
-                Button { model.toggleInline("*") } label: { Image(systemName: "italic") }
-                    .keyboardShortcut("i", modifiers: [.command, .shift]).help("斜體（⇧⌘I）· 未選取時套用整段")
+                // Shortcuts live in the 格式 menu so they work in every view and text field.
+                Button { model.toggleInline("**") } label: { Image(systemName: "bold") }.help("粗體（⌘B）· 未選取時套用整段")
+                Button { model.toggleInline("*") } label: { Image(systemName: "italic") }.help("斜體（⌘I）· 未選取時套用整段")
                 rule.frame(width: 1, height: 18)
                 size("標題", 0)
                 size("小標", 1)

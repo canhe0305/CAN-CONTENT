@@ -163,7 +163,8 @@ private final class DropEditor: NSTextView {
         var at = 0
         while at < text.length {
             let line = text.lineRange(for: NSRange(location: at, length: 0))
-            if text.substring(with: line).hasPrefix("<!-- can:style ") {
+            let value = text.substring(with: line)
+            if value.hasPrefix("<!-- can:style ") || value.trimmingCharacters(in: .whitespacesAndNewlines) == "<!-- can:page -->" {
                 storage.addAttributes([.foregroundColor: NSColor.tertiaryLabelColor, .font: NSFont.systemFont(ofSize: 9)], range: line)
             }
             at = NSMaxRange(line)

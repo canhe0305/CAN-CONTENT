@@ -238,6 +238,8 @@ pub fn dropped_assets(
     Ok(out.files())
 }
 
+/// Like CAN WORD's DOCX export: the original when unchanged, a patch of the original when the
+/// edit maps onto it, and otherwise a new deck in the basic layout. The original stays stored.
 pub fn export_pptx(
     store: &Store,
     revision: RevisionId,
@@ -247,43 +249,52 @@ pub fn export_pptx(
     let info = store.managed_document(revision)?;
     let assets = store.projection_assets(revision)?;
     let snapshot = store.read(revision)?;
-    let (mode, raw) = if let Some(source) = info.filter(|i| {
+    let mut reason = None;
+    if let Some(source) = info.filter(|i| {
         !rebuild && i.layout.as_ref().and_then(|v| v["source"].as_str()) == Some("pptx")
     }) {
-        if !same_assets(&assets, &store.projection_assets(source.initial_revision)?) {
-            return Err(Error::Unsupported(
-                "新增圖片需要選擇「重新排版為 PPTX」，原版面仍保留在原件。".into(),
-            ));
-        }
         let originals = store.original_files(revision)?;
         let original = originals
             .iter()
             .find(|a| a.path == source.original_name)
             .ok_or_else(|| Error::Input("missing original PPTX".into()))?;
-        let bytes =
-            can_ooxml::slides::patch(&original.bytes, snapshot.text()).map_err(format_error)?;
-        ("preserve", bytes)
-    } else {
-        let page = store.compose(revision)?;
-        if page
-            .embeds
-            .iter()
-            .any(|e| e.status != can_content::Status::Resolved)
-        {
-            return Err(Error::Unsupported("請先修正無法解析的引用".into()));
+        let attempt = if same_assets(&assets, &store.projection_assets(source.initial_revision)?) {
+            can_ooxml::slides::patch(&original.bytes, snapshot.text()).map_err(|e| e.to_string())
+        } else {
+            Err("pictures were added or replaced".into())
+        };
+        match attempt {
+            Ok(bytes) => {
+                let mode = if bytes == original.bytes {
+                    "original"
+                } else {
+                    "preserve"
+                };
+                write_new(destination, &bytes)?;
+                return Ok(json!({"mode":mode,"bytes":bytes.len()}));
+            }
+            Err(why) => reason = Some(why),
         }
-        let bytes = can_ooxml::slides::generate(&page.text, |path| {
-            assets
-                .iter()
-                .find(|a| Path::new(&a.path) == path)
-                .map(|a| a.bytes.clone())
-                .ok_or_else(|| format!("找不到圖片 {}", path.display()).into())
-        })
-        .map_err(format_error)?;
-        ("new", bytes)
-    };
+    }
+    let page = store.compose(revision)?;
+    if page
+        .embeds
+        .iter()
+        .any(|e| e.status != can_content::Status::Resolved)
+    {
+        return Err(Error::Unsupported("請先修正無法解析的引用".into()));
+    }
+    let raw = can_ooxml::slides::generate(&page.text, |path| {
+        assets
+            .iter()
+            .find(|a| Path::new(&a.path) == path)
+            .map(|a| a.bytes.clone())
+            .ok_or_else(|| format!("找不到圖片 {}", path.display()).into())
+    })
+    .map_err(format_error)?;
     write_new(destination, &raw)?;
-    Ok(json!({"mode":mode,"bytes":raw.len()}))
+    let mode = if reason.is_some() { "rebuilt" } else { "new" };
+    Ok(json!({"mode":mode,"bytes":raw.len(),"reason":reason}))
 }
 
 pub fn export_docx(store: &Store, revision: RevisionId, destination: &Path) -> Result<Value> {

@@ -109,6 +109,7 @@ extension DemoWorkspace {
         guard canWrite, expected == document, field.length > 0,
               let range = Range(NSRange(location: field.start, length: field.length), in: draft),
               draft[range].utf8.elementsEqual(field.text.utf8) else { return }
+        let before = slidePlan
         let place = rect.map { r -> [Int] in
             let w = Int(r.width.rounded()).clamped(8, 3840), h = Int(r.height.rounded()).clamped(8, 2160)
             // Keep at least a corner on the slide so the object can always be grabbed again.
@@ -131,6 +132,7 @@ extension DemoWorkspace {
             draft = source.replacingCharacters(in: span, with: marker)
             selection = NSRange(location: field.end, length: 0)
         }
+        keepPages(before)
         message = place == nil ? "已回到自動版式" : "已移動 · ⌘S 儲存"
     }
 
@@ -141,13 +143,16 @@ extension DemoWorkspace {
               slidePlan.pages.indices.contains(page), slidePlan.pages.indices.contains(target),
               slidePlan.pages[page].contains(where: { $0.line == field.line && $0.start == field.start }),
               let anchor = slidePlan.pages[target].last(where: { $0.line != field.line }) else { return }
-        if field.role == "image", slidePlan.pages[target].contains(where: { $0.role == "image" }) {
-            message = "第 \(target + 1) 頁已有圖片，每頁目前只能放一張"
-            return
-        }
         let source = draft as NSString
         var cut = source.lineRange(for: NSRange(location: field.start, length: 0))
-        let text = source.substring(with: cut).trimmingCharacters(in: .newlines)
+        var text = source.substring(with: cut).trimmingCharacters(in: .newlines)
+        // An automatic picture joining a slide that already has one becomes placed, so both stay together.
+        if field.role == "image", !field.placed, slidePlan.pages[target].contains(where: { $0.role == "image" }),
+           let parts = DraftImages.parts(field.text) {
+            let r = fittedRect(field).offsetBy(dx: 30, dy: 30)
+            text = DraftImages.line(alt: parts.alt, path: parts.path,
+                                    place: [Int(r.minX), Int(r.minY), Int(r.width), Int(r.height)])
+        }
         // Take one neighbouring blank line with it so paragraphs stay separated by exactly one.
         if NSMaxRange(cut) < source.length {
             let next = source.lineRange(for: NSRange(location: NSMaxRange(cut), length: 0))
@@ -171,6 +176,36 @@ extension DemoWorkspace {
         caret += field.start - cut.location
         selection = NSRange(location: min(caret, draft.utf16.count), length: 0)
         message = "已移到第 \(target + 1) 頁 · ⌘S 儲存"
+    }
+
+    /// The picture fitted inside its automatic box, or its placed rectangle, in slide points.
+    func fittedRect(_ block: SlideBlock) -> CGRect {
+        let box = CGRect(x: block.x, y: block.y, width: block.width, height: block.height)
+        guard !block.placed, let size = DraftImages.path(block.text).flatMap({ media.image($0) })?.size,
+              size.width > 0, size.height > 0 else { return box }
+        let w = min(box.width, box.height * size.width / size.height), h = w * size.height / size.width
+        return CGRect(x: box.midX - w / 2, y: box.midY - h / 2, width: w, height: h)
+    }
+
+    /// Placing an object takes it out of the flow, which could pull later lines onto its slide.
+    /// Keep every slide that started before by adding a hidden break where one would vanish.
+    /// Only for edits that keep the line count, so line numbers still match.
+    func keepPages(_ before: SlidePlan) {
+        let starts = Set(slidePlan.pages.compactMap { $0.first?.line })
+        let lines = Set(before.pages.dropFirst().compactMap { $0.first?.line }).subtracting(starts)
+        // Offsets from the current plan: the edit may have changed the length of earlier lines.
+        let lost = slidePlan.pages.joined().filter { lines.contains($0.line) }
+        guard !lost.isEmpty else { return }
+        let source = draft as NSString
+        var next = source as String
+        for block in lost.sorted(by: { $0.source > $1.source }) {
+            guard block.source <= next.utf16.count,
+                  let at = Range(NSRange(location: block.source, length: 0), in: next)?.lowerBound else { continue }
+            next.insert(contentsOf: "<!-- can:page -->\n\n", at: at)
+        }
+        let shift = lost.filter { $0.source <= selection.location }.count * "<!-- can:page -->\n\n".utf16.count
+        draft = next
+        selection = NSRange(location: min(draft.utf16.count, selection.location + shift), length: selection.length)
     }
 
     func appendSlide() {
