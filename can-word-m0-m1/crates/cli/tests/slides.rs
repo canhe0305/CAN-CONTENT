@@ -388,7 +388,7 @@ fn slide_shapes_in_layers() {
     // an old theme line is no longer read.
     fs::write(
         root.join("talk.md"),
-        "# 題目\n\n內文 <!-- can:align=center -->\n\n<span style=\"font-size:32pt\">大</span><span style=\"font-family:Songti TC\">宋</span>\n\n<!-- can:shape 600,100,200,120,FF3D8F,ellipse -->\n\n<!-- can:shape 0,0,960,540,FAE040 -->\n\n<!-- can:shape 10,10,50,50,5473FA,front -->\n\n<!-- can:theme bg=101820 ink=F2F2F2 title=E8C547 head=serif font=hei -->\n",
+        "# 題目\n\n內文 <!-- can:align=center -->\n\n<span style=\"font-size:32pt\">大</span><span style=\"font-family:Songti TC\">宋</span>\n\n<!-- can:shape 600,100,200,120,FF3D8F,ellipse -->\n\n<!-- can:shape 0,0,960,540,FAE040 -->\n\n<!-- can:shape 10,10,50,50,5473FA,front -->\n\n<!-- can:shape 100,400,300,1,121214,arrow,flip -->\n\n<!-- can:shape 500,400,200,80,E8E8E8,round,stroke=121214,weight=2,alpha=60 -->\n\n<!-- can:theme bg=101820 ink=F2F2F2 title=E8C547 head=serif font=hei -->\n",
     )
     .unwrap();
     assert_eq!(run(root, "talk.md", "talk.pptx", true)["slides"], 1);
@@ -400,6 +400,17 @@ fn slide_shapes_in_layers() {
         s
     };
     assert!(!read("ppt/slideMasters/slideMaster1.xml").contains("101820"));
+    let lines = read("ppt/slides/slide1.xml");
+    assert!(
+        lines.contains(r#"<a:prstGeom prst="line">"#)
+            && lines.contains(r#"<a:tailEnd type="triangle""#)
+            && lines.contains("<p:cxnSp>")
+    );
+    assert!(
+        lines.contains(r#"prst="roundRect""#)
+            && lines.contains(r#"<a:alpha val="60000"/>"#)
+            && lines.contains(r#"<a:ln w="25400">"#)
+    );
     let slide = read("ppt/slides/slide1.xml");
     assert!(!slide.contains("E8C547") && !slide.contains("F2F2F2"));
     let at = |needle: &str| {

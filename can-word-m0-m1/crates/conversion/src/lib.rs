@@ -26,12 +26,45 @@ pub const NOTE: &str = "<!-- can:note ";
 /// covers the whole slide (0,0,960,540) under the text is the slide's background.
 pub const SHAPE: &str = "<!-- can:shape ";
 
-/// A shape's fill (0xRRGGBB), outline (rectangle or ellipse) and layer.
+/// A shape's fill (0xRRGGBB), outline (rectangle, rounded rectangle, ellipse, line or arrow),
+/// border, opacity and layer. A line (or arrow) runs corner to corner of its rectangle, from the
+/// top left, or from the bottom left when flipped; flat rectangles make straight lines. Its colour
+/// is `fill`.
 #[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Shape {
     pub fill: u32,
     pub ellipse: bool,
     pub front: bool,
+    pub round: bool,
+    pub line: bool,
+    pub arrow: bool,
+    /// An arrow pointing back, to the line's start.
+    pub back: bool,
+    pub flip: bool,
+    /// Border colour, for filled shapes.
+    pub stroke: Option<u32>,
+    /// Border (or line) thickness in points.
+    pub weight: u8,
+    /// Opacity, 1–100 percent.
+    pub alpha: u8,
+}
+
+impl Shape {
+    pub fn filled(fill: u32) -> Self {
+        Shape {
+            fill,
+            ellipse: false,
+            front: false,
+            round: false,
+            line: false,
+            arrow: false,
+            back: false,
+            flip: false,
+            stroke: None,
+            weight: 0,
+            alpha: 100,
+        }
+    }
 }
 
 /// A shape line: its rectangle on the slide and its look.
@@ -49,17 +82,35 @@ pub fn shape_line(line: &str) -> Option<([i64; 4], Shape)> {
     if !valid(&rect) || hex.len() != 6 {
         return None;
     }
-    let mut shape = Shape {
-        fill: u32::from_str_radix(hex, 16).ok()?,
-        ellipse: false,
-        front: false,
-    };
+    let mut shape = Shape::filled(u32::from_str_radix(hex, 16).ok()?);
     for flag in parts {
         match flag {
             "ellipse" => shape.ellipse = true,
             "front" => shape.front = true,
-            _ => return None,
+            "round" => shape.round = true,
+            "line" => shape.line = true,
+            "arrow" => (shape.line, shape.arrow) = (true, true),
+            "flip" => shape.flip = true,
+            "back" => shape.back = true,
+            _ => {
+                let (key, value) = flag.split_once('=')?;
+                match key {
+                    "stroke" if value.len() == 6 => {
+                        shape.stroke = Some(u32::from_str_radix(value, 16).ok()?)
+                    }
+                    "weight" => {
+                        shape.weight = value.parse().ok().filter(|w| (1..=48).contains(w))?
+                    }
+                    "alpha" => {
+                        shape.alpha = value.parse().ok().filter(|a| (1..=100).contains(a))?
+                    }
+                    _ => return None,
+                }
+            }
         }
+    }
+    if shape.line && shape.weight == 0 {
+        shape.weight = 3;
     }
     Some((rect, shape))
 }
@@ -1686,9 +1737,8 @@ mod tests {
         assert_eq!(
             oval.shape,
             Some(Shape {
-                fill: 0xFF3D8F,
                 ellipse: true,
-                front: false
+                ..Shape::filled(0xFF3D8F)
             })
         );
         assert!(oval.only && oval.placed && oval.start == oval.source);
@@ -1701,7 +1751,19 @@ mod tests {
         // The text keeps its flow place; a shape does not push it.
         assert_eq!(page[1].y, plan("# 題\n\n文字\n").pages[0][1].y);
         assert!(shape_line("<!-- can:shape 0,0,960,540,GGGGGG -->").is_none());
-        assert!(shape_line("<!-- can:shape 0,0,960,540,FFFFFF,round -->").is_none());
+        assert!(shape_line("<!-- can:shape 0,0,960,540,FFFFFF,wobbly -->").is_none());
+        let (_, round) = shape_line(
+            "<!-- can:shape 0,0,960,540,FFFFFF,round,stroke=121214,weight=2,alpha=60 -->",
+        )
+        .unwrap();
+        assert!(
+            round.round && round.stroke == Some(0x121214) && round.weight == 2 && round.alpha == 60
+        );
+        let (r, arrow) = shape_line("<!-- can:shape 100,200,300,1,5473FA,arrow,flip -->").unwrap();
+        assert!(
+            arrow.line && arrow.arrow && arrow.flip && arrow.weight == 3 && r == [100, 200, 300, 1]
+        );
+        assert!(shape_line("<!-- can:shape 0,0,9,9,FFFFFF,alpha=0 -->").is_none());
     }
     #[test]
     fn slide_alignment_and_markup() {

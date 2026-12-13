@@ -426,15 +426,7 @@ pub fn generate(md: &str, read: impl Fn(&Path) -> Result<Vec<u8>>) -> Result<Vec
         for (i, block) in layered.into_iter().enumerate() {
             let id = i + 2;
             if let Some(shape) = block.shape {
-                let prst = if shape.ellipse { "ellipse" } else { "rect" };
-                shapes.push_str(&format!(
-                    r#"<p:sp><p:nvSpPr><p:cNvPr id="{id}" name="CAN:shape"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="{}" y="{}"/><a:ext cx="{}" cy="{}"/></a:xfrm><a:prstGeom prst="{prst}"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="{:06X}"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>"#,
-                    block.x * 12700,
-                    block.y * 12700,
-                    block.width * 12700,
-                    block.height * 12700,
-                    shape.fill & 0xFF_FFFF
-                ));
+                shapes.push_str(&shape_xml(id, block, &shape));
                 continue;
             }
             if block.notes {
@@ -572,4 +564,78 @@ pub fn generate(md: &str, read: impl Fn(&Path) -> Result<Vec<u8>>) -> Result<Vec
         return fail("slide verification failed");
     }
     Ok(raw)
+}
+
+/// A slide shape: rectangle, rounded rectangle, ellipse, or a line or arrow from corner to corner.
+fn shape_xml(
+    id: usize,
+    block: &can_conversion::Block<'_>,
+    shape: &can_conversion::Shape,
+) -> String {
+    let emu = |v: i64| v * 12700;
+    let colour = |rgb: u32| {
+        if shape.alpha < 100 {
+            format!(
+                r#"<a:srgbClr val="{:06X}"><a:alpha val="{}"/></a:srgbClr>"#,
+                rgb & 0xFF_FFFF,
+                u32::from(shape.alpha) * 1000
+            )
+        } else {
+            format!(r#"<a:srgbClr val="{:06X}"/>"#, rgb & 0xFF_FFFF)
+        }
+    };
+    let (mut x, mut y, mut w, mut h) = (block.x, block.y, block.width, block.height);
+    if shape.line {
+        // A flat box is a straight line through its middle.
+        if h < 6 {
+            y += h / 2;
+            h = 0;
+        }
+        if w < 6 {
+            x += w / 2;
+            w = 0;
+        }
+        let flip = if shape.flip && w > 0 && h > 0 {
+            r#" flipV="1""#
+        } else {
+            ""
+        };
+        let head = match (shape.arrow, shape.back) {
+            (true, false) => r#"<a:tailEnd type="triangle" w="med" len="med"/>"#,
+            (true, true) => r#"<a:headEnd type="triangle" w="med" len="med"/>"#,
+            _ => "",
+        };
+        return format!(
+            r#"<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="{id}" name="CAN:shape"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr><a:xfrm{flip}><a:off x="{}" y="{}"/><a:ext cx="{}" cy="{}"/></a:xfrm><a:prstGeom prst="line"><a:avLst/></a:prstGeom><a:ln w="{}"><a:solidFill>{}</a:solidFill>{head}</a:ln></p:spPr></p:cxnSp>"#,
+            emu(x),
+            emu(y),
+            emu(w),
+            emu(h),
+            emu(i64::from(shape.weight.max(1))),
+            colour(shape.fill)
+        );
+    }
+    let prst = if shape.ellipse {
+        "ellipse"
+    } else if shape.round {
+        "roundRect"
+    } else {
+        "rect"
+    };
+    let line = match shape.stroke {
+        Some(rgb) => format!(
+            r#"<a:ln w="{}"><a:solidFill>{}</a:solidFill></a:ln>"#,
+            emu(i64::from(shape.weight.max(1))),
+            colour(rgb)
+        ),
+        None => "<a:ln><a:noFill/></a:ln>".to_string(),
+    };
+    format!(
+        r#"<p:sp><p:nvSpPr><p:cNvPr id="{id}" name="CAN:shape"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="{}" y="{}"/><a:ext cx="{}" cy="{}"/></a:xfrm><a:prstGeom prst="{prst}"><a:avLst/></a:prstGeom><a:solidFill>{}</a:solidFill>{line}</p:spPr></p:sp>"#,
+        emu(x),
+        emu(y),
+        emu(w),
+        emu(h),
+        colour(shape.fill)
+    )
 }

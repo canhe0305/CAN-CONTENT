@@ -475,6 +475,69 @@ struct SlidesSmoke {
         try check(model.draft.hasPrefix("# 題\n\n**大**字與小字") && model.slidePlan.pages[0][1].runs.contains { $0.color == 0x466890 },"own words keep the format on the slide")
         model.pick(page: 0, lines: [])
         step { model.draft = "# 題\n\n大字與小字\n" }
+        // New objects on a slide of several: no slide appears or vanishes.
+        step { model.draft = "# 一\n\n甲 <!-- can:notes -->\n\n## 二\n\n乙\n\n## 三\n\n丙\n" }
+        for kind in ShapeKind.allCases { step { model.addShape(page: 0, kind: kind, document: model.document) } }
+        step { model.addTextBox(page: 1, edit: false, document: model.document) }
+        step { model.setBackground(page: 2, fill: 0xF4F3F0, document: model.document) }
+        try check(model.slidePlan.pages.count == 3 && model.slidePlan.pages[0].filter { $0.shape != nil }.count == 5
+                  && !model.draft.contains("can:page") && model.slidePlan.pages[2].contains(where: \.background),"objects stay on their slide")
+        // Shapes of every kind; a straight line stays one point thick when moved.
+        step { model.draft = "# 題\n\n文\n" }
+        for kind in ShapeKind.allCases { step { model.addShape(page: 0, kind: kind, document: model.document) } }
+        try check(model.draft.contains(",round -->") && model.draft.contains(",line -->") && model.draft.contains(",arrow -->"),"shape kinds")
+        let arrowBox = model.slidePlan.pages[0].first { $0.shape?.arrow == true }!
+        try check(arrowBox.height == 1 && model.drawnRect(arrowBox).height == DemoWorkspace.lineRoom,"a line drawn with room to pick it")
+        step { model.placeObjects([(arrowBox, model.drawnRect(arrowBox).offsetBy(dx: 10, dy: 20))], document: model.document) }
+        let movedArrow = model.slidePlan.pages[0].first { $0.shape?.arrow == true }!
+        try check(movedArrow.height == 1 && movedArrow.y == arrowBox.y + 20,"a moved line stays straight")
+        step { model.setShapes([movedArrow], document: model.document) { $0.back = true; $0.weight = 6; $0.alpha = 40 } }
+        try check(model.draft.contains(",arrow,back,weight=6,alpha=40 -->"),"arrow back, weight, opacity")
+        let roundBox = model.slidePlan.pages[0].first { $0.shape?.round == true }!
+        step { model.setShapes([roundBox], document: model.document) { $0.stroke = 0x121214; $0.weight = 2 } }
+        try check(model.slidePlan.pages[0].contains { $0.shape?.stroke == 0x121214 && $0.shape?.weight == 2 },"border")
+        // Lining up picked objects with each other, and spreading them.
+        step { model.draft = "# 題\n\n<!-- can:only 100,100,200,50 甲 -->\n\n<!-- can:only 300,200,100,50 乙 -->\n\n<!-- can:only 600,300,150,50 丙 -->\n" }
+        model.pick(page: 0, lines: model.slidePlan.pages[0].filter(\.only).map(\.line))
+        step { model.arrangePicked(.left) }
+        let lined = model.slidePlan.pages[0].filter(\.only)
+        try check(lined.count == 3 && lined.allSatisfy { $0.x == 100 } && model.pickedBlocks.count == 3,"align left, still picked")
+        step { model.arrangePicked(.bottom) }
+        let bottoms = model.slidePlan.pages[0].filter(\.only).map { model.drawnRect($0).maxY }
+        try check(Set(bottoms.map { Int($0.rounded()) }).count == 1,"align bottom")
+        step { model.draft = "# 題\n\n<!-- can:only 100,100,200,50 甲 -->\n\n<!-- can:only 330,200,100,50 乙 -->\n\n<!-- can:only 600,300,150,50 丙 -->\n" }
+        model.pick(page: 0, lines: model.slidePlan.pages[0].filter(\.only).map(\.line))
+        step { model.arrangePicked(.spreadX) }
+        let spread = model.slidePlan.pages[0].filter(\.only).map(model.drawnRect).sorted { $0.minX < $1.minX }
+        try check(abs((spread[1].minX - spread[0].maxX) - (spread[2].minX - spread[1].maxX)) < 1.5,"spread evenly")
+        model.pick(page: 0, lines: [])
+        // Whole slides: move, copy, remove; Word follows.
+        step { model.draft = "# 一\n\n甲\n\n## 二\n\n乙\n\n<!-- can:page -->\n\n丙\n\n<!-- can:layout numbers=on -->\n" }
+        try check(model.slidePlan.pages.count == 3,"three slides")
+        step { _ = model.moveSlide(2, to: 0) }
+        try check(model.draft == "丙\n\n# 一\n\n甲\n\n## 二\n\n乙\n\n<!-- can:layout numbers=on -->\n" && model.activeSlide == 0,"move the last slide first")
+        step { _ = model.moveSlide(0, to: 2) }
+        try check(model.slidePlan.pages.count == 3 && model.slidePlan.pages[2].contains { $0.text == "丙" } && model.draft.contains("乙\n\n<!-- can:page -->\n\n丙"),"and back last, with a break")
+        step { _ = model.duplicateSlide(1) }
+        try check(model.slidePlan.pages.count == 4 && model.draft.components(separatedBy: "## 二").count == 3 && model.activeSlide == 2,"copy a slide")
+        step { _ = model.deleteSlide(2) }
+        try check(model.slidePlan.pages.count == 3 && model.draft.components(separatedBy: "## 二").count == 2,"remove a slide")
+        model.undo.undo()
+        try check(model.slidePlan.pages.count == 4,"one undo brings it back")
+        model.goToSlide(3)
+        try check(model.activeSlide == 3,"go to a slide")
+        // Playing: keys move through the slides; the notes are there.
+        let show = ShowState(page: 0, count: 3)
+        var ended = false
+        show.onEnd = { ended = true }
+        show.next(); show.next(); show.next()
+        try check(show.page == 2 && ended,"play to the end")
+        show.previous()
+        try check(show.page == 1,"back one")
+        step { model.draft = "# 題\n\n只在 Word 的話 <!-- can:notes -->\n\n<!-- can:note 記得停一下 -->\n" }
+        model.showSlidesNow()
+        try check(speakerNotes(model, page: 0) == ["只在 Word 的話", "記得停一下"],"speaker notes for the presenter")
+        step { model.draft = "# 題\n\n大字與小字\n" }
         // A page break: Word starts a new page, the slides a new slide.
         step { model.selection = NSRange(location: 6, length: 0); model.insertPageBreak(); model.draft += "後文\n" }
         try check(model.draft.contains("大字與小字\n\n::pagebreak\n\n") && model.slidePlan.pages.count == 2,"page break")

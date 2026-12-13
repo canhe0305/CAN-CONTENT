@@ -113,13 +113,49 @@ struct SlideShape: Decodable, Equatable {
     var ellipse = false
     /// Over the text rather than under it.
     var front = false
-    private enum CodingKeys: String, CodingKey { case fill, ellipse, front }
+    var round = false
+    /// A line (or arrow) from corner to corner of its box; `fill` is its colour.
+    var line = false
+    var arrow = false
+    /// The arrow points back, to the line's start.
+    var back = false
+    /// From the bottom left to the top right.
+    var flip = false
+    /// Border colour of a filled shape.
+    var stroke: Int? = nil
+    /// Border or line thickness, in points.
+    var weight = 0
+    /// Opacity in percent.
+    var alpha = 100
+    private enum CodingKeys: String, CodingKey { case fill, ellipse, front, round, line, arrow, back, flip, stroke, weight, alpha }
     init(fill: Int, ellipse: Bool = false, front: Bool = false) { (self.fill, self.ellipse, self.front) = (fill, ellipse, front) }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         fill = try c.decodeIfPresent(Int.self, forKey: .fill) ?? 0xFFFFFF
         ellipse = try c.decodeIfPresent(Bool.self, forKey: .ellipse) ?? false
         front = try c.decodeIfPresent(Bool.self, forKey: .front) ?? false
+        round = try c.decodeIfPresent(Bool.self, forKey: .round) ?? false
+        line = try c.decodeIfPresent(Bool.self, forKey: .line) ?? false
+        arrow = try c.decodeIfPresent(Bool.self, forKey: .arrow) ?? false
+        back = try c.decodeIfPresent(Bool.self, forKey: .back) ?? false
+        flip = try c.decodeIfPresent(Bool.self, forKey: .flip) ?? false
+        stroke = try c.decodeIfPresent(Int.self, forKey: .stroke)
+        weight = try c.decodeIfPresent(Int.self, forKey: .weight) ?? 0
+        alpha = try c.decodeIfPresent(Int.self, forKey: .alpha) ?? 100
+    }
+}
+
+/// The kinds of shape offered.
+enum ShapeKind: CaseIterable {
+    case rect, round, ellipse, line, arrow
+    var name: String {
+        switch self {
+        case .rect: "矩形"
+        case .round: "圓角矩形"
+        case .ellipse: "圓形"
+        case .line: "線條"
+        case .arrow: "箭頭"
+        }
     }
 }
 
@@ -352,8 +388,11 @@ extension DemoWorkspace {
                 guard line != field.text else { continue }
                 source.replaceCharacters(in: NSRange(location: field.start, length: field.length), with: line)
             } else if let shape = field.shape {
-                // A shape is its line: written again with the new rectangle.
-                guard let place else { continue }
+                // A shape is its line: written again with the new rectangle; a straight line stays one point thick.
+                guard let rect else { continue }
+                let r = Self.storedShapeRect(field, rect)
+                let w = Int(r.width.rounded()).clamped(1, 960), h = Int(r.height.rounded()).clamped(1, 540)
+                let place = [Int(r.minX.rounded()).clamped(0, 960 - w), Int(r.minY.rounded()).clamped(0, 540 - h), w, h]
                 let line = Self.shapeLine(place, shape)
                 guard line != field.text else { continue }
                 source.replaceCharacters(in: NSRange(location: field.start, length: field.length), with: line)
@@ -397,8 +436,53 @@ extension DemoWorkspace {
 
     /// The line of a shape (can_conversion::shape_line).
     static func shapeLine(_ r: [Int], _ s: SlideShape) -> String {
-        shapePrefix + "\(r[0]),\(r[1]),\(r[2]),\(r[3]),\(String(format: "%06X", s.fill & 0xFFFFFF))"
-            + (s.ellipse ? ",ellipse" : "") + (s.front ? ",front" : "") + " -->"
+        var flags = ""
+        if s.line {
+            flags += s.arrow ? ",arrow" : ",line"
+            if s.arrow && s.back { flags += ",back" }
+            if s.flip { flags += ",flip" }
+        } else {
+            if s.ellipse { flags += ",ellipse" } else if s.round { flags += ",round" }
+        }
+        if s.front { flags += ",front" }
+        if !s.line, let stroke = s.stroke { flags += ",stroke=" + String(format: "%06X", stroke & 0xFFFFFF) }
+        let weight = min(48, max(0, s.weight))
+        if s.line ? weight > 0 && weight != 3 : s.stroke != nil && weight > 0 { flags += ",weight=\(weight)" }
+        if (1..<100).contains(s.alpha) { flags += ",alpha=\(s.alpha)" }
+        return shapePrefix + "\(r[0]),\(r[1]),\(r[2]),\(r[3]),\(String(format: "%06X", s.fill & 0xFFFFFF))" + flags + " -->"
+    }
+
+    /// Where an object is drawn, in slide points: a picture fitted in its box, text as tall as its
+    /// words, a straight line given room to be picked.
+    func drawnRect(_ b: SlideBlock) -> CGRect {
+        if b.role == "image" { return fittedRect(b) }
+        var r = CGRect(x: b.x, y: b.y, width: b.width, height: b.height)
+        if let shape = b.shape {
+            if shape.line && b.height < 6 { r = CGRect(x: b.x, y: b.y + b.height / 2 - Self.lineRoom / 2, width: b.width, height: Self.lineRoom) }
+            if shape.line && b.width < 6 { r = CGRect(x: b.x + b.width / 2 - Self.lineRoom / 2, y: r.minY, width: Self.lineRoom, height: r.height) }
+            return r
+        }
+        if b.role != "table", b.length > 0 {
+            let indent: CGFloat = b.role == "list" ? b.size + 4 : b.role == "number" ? b.size * 1.6 + 4 : 0
+            let words = richSlideText(b.runs, size: b.size, heading: b.bold, look: slides.look)
+                .boundingRect(with: CGSize(width: max(20, b.width - indent), height: .greatestFiniteMagnitude),
+                              options: [.usesLineFragmentOrigin, .usesFontLeading])
+            r.size.height = min(max(ceil(words.height) + 8, b.size * 1.3), max(20, 540 - r.minY))
+        }
+        return r
+    }
+
+    /// The height (or width) a straight line is drawn and picked in.
+    static let lineRoom: CGFloat = 16
+
+    /// The box to store for a shape drawn at `r`: a straight line keeps its one-point thickness
+    /// unless it was pulled clearly askew.
+    static func storedShapeRect(_ b: SlideBlock, _ r: CGRect) -> CGRect {
+        guard let shape = b.shape, shape.line else { return r }
+        var out = r
+        if b.height < 6, r.height < lineRoom + 6 { out = CGRect(x: out.minX, y: (out.midY - 0.5).rounded(), width: out.width, height: 1) }
+        if b.width < 6, r.width < lineRoom + 6 { out = CGRect(x: (out.midX - 0.5).rounded(), y: out.minY, width: 1, height: out.height) }
+        return out
     }
 
     /// A free place on a slide for a new object of this size, from the top: where nothing is; else
@@ -427,15 +511,26 @@ extension DemoWorkspace {
 
     /// A new shape on a slide, picked, under the text.
     func addShape(page: Int, ellipse: Bool, fill: Int = 0xFAE040, document expected: UUID) {
-        let r = freeSpot(page: page, size: CGSize(width: 240, height: ellipse ? 240 : 150), shape: true)
-        let line = Self.shapeLine([Int(r.minX), Int(r.minY), Int(r.width), Int(r.height)], SlideShape(fill: fill, ellipse: ellipse))
+        addShape(page: page, kind: ellipse ? .ellipse : .rect, fill: fill, document: expected)
+    }
+
+    func addShape(page: Int, kind: ShapeKind, fill: Int? = nil, document expected: UUID) {
+        let flat = kind == .line || kind == .arrow
+        let size = flat ? CGSize(width: 300, height: Self.lineRoom) : CGSize(width: 240, height: kind == .ellipse ? 240 : 150)
+        var r = freeSpot(page: page, size: size, shape: true)
+        if flat { r = CGRect(x: r.minX, y: r.midY.rounded(), width: r.width, height: 1) }
+        var look = SlideShape(fill: fill ?? (flat ? 0x121214 : 0xFAE040), ellipse: kind == .ellipse)
+        look.round = kind == .round
+        look.line = flat
+        look.arrow = kind == .arrow
+        let line = Self.shapeLine([Int(r.minX), Int(r.minY), Int(r.width), Int(r.height)], look)
         guard let end = insertSlideLine(line, page: page, document: expected) else { return }
         let start = end - line.utf16.count
         if let box = slidePlan.pages.joined().first(where: { $0.shape != nil && $0.source == start }) {
             let page = slidePlan.pages.firstIndex { $0.contains { $0.line == box.line } } ?? page
             pick(page: page, line: box.line, extend: false)
         }
-        message = ellipse ? "已新增圓形 · 只在投影片" : "已新增矩形 · 只在投影片"
+        message = "已新增\(kind.name) · 只在投影片"
     }
 
     /// Change shapes: colour, outline or layer.
@@ -722,12 +817,12 @@ extension DemoWorkspace {
     @discardableResult
     private func insertSlideLine(_ line: String, page: Int, document expected: UUID) -> Int? {
         guard canWrite, expected == document else { return nil }
-        let before = slidePlan
         let at: Int
         if let end = endOfSlide(page) { at = end } else { at = (draft as NSString).length }
         let insert = (at == 0 ? "" : "\n\n") + line
+        // A hidden line after the slide's last one never moves a break, so the slides stay as they
+        // were. (keepPages matches slides by line number, which this insertion shifts.)
         draft = (draft as NSString).replacingCharacters(in: NSRange(location: at, length: 0), with: insert)
-        keepPages(before)
         return at + insert.utf16.count
     }
 
@@ -961,6 +1056,108 @@ extension DemoWorkspace {
         selection = NSRange(location: min(caret, draft.utf16.count), length: 0)
     }
 
+    // MARK: Whole slides: order, copies, removal
+
+    /// Each slide's stretch of the paper: from the end of the slide before (its break markers and
+    /// blank lines with it) to the end of its own last line. Empty when the slides are not in
+    /// paper order.
+    func slideRanges() -> [NSRange] {
+        let source = draft as NSString
+        var out: [NSRange] = []
+        for (i, page) in slidePlan.pages.enumerated() {
+            guard let first = page.min(by: { $0.source < $1.source }), let last = page.max(by: { $0.end < $1.end }),
+                  last.end <= source.length else { return [] }
+            var end = NSMaxRange(source.lineRange(for: NSRange(location: last.end, length: 0)))
+            while end > last.end, let c = Unicode.Scalar(source.character(at: end - 1)), c == "\n" || c == "\r" { end -= 1 }
+            let from = i == 0 ? source.lineRange(for: NSRange(location: first.source, length: 0)).location : NSMaxRange(out[i - 1])
+            guard end >= from, first.source >= from else { return [] }
+            out.append(NSRange(location: from, length: end - from))
+        }
+        return out
+    }
+
+    /// A slide's text, starting a slide wherever it goes: a heading, or a hidden break.
+    private static func asSlide(_ chunk: String, first: Bool) -> String {
+        var lines = chunk.trimmingCharacters(in: .newlines).components(separatedBy: "\n")
+        let opening = lines.firstIndex { line in
+            let t = line.trimmingCharacters(in: .whitespaces)
+            return !t.isEmpty && !t.hasPrefix("<!-- can:p ")
+        }
+        let head = opening.map { lines[$0].trimmingCharacters(in: .whitespaces) } ?? ""
+        let breaks = head == "<!-- can:page -->" || head == "---" || head == "::pagebreak"
+        if first {
+            // The first slide needs no break of its own.
+            if let opening, head == "<!-- can:page -->" {
+                lines.remove(at: opening)
+                while lines.first?.trimmingCharacters(in: .whitespaces).isEmpty == true { lines.removeFirst() }
+            }
+            return lines.joined(separator: "\n")
+        }
+        if breaks || head.hasPrefix("# ") || head.hasPrefix("## ") { return lines.joined(separator: "\n") }
+        return "<!-- can:page -->\n\n" + lines.joined(separator: "\n")
+    }
+
+    /// Put the slides back together in a new order (or with one more or one less), as one edit.
+    private func rebuildSlides(_ change: (inout [String]) -> Void, caretSlide: Int, message text: String) -> Bool {
+        guard canWrite else { return false }
+        let ranges = slideRanges()
+        guard !ranges.isEmpty else { error = "投影片的順序和 Word 不一致，無法整張搬動。"; return false }
+        let source = draft as NSString
+        let head = source.substring(to: ranges[0].location)
+        let tail = source.substring(from: NSMaxRange(ranges[ranges.count - 1]))
+        var chunks = ranges.map { source.substring(with: $0) }
+        change(&chunks)
+        let body = chunks.enumerated().map { Self.asSlide($1, first: $0 == 0) }.joined(separator: "\n\n")
+        pickedObject = nil
+        pickedLines = []
+        draft = head + body + tail
+        // The caret on the slide that was moved or made, so it is the one in view.
+        let pages = slidePlan.pages
+        if pages.indices.contains(caretSlide), let first = pages[caretSlide].min(by: { $0.source < $1.source }) {
+            selection = NSRange(location: first.start, length: 0)
+        } else {
+            selection = NSRange(location: min(selection.location, draft.utf16.count), length: 0)
+        }
+        formatEpoch += 1
+        message = text
+        return true
+    }
+
+    /// Move a whole slide to another place among the slides.
+    @discardableResult
+    func moveSlide(_ from: Int, to: Int) -> Bool {
+        let count = slidePlan.pages.count
+        guard (0..<count).contains(from), (0..<count).contains(to), from != to else { return false }
+        return rebuildSlides({ chunks in
+            let moved = chunks.remove(at: from)
+            chunks.insert(moved, at: to)
+        }, caretSlide: to, message: "已把第 \(from + 1) 張移到第 \(to + 1) 張 · Word 裡的段落順序也跟著改 · ⌘Z 復原")
+    }
+
+    /// A copy of a slide right after it. Its Word paragraphs are copied in the paper too.
+    @discardableResult
+    func duplicateSlide(_ page: Int) -> Bool {
+        guard slidePlan.pages.indices.contains(page) else { return false }
+        return rebuildSlides({ chunks in chunks.insert(chunks[page], at: page + 1) },
+                             caretSlide: page + 1, message: "已複製第 \(page + 1) 張 · Word 裡也多了一份這些段落 · ⌘Z 復原")
+    }
+
+    /// Remove a whole slide, with its Word paragraphs.
+    @discardableResult
+    func deleteSlide(_ page: Int) -> Bool {
+        guard slidePlan.pages.indices.contains(page) else { return false }
+        return rebuildSlides({ chunks in chunks.remove(at: page) },
+                             caretSlide: max(0, page - 1), message: "已刪除第 \(page + 1) 張，連同 Word 裡的這些段落 · ⌘Z 復原")
+    }
+
+    /// Show a slide: the caret goes to its start, so Word and Slides both show it.
+    func goToSlide(_ page: Int) {
+        guard slidePlan.pages.indices.contains(page), let first = slidePlan.pages[page].min(by: { $0.source < $1.source }) else { return }
+        pickedObject = nil
+        pickedLines = []
+        selection = NSRange(location: first.start, length: 0)
+    }
+
     func appendSlide() {
         guard canWrite else { return }
         draft += (draft.isEmpty ? "# " : "\n\n## ") + "新投影片"
@@ -1073,6 +1270,43 @@ extension DemoWorkspace {
         }
         let low = at(picked.location, end: false), high = at(NSMaxRange(picked), end: true)
         return high > low ? NSRange(location: b.start + low, length: high - low) : nil
+    }
+
+    enum Arrange { case left, centerX, right, top, centerY, bottom, spreadX, spreadY }
+
+    /// The picked objects lined up with each other (one alone: with the slide), or spread evenly.
+    func arrangePicked(_ how: Arrange) {
+        let blocks = pickedBlocks.filter { !$0.fixed && !$0.notes && !$0.background }
+        guard canWrite, !blocks.isEmpty else { return }
+        let rects = blocks.map(drawnRect)
+        let bounds = blocks.count == 1 ? CGRect(x: 0, y: 0, width: 960, height: 540)
+            : rects.dropFirst().reduce(rects[0]) { $0.union($1) }
+        var out = Array(zip(blocks, rects))
+        switch how {
+        case .left: out = out.map { ($0.0, CGRect(origin: CGPoint(x: bounds.minX, y: $0.1.minY), size: $0.1.size)) }
+        case .centerX: out = out.map { ($0.0, CGRect(origin: CGPoint(x: bounds.midX - $0.1.width / 2, y: $0.1.minY), size: $0.1.size)) }
+        case .right: out = out.map { ($0.0, CGRect(origin: CGPoint(x: bounds.maxX - $0.1.width, y: $0.1.minY), size: $0.1.size)) }
+        case .top: out = out.map { ($0.0, CGRect(origin: CGPoint(x: $0.1.minX, y: bounds.minY), size: $0.1.size)) }
+        case .centerY: out = out.map { ($0.0, CGRect(origin: CGPoint(x: $0.1.minX, y: bounds.midY - $0.1.height / 2), size: $0.1.size)) }
+        case .bottom: out = out.map { ($0.0, CGRect(origin: CGPoint(x: $0.1.minX, y: bounds.maxY - $0.1.height), size: $0.1.size)) }
+        case .spreadX, .spreadY:
+            guard out.count >= 3 else { return }
+            let across = how == .spreadX
+            out.sort { across ? $0.1.minX < $1.1.minX : $0.1.minY < $1.1.minY }
+            let total = out.reduce(0) { $0 + (across ? $1.1.width : $1.1.height) }
+            let gap = ((across ? bounds.width : bounds.height) - total) / CGFloat(out.count - 1)
+            var at = across ? bounds.minX : bounds.minY
+            out = out.map { b, r in
+                defer { at += (across ? r.width : r.height) + gap }
+                return (b, across ? CGRect(x: at, y: r.minY, width: r.width, height: r.height)
+                                  : CGRect(x: r.minX, y: at, width: r.width, height: r.height))
+            }
+        }
+        let keep = pickedLines.union(pickedObject.map { [$0.line] } ?? [])
+        placeObjects(out.map { ($0.0, Optional($0.1)) }, document: document)
+        // The objects stay picked (their lines do not change).
+        if let picked = pickedObject { pick(page: picked.page, lines: Array(keep)) }
+        message = how == .spreadX || how == .spreadY ? "已平均分布 · ⌘Z 復原" : "已對齊 · ⌘Z 復原"
     }
 
     func copyObject() {

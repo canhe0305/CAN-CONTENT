@@ -3,6 +3,10 @@ import SwiftUI
 
 struct SlidesPane: View {
     @Bindable var model: DemoWorkspace
+    @AppStorage("CANContentPaneLayout") private var layout = PaneLayout.both
+    /// The slides' size: 1 fits the pane's width.
+    @AppStorage("CANSlidesZoom") private var zoom = 1.0
+    @State private var pinchFrom: Double?
 
     var body: some View {
         let count = max(1, model.slides.pages.count)
@@ -13,6 +17,7 @@ struct SlidesPane: View {
             HStack(spacing: 12) {
                 FormTag("SLIDES", pink)
                 Text(String(format: "%02d / %02d", model.activeSlide + 1, count)).font(mono(10.5)).foregroundStyle(muted)
+                zoomControls
                 Spacer()
                 let noSlides = !model.canEdit || model.slides.pages.isEmpty
                 Menu {
@@ -29,11 +34,12 @@ struct SlidesPane: View {
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tint(ink).disabled(noSlides)
                 .help("這一頁的背景色（只在投影片，論文不受影響）")
                 Menu {
-                    Button("矩形") { model.addShape(page: model.activeSlide, ellipse: false, document: model.document) }
-                    Button("圓形") { model.addShape(page: model.activeSlide, ellipse: true, document: model.document) }
+                    ForEach(ShapeKind.allCases, id: \.self) { kind in
+                        Button(kind.name) { model.addShape(page: model.activeSlide, kind: kind, document: model.document) }
+                    }
                 } label: { Text("形狀").font(.system(size: 12, weight: .medium)) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tint(ink).disabled(noSlides)
-                .help("在這一頁加入色塊，可改顏色與圖層（只在投影片）")
+                .help("在這一頁加入矩形、圓角矩形、圓形、線條或箭頭，可改顏色、框線、透明度與圖層（只在投影片）")
                 Button("文字框") {
                     model.addTextBox(page: model.activeSlide, document: model.document)
                 }.buttonStyle(ChromeButton()).disabled(!model.canEdit || model.slides.pages.isEmpty)
@@ -45,34 +51,81 @@ struct SlidesPane: View {
                 Button("+ 投影片") { model.appendSlide() }
                     .buttonStyle(ChromeButton()).disabled(!model.canEdit)
                     .help("在最後新增一張投影片")
+                Menu {
+                    Button("從頭放映") { SlideShow.shared.start(model, from: 0) }
+                    Button("從這一張放映") { SlideShow.shared.start(model, from: model.activeSlide) }
+                    Divider()
+                    Button("排練（講者畫面）") { SlideShow.shared.start(model, from: model.activeSlide, rehearse: true) }
+                } label: { Label("放映", systemImage: "play.fill").labelStyle(.titleAndIcon).font(.system(size: 12, weight: .semibold)) }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tint(pink)
+                .disabled(model.slides.pages.isEmpty)
+                .help("全螢幕放映；接上第二個螢幕時，這個螢幕顯示講者畫面（目前、下一張、備註、計時）。→ 下一張、← 上一張、B 黑幕、Esc 結束")
             }.padding(.leading, 16).padding(.trailing, 10).frame(height: 32).background(paper)
             rule.frame(height: 1)
             if let warning = model.slides.warning {
                 Label(warning, systemImage: "exclamationmark.triangle").font(.caption)
                     .foregroundStyle(.orange).padding(.top, 10)
             }
-            ScrollViewReader { reader in
-                ScrollView {
-                    LazyVStack(spacing: 22) {
-                        ForEach(0..<count, id: \.self) { page in
-                            SlideCard(model: model, page: page, document: model.document, active: page == active,
-                                      picked: picked?.page == page && picked?.document == model.document
-                                        ? pickedLines.union([picked!.line]) : [])
-                                .id(page)
+            HStack(spacing: 0) {
+                // Slides alone: the slides in order down the side, to go to, reorder, copy and remove.
+                if layout == .slides && !model.slides.pages.isEmpty {
+                    SlideStrip(model: model, active: active)
+                    rule.frame(width: 1)
+                }
+                GeometryReader { proxy in
+                    let fit = min(1040, max(240, proxy.size.width - 40))
+                    let card = max(200, fit * zoom)
+                    ScrollViewReader { reader in
+                        ScrollView(card + 40 > proxy.size.width + 1 ? [.vertical, .horizontal] : .vertical) {
+                            // Room above each slide for the bar of its picked objects.
+                            LazyVStack(spacing: 48) {
+                                ForEach(0..<count, id: \.self) { page in
+                                    SlideCard(model: model, page: page, document: model.document, active: page == active,
+                                              picked: picked?.page == page && picked?.document == model.document
+                                                ? pickedLines.union([picked!.line]) : [])
+                                        .id(page)
+                                }
+                            }
+                            .frame(width: card)
+                            .padding(.horizontal, 20).padding(.top, 44).padding(.bottom, 20)
+                            .frame(minWidth: proxy.size.width)
                         }
+                        .onChange(of: model.activeSlide) { _, next in
+                            // Follow the Word caret, not a click on a slide that is already in view.
+                            if model.selectionFromSlides { model.selectionFromSlides = false; return }
+                            reader.scrollTo(next, anchor: .top)
+                        }
+                        .onChange(of: model.document) { _, _ in reader.scrollTo(model.activeSlide, anchor: .top) }
                     }
-                    // Wide windows (Slides only) keep slides at a comfortable size, centred.
-                    .frame(maxWidth: 1040).padding(20).frame(maxWidth: .infinity)
+                    // Pinch to zoom, as in Word.
+                    .simultaneousGesture(MagnifyGesture()
+                        .onChanged { value in
+                            let start = pinchFrom ?? zoom
+                            if pinchFrom == nil { pinchFrom = zoom }
+                            zoom = min(3, max(0.3, start * value.magnification))
+                        }
+                        .onEnded { _ in pinchFrom = nil })
                 }
-                .onChange(of: model.activeSlide) { _, next in
-                    // Follow the Word caret, not a click on a slide that is already in view.
-                    if model.selectionFromSlides { model.selectionFromSlides = false; return }
-                    reader.scrollTo(next, anchor: .top)
-                }
-                .onChange(of: model.document) { _, _ in reader.scrollTo(model.activeSlide, anchor: .top) }
             }
             .background(FieldGrid(ground: slidesGround))
         }
+    }
+
+    /// The slides' size: smaller, fit the width, larger (also a pinch on the trackpad).
+    private var zoomControls: some View {
+        HStack(spacing: 2) {
+            Button { zoom = max(0.3, (zoom - 0.25).rounded(toPlaces: 2)) } label: { Image(systemName: "minus.magnifyingglass") }
+                .help("縮小投影片（觸控板可捏合縮放）")
+            Menu {
+                ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0], id: \.self) { z in
+                    Button(z == 1 ? "符合寬度" : "\(Int(z * 100))%") { zoom = z }
+                }
+            } label: { Text(abs(zoom - 1) < 0.01 ? "符合寬度" : "\(Int((zoom * 100).rounded()))%").font(mono(10.5, .medium)).frame(minWidth: 52) }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            Button { zoom = min(3, (zoom + 0.25).rounded(toPlaces: 2)) } label: { Image(systemName: "plus.magnifyingglass") }
+                .help("放大投影片")
+        }
+        .buttonStyle(.plain).foregroundStyle(ink).tint(ink)
     }
 
     private func chooseImages() {
@@ -122,8 +175,22 @@ private struct SlideCard: View {
         let notes = model.slides.notes(page)
         let condensed = model.slides.fields(page).filter(\.condensed)
         VStack(alignment: .leading, spacing: 0) {
-            slide
+            slide.overlay(alignment: .topLeading) { objectBar }
             notesArea(notes, condensed)
+        }
+    }
+
+    /// The buttons for the picked objects, just above the slide (never over its content), lined up
+    /// with the objects.
+    @ViewBuilder private var objectBar: some View {
+        if picked.count >= 1, editing == nil, moving.isEmpty, model.canWrite, document == model.document {
+            let chosen = model.slides.fields(page).filter { picked.contains($0.line) }
+            if !chosen.isEmpty {
+                ObjectBar(model: model, blocks: chosen, page: page, document: document, edit: { editing = $0 })
+                    .fixedSize()
+                    .frame(height: ObjectBar.height)
+                    .offset(y: -(ObjectBar.height + 6))
+            }
         }
     }
 
@@ -267,18 +334,7 @@ private struct SlideCard: View {
 
     /// Where each object is drawn, in slide points. Text is as tall as its words, measured here,
     /// so its box fits it.
-    private func rect(_ b: SlideBlock) -> CGRect {
-        if b.role == "image" { return fitted(b, b.imagePath.flatMap { model.media.image($0) }?.size) }
-        var r = CGRect(x: b.x, y: b.y, width: b.width, height: b.height)
-        if b.shape == nil, b.role != "table", b.length > 0 {
-            let indent: CGFloat = b.role == "list" ? b.size + 4 : b.role == "number" ? b.size * 1.6 + 4 : 0
-            let words = richSlideText(b.runs, size: b.size, heading: b.bold, look: model.slides.look)
-                .boundingRect(with: CGSize(width: max(20, b.width - indent), height: .greatestFiniteMagnitude),
-                              options: [.usesLineFragmentOrigin, .usesFontLeading])
-            r.size.height = min(max(ceil(words.height) + 8, b.size * 1.3), max(20, 540 - r.minY))
-        }
-        return r
-    }
+    private func rect(_ b: SlideBlock) -> CGRect { model.drawnRect(b) }
 
     private var slide: some View {
         let blocks = model.slides.fields(page)
@@ -316,9 +372,8 @@ private struct SlideCard: View {
                                        release: { moved, extend in release(field, moved: moved, extend: extend) },
                                        move: { t in moveBy(t, blocks: blocks, rects: rects) },
                                        finish: { finishMove(blocks: blocks, rects: rects) }) { _ in
-                                if let shape = field.shape {
-                                    let fill = Color(nsColor: slideColor(shape.fill))
-                                    if shape.ellipse { Ellipse().fill(fill) } else { Rectangle().fill(fill) }
+                                if field.shape != nil {
+                                    ShapeArt(field, scale: scale)
                                 } else if picture {
                                     if let image = field.imagePath.flatMap({ model.media.image($0) }) {
                                         Image(nsImage: image).resizable().interpolation(.medium)
@@ -334,19 +389,6 @@ private struct SlideCard: View {
                             }
                         }
                         guides(scale: scale)
-                        if picked.count >= 1, editing == nil, moving.isEmpty, model.canWrite, document == model.document {
-                            let chosen = blocks.filter { picked.contains($0.line) }
-                            if let box = Self.union(chosen.compactMap { rects[$0.line] }) {
-                                ObjectBar(model: model, blocks: chosen, page: page, document: document,
-                                          edit: { editing = $0 })
-                                    .fixedSize()
-                                    .alignmentGuide(.leading) { _ in -box.minX * scale }
-                                    .alignmentGuide(.top) { d in
-                                        // Above the object, or below it near the top of the slide.
-                                        box.minY * scale > d.height + 8 ? -(box.minY * scale - d.height - 6) : -(box.maxY * scale + 6)
-                                    }
-                            }
-                        }
                     }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     // Drags are measured on the slide, not on the object that moves under the pointer.
                     .coordinateSpace(name: "slide")
@@ -546,6 +588,7 @@ private struct SlideCard: View {
 
 /// The buttons for the picked objects, over them: what can be done, without a menu or a shortcut.
 private struct ObjectBar: View {
+    static let height: CGFloat = 32
     @Bindable var model: DemoWorkspace
     let blocks: [SlideBlock]
     let page: Int
@@ -603,6 +646,8 @@ private struct ObjectBar: View {
                 }
             }
             divider
+            ArrangeMenu(model: model, count: blocks.filter { !$0.fixed }.count)
+            divider
             item("刪除", "trash") { model.deleteObject() }
                 .disabled(blocks.allSatisfy { $0.fixed && $0.role != "image" && $0.role != "table" })
         }
@@ -615,27 +660,66 @@ private struct ObjectBar: View {
 
     private var divider: some View { Rectangle().fill(rule).frame(width: 1, height: 16).padding(.horizontal, 2) }
 
-    /// Colour, outline and layer of the picked shapes.
+    /// Colour, outline, border, opacity and layer of the picked shapes.
     @ViewBuilder private func shapeControls(_ shapes: [SlideBlock]) -> some View {
         let first = shapes[0].shape ?? SlideShape(fill: 0xFFFFFF)
+        let lines = shapes.allSatisfy { $0.shape?.line == true }
+        let set = { (change: @escaping (inout SlideShape) -> Void) in model.setShapes(shapes, document: document, change) }
         Menu {
             ForEach(shapeColours, id: \.1) { name, rgb in
-                Button { model.setShapes(shapes, document: document) { $0.fill = rgb } } label: {
+                Button { set { $0.fill = rgb } } label: {
                     Label { Text(name) } icon: { Image(nsImage: swatch(String(format: "%06X", rgb))) }
                 }
             }
         } label: {
-            Label { Text("顏色") } icon: { Image(nsImage: swatch(String(format: "%06X", first.fill))) }.labelStyle(.titleAndIcon)
+            Label { Text(lines ? "線色" : "填色") } icon: { Image(nsImage: swatch(String(format: "%06X", first.fill))) }.labelStyle(.titleAndIcon)
         }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tint(ink).padding(.horizontal, 6).help("形狀的顏色")
-        divider
-        segment("矩形", on: !first.ellipse) { model.setShapes(shapes, document: document) { $0.ellipse = false } }
-        segment("圓形", on: first.ellipse) { model.setShapes(shapes, document: document) { $0.ellipse = true } }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tint(ink).padding(.horizontal, 6).help(lines ? "線條的顏色" : "形狀的顏色")
+        if lines {
+            Menu {
+                ForEach([1, 2, 3, 4, 6, 8, 12], id: \.self) { w in
+                    Button("\(w) pt") { set { $0.weight = w } }
+                }
+            } label: { Text("粗細 \(first.weight > 0 ? first.weight : 3)") }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tint(ink).padding(.horizontal, 4).help("線條粗細")
+            divider
+            segment("線", on: !first.arrow) { set { $0.arrow = false } }
+            segment("→", on: first.arrow && !first.back) { set { $0.arrow = true; $0.back = false } }.help("箭頭在終點")
+            segment("←", on: first.arrow && first.back) { set { $0.arrow = true; $0.back = true } }.help("箭頭在起點")
+            if shapes.contains(where: { $0.width >= 6 && $0.height >= 6 }) {
+                segment("翻轉", on: first.flip) { set { $0.flip.toggle() } }.help("斜線改成另一個方向")
+            }
+        } else {
+            divider
+            segment("矩形", on: !first.ellipse && !first.round) { set { $0.ellipse = false; $0.round = false } }
+            segment("圓角", on: first.round && !first.ellipse) { set { $0.ellipse = false; $0.round = true } }
+            segment("圓形", on: first.ellipse) { set { $0.ellipse = true; $0.round = false } }
+            Menu {
+                Button("無框線") { set { $0.stroke = nil } }
+                Divider()
+                ForEach(shapeColours, id: \.1) { name, rgb in
+                    Button { set { $0.stroke = rgb; if $0.weight == 0 { $0.weight = 2 } } } label: {
+                        Label { Text(name) } icon: { Image(nsImage: swatch(String(format: "%06X", rgb))) }
+                    }
+                }
+                Divider()
+                ForEach([1, 2, 4, 8], id: \.self) { w in
+                    Button("粗細 \(w) pt") { set { $0.weight = w; if $0.stroke == nil { $0.stroke = 0x121214 } } }
+                }
+            } label: { Text(first.stroke == nil ? "框線" : "框線 \(max(1, first.weight))") }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tint(ink).padding(.horizontal, 4).help("框線顏色與粗細")
+        }
+        Menu {
+            ForEach([100, 80, 60, 40, 20], id: \.self) { a in
+                Button("\(a)%") { set { $0.alpha = a } }
+            }
+        } label: { Text("透明 \(100 - first.alpha)%") }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tint(ink).padding(.horizontal, 4).help("不透明度")
         divider
         // Layers: under the text or over it, then up and down among the shapes.
-        segment("文字後", on: !first.front) { model.setShapes(shapes, document: document) { $0.front = false } }
+        segment("文字後", on: !first.front) { set { $0.front = false } }
             .help("放在文字和圖片後面")
-        segment("文字前", on: first.front) { model.setShapes(shapes, document: document) { $0.front = true } }
+        segment("文字前", on: first.front) { set { $0.front = true } }
             .help("蓋在文字和圖片上面")
         if shapes.count == 1, let b = shapes.first {
             item("上移一層", "square.2.layers.3d.top.filled") { model.shiftLayer(b, by: 1, page: page, document: document) }
@@ -699,14 +783,6 @@ let shapeColours: [(String, Int)] = [
     ("天藍", 0x8CC7FF), ("藍", 0x5473FA), ("墨黑", 0x121214), ("深灰", 0x5F5F5C), ("淺灰", 0xD5D5D1),
     ("米白", 0xF4F3F0), ("白", 0xFFFFFF),
 ]
-
-/// The picture fitted inside its automatic box, or its placed rectangle.
-private func fitted(_ block: SlideBlock, _ size: CGSize?) -> CGRect {
-    let box = CGRect(x: block.x, y: block.y, width: block.width, height: block.height)
-    guard !block.placed, let size, size.width > 0, size.height > 0 else { return box }
-    let w = min(box.width, box.height * size.width / size.height), h = w * size.height / size.width
-    return CGRect(x: box.midX - w / 2, y: box.midY - h / 2, width: w, height: h)
-}
 
 /// Any object on a slide behaves like a Keynote object: press to pick it (Shift or ⌘ to add it to
 /// others), drag to move all picked objects, drag a handle to resize (pictures from any corner,
@@ -951,7 +1027,7 @@ private struct BodyDrag<G: Gesture>: ViewModifier {
 }
 
 /// A Word table on the slide: thin rules, the header row on a light fill.
-private struct SlideTable: View {
+struct SlideTable: View {
     let block: SlideBlock
     let scale: CGFloat
 
@@ -972,5 +1048,94 @@ private struct SlideTable: View {
             }
         }
         .allowsHitTesting(false)
+    }
+}
+
+/// Line up the picked objects with each other (one picked: with the slide), or spread three or
+/// more evenly.
+struct ArrangeMenu: View {
+    @Bindable var model: DemoWorkspace
+    let count: Int
+
+    var body: some View {
+        Menu {
+            Section(count > 1 ? "彼此對齊" : "對齊投影片") {
+                Button("靠左") { model.arrangePicked(.left) }
+                Button("水平置中") { model.arrangePicked(.centerX) }
+                Button("靠右") { model.arrangePicked(.right) }
+                Divider()
+                Button("靠上") { model.arrangePicked(.top) }
+                Button("垂直置中") { model.arrangePicked(.centerY) }
+                Button("靠下") { model.arrangePicked(.bottom) }
+            }
+            Section("平均分布（三個以上）") {
+                Button("水平平均分布") { model.arrangePicked(.spreadX) }.disabled(count < 3)
+                Button("垂直平均分布") { model.arrangePicked(.spreadY) }.disabled(count < 3)
+            }
+        } label: { Text("排列").font(.system(size: 12, weight: .medium)) }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tint(ink).padding(.horizontal, 4)
+        .disabled(count == 0)
+        .help(count > 1 ? "選取的物件彼此對齊或平均分布" : "物件對齊投影片的邊或中間；多選（⇧ 點選或拖曳框選）可彼此對齊")
+    }
+}
+
+extension Double {
+    func rounded(toPlaces places: Int) -> Double {
+        let k = pow(10, Double(places))
+        return (self * k).rounded() / k
+    }
+}
+
+/// The slides in order, small, down the side: click to go to one, drag to reorder, and copy or
+/// remove a whole slide from its menu.
+private struct SlideStrip: View {
+    @Bindable var model: DemoWorkspace
+    let active: Int
+    @State private var target: Int?
+
+    var body: some View {
+        let count = model.slides.pages.count
+        ScrollViewReader { reader in
+            ScrollView {
+                VStack(spacing: 10) {
+                    ForEach(0..<count, id: \.self) { page in
+                        HStack(alignment: .top, spacing: 6) {
+                            Text("\(page + 1)").font(mono(10, .medium)).foregroundStyle(page == active ? ink : muted)
+                                .frame(width: 18, alignment: .trailing)
+                            SlideRender(model: model, page: page)
+                                .overlay(Rectangle().stroke(page == active ? pink : rule, lineWidth: page == active ? 2 : 1))
+                                .overlay(alignment: .top) {
+                                    if target == page { Rectangle().fill(pink).frame(height: 3).offset(y: -6) }
+                                }
+                        }
+                        .contentShape(Rectangle())
+                        .onTapGesture { model.goToSlide(page) }
+                        .draggable(String(page)) {
+                            SlideRender(model: model, page: page).frame(width: 120)
+                        }
+                        .dropDestination(for: String.self) { items, _ in
+                            target = nil
+                            guard model.canWrite, let from = items.first.flatMap(Int.init), from != page else { return false }
+                            return model.moveSlide(from, to: page)
+                        } isTargeted: { inside in target = inside ? page : (target == page ? nil : target) }
+                        .contextMenu {
+                            Button("放映這一張起") { SlideShow.shared.start(model, from: page) }
+                            Divider()
+                            Button("上移") { model.moveSlide(page, to: page - 1) }.disabled(page == 0)
+                            Button("下移") { model.moveSlide(page, to: page + 1) }.disabled(page == count - 1)
+                            Button("複製這一張") { model.duplicateSlide(page) }
+                            Divider()
+                            Button("刪除這一張（連同 Word 段落）") { model.deleteSlide(page) }
+                        }
+                        .disabled(!model.canEdit)
+                        .id(page)
+                    }
+                }
+                .padding(.vertical, 14).padding(.leading, 6).padding(.trailing, 12)
+            }
+            .onChange(of: active) { _, next in withAnimation { reader.scrollTo(next, anchor: .center) } }
+        }
+        .frame(width: 156)
+        .background(paper.opacity(0.7))
     }
 }

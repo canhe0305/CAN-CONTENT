@@ -592,6 +592,9 @@ final class DemoWorkspace {
         detail = page.detail
     }
 
+    /// The slides brought up to date at once (they normally follow typing after a moment).
+    func showSlidesNow() { showSlides(later: false) }
+
     private func showSlides(later: Bool) {
         pendingSlides?.cancel()
         guard later else { slides = slidePlan; return }

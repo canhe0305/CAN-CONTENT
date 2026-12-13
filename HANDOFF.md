@@ -1,10 +1,12 @@
-# CAN CONTENT 0.3.30 · Claude 工程交接
+# CAN CONTENT 0.3.31 · Claude 工程交接
 
-2026-12-13 ｜ macOS arm64，build 33 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
+2026-12-13 ｜ macOS arm64，build 34 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
 
 **先確認工作目錄。** 這是 CAN-WORD 倉庫的獨立 Git worktree。正式開發入口是下方目錄。不要在相鄰的 CAN-WORD/main 或舊 M2 工作樹上改本版本。M3.1 是分支名，目前功能進度是 M3.5。從本機工作樹繼續，未推送到遠端。
 
 **交接瞬間。** 上次看到測試分支 draft-4bc68b24 有未儲存的兩頁文字與一張測試圖，切回原分支的操作未確認完成。使用者可能已繼續操作。開始前確認畫面，保留任何未儲存變更。原長文稿只讀開啟，測試未寫回。不要為了跑測試重啟使用者的 App 或直接操作其資料庫。以下第一組指令可在不改動草稿的情況下執行。
+
+**0.3.31 更新（2026-12-14）。** Slides 可以拿去用（第一批）。(1) **放映**（`Slides/Show.swift`）：投影片欄「放映」選單：從頭、從這一張、排練。兩個螢幕時觀眾畫面在另一個螢幕、講者畫面（目前、下一張、講者備註、計時、時鐘）在 App 所在螢幕；單螢幕只有觀眾畫面；排練只開講者畫面。→↓空白 Return PageDown 下一張，←↑ Delete PageUp 上一張，Home／End，B 黑幕、W 白幕，Esc／Q 結束（`ShowState.key`，`NSEvent` 本地監聽）。唯讀繪製共用 `SlideRender`（`Slides/SlideArt.swift`）。(2) **投影片管理**：只看 Slides 時左側縮圖列（`SlideStrip`），點一下前往（`goToSlide`），拖曳排序（`moveSlide`），右鍵上移／下移／複製／刪除整張（`duplicateSlide`、`deleteSlide`）。整張搬動用 `slideRanges` 切出每張在論文裡的範圍再重組，非第一張且開頭不是標題或分頁記號時補 `<!-- can:page -->`；複製與刪除會連同 Word 段落（訊息有說，⌘Z 可復原）。(3) **縮放**：投影片欄的 −／符合寬度／+ 與觸控板捏合（`CANSlidesZoom`）。(4) **排列**：物件工具列與格式列的「排列」：靠左、水平置中、靠右、靠上、垂直置中、靠下、水平／垂直平均分布（`arrangePicked`；單選時對齊投影片）。(5) **形狀**：`can:shape` 新增 `round`、`line`、`arrow`、`back`、`flip`、`stroke=RRGGBB`、`weight=N`、`alpha=N`；PPTX 用 `roundRect`、`p:cxnSp` 線條加 `tailEnd`／`headEnd` 箭頭、`a:alpha`。直線存成 1 pt 高，畫面上給 16 pt 可點範圍（`drawnRect`、`storedShapeRect`）。(6) 物件工具列固定在投影片上方，不再蓋住內容。(7) 修正：在有多張投影片時新增形狀、文字框或背景，會因 `insertSlideLine` 呼叫 `keepPages`（以行號比對，插入後行號位移）而多出空白投影片；已拿掉並加測試。
 
 **0.3.30 更新（2026-12-14）。** 格式列依檢視不同（`FormatBar(model:layout:)`）。**Word**：完整兩行（字體、字號、標記、上下標、螢光、顏色、插入：連結、表格、分頁、註腳、題注、目錄、尋找；清單、縮排、首行縮排、對齊、行距、段距、預設字號），頁首有紙張、方向、邊界、頁碼。**Slides**：兩行，第一行同 Word 的文字格式加連結；第二行清單、縮排、**投影片自己的對齊**（`alignOnSlide`／`slideAlignNow`，作用在選取或正在編輯的文字框，論文不變；之前格式列的對齊在投影片上沒有效果）、預設字號，並註明段距等只在 Word 版面。**兩者**：一行，只放兩邊同時看得到的：樣式、字號、粗斜底刪、螢光、顏色、清除格式、連結、清單；Word 欄上方只留「頁面／連續」，紙張等選單只在 Word 檢視。`BarButton` 改為模組內可見。
 
@@ -76,7 +78,7 @@ cmp "$demo/new.pptx" "$demo/copy.pptx"
 cat "$demo/readback/document.md"
 ```
 
-無需 Office、模型、API 金鑰或 HUB。未修改的 PPTX 往返應位元組一致。需要開啟視窗時執行 `open "/Applications/CAN CONTENT.app"`。⌘N 新建、⌘O 匯入、⇧⌘I 插圖、⌘S 儲存版本、⌘E 匯出 PPTX。選「匯出」亦可取得 DOCX 或 Markdown 與附件。安裝包位於本機工程的 `target/current/CAN-CONTENT-0.3.30-macOS-arm64.zip`，不在 Git 內。
+無需 Office、模型、API 金鑰或 HUB。未修改的 PPTX 往返應位元組一致。需要開啟視窗時執行 `open "/Applications/CAN CONTENT.app"`。⌘N 新建、⌘O 匯入、⇧⌘I 插圖、⌘S 儲存版本、⌘E 匯出 PPTX。選「匯出」亦可取得 DOCX 或 Markdown 與附件。安裝包位於本機工程的 `target/current/CAN-CONTENT-0.3.31-macOS-arm64.zip`，不在 Git 內。
 
 ## 2. 使用者已定的方向
 
