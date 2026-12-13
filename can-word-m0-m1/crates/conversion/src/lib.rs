@@ -4,6 +4,9 @@ use serde::Serialize;
 
 pub const MAX_SLIDES: usize = 1500;
 
+/// Automatic pictures laid out together on one slide.
+pub const MAX_PICTURES: usize = 4;
+
 /// An explicit slide break that Word and DOCX do not show (`---` is a visible rule in Word).
 pub const PAGE: &str = "<!-- can:page -->";
 
@@ -179,9 +182,14 @@ fn indent(role: &str) -> i64 {
 
 fn layout(page: &mut [Block<'_>]) -> bool {
     let title = page[0].role.starts_with('h');
-    let image = page.iter().any(|b| b.role == "image" && !b.placed);
-    let alone = page.iter().filter(|b| !b.placed).count() == 1 + usize::from(title);
+    let pictures = page
+        .iter()
+        .filter(|b| b.role == "image" && !b.placed)
+        .count() as i64;
+    let image = pictures > 0;
+    let alone = page.iter().filter(|b| !b.placed).count() as i64 == pictures + i64::from(title);
     let mut y = 44;
+    let mut slot = 0;
     for b in page {
         if b.placed {
             if b.role != "image" {
@@ -193,10 +201,20 @@ fn layout(page: &mut [Block<'_>]) -> bool {
             continue;
         }
         if b.role == "image" {
-            b.x = if alone { 52 } else { 490 };
-            b.y = if title { 150 } else { 44 };
-            b.width = 908 - b.x;
-            b.height = 490 - b.y;
+            // Automatic pictures share the picture area: a row when alone, else a column or a 2 × 2 grid.
+            let (x0, y0) = (if alone { 52 } else { 490 }, if title { 150 } else { 44 });
+            let (w, h) = (908 - x0, 490 - y0);
+            let (cols, rows) = match (alone, pictures) {
+                (true, n) => (n, 1),
+                (false, n) if n <= 2 => (1, n),
+                _ => (2, 2),
+            };
+            let gap = 16;
+            let (cw, ch) = ((w - gap * (cols - 1)) / cols, (h - gap * (rows - 1)) / rows);
+            b.x = x0 + (slot % cols) * (cw + gap);
+            b.y = y0 + (slot / cols) * (ch + gap);
+            (b.width, b.height) = (cw, ch);
+            slot += 1;
             continue;
         }
         let heading = b.role.starts_with('h');
@@ -257,7 +275,13 @@ pub fn plan(md: &str) -> Plan<'_> {
             && (brk
                 || role.starts_with('h')
                 || current.len() >= 20
-                || (auto_image && current.iter().any(|b| b.role == "image" && !b.placed)))
+                // Up to four automatic pictures share a slide.
+                || (auto_image
+                    && current
+                        .iter()
+                        .filter(|b| b.role == "image" && !b.placed)
+                        .count()
+                        >= MAX_PICTURES))
         {
             pages.push(std::mem::take(&mut current));
         }
@@ -354,8 +378,38 @@ mod tests {
         assert!(p
             .pages
             .iter()
-            .all(|pg| pg.iter().filter(|b| b.role == "image").count() <= 1
-                && pg.iter().all(|b| b.y + b.height <= 500)));
+            .all(
+                |pg| pg.iter().filter(|b| b.role == "image").count() <= MAX_PICTURES
+                    && pg.iter().all(|b| b.y + b.height <= 500)
+            ));
+    }
+    #[test]
+    fn automatic_pictures_share_a_slide_without_overlap() {
+        let pics = |n: usize| {
+            (0..n)
+                .map(|i| format!("![p](assets/{i}.png)"))
+                .collect::<Vec<_>>()
+                .join("\n\n")
+        };
+        for (src, slides) in [
+            (format!("# T\n\n{}", pics(2)), 1),
+            (format!("# T\n\n文字\n\n{}", pics(4)), 1),
+            (format!("# T\n\n{}", pics(5)), 2),
+        ] {
+            let p = plan(&src);
+            assert_eq!(p.pages.len(), slides, "{src}");
+            let boxes: Vec<_> = p.pages[0].iter().filter(|b| b.role == "image").collect();
+            for (i, a) in boxes.iter().enumerate() {
+                assert!(a.x >= 52 && a.x + a.width <= 908 && a.y + a.height <= 490);
+                for b in &boxes[i + 1..] {
+                    let apart = a.x + a.width <= b.x
+                        || b.x + b.width <= a.x
+                        || a.y + a.height <= b.y
+                        || b.y + b.height <= a.y;
+                    assert!(apart, "{src}");
+                }
+            }
+        }
     }
     #[test]
     fn placed_images_keep_their_position_and_free_the_text() {
@@ -416,7 +470,7 @@ mod tests {
         assert!(p.warning.is_none());
         assert_eq!(
             plan("![a](assets/a.png)\n\n![b](assets/b.png)").pages.len(),
-            2
+            1
         );
     }
     #[test]

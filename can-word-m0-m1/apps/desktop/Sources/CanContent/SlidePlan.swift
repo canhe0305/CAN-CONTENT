@@ -175,6 +175,7 @@ extension DemoWorkspace {
         draft = next as String
         caret += field.start - cut.location
         selection = NSRange(location: min(caret, draft.utf16.count), length: 0)
+        tidyPageMarkers()
         message = "已移到第 \(target + 1) 頁 · ⌘S 儲存"
     }
 
@@ -206,6 +207,39 @@ extension DemoWorkspace {
         let shift = lost.filter { $0.source <= selection.location }.count * "<!-- can:page -->\n\n".utf16.count
         draft = next
         selection = NSRange(location: min(draft.utf16.count, selection.location + shift), length: selection.length)
+    }
+
+    /// Remove hidden slide breaks that no longer separate anything: at the start, before a heading,
+    /// before another break, or at the end. Keeps the draft free of leftovers after moves.
+    func tidyPageMarkers() {
+        let marker = "<!-- can:page -->"
+        guard draft.contains(marker) else { return }
+        var lines = draft.components(separatedBy: "\n")
+        func nextText(after i: Int) -> String? {
+            lines[(i + 1)...].map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty }
+        }
+        var removed = false
+        var i = 0
+        var seenContent = false
+        while i < lines.count {
+            let line = lines[i].trimmingCharacters(in: .whitespacesAndNewlines)
+            if line == marker {
+                let next = nextText(after: i)
+                if !seenContent || next == nil || next!.hasPrefix("# ") || next!.hasPrefix("## ") || next == "---" || next == marker {
+                    lines.remove(at: i)
+                    if i < lines.count, lines[i].trimmingCharacters(in: .whitespaces).isEmpty { lines.remove(at: i) }
+                    removed = true
+                    continue
+                }
+            } else if !line.isEmpty, !line.hasPrefix("<!-- can:style ") {
+                seenContent = true
+            }
+            i += 1
+        }
+        guard removed else { return }
+        let caret = selection.location
+        draft = lines.joined(separator: "\n")
+        selection = NSRange(location: min(caret, draft.utf16.count), length: 0)
     }
 
     func appendSlide() {

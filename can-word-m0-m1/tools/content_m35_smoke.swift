@@ -29,14 +29,15 @@ struct SlidesSmoke {
         try check(model.slidePlan.pages[1][1].role == "body","list toggle")
         let png = URL(fileURLWithPath:"docs/spec-v0.3/reference-v0.1/example/assets/work.png")
         model.insertImages([png,png])
-        try check(model.slidePlan.pages.count == 3 && model.slidePlan.pages[1].last?.role == "image","flow")
+        try check(model.slidePlan.pages.count == 2 && model.slidePlan.pages[1].filter({ $0.role == "image" }).count == 2,"two pictures share the slide")
         // Free placement: drag a picture to a new rectangle, then store and reopen it.
         let picture = model.slidePlan.pages[1].last!
         model.placeObject(picture,at:CGRect(x:610.4,y:-15,width:300,height:200),document:id)
         let placed = model.slidePlan.pages[1].last!
         try check(placed.placed && (placed.x,placed.y,placed.width,placed.height) == (610,-15,300,200),"place image")
-        try check(model.slidePlan.pages.count == 3 && model.draft.contains("<!-- can:page -->"),"placing keeps the next picture's slide")
-        try check(model.slidePlan.pages[1].first(where:{ $0.role == "list" || $0.role == "body" })?.width == 856,"text ignores placed image")
+        try check(model.slidePlan.pages.count == 2,"placing keeps the slides")
+        // The placed picture leaves the picture area to the remaining automatic one.
+        try check(model.slidePlan.pages[1].first(where:{ $0.role == "image" && !$0.placed }).map { $0.width == 418 && $0.height == 340 } == true,"placed picture leaves the area")
         model.placeObject(placed,at:CGRect(x:5000,y:5000,width:300,height:200),document:id)
         let clamped = model.slidePlan.pages[1].last!
         try check(clamped.x == 936 && clamped.y == 516,"keep a corner on the slide")
@@ -46,9 +47,9 @@ struct SlidesSmoke {
         let slides = model.slidePlan.pages.count
         model.dropImages([png,png],page:0,at:CGPoint(x:480,y:300))
         try check(model.slidePlan.pages.count == slides && model.slidePlan.pages[0].filter({ $0.role == "image" && $0.placed }).count == 2,"drop two pictures on one slide")
-        let lone = model.slidePlan.pages[2].first(where:{ $0.role == "image" })!
-        model.moveObject(lone,from:2,by:-1,document:id)
-        try check(model.slidePlan.pages[1].filter({ $0.role == "image" }).count == 2 && model.slidePlan.pages[1].allSatisfy({ $0.role != "image" || $0.placed }),"move picture onto a slide with one")
+        let lone = model.slidePlan.pages[1].first(where:{ $0.role == "image" && !$0.placed })!
+        model.moveObject(lone,from:1,by:-1,document:id)
+        try check(model.slidePlan.pages[0].filter({ $0.role == "image" }).count == 3 && model.slidePlan.pages[0].allSatisfy({ $0.role != "image" || $0.placed }),"move picture onto a slide with pictures")
         // Text boxes: place, keep the marker out of the slide text, edit, reset.
         let item = model.slidePlan.pages[1].first(where:{ $0.role == "body" || $0.role == "list" })!
         model.placeObject(item,at:CGRect(x:100,y:420,width:300,height:40),document:id)
@@ -69,6 +70,11 @@ struct SlidesSmoke {
         let back = model.slidePlan.pages[0].first(where:{ $0.text == "改字" })!
         model.moveObject(back,from:0,by:1,document:id)
         try check(model.slidePlan.pages[1].contains(where:{ $0.text == "改字" }),"move to next slide")
+        // Leftover hidden breaks are removed after moves.
+        model.draft += "\n\n<!-- can:page -->\n"
+        model.moveObject(model.slidePlan.pages[1].first(where:{ $0.text == "改字" })!,from:1,by:-1,document:id)
+        try check(!model.draft.contains("<!-- can:page -->"),"tidy hidden breaks")
+        model.moveObject(model.slidePlan.pages[0].first(where:{ $0.text == "改字" })!,from:0,by:1,document:id)
         let heading = model.slidePlan.pages[1][0]
         let fixed = model.draft
         model.moveObject(heading,from:1,by:-1,document:id)
@@ -100,7 +106,7 @@ struct SlidesSmoke {
         try engine.importFile(out,branch:"roundtrip")
         let read = try engine.inspect(branch:"roundtrip").snapshot.text
         try check(read.contains("改字") && read.contains("森林🌳") && SlidePlan.read(read).pages.count == SlidePlan.read(original).pages.count,"pptx roundtrip")
-        try check(read.contains("\"can:936,516,300,200\")") && SlidePlan.read(read).pages[1].last!.placed,"placed image roundtrip")
+        try check(read.contains("\"can:936,516,300,200\")") && SlidePlan.read(read).pages[1].contains(where:{ $0.role == "image" && $0.placed }),"placed image roundtrip")
         try check(read.contains("改字 <!-- can:100,420,300,46 -->"),"placed text roundtrip (grown for 24 pt text)")
         try check(read.contains("1. 邊*界*") && read.contains("<!-- can:style h1=48 h2=29 body=24 -->"),"formatting roundtrip")
         // Imported deck: a text edit patches the original, a structural edit rebuilds automatically.

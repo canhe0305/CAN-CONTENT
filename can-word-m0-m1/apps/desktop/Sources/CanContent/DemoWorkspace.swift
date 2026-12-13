@@ -41,6 +41,8 @@ final class DemoWorkspace {
     private(set) var engine: ContentEngine
     var catalog = Catalog(branches: [], checkpoints: [], references: [])
     var mode = ContentMode.text
+    /// Bumped by formatting commands; slide text fields end editing when it changes.
+    var formatEpoch = 0
     var form: BranchForm?
     private(set) var sheet = FreeSheet("")
     private(set) var positions: [Cell: BoxPosition] = [:]

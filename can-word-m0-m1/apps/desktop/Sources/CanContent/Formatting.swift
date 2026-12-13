@@ -19,6 +19,8 @@ extension DemoWorkspace {
     /// Wrap the selection, or the whole current paragraph when nothing is selected, in a marker; unwrap if already wrapped.
     func toggleInline(_ marker: String) {
         guard canWrite else { return }
+        // A slide text field that is being edited shows raw Markdown; end editing so the result shows.
+        formatEpoch += 1
         let source = draft as NSString
         var target = selection
         if target.length == 0 {

@@ -97,6 +97,7 @@ private struct SlideCard: View {
                 model.dropImages(urls, page: page, at: CGPoint(x: location.x * scale, y: location.y * scale))
                 return true
             } isTargeted: { hovering = $0 }
+            .onChange(of: model.formatEpoch) { _, _ in focused = nil }
             .onChange(of: focused) { _, line in
                 guard let block = blocks.first(where: { $0.line == line }), document == model.document else { return }
                 model.selection = NSRange(location: block.end, length: 0)
@@ -119,7 +120,7 @@ private struct SlideCard: View {
                     .opacity(focused != b.line && b.text.contains("*") ? 0.001 : 1)
                     .accessibilityLabel("第 \(page + 1) 頁，\(b.heading ? "標題" : "正文")")
                     if focused != b.line && b.text.contains("*") {
-                        Text(emphasized(b.text)).allowsHitTesting(false)
+                        RichLabel(text: b.text, size: max(10, b.size * scale), heading: b.heading).allowsHitTesting(false)
                     }
                 }
             }

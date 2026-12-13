@@ -136,9 +136,6 @@ private final class DropEditor: NSTextView {
                     storage.addAttributes([.foregroundColor: NSColor.tertiaryLabelColor, .font: NSFont.systemFont(ofSize: 9)],
                                           range: NSRange(location: b.end, length: end - b.end))
                 }
-                if b.role != "image" && b.length > 0 && b.text.contains("*") {
-                    emphasize(storage, from: b.start, text: b.text, size: b.heading ? nil : bodySize)
-                }
                 if b.heading || b.role == "list" || b.role == "number" {
                     let prefix = b.start - b.source
                     let marker = NSRange(location: b.start - prefix, length: prefix)
@@ -155,6 +152,10 @@ private final class DropEditor: NSTextView {
                     storage.addAttributes([.font: NSFont.systemFont(ofSize: 10),
                                            .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: style], range: span)
                     figures.append((span,path))
+                }
+                // After the heading font, so emphasis inside a heading keeps its size.
+                if b.role != "image" && b.length > 0 && b.text.contains("*") {
+                    emphasize(storage, from: b.start, text: b.text, size: b.heading ? nil : bodySize)
                 }
             }
         }
@@ -199,9 +200,13 @@ private final class DropEditor: NSTextView {
             if b { font = fonts.convert(font, toHaveTrait: .boldFontMask) }
             if it { font = fonts.convert(font, toHaveTrait: .italicFontMask) }
             storage.addAttribute(.font, value: font, range: span)
+            // Chinese fonts have no italic face; slant the glyphs instead.
+            if it { storage.addAttribute(.obliqueness, value: 0.2, range: span) }
         }
+        // The markers stay in the text (Markdown) but recede: small and faint.
         for m in marks where start + NSMaxRange(m) <= storage.length {
-            storage.addAttribute(.foregroundColor, value: NSColor.tertiaryLabelColor, range: NSRange(location: start + m.location, length: m.length))
+            storage.addAttributes([.foregroundColor: NSColor.quaternaryLabelColor, .font: NSFont.systemFont(ofSize: 8)],
+                                  range: NSRange(location: start + m.location, length: m.length))
         }
     }
 
