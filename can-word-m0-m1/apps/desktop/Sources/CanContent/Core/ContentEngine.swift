@@ -157,7 +157,7 @@ enum DemoError: LocalizedError {
 
 struct ContentEngine: Sendable {
     let workspace: URL
-    private let session: NativeContentSession
+    let session: NativeContentSession
 
     init(workspace: URL) {
         self.workspace = workspace
@@ -316,6 +316,12 @@ struct ContentEngine: Sendable {
         let _: Acknowledgement = try call("verify")
     }
 
+    func importText(_ text: String, branch: String) throws {
+        try temporaryFile(Data(text.utf8)) { file in
+            let _: Commit = try call("import", [file.path, "--branch", branch])
+        }
+    }
+
     func blank(branch:String) throws {
         try temporaryFile(Data()) { file in
             let _: Commit = try call("import", [file.path, "--branch", branch])
@@ -406,7 +412,7 @@ struct ContentEngine: Sendable {
     }
 
     private static let opening = "同一份材料，可以從不同的位置開始閱讀。"
-    private static let firstDraft = """
+    static let firstDraft = """
     \(opening)
 
     一開始只是一頁筆記：展覽現場的聲音、散落的訪談句子，以及回程時才補寫的觀察。把它們留在一起，是為了日後還能看見一句話從哪裡來。

@@ -46,9 +46,10 @@ extension DemoWorkspace {
     }
 
     /// A heading's words without Markdown marks.
-    static func plainTitle(_ text: String) -> String {
+    nonisolated static func plainTitle(_ text: String) -> String {
         var t = text
-        for pattern in [#"<[^>]+>"#, #"(?<!\\)(\*+|~~)"#, #"\[\^[^\]]+\]"#] {
+        // Hidden marks first: a slide's own words inside one may hold tags of their own.
+        for pattern in [#"<!--.*?-->"#, #"<[^>]+>"#, #"(?<!\\)(\*+|~~)"#, #"\[\^[^\]]+\]"#] {
             t = t.replacingOccurrences(of: pattern, with: "", options: .regularExpression)
         }
         t = t.replacingOccurrences(of: #"\[([^\]]*)\]\([^)]*\)"#, with: "$1", options: .regularExpression)

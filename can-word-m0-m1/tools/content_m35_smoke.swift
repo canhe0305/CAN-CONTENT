@@ -433,6 +433,48 @@ struct SlidesSmoke {
         editorView.apply(.bold)
         try check(SlideSpan.markup(editorView.runs) == "一粗<u>二</u>","bold again takes it off")
         try check(SlideSpan.markup([SlideSpan(text: "上\n下")]) == "上\n下","lines stay lines")
+        // Paper files: .cantent packages with content.md, assets/ and history/.
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("cantent-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let src = home.appendingPathComponent("src", isDirectory: true)
+        try FileManager.default.createDirectory(at: src.appendingPathComponent("assets"), withIntermediateDirectories: true)
+        let dot = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                                   isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        try dot.representation(using: .png, properties: [:])!.write(to: src.appendingPathComponent("assets/a.png"))
+        let paperText = "# 題目\n\n![圖](assets/a.png)\n"
+        try paperText.write(to: src.appendingPathComponent("paper.md"), atomically: true, encoding: .utf8)
+        let pkg = home.appendingPathComponent("論文.cantent")
+        try Cantent.create(at: pkg, from: src.appendingPathComponent("paper.md"))
+        let md = { try String(contentsOf: Cantent.markdown(pkg), encoding: .utf8) }
+        try check(Cantent.isPackage(pkg) && (try md()) == paperText
+                  && FileManager.default.fileExists(atPath: pkg.appendingPathComponent("assets/a.png").path),"a paper file holds content.md and its pictures")
+        let paper = DemoWorkspace(engine: ContentEngine(workspace: home.appendingPathComponent("unused")), files: true)
+        await paper.openPackage(pkg, asking: false)
+        try check(paper.package?.path == pkg.path && paper.draft == paperText && !paper.dirty,"open a paper file")
+        paper.undo.beginUndoGrouping(); paper.draft += "\n新的一段\n"; paper.undo.endUndoGrouping()
+        try check(await paper.save(),"save in a paper file")
+        try check((try md()) == paperText + "\n新的一段\n","saving writes content.md")
+        // Written outside the app: the next open keeps it as an unsaved draft.
+        try "# 外面改的\n".write(to: Cantent.markdown(pkg), atomically: true, encoding: .utf8)
+        let outside = DemoWorkspace(engine: ContentEngine(workspace: home.appendingPathComponent("unused2")), files: true)
+        await outside.openPackage(pkg, asking: false)
+        try check(outside.draft == "# 外面改的\n" && outside.dirty && outside.snapshot?.text == paperText + "\n新的一段\n","an edit made outside is loaded as a draft")
+        outside.undo.beginUndoGrouping(); outside.draft = outside.snapshot!.text; outside.undo.endUndoGrouping()
+        await outside.renamePackage("改名")
+        let renamed = home.appendingPathComponent("改名.cantent")
+        try check(outside.package?.path == renamed.path && Cantent.isPackage(renamed) && !FileManager.default.fileExists(atPath: pkg.path)
+                  && outside.draft == paperText + "\n新的一段\n" && !outside.dirty,"rename a paper file")
+        // The outside edit was discarded: content.md shows the paper again.
+        try check((try String(contentsOf: Cantent.markdown(renamed), encoding: .utf8)) == paperText + "\n新的一段\n","a discarded outside edit is not offered again")
+        // The old shared workspace: each paper becomes a file; empty ones are left out.
+        let oldEngine = ContentEngine(workspace: home.appendingPathComponent("old", isDirectory: true))
+        try oldEngine.createWorkspace()
+        try oldEngine.importText("# 甲文\n\n內容\n", branch: "main")
+        try oldEngine.blank(branch: "empty")
+        try oldEngine.importText("乙\n", branch: "b")
+        let moved = try Cantent.migrate(oldEngine, names: ["b": "乙的名字"], last: "b", into: home.appendingPathComponent("moved"))
+        try check(moved.map(\.lastPathComponent) == ["乙的名字.cantent", "甲文.cantent"]
+                  && (try String(contentsOf: Cantent.markdown(moved[1]), encoding: .utf8)) == "# 甲文\n\n內容\n","move the old workspace into files")
         print("OK · dual editing, Unicode, CRLF, list, stale document, multi-image flow, free image and text placement, moving between slides, bold, italic, numbering, style sizes, several pictures per slide, automatic rebuild, save, reopen, DOCX, PPTX readback, new slide, Word marks, headings 3–6, tables, page breaks, multi-line paragraphs, strikethrough, underline, scripts, colour, links, Word view marks, undo across views, object copy, paste and delete, footnotes, quotes, contents, captions, tables, paragraph and page settings, highlight, clear formatting, outline, multi-line sbox placement and formatting, speaker notes, pinned slides, multiple selection, condensing, slide-only text")
     }
 }

@@ -136,8 +136,25 @@ struct ContentView: View {
                 .help("大綱（⌥⌘O）").buttonStyle(.plain).disabled(layout == .slides)
             Button { Task { await model.newDocument() } } label: {Image(systemName:"square.and.pencil")}
                 .buttonStyle(.plain).help("新增空白文稿（⌘N）").disabled(model.busy)
-            Button("開啟",systemImage:"folder") {Task {await model.chooseImport()}}
-                .buttonStyle(WorkbenchButton()).disabled(model.busy)
+            Menu {
+                Button("開啟…") { Task { await model.chooseImport() } }
+                Button("新增文件") { Task { await model.newDocument() } }
+                let recent = RecentPapers.all.filter { $0 != model.package }
+                if !recent.isEmpty {
+                    Section("最近的文件") {
+                        ForEach(recent, id: \.self) { url in
+                            Button(url.deletingPathExtension().lastPathComponent) { Task { await model.openPackage(url) } }
+                        }
+                    }
+                }
+                if model.package != nil {
+                    Divider()
+                    Button("重新命名…") { model.askRename() }
+                    Button("在 Finder 中顯示") { model.showInFinder() }
+                }
+            } label: { Label("開啟", systemImage: "folder") } primaryAction: { Task { await model.chooseImport() } }
+                .menuStyle(.borderedButton).fixedSize().disabled(model.busy)
+                .help("開啟 .cantent 文件，或匯入 Word、PowerPoint、Markdown；箭頭看最近的文件")
             Picker("檢視", selection: $layout) {
                 ForEach(PaneLayout.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }

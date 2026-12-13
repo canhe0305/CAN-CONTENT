@@ -40,8 +40,8 @@ cp apps/desktop/Info.plist "$bundle/Contents/Info.plist"
     -c 'Set :CFBundleExecutable CanContent' \
     -c 'Set :CFBundleIdentifier app.can.content' \
     -c 'Set :CFBundleIconFile ContentIcon' \
-    -c 'Set :CFBundleShortVersionString 0.3.23' \
-    -c 'Set :CFBundleVersion 26' \
+    -c 'Set :CFBundleShortVersionString 0.3.24' \
+    -c 'Set :CFBundleVersion 27' \
     -c 'Set :CFBundleURLTypes:0:CFBundleURLName app.can.content' \
     -c 'Set :CFBundleURLTypes:0:CFBundleURLSchemes:0 cancontent' \
     -c 'Set :CFBundleDocumentTypes:0:LSHandlerRank Alternate' \
@@ -55,6 +55,9 @@ data=plistlib.loads(p.read_bytes())
 for t in data['CFBundleDocumentTypes']:
     t.pop('NSDocumentClass',None)
     t['LSHandlerRank']='Alternate'
+# The app's own paper file: a .cantent package.
+data['UTExportedTypeDeclarations']=[dict(UTTypeIdentifier='app.can.content.cantent',UTTypeDescription='CAN CONTENT 文件',UTTypeConformsTo=['com.apple.package','public.composite-content'],UTTypeTagSpecification={'public.filename-extension':['cantent']})]
+data['CFBundleDocumentTypes'].insert(0,dict(CFBundleTypeName='CAN CONTENT 文件',CFBundleTypeRole='Editor',LSHandlerRank='Owner',LSTypeIsPackage=True,LSItemContentTypes=['app.can.content.cantent']))
 data['CFBundleDocumentTypes'].append(dict(CFBundleTypeName='PowerPoint',CFBundleTypeRole='Editor',LSHandlerRank='Alternate',CFBundleTypeExtensions=['pptx'],LSItemContentTypes=['org.openxmlformats.presentationml.presentation']))
 p.write_bytes(plistlib.dumps(data))
 PLIST

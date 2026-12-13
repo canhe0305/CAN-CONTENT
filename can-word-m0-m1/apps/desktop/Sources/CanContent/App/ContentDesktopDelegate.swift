@@ -43,6 +43,8 @@ final class ContentDesktopDelegate: NSObject, NSApplicationDelegate, NSMenuItemV
         return .terminateLater
     }
     @objc private func newFile(){Task {await model?.newDocument()}}
+    @objc private func renamePaper(){model?.askRename()}
+    @objc private func revealPaper(){model?.showInFinder()}
     @objc private func open(){Task {await model?.chooseImport()}}
     @objc private func save(){ContentWorkspaceWindow.saveVersion()}
     @objc private func export(){Task {await model?.exportCurrent("pptx")}}
@@ -180,6 +182,9 @@ final class ContentDesktopDelegate: NSObject, NSApplicationDelegate, NSMenuItemV
         for (title,selector,key) in [("新增文稿",#selector(newFile),"n"),("開啟…",#selector(open),"o"),("儲存版本",#selector(save),"s"),("插入圖片…",#selector(images),"I"),("匯出 PowerPoint…",#selector(export),"e")] {
             file.addItem(withTitle:title,action:selector,keyEquivalent:key).target=self
         }
+        file.addItem(.separator())
+        file.addItem(withTitle:"重新命名…",action:#selector(renamePaper),keyEquivalent:"").target=self
+        file.addItem(withTitle:"在 Finder 中顯示",action:#selector(revealPaper),keyEquivalent:"").target=self
         file.addItem(.separator())
         file.addItem(withTitle:"關閉",action:#selector(NSWindow.performClose(_:)),keyEquivalent:"w")
         let edit=menu("編輯")

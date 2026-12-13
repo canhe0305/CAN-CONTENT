@@ -106,8 +106,14 @@ final class DemoWorkspace {
     var message = ""
     var error: String?
 
-    init(engine: ContentEngine = .bundled()) {
+    /// Papers are `.cantent` files (the app); tests work on a bare workspace.
+    let files: Bool
+    /// The paper file open now.
+    var package: URL?
+
+    init(engine: ContentEngine = .bundled(), files: Bool = false) {
         self.engine = engine
+        self.files = files
     }
 
     var isHead: Bool {
@@ -130,6 +136,7 @@ final class DemoWorkspace {
 
     func start() async {
         guard !busy, snapshot == nil else { return }
+        if files { await startFiles(); return }
         let engine = engine
         guard await perform({ try engine.prepareWorkspace() }) != nil else { return }
         await openWorkspace(engine)
@@ -137,6 +144,13 @@ final class DemoWorkspace {
 
     func newDocument() async {
         guard !busy, await prepareToNavigate() else { return }
+        if files {
+            let url = Cantent.free("未命名", in: Cantent.folder)
+            guard await perform({ try Cantent.create(at: url) }) != nil else { return }
+            await openPackage(url)
+            message = "已建立新文件 · \(url.lastPathComponent)"
+            return
+        }
         let engine = engine
         let name = "draft-" + UUID().uuidString.prefix(8).lowercased()
         guard let (updated, page) = await perform({
@@ -153,7 +167,7 @@ final class DemoWorkspace {
         await openWorkspace(engine, seed: true)
     }
 
-    private func openWorkspace(_ engine: ContentEngine, seed: Bool = false) async {
+    func openWorkspace(_ engine: ContentEngine, seed: Bool = false) async {
         let last = seed ? nil : UserDefaults.standard.string(forKey: "content.last." + engine.workspace.path)
         guard let (catalog, active, page, quote, sources) = await perform({
             if seed { try engine.prepareSample() }
@@ -247,6 +261,11 @@ final class DemoWorkspace {
             references: catalog.references
         )
         if let updated = await perform({ try engine.detail(revision.id) }) { detail = updated }
+        // The readable copy in the file: content.md and its pictures.
+        if let package, branch == "main" {
+            let id = revision.id
+            _ = await perform({ try Cantent.mirror(engine, revision: id, text: text, package: package) })
+        }
         message = "已儲存新版本"
         return true
     }
@@ -437,6 +456,7 @@ final class DemoWorkspace {
         panel.canChooseFiles = false
         panel.prompt = "開啟工作空間"
         guard panel.runModal() == .OK, let location = panel.url, await prepareToNavigate() else { return }
+        if files, location.pathExtension.lowercased() == Cantent.ext { await openPackage(location); return }
         await openWorkspace(ContentEngine(workspace: location))
     }
 
@@ -496,18 +516,28 @@ final class DemoWorkspace {
     func chooseImport() async {
         guard !busy else { return }
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.plainText, UTType(filenameExtension: "md") ?? .plainText,
+        panel.allowedContentTypes = [Cantent.type, .plainText, UTType(filenameExtension: "md") ?? .plainText,
                                      UTType(filenameExtension: "docx") ?? .data, UTType(filenameExtension:"pptx") ?? .data]
         panel.canChooseDirectories = true
-        panel.message = "選擇 PPTX、DOCX、Markdown、純文字或 CAN WORD 專案資料夾。原件將保留。"
+        panel.message = files ? "開啟 .cantent 文件，或選擇 Word、PowerPoint、Markdown 檔案匯入成新文件（原件不變）。"
+            : "選擇 PPTX、DOCX、Markdown、純文字或 CAN WORD 專案資料夾。原件將保留。"
         panel.allowsMultipleSelection = false
-        panel.prompt = "匯入"
+        panel.prompt = files ? "開啟" : "匯入"
         guard panel.runModal() == .OK, let file = panel.url else { return }
         await importFile(file)
     }
 
     func importFile(_ file: URL) async {
         guard !busy, await prepareToNavigate() else { return }
+        if files {
+            if file.pathExtension.lowercased() == Cantent.ext { await openPackage(file); return }
+            // Another format becomes a new paper file; the original stays where it was.
+            let url = Cantent.free(file.deletingPathExtension().lastPathComponent, in: Cantent.folder)
+            guard await perform({ try Cantent.create(at: url, from: file) }) != nil else { return }
+            await openPackage(url)
+            message = "已匯入為 \(url.lastPathComponent) · 原件不變"
+            return
+        }
         let stem = file.deletingPathExtension().lastPathComponent.lowercased()
             .replacingOccurrences(of: "[^a-z0-9_-]+", with: "-", options: .regularExpression)
             .trimmingCharacters(in: CharacterSet(charactersIn: "-"))

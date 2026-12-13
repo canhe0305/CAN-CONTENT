@@ -109,7 +109,7 @@ public enum ContentWorkspaceWindow {
         private var reviewingClose = false
 
         init() {
-            let model = DemoWorkspace()
+            let model = DemoWorkspace(files: true)
             self.model = model
             let window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 1190, height: 725),

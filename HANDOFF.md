@@ -1,10 +1,12 @@
-# CAN CONTENT 0.3.23 · Claude 工程交接
+# CAN CONTENT 0.3.24 · Claude 工程交接
 
-2026-12-13 ｜ macOS arm64，build 26 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
+2026-12-13 ｜ macOS arm64，build 27 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
 
 **先確認工作目錄。** 這是 CAN-WORD 倉庫的獨立 Git worktree。正式開發入口是下方目錄。不要在相鄰的 CAN-WORD/main 或舊 M2 工作樹上改本版本。M3.1 是分支名，目前功能進度是 M3.5。從本機工作樹繼續，未推送到遠端。
 
 **交接瞬間。** 上次看到測試分支 draft-4bc68b24 有未儲存的兩頁文字與一張測試圖，切回原分支的操作未確認完成。使用者可能已繼續操作。開始前確認畫面，保留任何未儲存變更。原長文稿只讀開啟，測試未寫回。不要為了跑測試重啟使用者的 App 或直接操作其資料庫。以下第一組指令可在不改動草稿的情況下執行。
+
+**0.3.24 更新（2026-12-13）。** 一份論文一個檔案：`名稱.cantent`（套件，Finder 顯示為單一檔案；UTType `app.can.content.cantent`）。內容：`content.md`（論文 Markdown，App 外也能讀）、`assets/`（圖片，路徑和 content.md 的連結一致）、`history/`（版本庫，原本的 content store，是權威來源；`history/mirror.sha256` 記錄上次寫出的 content.md）。每次在 main 分支儲存版本後重寫 content.md 與 assets/。content.md 在 App 外改過時，下次開啟載入為未儲存草稿（看過一次就不再提示；捨棄後會用論文重寫 content.md）。新文件與匯入的 Word／PowerPoint／Markdown 都建立在「文件／CAN CONTENT」；「開啟」按鈕的箭頭列出最近的文件、重新命名、在 Finder 中顯示。第一次啟動會把舊的共用工作空間（Application Support/CAN CONTENT/workspace）裡每份非空文稿搬成各自的 .cantent（目前文字與圖片；舊版本記錄留在原資料庫，不刪除、不再開啟）。程式：Core/Cantent.swift；測試：content_m35_smoke 的 paper files 段落。`CAN_CONTENT_DEMO_HOME` 時檔案放在該目錄的 Papers/。
 
 **0.3.23 更新（2026-12-13）。** 還沒寫內容的註腳（只有 `[^1]: `）不再被當成「Word 無法匯出」而擋住 DOCX 和 PPTX 匯出，現在算一個空白註腳（can_format 的 FootnoteDef 允許空內容）。下一步：每份論文一個 `.cantent` 文件（套件資料夾：content.md、media/、history.sqlite），使用者已同意。
 
@@ -50,7 +52,7 @@ cmp "$demo/new.pptx" "$demo/copy.pptx"
 cat "$demo/readback/document.md"
 ```
 
-無需 Office、模型、API 金鑰或 HUB。未修改的 PPTX 往返應位元組一致。需要開啟視窗時執行 `open "/Applications/CAN CONTENT.app"`。⌘N 新建、⌘O 匯入、⇧⌘I 插圖、⌘S 儲存版本、⌘E 匯出 PPTX。選「匯出」亦可取得 DOCX 或 Markdown 與附件。安裝包位於本機工程的 `target/current/CAN-CONTENT-0.3.23-macOS-arm64.zip`，不在 Git 內。
+無需 Office、模型、API 金鑰或 HUB。未修改的 PPTX 往返應位元組一致。需要開啟視窗時執行 `open "/Applications/CAN CONTENT.app"`。⌘N 新建、⌘O 匯入、⇧⌘I 插圖、⌘S 儲存版本、⌘E 匯出 PPTX。選「匯出」亦可取得 DOCX 或 Markdown 與附件。安裝包位於本機工程的 `target/current/CAN-CONTENT-0.3.24-macOS-arm64.zip`，不在 Git 內。
 
 ## 2. 使用者已定的方向
 
