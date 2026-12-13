@@ -40,7 +40,7 @@ struct ContentView: View {
         VStack(spacing: 0) {
             toolbar
             divider
-            FormatBar(model: model)
+            FormatBar(model: model, layout: layout)
             divider
             HStack(spacing: 0) {
                 if showDocuments { sidebar; rule.frame(width: 1) }
@@ -312,7 +312,8 @@ struct ContentView: View {
                     Button("連續") { editorPaged = false }.buttonStyle(ChromeButton(on: !paged))
                         .help("不分頁，一欄寫到底（版面只在匯出時套用）")
                 }
-                if paged {
+                // Paper, orientation and margins are set in Word; 兩者 only shows the pages.
+                if paged && layout == .word {
                     PageMenus(model: model).foregroundStyle(ink).tint(ink).disabled(!model.canEdit)
                 }
                 Spacer()

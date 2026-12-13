@@ -1,10 +1,12 @@
-# CAN CONTENT 0.3.29 · Claude 工程交接
+# CAN CONTENT 0.3.30 · Claude 工程交接
 
-2026-12-13 ｜ macOS arm64，build 32 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
+2026-12-13 ｜ macOS arm64，build 33 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
 
 **先確認工作目錄。** 這是 CAN-WORD 倉庫的獨立 Git worktree。正式開發入口是下方目錄。不要在相鄰的 CAN-WORD/main 或舊 M2 工作樹上改本版本。M3.1 是分支名，目前功能進度是 M3.5。從本機工作樹繼續，未推送到遠端。
 
 **交接瞬間。** 上次看到測試分支 draft-4bc68b24 有未儲存的兩頁文字與一張測試圖，切回原分支的操作未確認完成。使用者可能已繼續操作。開始前確認畫面，保留任何未儲存變更。原長文稿只讀開啟，測試未寫回。不要為了跑測試重啟使用者的 App 或直接操作其資料庫。以下第一組指令可在不改動草稿的情況下執行。
+
+**0.3.30 更新（2026-12-14）。** 格式列依檢視不同（`FormatBar(model:layout:)`）。**Word**：完整兩行（字體、字號、標記、上下標、螢光、顏色、插入：連結、表格、分頁、註腳、題注、目錄、尋找；清單、縮排、首行縮排、對齊、行距、段距、預設字號），頁首有紙張、方向、邊界、頁碼。**Slides**：兩行，第一行同 Word 的文字格式加連結；第二行清單、縮排、**投影片自己的對齊**（`alignOnSlide`／`slideAlignNow`，作用在選取或正在編輯的文字框，論文不變；之前格式列的對齊在投影片上沒有效果）、預設字號，並註明段距等只在 Word 版面。**兩者**：一行，只放兩邊同時看得到的：樣式、字號、粗斜底刪、螢光、顏色、清除格式、連結、清單；Word 欄上方只留「頁面／連續」，紙張等選單只在 Word 檢視。`BarButton` 改為模組內可見。
 
 **0.3.29 更新（2026-12-14）。** 投影片文字格式只剩一套規則：格式列。之前在投影片上改顏色、粗體、字號等，會把那個框變成「投影片自己的字」（`can:point~` 改寫），Word 不變；在 Word 改又不會進到已改寫的框；文字框裡還能用系統的顏色／字體面板改顏色，但存不下來。現在：(1) 框裡顯示的是 Word 的原文（`paperWords`：非改寫、非精簡、非僅投影片），格式就直接寫進 Word 原文，Word 和投影片一起變。選取框時是整段；正在編輯框時，選取的字用 `marks` 對回 Markdown 位置（`sourceRange`），只改那幾個字。(2) 框裡的字是投影片自己的（改寫過、精簡、僅投影片），格式才留在投影片上。(3) `SlideTextView` 關掉系統字體／顏色面板（`usesFontPanel = false`，`changeColor`、`changeFont`、`changeAttributes` 不作用，右鍵選單拿掉「字體」）。`editSlide` 收到只改格式的存檔（同樣的字）時不再另存改寫。smoke 測試「bold every picked object」改成新規則。
 
@@ -74,7 +76,7 @@ cmp "$demo/new.pptx" "$demo/copy.pptx"
 cat "$demo/readback/document.md"
 ```
 
-無需 Office、模型、API 金鑰或 HUB。未修改的 PPTX 往返應位元組一致。需要開啟視窗時執行 `open "/Applications/CAN CONTENT.app"`。⌘N 新建、⌘O 匯入、⇧⌘I 插圖、⌘S 儲存版本、⌘E 匯出 PPTX。選「匯出」亦可取得 DOCX 或 Markdown 與附件。安裝包位於本機工程的 `target/current/CAN-CONTENT-0.3.29-macOS-arm64.zip`，不在 Git 內。
+無需 Office、模型、API 金鑰或 HUB。未修改的 PPTX 往返應位元組一致。需要開啟視窗時執行 `open "/Applications/CAN CONTENT.app"`。⌘N 新建、⌘O 匯入、⇧⌘I 插圖、⌘S 儲存版本、⌘E 匯出 PPTX。選「匯出」亦可取得 DOCX 或 Markdown 與附件。安裝包位於本機工程的 `target/current/CAN-CONTENT-0.3.30-macOS-arm64.zip`，不在 Git 內。
 
 ## 2. 使用者已定的方向
 

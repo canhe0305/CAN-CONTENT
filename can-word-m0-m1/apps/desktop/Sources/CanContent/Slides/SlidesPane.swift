@@ -659,7 +659,7 @@ private struct ObjectBar: View {
     }
 }
 
-private struct BarButton: ButtonStyle {
+struct BarButton: ButtonStyle {
     let on: Bool
     func makeBody(configuration: Configuration) -> some View {
         configuration.label

@@ -1,18 +1,23 @@
 import AppKit
 import SwiftUI
 
-/// One bar for all three views, in two rows as Word's Home tab: the words (style, typeface,
-/// size, marks, colours) and inserting on the first; paragraphs and the page on the second.
+/// The format bar, different in each view:
+/// - Word: the whole of Word's Home tab, in two rows (words and inserting; paragraphs and spacing).
+/// - Slides: the words, lists and the slide's own alignment; nothing that only shows on a page.
+/// - 兩者: the least, what shows in both at once (marks, colours, size, links, lists).
 struct FormatBar: View {
     @Bindable var model: DemoWorkspace
+    let layout: PaneLayout
     @State private var defaults = false
 
     var body: some View {
         VStack(spacing: 0) {
             // Scrolls sideways when the window is narrower than every command.
-            ScrollView(.horizontal, showsIndicators: false) { words }.frame(height: 32)
-            rule.frame(height: 1).opacity(0.5)
-            ScrollView(.horizontal, showsIndicators: false) { paragraphs }.frame(height: 32)
+            ScrollView(.horizontal, showsIndicators: false) { first }.frame(height: 32)
+            if layout != .both {
+                rule.frame(height: 1).opacity(0.5)
+                ScrollView(.horizontal, showsIndicators: false) { second }.frame(height: 32)
+            }
         }
         .font(.system(size: 12.5))
         .foregroundStyle(ink)
@@ -33,133 +38,207 @@ struct FormatBar: View {
         Button(action: action) { Text(title).font(.system(size: 12, weight: .medium)) }.help(help)
     }
 
-    // MARK: Words and inserting
+    // MARK: The rows of each view
 
-    private var words: some View {
+    @ViewBuilder private var first: some View {
         HStack(spacing: 13) {
-            menu(styleName, help: "段落樣式：正文、標題、引用（標題會開始新投影片）") {
-                Button("正文") { model.formatParagraph("") }
-                Button("標題 1（⌥⌘1）") { model.formatParagraph("# ") }
-                Button("標題 2（⌥⌘2）") { model.formatParagraph("## ") }
-                Button("標題 3（⌥⌘3）") { model.formatParagraph("### ") }
-                Button("引用（⌥⌘Q）") { model.formatParagraph("> ") }
+            switch layout {
+            case .both:
+                styleMenu; gap
+                sizeControls; gap
+                marks(scripts: false); gap
+                highlightMenu; colourMenu; clear; gap
+                link; gap
+                lists
+            case .slides:
+                styleMenu; gap
+                typefaceMenu; sizeControls; gap
+                marks(scripts: true); gap
+                highlightMenu; colourMenu; clear; gap
+                link
+            case .word:
+                styleMenu; gap
+                typefaceMenu; sizeControls; gap
+                marks(scripts: true); gap
+                highlightMenu; colourMenu; clear; gap
+                inserts
             }
-            .frame(minWidth: 44, alignment: .leading)
-            gap
-            menu(typefaceName, help: "字體（Word 與投影片都適用）") {
-                ForEach(typefaces, id: \.1) { name, family in
-                    Button(name) { model.setFont(family) }
-                }
-                Divider()
-                Button("回到預設字體") { model.setFont(nil) }
-            }
-            .frame(minWidth: 52, alignment: .leading)
-            Button { model.stepFontSize(-1) } label: { Image(systemName: "textformat.size.smaller") }.help("字號縮小")
-            Menu {
-                ForEach(DemoWorkspace.fontSizes, id: \.self) { pt in Button("\(pt) pt") { model.setFontSize(pt) } }
-                Divider()
-                Button("回到段落字號") { model.setFontSize(nil) }
-            } label: { Text("\(model.pickedFontSize)").font(mono(12, .semibold)).frame(minWidth: 22) }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("選取文字的字號（Word 與投影片都適用）")
-            Button { model.stepFontSize(1) } label: { Image(systemName: "textformat.size.larger") }.help("字號放大")
-            gap
-            // Shortcuts live in the 格式 menu so they work in every view and text field.
-            Button { model.toggleInline("**") } label: { Image(systemName: "bold") }.help("粗體（⌘B）· 未選取時套用整段")
-            Button { model.toggleInline("*") } label: { Image(systemName: "italic") }.help("斜體（⌘I）· 未選取時套用整段")
-            Button { model.toggleWrap("<u>", "</u>") } label: { Image(systemName: "underline") }.help("底線（⌘U）")
-            Button { model.toggleInline("~~") } label: { Image(systemName: "strikethrough") }.help("刪除線（⇧⌘X）")
-            Button { model.toggleScript("sup") } label: { Image(systemName: "textformat.superscript") }.help("上標（⌃⌘=）")
-            Button { model.toggleScript("sub") } label: { Image(systemName: "textformat.subscript") }.help("下標（⌃⌘-）")
-            gap
-            Menu {
-                ForEach(highlights, id: \.1) { name, hex in
-                    Button { model.setHighlight(hex) } label: { Label { Text(name) } icon: { Image(nsImage: swatch(hex)) } }
-                }
-                Divider()
-                Button("移除螢光") { model.setHighlight(nil) }
-            } label: { Label { Text("螢光") } icon: { Image(nsImage: markGlyph) } }
-            .labelStyle(.titleAndIcon)
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("螢光標記（⇧⌘H 黃色）")
-            Menu {
-                Section("標準色") {
-                    ForEach(brightColors, id: \.1) { name, hex in
-                        Button { model.setColor(hex) } label: { Label { Text(name) } icon: { Image(nsImage: swatch(hex)) } }
-                    }
-                }
-                Section("沉穩色") {
-                    ForEach(textColors, id: \.1) { name, hex in
-                        Button { model.setColor(hex) } label: { Label { Text(name) } icon: { Image(nsImage: swatch(hex)) } }
-                    }
-                }
-                Divider()
-                Button("移除顏色") { model.setColor(nil) }
-            } label: { Label { Text("顏色") } icon: { Image(nsImage: colourGlyph) } }
-            .labelStyle(.titleAndIcon)
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("文字顏色")
-            word("清除格式", help: "清除格式（⌃⌘0）") { model.clearFormatting() }
-            gap
-            Text("插入").font(mono(10.5)).foregroundStyle(muted)
-            Button { model.toggleLink() } label: { Image(systemName: "link") }.help("連結（⌘K）· 再按一次取消")
-            menu("表格", help: "表格 · Tab 移到下一格") {
-                Button("插入表格") { model.insertTable() }
-                Divider()
-                Button("在下方新增列") { model.addTableRow() }
-                Button("在右側新增欄") { model.addTableColumn() }
-                Divider()
-                Button("刪除列") { model.deleteTableRow() }
-                Button("刪除欄") { model.deleteTableColumn() }
-            }
-            word("分頁", help: "從這裡換到下一頁（投影片也從這裡換頁）") { model.insertPageBreak() }
-            word("註腳", help: "插入註腳（⌥⌘F）") { model.insertFootnote() }
-            menu("題注", help: "插入題注 · 自動編號") {
-                Button("圖題（圖 1：…）") { model.insertCaption("圖") }
-                Button("表題（表 1：…）") { model.insertCaption("表") }
-            }
-            word("目錄", help: "插入目錄") { model.insertContents() }
-            Button {
-                NSApp.sendAction(#selector(NSTextView.performFindPanelAction(_:)), to: nil, from: FindTag())
-            } label: { Image(systemName: "magnifyingglass") }.help("尋找與取代（⌘F）")
         }
         .padding(.horizontal, 18).frame(height: 32)
     }
 
-    // MARK: Paragraphs and the page
-
-    private var paragraphs: some View {
+    @ViewBuilder private var second: some View {
         HStack(spacing: 13) {
-            Button { model.formatParagraph("- ") } label: { Image(systemName: "list.bullet") }.help("項目符號（⇧⌘8）")
-            Button { model.toggleNumbered() } label: { Image(systemName: "list.number") }.help("編號清單（⇧⌘7）")
-            Button { model.indent(by: -1) } label: { Image(systemName: "decrease.indent") }.help("減少縮排（⌘[）")
-            Button { model.indent(by: 1) } label: { Image(systemName: "increase.indent") }.help("增加縮排（⌘]）")
-            word("首行縮排", help: "段落第一行縮排兩字") { model.toggleFirstLineIndent() }
-            gap
-            Button { model.align("left") } label: { Image(systemName: "text.alignleft") }.help("靠左（⌘{）")
-            Button { model.align("center") } label: { Image(systemName: "text.aligncenter") }.help("置中（⌘|）")
-            Button { model.align("right") } label: { Image(systemName: "text.alignright") }.help("靠右（⌘}）")
-            Button { model.align("both") } label: { Image(systemName: "text.justify") }.help("左右對齊")
-            gap
-            menu("行距", help: "行距") {
-                ForEach([1.0, 1.15, 1.5, 2.0, 2.5, 3.0], id: \.self) { v in Button("行距 \(v == 1 ? "1.0" : String(v))") { model.lineSpacing(v) } }
-            }
-            menu("段距", help: "段落前後的間距") {
-                ForEach([0, 6, 12, 18, 24], id: \.self) { pt in Button("段前 \(pt) pt") { model.paragraphSpace(before: true, pt) } }
-                Divider()
-                ForEach([0, 6, 12, 18, 24], id: \.self) { pt in Button("段後 \(pt) pt") { model.paragraphSpace(before: false, pt) } }
-            }
-            gap
-            Button { defaults.toggle() } label: { Text("預設字號").font(.system(size: 12, weight: .medium)) }
-                .help("整份文件的標題、小標、正文字號")
-                .popover(isPresented: $defaults, arrowEdge: .bottom) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("整份文件的預設字號").font(.system(size: 12, weight: .semibold))
-                        size("標題", 0)
-                        size("小標", 1)
-                        size("正文", 2)
-                        Text("投影片用這些字號；選取文字可另外設定").font(.system(size: 10.5)).foregroundStyle(muted)
-                    }.padding(14).buttonStyle(.plain)
+            if layout == .slides {
+                lists; indents; gap
+                slideAlign; gap
+                defaultSizes
+                Text("段距、首行縮排、分頁、註腳、題注、目錄只在 Word 版面").font(.system(size: 11)).foregroundStyle(muted)
+            } else {
+                lists; indents
+                word("首行縮排", help: "段落第一行縮排兩字") { model.toggleFirstLineIndent() }
+                gap
+                Button { model.align("left") } label: { Image(systemName: "text.alignleft") }.help("靠左（⌘{）")
+                Button { model.align("center") } label: { Image(systemName: "text.aligncenter") }.help("置中（⌘|）")
+                Button { model.align("right") } label: { Image(systemName: "text.alignright") }.help("靠右（⌘}）")
+                Button { model.align("both") } label: { Image(systemName: "text.justify") }.help("左右對齊")
+                gap
+                menu("行距", help: "行距") {
+                    ForEach([1.0, 1.15, 1.5, 2.0, 2.5, 3.0], id: \.self) { v in Button("行距 \(v == 1 ? "1.0" : String(v))") { model.lineSpacing(v) } }
                 }
+                menu("段距", help: "段落前後的間距") {
+                    ForEach([0, 6, 12, 18, 24], id: \.self) { pt in Button("段前 \(pt) pt") { model.paragraphSpace(before: true, pt) } }
+                    Divider()
+                    ForEach([0, 6, 12, 18, 24], id: \.self) { pt in Button("段後 \(pt) pt") { model.paragraphSpace(before: false, pt) } }
+                }
+                gap
+                defaultSizes
+            }
         }
         .padding(.horizontal, 18).frame(height: 32)
+    }
+
+    // MARK: Pieces
+
+    private var styleMenu: some View {
+        menu(styleName, help: "段落樣式：正文、標題、引用（標題 1 會開始新投影片）") {
+            Button("正文") { model.formatParagraph("") }
+            Button("標題 1（⌥⌘1）") { model.formatParagraph("# ") }
+            Button("標題 2（⌥⌘2）") { model.formatParagraph("## ") }
+            Button("標題 3（⌥⌘3）") { model.formatParagraph("### ") }
+            Button("引用（⌥⌘Q）") { model.formatParagraph("> ") }
+        }
+        .frame(minWidth: 44, alignment: .leading)
+    }
+
+    private var typefaceMenu: some View {
+        menu(typefaceName, help: "字體（Word 與投影片都適用）") {
+            ForEach(typefaces, id: \.1) { name, family in
+                Button(name) { model.setFont(family) }
+            }
+            Divider()
+            Button("回到預設字體") { model.setFont(nil) }
+        }
+        .frame(minWidth: 52, alignment: .leading)
+    }
+
+    @ViewBuilder private var sizeControls: some View {
+        Button { model.stepFontSize(-1) } label: { Image(systemName: "textformat.size.smaller") }.help("字號縮小")
+        Menu {
+            ForEach(DemoWorkspace.fontSizes, id: \.self) { pt in Button("\(pt) pt") { model.setFontSize(pt) } }
+            Divider()
+            Button("回到段落字號") { model.setFontSize(nil) }
+        } label: { Text("\(model.pickedFontSize)").font(mono(12, .semibold)).frame(minWidth: 22) }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("選取文字的字號（Word 與投影片都適用）")
+        Button { model.stepFontSize(1) } label: { Image(systemName: "textformat.size.larger") }.help("字號放大")
+    }
+
+    // Shortcuts live in the 格式 menu so they work in every view and text field.
+    @ViewBuilder private func marks(scripts: Bool) -> some View {
+        Button { model.toggleInline("**") } label: { Image(systemName: "bold") }.help("粗體（⌘B）· 未選取時套用整段")
+        Button { model.toggleInline("*") } label: { Image(systemName: "italic") }.help("斜體（⌘I）· 未選取時套用整段")
+        Button { model.toggleWrap("<u>", "</u>") } label: { Image(systemName: "underline") }.help("底線（⌘U）")
+        Button { model.toggleInline("~~") } label: { Image(systemName: "strikethrough") }.help("刪除線（⇧⌘X）")
+        if scripts {
+            Button { model.toggleScript("sup") } label: { Image(systemName: "textformat.superscript") }.help("上標（⌃⌘=）")
+            Button { model.toggleScript("sub") } label: { Image(systemName: "textformat.subscript") }.help("下標（⌃⌘-）")
+        }
+    }
+
+    private var highlightMenu: some View {
+        Menu {
+            ForEach(highlights, id: \.1) { name, hex in
+                Button { model.setHighlight(hex) } label: { Label { Text(name) } icon: { Image(nsImage: swatch(hex)) } }
+            }
+            Divider()
+            Button("移除螢光") { model.setHighlight(nil) }
+        } label: { Label { Text("螢光") } icon: { Image(nsImage: markGlyph) } }
+        .labelStyle(.titleAndIcon)
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("螢光標記（⇧⌘H 黃色）")
+    }
+
+    private var colourMenu: some View {
+        Menu {
+            Section("標準色") {
+                ForEach(brightColors, id: \.1) { name, hex in
+                    Button { model.setColor(hex) } label: { Label { Text(name) } icon: { Image(nsImage: swatch(hex)) } }
+                }
+            }
+            Section("沉穩色") {
+                ForEach(textColors, id: \.1) { name, hex in
+                    Button { model.setColor(hex) } label: { Label { Text(name) } icon: { Image(nsImage: swatch(hex)) } }
+                }
+            }
+            Divider()
+            Button("移除顏色") { model.setColor(nil) }
+        } label: { Label { Text("顏色") } icon: { Image(nsImage: colourGlyph) } }
+        .labelStyle(.titleAndIcon)
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("文字顏色")
+    }
+
+    private var clear: some View { word("清除格式", help: "清除格式（⌃⌘0）") { model.clearFormatting() } }
+
+    private var link: some View {
+        Button { model.toggleLink() } label: { Label("連結", systemImage: "link").labelStyle(.titleAndIcon) }.help("連結（⌘K）· 再按一次取消")
+    }
+
+    /// What goes into a paper only: Word's Insert tab.
+    @ViewBuilder private var inserts: some View {
+        Text("插入").font(mono(10.5)).foregroundStyle(muted)
+        Button { model.toggleLink() } label: { Image(systemName: "link") }.help("連結（⌘K）· 再按一次取消")
+        menu("表格", help: "表格 · Tab 移到下一格") {
+            Button("插入表格") { model.insertTable() }
+            Divider()
+            Button("在下方新增列") { model.addTableRow() }
+            Button("在右側新增欄") { model.addTableColumn() }
+            Divider()
+            Button("刪除列") { model.deleteTableRow() }
+            Button("刪除欄") { model.deleteTableColumn() }
+        }
+        word("分頁", help: "從這裡換到下一頁（投影片也從這裡換頁）") { model.insertPageBreak() }
+        word("註腳", help: "插入註腳（⌥⌘F）") { model.insertFootnote() }
+        menu("題注", help: "插入題注 · 自動編號") {
+            Button("圖題（圖 1：…）") { model.insertCaption("圖") }
+            Button("表題（表 1：…）") { model.insertCaption("表") }
+        }
+        word("目錄", help: "插入目錄") { model.insertContents() }
+        Button {
+            NSApp.sendAction(#selector(NSTextView.performFindPanelAction(_:)), to: nil, from: FindTag())
+        } label: { Image(systemName: "magnifyingglass") }.help("尋找與取代（⌘F）")
+    }
+
+    @ViewBuilder private var lists: some View {
+        Button { model.formatParagraph("- ") } label: { Image(systemName: "list.bullet") }.help("項目符號（⇧⌘8）")
+        Button { model.toggleNumbered() } label: { Image(systemName: "list.number") }.help("編號清單（⇧⌘7）")
+    }
+
+    @ViewBuilder private var indents: some View {
+        Button { model.indent(by: -1) } label: { Image(systemName: "decrease.indent") }.help("減少縮排（⌘[）")
+        Button { model.indent(by: 1) } label: { Image(systemName: "increase.indent") }.help("增加縮排（⌘]）")
+    }
+
+    /// Alignment of the picked slide boxes, on the slide only (the paper keeps its own).
+    @ViewBuilder private var slideAlign: some View {
+        let now = model.slideAlignNow
+        ForEach([("left", "text.alignleft", "靠左"), ("center", "text.aligncenter", "置中"), ("right", "text.alignright", "靠右")], id: \.0) { value, icon, name in
+            Button { model.alignOnSlide(value) } label: { Image(systemName: icon) }
+                .buttonStyle(BarButton(on: now == value)).help("\(name)：選取的文字框（只改投影片）")
+                .disabled(now == nil)
+        }
+    }
+
+    private var defaultSizes: some View {
+        Button { defaults.toggle() } label: { Text("預設字號").font(.system(size: 12, weight: .medium)) }
+            .help("整份文件的標題、小標、正文字號")
+            .popover(isPresented: $defaults, arrowEdge: .bottom) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("整份文件的預設字號").font(.system(size: 12, weight: .semibold))
+                    size("標題", 0)
+                    size("小標", 1)
+                    size("正文", 2)
+                    Text("投影片用這些字號；選取文字可另外設定").font(.system(size: 10.5)).foregroundStyle(muted)
+                }.padding(14).buttonStyle(.plain)
+            }
     }
 
     /// The style of the paragraph at the caret, by its Markdown prefix.

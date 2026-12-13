@@ -595,6 +595,25 @@ extension DemoWorkspace {
     }
 
     /// Align text on its slide only; the paper keeps its own alignment. nil or "left" is the default.
+    /// The text boxes the slide format commands act on: the one being edited, or those picked.
+    private var alignTargets: [SlideBlock] {
+        let blocks = slideTargets?.blocks ?? pickedBlocks
+        return blocks.filter { $0.role != "image" && $0.role != "table" && !$0.fixed && $0.length > 0 && $0.shape == nil }
+    }
+
+    /// The alignment the picked slide boxes share ("left" when none is set); nil with none picked.
+    var slideAlignNow: String? {
+        let found = Set(alignTargets.map { $0.align ?? "left" })
+        return found.isEmpty ? nil : found.count == 1 ? found.first : ""
+    }
+
+    /// Align the picked slide boxes, on the slide only.
+    func alignOnSlide(_ value: String) {
+        let blocks = alignTargets
+        guard !blocks.isEmpty else { return }
+        setSlideAlign(blocks, value, document: document)
+    }
+
     func setSlideAlign(_ blocks: [SlideBlock], _ value: String?, document expected: UUID) {
         guard canWrite, expected == document else { return }
         let value = value == "left" ? nil : value
