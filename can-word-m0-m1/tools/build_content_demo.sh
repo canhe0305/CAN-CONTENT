@@ -24,7 +24,7 @@ fi
 
 export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-14.0}
 cargo build --release --locked -p can-engine-ffi -p can-cli
-swift build --disable-sandbox --package-path apps/desktop -c "$configuration" --product CanWord
+swift build --disable-sandbox --package-path apps/desktop -c "$configuration" --product CanContent
 swift_bin=$(swift build --disable-sandbox --package-path apps/desktop -c "$configuration" --show-bin-path)
 
 scratch=$(mktemp -d /tmp/can-content-build.XXXXXX)
@@ -40,8 +40,8 @@ cp apps/desktop/Info.plist "$bundle/Contents/Info.plist"
     -c 'Set :CFBundleExecutable CanContent' \
     -c 'Set :CFBundleIdentifier app.can.content' \
     -c 'Set :CFBundleIconFile ContentIcon' \
-    -c 'Set :CFBundleShortVersionString 0.3.11' \
-    -c 'Set :CFBundleVersion 14' \
+    -c 'Set :CFBundleShortVersionString 0.3.12' \
+    -c 'Set :CFBundleVersion 15' \
     -c 'Set :CFBundleURLTypes:0:CFBundleURLName app.can.content' \
     -c 'Set :CFBundleURLTypes:0:CFBundleURLSchemes:0 cancontent' \
     -c 'Set :CFBundleDocumentTypes:0:LSHandlerRank Alternate' \
@@ -58,7 +58,7 @@ for t in data['CFBundleDocumentTypes']:
 data['CFBundleDocumentTypes'].append(dict(CFBundleTypeName='PowerPoint',CFBundleTypeRole='Editor',LSHandlerRank='Alternate',CFBundleTypeExtensions=['pptx'],LSItemContentTypes=['org.openxmlformats.presentationml.presentation']))
 p.write_bytes(plistlib.dumps(data))
 PLIST
-cp "$swift_bin/CanWord" "$bundle/Contents/MacOS/CanContent"
+cp "$swift_bin/CanContent" "$bundle/Contents/MacOS/CanContent"
 if [ "$configuration" = release ]; then
     strip -x "$bundle/Contents/MacOS/CanContent"
 fi

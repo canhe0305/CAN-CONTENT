@@ -372,16 +372,6 @@ struct ContentEngine: Sendable {
             _ = try sample.pin("working-note", from: first.revision.id,
                                range: start..<(start + first.text[sentence].utf8.count))
         }
-        // Only seed the disposable sample. Existing and imported workspaces
-        // acquire writable objects solely through an explicit user selection.
-        let current = try sample.inspect(branch: "main").snapshot
-        for (key, phrase) in [("sound", "展覽現場的聲音"), ("notes", "散落的訪談句子"),
-                              ("observations", "回程時才補寫的觀察"), ("proposal", "展覽提案")] {
-            if let range = current.text.range(of: phrase) {
-                _ = try sample.shareSelection(key, branch: "main", revision: current.revision.id,
-                                              range: NSRange(range, in: current.text))
-            }
-        }
         try sample.verify()
         sample.session.close()
         do {
@@ -443,92 +433,19 @@ struct RevisionDetail: Sendable {
     let origin: ContentOrigin
 }
 
-struct MappedObject: Decodable, Identifiable, Sendable {
-    enum Kind: String, Decodable, Sendable {
-        case text, cell
-        case textBox = "text-box"
-    }
-
-    let id: String
-    let link: String
-    let kind: Kind
-    let branch: String?
-    let writable: Bool
+/// One picture position from the layout of earlier versions. Kept unchanged when pictures are saved.
+struct BoxPosition: Codable, Equatable, Sendable {
+    let row, col, page, x, y: Int
 }
 
-struct ObjectProjection: Decodable, Sendable {
-    let object: MappedObject
-    let source: Quote
-    let editable: Bool
-}
-
-extension ContentEngine {
-    func bindObject(to quote: Quote, kind: MappedObject.Kind, writeSource: Bool = false) throws -> ObjectProjection {
-        var args = [quote.address, "--kind", kind.rawValue]
-        if writeSource {
-            guard let revision = quote.selection?.revision else { throw DemoError.invalidSelection }
-            args += ["--write-source", "--expected", revision]
-        }
-        return try call("bind-object", args)
-    }
-
-    func mappedObjects() throws -> [MappedObject] {
-        struct List: Decodable { let objects: [MappedObject] }
-        let result: List = try call("objects")
-        return result.objects
-    }
-
-    func projectObject(_ id: String, at revision: String? = nil) throws -> ObjectProjection {
-        var args = [id]
-        if let revision { args += ["--revision", revision] }
-        return try call("project", args)
-    }
-
-    /// Use the actual displayed version. Never fetch a newer head to retry a stale draft.
-    func editObject(_ view: ObjectProjection, range: NSRange? = nil, text: String) throws -> ObjectProjection {
-        guard view.editable, let revision = view.source.selection?.revision else { throw DemoError.invalidSelection }
-        var args = [view.object.id, "--expected", revision, "--text", text]
-        if let range {
-            guard range.location != NSNotFound, range.location >= 0, range.length >= 0,
-                  range.length <= Int.max - range.location else { throw DemoError.invalidSelection }
-            args += ["--start-utf16", String(range.location), "--end-utf16", String(NSMaxRange(range))]
-        }
-        return try call("edit-object", args)
-    }
-}
-
-struct Placement: Codable, Identifiable, Equatable, Sendable {
-    let id: String
-    var page: Int
-    var x: Int
-    var y: Int
-}
-
-struct BranchForm: Decodable, Sendable {
-    let revision: String
+struct SheetLayout: Decodable, Sendable {
     let version: Int
-    let items: [Placement]
-    let projections: [ObjectProjection]
+    let items: [BoxPosition]
 }
 
-extension ContentEngine {
-    func branchForm(branch: String, revision: String) throws -> BranchForm {
-        try call("form", ["--branch", branch, "--expected", revision])
-    }
-
-    func shareSelection(_ name: String, branch: String, revision: String, range: NSRange) throws -> BranchForm {
-        let bytes = try byteRange(revision: revision, selection: range)
-        return try call("share", ["--branch", branch, "--expected", revision, "--name", name,
-                                  "--start", String(bytes.lowerBound), "--end", String(bytes.upperBound)])
-    }
-
-    func saveLayout(branch: String, form: BranchForm, items: [Placement]) throws -> Int {
-        struct LayoutResult: Decodable { let version: Int }
-        let json = String(decoding: try JSONEncoder().encode(items), as: UTF8.self)
-        let result: LayoutResult = try call("save-layout", ["--branch", branch, "--expected", form.revision,
-                                                            "--base", String(form.version), "--items", json])
-        return result.version
-    }
+struct SheetCommit: Decodable, Sendable {
+    let revision: Revision
+    let version: Int
 }
 
 extension ContentEngine {

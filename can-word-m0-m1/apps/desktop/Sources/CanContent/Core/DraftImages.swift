@@ -114,7 +114,7 @@ extension DemoWorkspace {
     }
 
     func chooseImages() {
-        guard canWrite, mode != .table, form == nil else { return }
+        guard canWrite else { return }
         let panel=NSOpenPanel()
         panel.allowedContentTypes=[.png,.jpeg,.heic,.tiff]
         panel.allowsMultipleSelection=true
@@ -122,26 +122,16 @@ extension DemoWorkspace {
         if panel.runModal() == .OK { insertImages(panel.urls) }
     }
 
-    func insertImages(_ urls:[URL], point:CGPoint? = nil) {
-        guard canWrite, mode != .table, form == nil, !urls.isEmpty else { return }
+    func insertImages(_ urls:[URL]) {
+        guard canWrite, !urls.isEmpty else { return }
         do {
             guard urls.count <= 12 else { throw DemoError.engine(code:"limit",message:"每次最多插入 12 張圖片。") }
             let tags=try urls.map { try media.stage($0) }
-            if mode == .canvas {
-                for (n,tag) in tags.enumerated() {
-                    let cell=Cell(row:sheet.nextRow,col:0)
-                    let slot=BoxPosition.slot(sheet.boxes(positions).filter{$0.page == activeCanvasPage}.count)
-                    let x=point.map { Int($0.x) - 350 + n*36 } ?? slot.x
-                    let y=point.map { Int($0.y) - 90 + n*36 } ?? slot.y
-                    editCell(cell,text:tag,position:BoxPosition(cell,page:activeCanvasPage,x:x,y:y))
-                }
-            } else {
-                let offset=min(max(0,selection.location),draft.utf16.count)
-                guard let at=Range(NSRange(location:offset,length:0),in:draft)?.lowerBound else { throw DemoError.invalidSelection }
-                let block=Self.imageBlock(tags,before:String(draft[..<at].suffix(1)),after:String(draft[at...].prefix(1)))
-                draft.insert(contentsOf:block,at:at)
-                selection=NSRange(location:offset+block.utf16.count,length:0)
-            }
+            let offset=min(max(0,selection.location),draft.utf16.count)
+            guard let at=Range(NSRange(location:offset,length:0),in:draft)?.lowerBound else { throw DemoError.invalidSelection }
+            let block=Self.imageBlock(tags,before:String(draft[..<at].suffix(1)),after:String(draft[at...].prefix(1)))
+            draft.insert(contentsOf:block,at:at)
+            selection=NSRange(location:offset+block.utf16.count,length:0)
             message="已插入 \(tags.count) 張圖片 · ⌘S 儲存至文稿"
         } catch { self.error=error.localizedDescription }
     }
@@ -149,7 +139,7 @@ extension DemoWorkspace {
     /// Drop pictures onto a slide: they become placed objects around the drop point and share that slide.
     /// Placed pictures take no room in the flow, so no other slide changes.
     func dropImages(_ urls: [URL], page: Int, at point: CGPoint) {
-        guard canWrite, mode != .table, form == nil, !urls.isEmpty, slidePlan.pages.indices.contains(page) || slidePlan.pages.isEmpty else { return }
+        guard canWrite, !urls.isEmpty, slidePlan.pages.indices.contains(page) || slidePlan.pages.isEmpty else { return }
         do {
             guard urls.count <= 12 else { throw DemoError.engine(code:"limit",message:"每次最多插入 12 張圖片。") }
             var lines: [String] = []

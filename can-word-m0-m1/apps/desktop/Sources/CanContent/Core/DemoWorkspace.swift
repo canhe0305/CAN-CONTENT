@@ -2,19 +2,12 @@ import AppKit
 import Observation
 import UniformTypeIdentifiers
 
-enum ContentMode: String, CaseIterable {
-    case text = "文字"
-    case table = "表格"
-    case canvas = "畫布"
-}
-
 enum NamingAction: String, Identifiable {
-    case branch, checkpoint, reference, live, independent, external, share
+    case branch, checkpoint, reference, live, independent, external
 
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .share: "加入引用片段，允許回寫來源"
         case .branch: "建立分支"
         case .checkpoint: "命名版本"
         case .reference: "固定引用選區"
@@ -25,7 +18,6 @@ enum NamingAction: String, Identifiable {
     }
     var placeholder: String {
         switch self {
-        case .share: "例如 budget"
         case .branch: "例如 new-draft"
         case .checkpoint: "例如 V2"
         case .reference: "例如 opening-line"
@@ -40,19 +32,14 @@ enum NamingAction: String, Identifiable {
 final class DemoWorkspace {
     private(set) var engine: ContentEngine
     var catalog = Catalog(branches: [], checkpoints: [], references: [])
-    var mode = ContentMode.text
     /// Bumped by formatting commands; slide text fields end editing when it changes.
     var formatEpoch = 0
-    var form: BranchForm?
-    private(set) var sheet = FreeSheet("")
-    private(set) var positions: [Cell: BoxPosition] = [:]
-    private var savedPositions: [Cell: BoxPosition] = [:]
-    private var sheetVersion: Int?
-    private func resetSheet() {
-        sheet = FreeSheet("")
-        positions = [:]
-        savedPositions = [:]
-        sheetVersion = nil
+    /// Pictures are committed with the asset layout of earlier versions; its items are kept as they are.
+    private var assetVersion: Int?
+    private var assetItems: [BoxPosition] = []
+    private func resetAssets() {
+        assetItems = []
+        assetVersion = nil
     }
     var branch = "main"
     var snapshot: ContentSnapshot?
@@ -98,7 +85,6 @@ final class DemoWorkspace {
     var busy = false
     var media = DraftImages()
     var documentNames: [String:String] = [:]
-    var activeCanvasPage = 0
     var titleKey: String { "content.labels." + engine.workspace.path }
     var activeKey: String { "content.last." + engine.workspace.path }
     var message = ""
@@ -114,11 +100,11 @@ final class DemoWorkspace {
     }
     var dirty: Bool {
         guard let snapshot else { return false }
-        return positions != savedPositions || !snapshot.text.utf8.elementsEqual(draft.utf8)
+        return !snapshot.text.utf8.elementsEqual(draft.utf8)
     }
     var canWrite: Bool { isHead && !busy }
     var canSave: Bool { canWrite && dirty }
-    var canPin: Bool { mode == .text && snapshot != nil && !dirty && !busy && selection.length > 0 }
+    var canPin: Bool { snapshot != nil && !dirty && !busy && selection.length > 0 }
     var title: String {
         documentNames[branch] ?? draft.split(whereSeparator: { $0.isNewline }).first.map {
             String($0.drop(while: { $0 == "#" || $0 == " " }).prefix(42))
@@ -163,8 +149,6 @@ final class DemoWorkspace {
         }) else { return }
         self.engine = engine
         documentNames = UserDefaults.standard.dictionary(forKey: titleKey) as? [String:String] ?? [:]
-        mode = .text
-        form = nil
         self.catalog = catalog
         branch = active ?? "main"
         self.quote = quote
@@ -173,7 +157,7 @@ final class DemoWorkspace {
         if let page {
             show(page)
         } else {
-            resetSheet()
+            resetAssets()
             snapshot = nil
             detail = nil
             history = []
@@ -215,26 +199,20 @@ final class DemoWorkspace {
         // A placed picture ends with a position title, so match the path as well as the plain form.
         let pending = media.pending.filter { text.contains("](" + $0 + ")") || text.contains("](" + $0 + " \"can:") }
         let root = media.root
-        if !pending.isEmpty && sheetVersion == nil {
+        if !pending.isEmpty && assetVersion == nil {
             guard let layout = await perform({ try engine.sheetLayout(branch: branch, revision: current.revision.id) }) else { return false }
-            sheetVersion = layout.version
-            positions = Dictionary(uniqueKeysWithValues: layout.items.map { ($0.id, $0) })
-            savedPositions = positions
+            assetVersion = layout.version
+            assetItems = layout.items
         }
-        if (positions != savedPositions || !pending.isEmpty), let version = sheetVersion {
-            let items = positions.values.sorted { ($0.row, $0.col) < ($1.row, $1.col) }
+        if !pending.isEmpty, let version = assetVersion {
+            let items = assetItems
             guard let result = await perform({
                 try engine.saveSheet(branch: branch, revision: current.revision.id, base: version,
                                      items: items, patch: patch, imageRoot: root, images: pending)
             }) else { return false }
             media.committed(pending)
-            sheetVersion = result.version
-            savedPositions = positions
+            assetVersion = result.version
             revision = result.revision
-            if patch == nil {
-                message = "已儲存畫布位置 · 文字版本不變"
-                return true
-            }
         } else {
             guard let patch else { return true }
             guard let saved = await perform({
@@ -256,122 +234,10 @@ final class DemoWorkspace {
         return true
     }
 
-    func switchForm(_ next: ContentMode) async {
-        guard canWrite, let current = snapshot else { return }
-        if next == .canvas, sheetVersion == nil {
-            let engine = engine
-            let branch = branch
-            guard let layout = await perform({
-                try engine.sheetLayout(branch: branch, revision: current.revision.id)
-            }) else { return }
-            sheetVersion = layout.version
-            positions = Dictionary(uniqueKeysWithValues: layout.items.map { ($0.id, $0) })
-            savedPositions = positions
-        }
-        if next != .text && (mode == .text || form != nil) { sheet = FreeSheet(draft) }
-        form = nil
-        mode = next
-        selection = NSRange(location: 0, length: 0)
-    }
-
-    func editCell(_ cell: Cell, text: String, position: BoxPosition? = nil) {
-        guard canWrite, mode != .text, form == nil else { return }
-        do {
-            // A canvas box owns exactly one address. Pasting prose must not overwrite nearby cells.
-            let value = mode == .canvas && text.contains(where: { $0.isNewline || $0 == "\t" })
-                ? String(text.map { $0.isNewline || $0 == "\t" ? " " : $0 }) : text
-            try sheet.put(value, at: cell)
-            draft = sheet.text
-            if let position, !sheet.value(cell).isEmpty { moveBox(position) }
-        } catch { self.error = error.localizedDescription }
-    }
-
-    func moveBox(_ item: BoxPosition) {
-        guard canWrite, mode == .canvas, form == nil, sheetVersion != nil else { return }
-        positions[item.id] = item
-    }
-
-    func resetPositions() {
-        guard canWrite, mode == .canvas, form == nil, sheetVersion != nil else { return }
-        positions = [:]
-    }
-
-    func switchLinkedForm(_ next: ContentMode) async {
-        guard !busy, next != .text, let current = snapshot else { return }
-        guard isHead, !dirty else {
-            error = "請先儲存文字並回到分支最新版本。"
-            return
-        }
-        let engine = engine
-        let branch = branch
-        guard let result = await perform({
-            try engine.branchForm(branch: branch, revision: current.revision.id)
-        }) else { return }
-        form = result
-        mode = next
-        selection = NSRange(location: 0, length: 0)
-    }
-
-    func saveLayout(_ items: [Placement], base: BranchForm) async {
-        guard !busy, let form, base.version == form.version, base.items == form.items,
-              base.revision == snapshot?.revision.id, !dirty, items != base.items else { return }
-        let engine = engine
-        let branch = branch
-        guard let version = await perform({
-            try engine.saveLayout(branch: branch, form: base, items: items)
-        }) else { return }
-        let views = Dictionary(uniqueKeysWithValues: base.projections.map { ($0.object.id, $0) })
-        self.form = BranchForm(revision: base.revision, version: version, items: items,
-                               projections: items.compactMap { views[$0.id] })
-        message = "已儲存布局 · 文字版本不變"
-    }
-
-    func commitObject(_ view: ObjectProjection, text: String) async -> Bool {
-        guard !busy, isHead, !dirty, view.editable, view.object.branch == branch,
-              let revision = snapshot?.revision.id, view.source.selection?.revision == revision,
-              let old = view.source.text else { return false }
-        guard let patch = ContentPatch.between(old, text) else { return true }
-        let engine = engine
-        let active = mode
-        let branch = branch
-        let range = NSRange(location: patch.start, length: patch.end - patch.start)
-        guard let _ = await perform({ try engine.editObject(view, range: range, text: patch.text) }) else {
-            return false
-        }
-        // A committed edit must not be retried if the subsequent read fails.
-        mode = .text
-        form = nil
-        guard let (catalog, page) = await perform({
-            (try engine.catalog(), try engine.inspect(branch: branch))
-        }) else {
-            message = "已寫入來源，請重新讀取分支"
-            return true
-        }
-        self.catalog = catalog
-        show(page)
-        if let name = quote?.name { await selectQuote(name) }
-        await switchLinkedForm(active)
-        message = "已更新來源及共用內容"
-        return true
-    }
-
     func runAction(_ action: NamingAction, name: String) async {
         guard !busy, let current = snapshot else { return }
         let engine = engine
         switch action {
-        case .share:
-            guard canPin, isHead else { return }
-            let branch = branch
-            let selected = selection
-            guard let result = await perform({
-                try engine.shareSelection(name, branch: branch, revision: current.revision.id, range: selected)
-            }) else { return }
-            form = result
-            mode = .table
-            selection = NSRange(location: 0, length: 0)
-            quote = result.projections.first(where: { $0.source.name == name })?.source
-            if let refreshed = await perform({ try engine.catalog() }) { catalog = refreshed }
-            message = "已加入引用片段 · 修改數值會更新來源"
         case .branch:
             guard await prepareToNavigate() else { return }
             // Save-and-continue branches from the newly committed head.
@@ -481,8 +347,6 @@ final class DemoWorkspace {
         guard let revision = await perform({
             try engine.updateEmbeds(operation, branch: branch, base: base.revision.id, arguments: arguments)
         }) else { return }
-        mode = .text
-        form = nil
         snapshot = ContentSnapshot(revision: revision, text: base.text)
         history.insert(revision, at: 0)
         catalog = Catalog(
@@ -715,12 +579,9 @@ final class DemoWorkspace {
     }
 
     private func open(_ snapshot: ContentSnapshot) {
-        mode = .text
-        form = nil
-        resetSheet()
+        resetAssets()
         self.snapshot = snapshot
         media = DraftImages()
-        activeCanvasPage = 0
         UserDefaults.standard.set(branch, forKey:activeKey)
         document = UUID()
         draft = snapshot.text

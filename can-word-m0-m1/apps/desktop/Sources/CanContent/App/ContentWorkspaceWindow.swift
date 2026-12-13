@@ -20,7 +20,6 @@ public enum ContentWorkspaceWindow {
         await loading?.value
         guard let model=controller?.model else{return}
         if ["png","jpeg","jpg","heic","tiff"].contains(file.pathExtension.lowercased()) {
-            if model.mode == .table {await model.switchForm(.text)}
             model.insertImages([file])
         } else {await model.importFile(file)}
     }

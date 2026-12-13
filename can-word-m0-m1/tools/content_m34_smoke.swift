@@ -34,11 +34,9 @@ struct ImageSmoke {
         let restored=DemoWorkspace(engine:ContentEngine(workspace:engine.workspace))
         await restored.start()
         try check(restored.draft == m.draft,"reopen")
-        await restored.switchForm(.canvas)
-        let cell=Cell(row:restored.sheet.nextRow,col:0)
-        restored.insertImages([fixture],point:CGPoint(x:800,y:320))
-        try check(restored.positions[cell]?.x==450,"canvas coordinates")
-        try check(await restored.save(),"atomic canvas save")
+        restored.selection=NSRange(location:restored.draft.utf16.count,length:0)
+        restored.insertImages([fixture])
+        try check(await restored.save(),"second picture save")
         m.insertImages([fixture])
         try check(!(await m.save()) && m.dirty && m.media.pending.count == 1,"reject stale drop")
         let last=restored.snapshot!.revision.id
@@ -47,10 +45,9 @@ struct ImageSmoke {
         let other=root.appendingPathComponent("restore")
         _ = try engine.restore(archive,to:other)
         let recovered=ContentEngine(workspace:other)
-        let layout=try recovered.sheetLayout(branch:"main",revision:last)
         let copy=try recovered.projection(branch:"main",revision:last)
         let folder=copy.markdownURL.deletingLastPathComponent().appendingPathComponent("assets")
-        try check(try fm.contentsOfDirectory(atPath:folder.path).count == 2 && layout.items.count == 1,"restore assets + positions")
+        try check(try fm.contentsOfDirectory(atPath:folder.path).count == 2,"restore assets")
         try engine.importFile(initial,branch:"slides")
         let imported=try engine.inspect(branch:"slides").snapshot
         let originalCopy=root.appendingPathComponent("same.pptx")
@@ -62,6 +59,6 @@ struct ImageSmoke {
         try engine.exportSlides(revision:changed.id,to:out,rebuild:false)
         try engine.importFile(out,branch:"readback")
         try check(try engine.inspect(branch:"readback").snapshot.text==edited,"patch round trip")
-        print("OK · blank workspace, Unicode, PNG, save, remove original, reopen, DOCX, canvas image and position, stale CAS, backup and restore, PPTX original and patch")
+        print("OK · blank workspace, Unicode, PNG, save, remove original, reopen, DOCX, second picture, stale CAS, backup and restore, PPTX original and patch")
     }
 }
