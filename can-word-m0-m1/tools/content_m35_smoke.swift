@@ -302,6 +302,22 @@ struct SlidesSmoke {
         step { model.placeObject(lines,at:CGRect(x:80,y:300,width:500,height:80),document:model.document) }
         try check(model.draft == "# 段落\n\n第一行文字\n第二行文字 <!-- can:80,300,500,80 -->\n\n下一段\n","place multi-line paragraph")
         try check(model.slidePlan.pages[0].contains(where:{ $0.placed && $0.x == 80 && $0.text.hasPrefix("第一行") }),"multi-line paragraph is placed")
-        print("OK · dual editing, Unicode, CRLF, list, stale document, multi-image flow, free image and text placement, moving between slides, bold, italic, numbering, style sizes, several pictures per slide, automatic rebuild, save, reopen, DOCX, PPTX readback, new slide, Word marks, headings 3–6, tables, page breaks, multi-line paragraphs, strikethrough, underline, scripts, colour, links, Word view marks, undo across views, object copy, paste and delete, footnotes, quotes, contents, captions, tables, paragraph and page settings, highlight, clear formatting, outline, multi-line box placement")
+        // The caret at the end of a box over two lines (as after editing it on a slide): bold takes the whole box.
+        let box = model.slidePlan.pages[0].first(where:{ $0.text.hasPrefix("第一行") })!
+        model.selection = NSRange(location: box.end, length: 0)
+        step { model.toggleInline("**") }
+        try check(model.draft.contains("**第一行文字\n第二行文字** <!-- can:80,300,500,80 -->"),"bold a multi-line box from its end")
+        // Condense a slide: a paragraph kept in Word only goes to the speaker notes, and comes back.
+        step { model.draft = "# 題目\n\n重點\n\n完整的論證。\n" }
+        let long = model.slidePlan.fields(0).first(where:{ $0.text == "完整的論證。" })!
+        step { model.keepInWord(long, true, document: model.document) }
+        try check(model.draft == "# 題目\n\n重點\n\n完整的論證。 <!-- can:notes -->\n","keep a paragraph in Word only")
+        try check(!model.slidePlan.fields(0).contains(where:{ $0.text == "完整的論證。" }) && model.slidePlan.notes(0).map(\.text) == ["完整的論證。"],"notes leave the slide")
+        let note = model.slidePlan.notes(0)[0]
+        step { model.keepInWord(note, false, document: model.document) }
+        try check(model.draft == "# 題目\n\n重點\n\n完整的論證。\n" && model.slidePlan.notes(0).isEmpty,"put a note back on the slide")
+        model.undo.undo()
+        try check(model.draft.hasSuffix("完整的論證。 <!-- can:notes -->\n"),"undo puts it back in the notes")
+        print("OK · dual editing, Unicode, CRLF, list, stale document, multi-image flow, free image and text placement, moving between slides, bold, italic, numbering, style sizes, several pictures per slide, automatic rebuild, save, reopen, DOCX, PPTX readback, new slide, Word marks, headings 3–6, tables, page breaks, multi-line paragraphs, strikethrough, underline, scripts, colour, links, Word view marks, undo across views, object copy, paste and delete, footnotes, quotes, contents, captions, tables, paragraph and page settings, highlight, clear formatting, outline, multi-line box placement and formatting, speaker notes")
     }
 }

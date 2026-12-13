@@ -6,22 +6,19 @@ import SwiftUI
 /// `<sup>`, `<sub>`, colour spans, links, `1.` lists, and one style line for sizes.
 extension DemoWorkspace {
     /// The current paragraph as (line range without the newline, text range after any prefix and before any position marker).
-    private func paragraph() -> (line: NSRange, text: NSRange)? {
-        guard selection.location <= draft.utf16.count else { return nil }
-        let source = draft as NSString
-        var line = source.lineRange(for: NSRange(location: selection.location, length: 0))
-        while line.length > 0, let c = Unicode.Scalar(source.character(at: NSMaxRange(line) - 1)), c == "\n" || c == "\r" { line.length -= 1 }
-        if let block = slidePlan.pages.joined().first(where: { $0.source == line.location }), block.role != "image" {
-            return (line, NSRange(location: block.start, length: block.length))
-        }
-        return nil
+    /// The text of the block holding the caret: anywhere from its first character to the end of its
+    /// last line, so a paragraph over several lines (or a slide box being edited) is found too.
+    private func paragraph() -> NSRange? {
+        let at = selection.location
+        guard at <= draft.utf16.count else { return nil }
+        let block = slidePlan.pages.joined().first { $0.role != "image" && $0.length > 0 && $0.source <= at && at <= $0.end }
+        return block.map { NSRange(location: $0.start, length: $0.length) }
     }
 
     /// The selection, or the whole current paragraph's text when nothing is selected.
     private func target() -> NSRange? {
         if selection.length > 0 { return NSMaxRange(selection) <= draft.utf16.count ? selection : nil }
-        guard let p = paragraph(), p.text.length > 0 else { return nil }
-        return p.text
+        return paragraph()
     }
 
     /// Wrap the selection, or the whole current paragraph when nothing is selected, in a marker; unwrap if already wrapped.

@@ -323,7 +323,8 @@ impl<'a> Writer<'a> {
             }
             xml.push_str("</w:footnotes>");
             self.relationship("footnotes", "footnotes.xml", false)?;
-            self.parts.insert("word/footnotes.xml".into(), xml.into_bytes());
+            self.parts
+                .insert("word/footnotes.xml".into(), xml.into_bytes());
             write!(
                 overrides,
                 r#"<Override PartName="/word/footnotes.xml" ContentType="{BASE}footnotes+xml"/>"#
@@ -334,7 +335,10 @@ impl<'a> Writer<'a> {
             self.relationship("settings", "settings.xml", false)?;
             self.parts.insert(
                 "word/settings.xml".into(),
-                format!(r#"{DECL}<w:settings xmlns:w="{W}"><w:updateFields w:val="true"/></w:settings>"#).into_bytes(),
+                format!(
+                    r#"{DECL}<w:settings xmlns:w="{W}"><w:updateFields w:val="true"/></w:settings>"#
+                )
+                .into_bytes(),
             );
             write!(
                 overrides,
@@ -415,7 +419,10 @@ impl<'a> Writer<'a> {
                 };
                 let last = entries.len() - 1;
                 for (index, (level, text)) in entries.iter().enumerate() {
-                    write!(output, r#"<w:p><w:pPr><w:pStyle w:val="TOC{level}"/></w:pPr>"#)?;
+                    write!(
+                        output,
+                        r#"<w:p><w:pPr><w:pStyle w:val="TOC{level}"/></w:pPr>"#
+                    )?;
                     if index == 0 {
                         output.push_str(BEGIN);
                     }
@@ -497,7 +504,9 @@ impl<'a> Writer<'a> {
                         if marks.underline {
                             output.push_str(r#"<w:u w:val="single"/>"#);
                         }
-                        if let Some(bg) = marks.background_rgb.filter(|&c| c != can_format::HIGHLIGHT) {
+                        if let Some(bg) =
+                            marks.background_rgb.filter(|&c| c != can_format::HIGHLIGHT)
+                        {
                             write!(
                                 output,
                                 r#"<w:shd w:val="clear" w:color="auto" w:fill="{bg:06X}"/>"#
@@ -553,7 +562,9 @@ impl<'a> Writer<'a> {
                 Inline::Image(image) => self.image(output, image, false)?,
                 Inline::Footnote(label) => {
                     if !self.notes.contains_key(label) {
-                        return fail(format!("footnote [^{label}] has no text; add a line [^{label}]: …"));
+                        return fail(format!(
+                            "footnote [^{label}] has no text; add a line [^{label}]: …"
+                        ));
                     }
                     let id = match self.note_order.iter().position(|l| l == label) {
                         Some(at) => at + 1,

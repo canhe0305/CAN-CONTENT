@@ -191,21 +191,35 @@ fn with_children(
     remove(&mut xml, "highlight");
     if let Some(c) = highlight {
         let at = [
-            "uLnTx", "uLn", "uFillTx", "uFill", "latin", "ea", "cs", "sym", "hlinkClick",
-            "hlinkMouseOver", "rtl", "extLst",
+            "uLnTx",
+            "uLn",
+            "uFillTx",
+            "uFill",
+            "latin",
+            "ea",
+            "cs",
+            "sym",
+            "hlinkClick",
+            "hlinkMouseOver",
+            "rtl",
+            "extLst",
         ]
         .iter()
         .filter_map(|t| {
             let tag = format!("<{prefix}:{t}");
             xml.match_indices(&tag)
-                .find(|(i, _)| matches!(xml.as_bytes().get(i + tag.len()), Some(b' ' | b'/' | b'>')))
+                .find(|(i, _)| {
+                    matches!(xml.as_bytes().get(i + tag.len()), Some(b' ' | b'/' | b'>'))
+                })
                 .map(|(i, _)| i)
         })
         .min()
         .unwrap_or_else(|| xml.rfind(&close).unwrap_or(xml.len()));
         xml.insert_str(
             at,
-            &format!(r#"<{prefix}:highlight><{prefix}:srgbClr val="{c:06X}"/></{prefix}:highlight>"#),
+            &format!(
+                r#"<{prefix}:highlight><{prefix}:srgbClr val="{c:06X}"/></{prefix}:highlight>"#
+            ),
         );
     }
     remove(&mut xml, "hlinkClick");
@@ -859,6 +873,9 @@ pub fn patch(raw: &[u8], md: &str) -> Result<Vec<u8>> {
             move_frame(edits.entry(&obj.part).or_default(), source, frame, place)?;
             continue;
         }
+        if new[i].ends_with(can_conversion::NOTES) {
+            return fail("moving text to the speaker notes requires a new presentation");
+        }
         let ((was, old_place), (now, new_place)) = (
             can_conversion::marker(old[i]),
             can_conversion::marker(new[i]),
@@ -1131,8 +1148,12 @@ mod tests {
         let marked = md.replace("Hello world", "Hello <mark>bright</mark> world");
         let edited = patch(&raw, &marked).unwrap();
         assert_eq!(inspect(&edited).unwrap().markdown, marked);
-        let xml = String::from_utf8(Package::read_as(&edited, PPTX).unwrap().parts[PART].clone()).unwrap();
-        assert!(xml.contains(r#"<a:highlight><a:srgbClr val="FFFF00"/></a:highlight><a:latin"#), "{xml}");
+        let xml = String::from_utf8(Package::read_as(&edited, PPTX).unwrap().parts[PART].clone())
+            .unwrap();
+        assert!(
+            xml.contains(r#"<a:highlight><a:srgbClr val="FFFF00"/></a:highlight><a:latin"#),
+            "{xml}"
+        );
         let fresh = generate(&marked, |_| unreachable!()).unwrap();
         assert_eq!(inspect(&fresh).unwrap().markdown, marked);
     }

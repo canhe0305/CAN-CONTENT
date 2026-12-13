@@ -15,6 +15,8 @@ pub const MAX_PICTURES: usize = 4;
 
 /// An explicit slide break that Word and DOCX do not show (`---` is a visible rule in Word).
 pub const PAGE: &str = "<!-- can:page -->";
+/// Trailing mark of a paragraph kept in Word only: off the slide, in the speaker notes.
+pub const NOTES: &str = " <!-- can:notes -->";
 
 /// A Markdown image line. A free position on the slide is kept in the image title as
 /// `"can:x,y,w,h"` (points on the 960 × 540 slide); Word readers ignore the title.
@@ -430,6 +432,9 @@ pub struct Block<'a> {
     /// Shown on the slide but changed only in Word: tables and Word image directives.
     #[serde(skip_serializing_if = "no")]
     pub fixed: bool,
+    /// Kept in Word only: not on the slide, but in its speaker notes (the slide condenses the text).
+    #[serde(skip_serializing_if = "no")]
+    pub notes: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub picture: Option<Picture>,
     #[serde(skip)]
@@ -476,16 +481,24 @@ fn rows(weight: i64, size: i64, width: i64) -> i64 {
 }
 
 fn layout(page: &mut [Block<'_>]) -> bool {
-    let title = page[0].role.starts_with('h');
+    // Notes take no room on the slide.
+    let title = page
+        .iter()
+        .find(|b| !b.notes)
+        .is_some_and(|b| b.role.starts_with('h'));
     let pictures = page
         .iter()
         .filter(|b| b.role == "image" && !b.placed)
         .count() as i64;
     let image = pictures > 0;
-    let alone = page.iter().filter(|b| !b.placed).count() as i64 == pictures + i64::from(title);
+    let alone =
+        page.iter().filter(|b| !b.placed && !b.notes).count() as i64 == pictures + i64::from(title);
     let mut y = 44;
     let mut slot = 0;
     for b in page {
+        if b.notes {
+            continue;
+        }
         if b.placed {
             if b.role != "image" {
                 // A placed text box grows downward when its text needs more room.
@@ -601,6 +614,13 @@ impl<'a> Pager<'a> {
         }
     }
     fn flush(&mut self) {
+        if !self.current.is_empty() && self.current.iter().all(|b| b.notes) {
+            // Notes with no slide of their own belong to the slide before.
+            if let Some(last) = self.pages.last_mut() {
+                last.append(&mut self.current);
+                return;
+            }
+        }
         if !self.current.is_empty() {
             self.pages.push(std::mem::take(&mut self.current));
             self.full = self.pages.len() >= MAX_SLIDES;
@@ -612,10 +632,13 @@ impl<'a> Pager<'a> {
             return;
         }
         let auto_image = b.role == "image" && !b.placed;
-        if !self.current.is_empty()
+        // Notes before the first object of a slide wait for it rather than make a slide of their own.
+        let shown = self.current.iter().filter(|b| !b.notes).count();
+        if shown > 0
+            && !b.notes
             && (b.role == "h1"
                 || b.role == "h2"
-                || self.current.len() >= 20
+                || shown >= 20
                 || (auto_image
                     && self
                         .current
@@ -665,7 +688,14 @@ struct Builder<'a> {
 impl<'a> Builder<'a> {
     fn block(&self, from: usize, prefix: usize, end: usize, role: &'static str) -> Block<'a> {
         let md = self.ix.md;
-        let (text, place) = marker(&md[from + prefix..end]);
+        let raw = &md[from + prefix..end];
+        let notes =
+            role != "image" && role != "table" && !role.starts_with('h') && raw.ends_with(NOTES);
+        let (text, place) = if notes {
+            (&raw[..raw.len() - NOTES.len()], None)
+        } else {
+            marker(raw)
+        };
         let [h1, h2, body] = self.sizes;
         let size = match role {
             "h1" => h1,
@@ -694,6 +724,7 @@ impl<'a> Builder<'a> {
             cells: Vec::new(),
             marks: Vec::new(),
             fixed: false,
+            notes,
             picture: None,
             weight: 0,
         };
@@ -997,6 +1028,29 @@ fn directive_picture(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn notes_stay_in_word_and_off_the_slide() {
+        let src = "# 題目\n\n重點\n\n很長的論證，只留在 Word。 <!-- can:notes -->\n\n<!-- can:page -->\n\n補充說明 <!-- can:notes -->\n\n## 下一節\n\n內容\n";
+        let p = plan(src);
+        assert_eq!(p.pages.len(), 2);
+        let first = &p.pages[0];
+        fn notes<'a>(page: &[Block<'a>]) -> Vec<&'a str> {
+            page.iter().filter(|b| b.notes).map(|b| b.text).collect()
+        }
+        assert_eq!(notes(first), ["很長的論證，只留在 Word。"]);
+        // After a break, notes wait for the next slide's first object.
+        assert_eq!(notes(&p.pages[1]), ["補充說明"]);
+        assert_eq!(p.pages[1].iter().find(|b| !b.notes).unwrap().text, "下一節");
+        // Notes with no slide after them join the slide before.
+        let end = plan("# 題\n\n文\n\n---\n\n尾註 <!-- can:notes -->\n");
+        assert_eq!(end.pages.len(), 1);
+        assert_eq!(notes(&end.pages[0]), ["尾註"]);
+        // The visible text is laid out as if the notes were not there.
+        let shown = first.iter().find(|b| b.text == "重點").unwrap();
+        assert_eq!(shown.y, plan("# 題目\n\n重點\n").pages[0][1].y);
+        // A heading cannot be a note; the marker is then just text Word ignores.
+        assert!(!plan("# 題 <!-- can:notes -->\n").pages[0][0].notes);
+    }
     #[test]
     fn utf16_spans() {
         let p = plan("# 🌳\r\n\r\n- 文字\r\n---\n## B");

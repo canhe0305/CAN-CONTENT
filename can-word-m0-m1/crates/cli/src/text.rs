@@ -118,9 +118,11 @@ fn render(document: &Document<'_>) -> String {
                 })
                 .collect::<Vec<_>>()
                 .join("\n"),
-            Kind::Toc | Kind::PageBreak | Kind::Float(_) | Kind::Opaque(_) | Kind::Unsupported(_) => {
-                String::new()
-            }
+            Kind::Toc
+            | Kind::PageBreak
+            | Kind::Float(_)
+            | Kind::Opaque(_)
+            | Kind::Unsupported(_) => String::new(),
         };
         if !text.trim().is_empty() {
             parts.push(text);

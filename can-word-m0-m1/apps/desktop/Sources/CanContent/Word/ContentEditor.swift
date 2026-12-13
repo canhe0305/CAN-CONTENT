@@ -11,6 +11,8 @@ struct ContentEditor: NSViewRepresentable {
     let model: DemoWorkspace
     /// The standalone Word view lays the text out on A4 pages, as CAN WORD does.
     var paged = false
+    /// Behind the Slides view: the editor waits, and catches up with text and selection when shown.
+    var hidden = false
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -60,6 +62,7 @@ struct ContentEditor: NSViewRepresentable {
         let coordinator = context.coordinator
         coordinator.parent = self
         view.isEditable = editable
+        if hidden { return }
         if view.paged != paged { view.paged = paged }
         let changedPage = coordinator.document != document
         // Updating a SwiftUI binding must not reset an active IME composition.
@@ -444,7 +447,12 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
     }
 
     override func drawBackground(in rect: NSRect) {
-        guard paged else { return super.drawBackground(in: rect) }
+        guard paged else {
+            super.drawBackground(in: rect)
+            drawKeptInWord(rect)
+            return
+        }
+        defer { drawKeptInWord(rect) }
         let left = textContainerInset.width - A4.marginLeft
         let number: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: NSColor.tertiaryLabelColor]
         for k in 0..<pages {
@@ -466,6 +474,10 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
     }
 
     var figures: [(NSRange, String)] = []
+    /// The height of a picture's line in the Word view: the picture (140) and some air.
+    static let figureLine: CGFloat = 156
+    /// Paragraphs kept in Word only (the slide's speaker notes), marked in the left margin.
+    var keptInWord: [NSRange] = []
     private var quotes: [NSRange] = []
     private var contents: [(NSRange, [(level: Int, text: String)])] = []
     /// Each table's rows (the border row second) and its column edges, for the grid.
@@ -519,6 +531,11 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
         figures.removeAll(keepingCapacity: true)
         quotes.removeAll(keepingCapacity: true)
         contents.removeAll(keepingCapacity: true)
+        let keptBefore = keptInWord
+        defer { if keptInWord != keptBefore { setNeedsDisplay(visibleRect) } }
+        // A partial restyle replaces only the marks inside it; the full one after a pause redoes all.
+        if touched == nil { keptInWord.removeAll(keepingCapacity: true) }
+        else { keptInWord.removeAll { NSIntersectionRange($0, limit).length > 0 || NSMaxRange($0) > storage.length } }
         let headings = plan.pages.joined().filter { $0.length > 0 && ($0.heading || ($0.role == "h3" && $0.level <= 3)) }
             .map { (level: $0.role == "h1" ? 1 : $0.role == "h2" ? 2 : 3, text: $0.runs.map(\.text).joined()) }
         storage.beginEditing()
@@ -527,8 +544,9 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
             for b in page where b.end <= storage.length {
                 if b.role == "image", let path = b.imagePath { figures.append((NSRange(location: b.start, length: b.length), path)) }
                 guard inside(NSRange(location: b.source, length: b.end - b.source)) else { continue }
-                if b.placed && b.role != "image" {
-                    // The slide position comment stays in the text but out of the way.
+                if b.notes { keptInWord.append(NSRange(location: b.start, length: b.length)) }
+                if (b.placed || b.notes) && b.role != "image" {
+                    // The slide position (or notes) comment stays in the text but out of the way.
                     var end = NSMaxRange((storage.string as NSString).lineRange(for: NSRange(location: b.end, length: 0)))
                     while end > b.end, let c = Unicode.Scalar((storage.string as NSString).character(at: end - 1)),
                           c == "\n" || c == "\r" { end -= 1 }
@@ -565,10 +583,18 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
                     quotes.append(line)
                 } else if b.role == "image", b.imagePath != nil {
                     let span = NSRange(location: b.start, length: b.length)
+                    // The picture is drawn inside its own tall line. Room kept after the paragraph
+                    // would be lost when the next line starts with hidden marks (a heading's `#`),
+                    // which join this line.
                     let style = NSMutableParagraphStyle()
-                    style.paragraphSpacing = 154
+                    style.minimumLineHeight = Self.figureLine
                     storage.addAttributes([.font: NSFont.systemFont(ofSize: 10), .canHide: true,
                                            .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: style], range: span)
+                    // One character stays (invisible): a line of hidden glyphs only would join the line before.
+                    if span.length > 0 {
+                        storage.removeAttribute(.canHide, range: NSRange(location: span.location, length: 1))
+                        storage.addAttribute(.foregroundColor, value: NSColor.clear, range: NSRange(location: span.location, length: 1))
+                    }
                 }
                 // After the heading font, so formatting inside a heading keeps its size.
                 if !b.marks.isEmpty {
@@ -729,9 +755,9 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
         drawQuotesAndContents(dirtyRect)
         guard !figures.isEmpty, !hasMarkedText(), let layoutManager, let textContainer else { return }
         for (span,path) in figures where NSMaxRange(span) <= (textStorage?.length ?? 0) {
-            let glyphs = layoutManager.glyphRange(forCharacterRange: span, actualCharacterRange: nil)
-            let label = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
-            let top = textContainerOrigin.y + label.maxY + 5
+            // The top of the picture's own line (its first character is kept for this).
+            let line = layoutManager.lineFragmentRect(forGlyphAt: layoutManager.glyphIndexForCharacter(at: span.location), effectiveRange: nil)
+            let top = textContainerOrigin.y + line.minY + 8
             guard top < dirtyRect.maxY, top + 140 > dirtyRect.minY, let image = workspace?.media.image(path) else { continue }
             let scale = min(140 / image.size.height, max(1, bounds.width - 70) / image.size.width)
             let rect = NSRect(x: textContainerOrigin.x + 5, y: top, width: image.size.width * scale, height: image.size.height * scale)
@@ -793,6 +819,26 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
 
 private extension DropEditor {
     /// The rule at a quotation's left, and the table of contents under each `::toc`.
+    /// Paragraphs kept in Word only: a dotted line in the margin. Drawn with the background, as the
+    /// text itself is clipped to its column.
+    private func drawKeptInWord(_ dirty: NSRect) {
+        guard !keptInWord.isEmpty, let layoutManager, let textContainer, let length = textStorage?.length else { return }
+        let origin = textContainerOrigin
+        let dots = NSBezierPath()
+        dots.lineWidth = 2
+        dots.setLineDash([2, 3], count: 2, phase: 0)
+        for note in keptInWord where NSMaxRange(note) <= length {
+            let glyphs = layoutManager.glyphRange(forCharacterRange: note, actualCharacterRange: nil)
+            let box = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
+            let x = origin.x - 14
+            guard NSRect(x: x - 2, y: origin.y + box.minY, width: 4, height: box.height).intersects(dirty) else { continue }
+            dots.move(to: NSPoint(x: x, y: origin.y + box.minY + 3))
+            dots.line(to: NSPoint(x: x, y: origin.y + box.maxY - 3))
+        }
+        NSColor.tertiaryLabelColor.setStroke()
+        dots.stroke()
+    }
+
     func drawQuotesAndContents(_ dirty: NSRect) {
         guard let layoutManager, let textContainer, let length = textStorage?.length else { return }
         let origin = textContainerOrigin

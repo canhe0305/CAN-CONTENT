@@ -692,7 +692,8 @@ impl Package {
                 toc_heading_before = false;
                 continue;
             }
-            toc_heading_before = node.has_tag_name((W, "p")) && paragraph_style(node).is_some_and(|s| s.eq_ignore_ascii_case("TOCHeading"));
+            toc_heading_before = node.has_tag_name((W, "p"))
+                && paragraph_style(node).is_some_and(|s| s.eq_ignore_ascii_case("TOCHeading"));
             if node.has_tag_name((W, "sdt")) && is_toc_part(node) {
                 blocks.push("::toc".to_owned());
                 continue;
@@ -1249,11 +1250,18 @@ fn is_caption_label(raw: &str) -> bool {
 
 /// `圖 3：說明` (Word's numbered caption) as CAN writes it, `圖：說明`; None if it has no label.
 fn caption_markdown(text: &str) -> Option<String> {
-    let (label, after) = [("圖", "："), ("图", "："), ("表", "："), ("Figure", ": "), ("Table", ": ")]
-        .into_iter()
-        .find(|(label, _)| text.starts_with(label))?;
+    let (label, after) = [
+        ("圖", "："),
+        ("图", "："),
+        ("表", "："),
+        ("Figure", ": "),
+        ("Table", ": "),
+    ]
+    .into_iter()
+    .find(|(label, _)| text.starts_with(label))?;
     let rest = text[label.len()..].trim_start();
-    let rest = rest.trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | '-' | '–'));
+    let rest =
+        rest.trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | '-' | '–'));
     let rest = rest.trim_start();
     let rest = rest
         .strip_prefix('：')
@@ -1334,12 +1342,20 @@ fn toc_starts(para: Node<'_, '_>) -> bool {
         || para
             .descendants()
             .filter(|n| n.has_tag_name((W, "fldSimple")))
-            .any(|n| n.attribute((W, "instr")).unwrap_or("").trim_start().starts_with("TOC"))
+            .any(|n| {
+                n.attribute((W, "instr"))
+                    .unwrap_or("")
+                    .trim_start()
+                    .starts_with("TOC")
+            })
 }
 
 /// Open fields after this paragraph, counting its begins and ends (entries nest PAGEREF fields).
 fn field_depth(para: Node<'_, '_>, mut depth: usize) -> usize {
-    for n in para.descendants().filter(|n| n.has_tag_name((W, "fldChar"))) {
+    for n in para
+        .descendants()
+        .filter(|n| n.has_tag_name((W, "fldChar")))
+    {
         match n.attribute((W, "fldCharType")) {
             Some("begin") => depth += 1,
             Some("end") => depth = depth.saturating_sub(1),

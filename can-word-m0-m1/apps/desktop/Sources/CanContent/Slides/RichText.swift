@@ -8,6 +8,9 @@ struct RichLabel: NSViewRepresentable {
     let size: CGFloat
     let heading: Bool
 
+    final class Coordinator { var shown: ([SlideSpan], CGFloat, Bool)? }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
     func makeNSView(context: Context) -> NSTextField {
         let field = NSTextField(wrappingLabelWithString: "")
         field.isSelectable = false
@@ -17,6 +20,9 @@ struct RichLabel: NSViewRepresentable {
     }
 
     func updateNSView(_ field: NSTextField, context: Context) {
+        // Lay the text out again only when it changed, not on every redraw of the slide.
+        if let shown = context.coordinator.shown, shown.0 == spans, shown.1 == size, shown.2 == heading { return }
+        context.coordinator.shown = (spans, size, heading)
         field.attributedStringValue = richSlideText(spans, size: size, heading: heading)
     }
 

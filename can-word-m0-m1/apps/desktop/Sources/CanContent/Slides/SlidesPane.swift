@@ -7,6 +7,7 @@ struct SlidesPane: View {
     var body: some View {
         let count = max(1, model.slides.pages.count)
         let active = model.activeSlide
+        let picked = model.pickedObject
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Label("Slides", systemImage: "rectangle.on.rectangle")
@@ -25,7 +26,8 @@ struct SlidesPane: View {
                 ScrollView {
                     LazyVStack(spacing: 22) {
                         ForEach(0..<count, id: \.self) { page in
-                            SlideCard(model: model, page: page, document: model.document, active: page == active)
+                            SlideCard(model: model, page: page, document: model.document, active: page == active,
+                                      picked: picked?.page == page && picked?.document == model.document ? picked?.line : nil)
                                 .id(page)
                         }
                     }
@@ -49,6 +51,9 @@ private struct SlideCard: View {
     let document: UUID
     /// Passed in rather than read here, so typing redraws one header, not every slide.
     let active: Bool
+    /// The object picked on this slide, if any: passed in so a click elsewhere redraws only the
+    /// slides whose selection changes.
+    let picked: Int?
     @State private var hovering = false
     @State private var width: CGFloat = 960
     /// Keynote-style: click selects, drag moves, double-click edits text.
@@ -61,8 +66,44 @@ private struct SlideCard: View {
     }
 
     var body: some View {
+        let notes = model.slides.notes(page)
+        VStack(alignment: .leading, spacing: 0) {
+            slide
+            if !notes.isEmpty { notesList(notes) }
+        }
+    }
+
+    /// Paragraphs kept in Word only: the slide's speaker notes, under it. Click to find one in
+    /// Word; put it back on the slide from its menu.
+    private func notesList(_ notes: [SlideBlock]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("講者備註 · 只在 Word", systemImage: "text.bubble")
+                .font(.system(size: 11, weight: .medium)).foregroundStyle(muted)
+            ForEach(notes) { note in
+                Text(note.runs.map(\.text).joined())
+                    .font(.system(size: 12)).foregroundStyle(Color(nsColor: slideInk).opacity(0.75))
+                    .lineLimit(3).frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        model.selectionFromSlides = true
+                        model.selection = NSRange(location: note.start, length: note.length)
+                    }
+                    .contextMenu {
+                        Button("放回投影片") { model.keepInWord(note, false, document: document) }.disabled(!model.canWrite)
+                        Button("在 Word 中選取") { model.selection = NSRange(location: note.start, length: note.length) }
+                    }
+                    .help("只在 Word 與講者備註中；右鍵可放回投影片")
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white.opacity(0.55))
+        .overlay(Rectangle().stroke(rule, lineWidth: 1).allowsHitTesting(false))
+    }
+
+    private var slide: some View {
         let blocks = model.slides.fields(page)
-        Color.white.aspectRatio(16.0 / 9.0, contentMode: .fit)
+        return Color.white.aspectRatio(16.0 / 9.0, contentMode: .fit)
             .contentShape(Rectangle())
             .onTapGesture { selected = nil; editing = nil; focused = nil }
             .overlay {
@@ -117,13 +158,14 @@ private struct SlideCard: View {
             } isTargeted: { hovering = $0 }
             .onExitCommand { editing = nil; focused = nil; selected = nil }
             .onChange(of: selected) { _, line in
-                if let line { model.pickedObject = PickedObject(document: document, page: page, line: line) }
-                else if model.pickedObject?.page == page { model.pickedObject = nil }
+                if let line {
+                    let next = PickedObject(document: document, page: page, line: line)
+                    if model.pickedObject != next { model.pickedObject = next }
+                } else if picked != nil { model.pickedObject = nil }
             }
-            .onChange(of: model.pickedObject) { _, picked in
+            .onChange(of: picked) { _, line in
                 // One selection across all slides.
-                if picked?.page != page || picked?.document != document { selected = nil }
-                else if let picked, selected != picked.line { selected = picked.line }
+                if selected != line { selected = line }
             }
             .onChange(of: model.formatEpoch) { _, _ in editing = nil; focused = nil }
             .onChange(of: editing) { _, line in
@@ -133,8 +175,9 @@ private struct SlideCard: View {
             .onChange(of: focused) { _, line in
                 guard let line else { editing = nil; return }
                 guard let block = blocks.first(where: { $0.line == line }), document == model.document else { return }
-                model.selectionFromSlides = true
-                model.selection = NSRange(location: block.end, length: 0)
+                // The caret at the end of the box: the format bar then applies to the whole box.
+                let caret = NSRange(location: block.end, length: 0)
+                if model.selection != caret { model.selectionFromSlides = true; model.selection = caret }
             }
     }
 
@@ -189,6 +232,8 @@ private struct FreeObject<Content: View>: View {
     /// The rectangle while a move or resize is under way, in slide points.
     @State private var live: CGRect?
     @State private var hovering = false
+    /// Set during a resize, to show the size.
+    @State private var resizing = false
 
     /// The corners (pictures) or sides (text) that resize, as unit positions on the box.
     private var handles: [UnitPoint] {
@@ -217,12 +262,21 @@ private struct FreeObject<Content: View>: View {
                             let h = handles[k]
                             handle()
                                 .position(x: h.x * box.size.width, y: h.y * box.size.height)
-                                .gesture(resize(h))
+                                // Before the move gesture of the object under it.
+                                .highPriorityGesture(resize(h))
                                 .onHover { inside in
                                     if inside { (picture ? NSCursor.crosshair : NSCursor.resizeLeftRight).push() } else { NSCursor.pop() }
                                 }
                         }
                     }
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if resizing, let r = live {
+                    Text("\(Int(r.width.rounded())) × \(Int(r.height.rounded()))")
+                        .font(.system(size: 11, weight: .medium).monospacedDigit()).foregroundStyle(.white)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(Capsule().fill(green)).offset(y: 22).allowsHitTesting(false)
                 }
             }
             .contentShape(Rectangle())
@@ -235,11 +289,13 @@ private struct FreeObject<Content: View>: View {
                 editing = block.line
             }
             .onTapGesture {
-                selected = block.line
+                if selected != block.line { selected = block.line }
                 if editing != block.line { editing = nil }
-                if picture || block.fixed {
+                // Select the object's text, so the format bar (bold, colour…) changes this box.
+                let range = NSRange(location: block.start, length: block.length)
+                if block.length > 0, model.selection != range {
                     model.selectionFromSlides = true
-                    model.selection = NSRange(location: block.start, length: block.length)
+                    model.selection = range
                 }
             }
             .onChange(of: base) { _, _ in live = nil }
@@ -248,6 +304,10 @@ private struct FreeObject<Content: View>: View {
                     Button("在 Word 中編輯") { model.selection = NSRange(location: block.start, length: block.length) }
                 } else if !picture {
                     Button("編輯文字") { selected = block.line; editing = block.line }.disabled(!model.canWrite)
+                    if !block.bold {
+                        Button("只留在 Word（移到講者備註）") { model.keepInWord(block, true, document: document) }
+                            .disabled(!real)
+                    }
                 }
                 Button("複製") { selected = block.line; model.pickedObject = PickedObject(document: document, page: page, line: block.line); model.copyObject() }
                 Button("剪下") { model.pickedObject = PickedObject(document: document, page: page, line: block.line); model.cutObject() }
@@ -267,15 +327,15 @@ private struct FreeObject<Content: View>: View {
 
     private func handle() -> some View {
         // A small square to see, a larger area to grab.
-        Rectangle().fill(.white).frame(width: 9, height: 9).overlay(Rectangle().stroke(green, lineWidth: 1.5))
-            .frame(width: 18, height: 18).contentShape(Rectangle())
+        Rectangle().fill(.white).frame(width: 10, height: 10).overlay(Rectangle().stroke(green, lineWidth: 1.5))
+            .frame(width: 24, height: 24).contentShape(Rectangle())
     }
 
     private func drag() -> some Gesture {
         DragGesture(minimumDistance: 2, coordinateSpace: .named("slide"))
             .onChanged { value in
                 guard block.length > 0, model.canWrite else { return }
-                selected = block.line
+                if selected != block.line { selected = block.line }
                 let dx = value.translation.width / scale, dy = value.translation.height / scale
                 // Sideways it stays on the slide; up or down it may go past an edge to change slide.
                 let x = min(max(0, base.minX + dx), 960 - base.width)
@@ -295,31 +355,41 @@ private struct FreeObject<Content: View>: View {
             }
     }
 
-    /// Resize from a corner or side: the opposite one stays put.
+    /// Resize from a corner or side; the opposite corner or side stays exactly where it is.
+    /// Pictures follow the pointer along their diagonal, so the size changes smoothly whichever
+    /// way the hand moves, and the proportions never change.
     private func resize(_ h: UnitPoint) -> some Gesture {
-        DragGesture(minimumDistance: 1, coordinateSpace: .named("slide"))
+        DragGesture(minimumDistance: 0, coordinateSpace: .named("slide"))
             .onChanged { value in
-                selected = block.line
-                let dx = value.translation.width / scale, dy = value.translation.height / scale
+                if selected != block.line { selected = block.line }
                 let sx: CGFloat = h.x < 0.5 ? -1 : 1, sy: CGFloat = h.y < 0.5 ? -1 : 1
+                // The fixed corner, and where the grabbed corner is now, in slide points.
+                let anchor = CGPoint(x: sx < 0 ? base.maxX : base.minX, y: sy < 0 ? base.maxY : base.minY)
+                let corner = CGPoint(x: (sx < 0 ? base.minX : base.maxX) + value.translation.width / scale,
+                                     y: (sy < 0 ? base.minY : base.maxY) + value.translation.height / scale)
+                // How far out from the anchor, measured towards the grabbed corner.
+                let out = CGPoint(x: sx * (corner.x - anchor.x), y: sy * (corner.y - anchor.y))
+                // Room on the slide in that direction.
+                let roomX = sx < 0 ? anchor.x : 960 - anchor.x, roomY = sy < 0 ? anchor.y : 540 - anchor.y
                 var w = base.width, height = base.height
                 if picture {
-                    // Follow whichever way the pointer went further, keeping the proportions.
-                    let ratio = base.width / max(1, base.height)
-                    let byWidth = base.width + sx * dx, byHeight = (base.height + sy * dy) * ratio
-                    w = abs(byWidth - base.width) >= abs(byHeight - base.width) ? byWidth : byHeight
-                    // At least 16 points; no larger than the slide.
-                    w = min(max(16, w), 960, 540 * ratio)
-                    height = w / ratio
+                    let W = max(1, base.width), H = max(1, base.height)
+                    var t = (out.x * W + out.y * H) / (W * W + H * H)
+                    t = min(max(t, 16 / min(W, H)), roomX / W, roomY / H)
+                    w = W * t
+                    height = H * t
                 } else {
-                    w = min(max(40, base.width + sx * dx), 960)
+                    w = min(max(40, out.x), roomX)
                 }
-                // The opposite corner or side is the anchor.
-                let x = sx < 0 ? base.maxX - w : base.minX
-                let y = picture ? (sy < 0 ? base.maxY - height : base.minY) : base.minY
-                live = CGRect(x: min(max(0, x), 960 - w), y: picture ? min(max(0, y), 540 - height) : y, width: w, height: height)
+                let x = sx < 0 ? anchor.x - w : anchor.x
+                let y = picture ? (sy < 0 ? anchor.y - height : anchor.y) : base.minY
+                live = CGRect(x: x, y: y, width: w, height: height)
+                resizing = true
             }
-            .onEnded { _ in if let rect = live { commit(rect) } }
+            .onEnded { _ in
+                resizing = false
+                if let rect = live { commit(rect) }
+            }
     }
 
     private func commit(_ rect: CGRect) {

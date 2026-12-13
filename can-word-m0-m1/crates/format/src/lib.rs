@@ -990,8 +990,12 @@ fn list(events: &[Event<'_>]) -> Option<Vec<Vec<Inline>>> {
 
 /// One or more plain paragraphs, joined by line breaks.
 /// The labels a caption may start with, and what follows each.
-pub const CAPTION_LABELS: [(&str, &str); 4] =
-    [("圖", "："), ("表", "："), ("Figure", ": "), ("Table", ": ")];
+pub const CAPTION_LABELS: [(&str, &str); 4] = [
+    ("圖", "："),
+    ("表", "："),
+    ("Figure", ": "),
+    ("Table", ": "),
+];
 
 /// A paragraph that starts with a caption label in plain text, as a caption.
 fn caption(items: &[Inline]) -> Option<Kind> {
@@ -1021,7 +1025,9 @@ fn paragraphs(events: &[Event<'_>]) -> Option<Vec<Inline>> {
         if !matches!(rest.first(), Some(Event::Start(Tag::Paragraph))) {
             return None;
         }
-        let end = rest.iter().position(|e| *e == Event::End(TagEnd::Paragraph))?;
+        let end = rest
+            .iter()
+            .position(|e| *e == Event::End(TagEnd::Paragraph))?;
         if !out.is_empty() {
             out.push(Inline::Break);
         }

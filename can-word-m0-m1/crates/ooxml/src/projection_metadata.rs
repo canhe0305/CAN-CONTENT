@@ -211,7 +211,14 @@ fn enabled(node: Element<'_>) -> Option<bool> {
 fn fixed(id: &str) -> bool {
     matches!(
         id,
-        "Quote" | "FootnoteText" | "FootnoteReference" | "TOCHeading" | "TOC1" | "TOC2" | "TOC3" | "Caption"
+        "Quote"
+            | "FootnoteText"
+            | "FootnoteReference"
+            | "TOCHeading"
+            | "TOC1"
+            | "TOC2"
+            | "TOC3"
+            | "Caption"
     )
 }
 

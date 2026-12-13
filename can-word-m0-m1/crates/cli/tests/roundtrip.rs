@@ -430,16 +430,25 @@ fn footnotes_quotes_and_contents_export_and_come_back() {
     assert!(main.contains(r#"TOC \o "1-3""#));
     assert!(main.contains("第一章") && !main.contains("第一個註腳"));
     assert_eq!(main.matches(r#"<w:pStyle w:val="Caption"/>"#).count(), 3);
-    assert!(main.contains(r#"<w:highlight w:val="yellow"/></w:rPr><w:t xml:space="preserve">重點</w:t>"#) || main.contains(r#"<w:highlight w:val="yellow"/></w:rPr><w:t>重點</w:t>"#), "{main}");
+    assert!(
+        main.contains(
+            r#"<w:highlight w:val="yellow"/></w:rPr><w:t xml:space="preserve">重點</w:t>"#
+        ) || main.contains(r#"<w:highlight w:val="yellow"/></w:rPr><w:t>重點</w:t>"#),
+        "{main}"
+    );
     assert!(main.contains(r#"SEQ 圖 \* ARABIC </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>2</w:t>"#));
     assert!(main.contains(r#"SEQ 表 \* ARABIC </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t>"#));
     assert!(main.contains(r#"<w:pgSz w:w="9978" w:h="14173" /><w:pgMar w:top="1134" w:right="1417" w:bottom="1134" w:left="1417""#), "{main}");
     assert!(main.contains("<w:footerReference"));
-    assert!(std::str::from_utf8(&parts["word/footer1.xml"]).unwrap().contains(" PAGE "));
+    assert!(std::str::from_utf8(&parts["word/footer1.xml"])
+        .unwrap()
+        .contains(" PAGE "));
     assert!(main.contains(r#"<w:jc w:val="center"/>"#) && main.contains(r#"w:line="360""#));
     let notes = std::str::from_utf8(&parts["word/footnotes.xml"]).unwrap();
     assert!(notes.contains("第一個註腳") && notes.contains("<w:b/>"));
-    assert!(std::str::from_utf8(&parts["word/settings.xml"]).unwrap().contains("updateFields"));
+    assert!(std::str::from_utf8(&parts["word/settings.xml"])
+        .unwrap()
+        .contains("updateFields"));
 
     // The strict importer keeps these paragraphs as they are; the rich one reads them back.
     let md = package.import_to_can_markdown().unwrap().markdown;
@@ -447,7 +456,10 @@ fn footnotes_quotes_and_contents_export_and_come_back() {
     assert!(md.contains("::toc") && !md.contains("目錄"), "{md}");
     assert!(md.contains("正文有註[^1]，再一個[^2]，"), "{md}");
     assert!(md.contains("重點"), "{md}");
-    assert!(md.contains("\n圖：研究流程\n") && md.contains("\n圖：第二張\n"), "{md}");
+    assert!(
+        md.contains("\n圖：研究流程\n") && md.contains("\n圖：第二張\n"),
+        "{md}"
+    );
     assert!(md.contains("\n表：樣本**資料**\n"), "{md}");
     assert!(md.contains("[^1]: 第一個註腳"), "{md}");
     assert!(!md.contains("\n---\n"), "{md}");

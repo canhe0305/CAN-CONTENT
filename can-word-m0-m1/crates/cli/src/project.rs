@@ -361,7 +361,11 @@ pub fn view(project: &Path) -> Result<Value> {
                     .collect::<Vec<_>>());
             }
             Kind::Quote(items) | Kind::FootnoteDef(_, items) => {
-                row["kind"] = json!(if matches!(block.kind, Kind::Quote(_)) { "quote" } else { "footnote" });
+                row["kind"] = json!(if matches!(block.kind, Kind::Quote(_)) {
+                    "quote"
+                } else {
+                    "footnote"
+                });
                 row["text"] = json!(preview_inlines(items).0);
             }
             Kind::Toc => row["kind"] = json!("toc"),

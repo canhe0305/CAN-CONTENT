@@ -1,10 +1,12 @@
-# CAN CONTENT 0.3.17 · Claude 工程交接
+# CAN CONTENT 0.3.18 · Claude 工程交接
 
-2026-12-13 ｜ macOS arm64，build 20 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
+2026-12-13 ｜ macOS arm64，build 21 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
 
 **先確認工作目錄。** 這是 CAN-WORD 倉庫的獨立 Git worktree。正式開發入口是下方目錄。不要在相鄰的 CAN-WORD/main 或舊 M2 工作樹上改本版本。M3.1 是分支名，目前功能進度是 M3.5。從本機工作樹繼續，未推送到遠端。
 
 **交接瞬間。** 上次看到測試分支 draft-4bc68b24 有未儲存的兩頁文字與一張測試圖，切回原分支的操作未確認完成。使用者可能已繼續操作。開始前確認畫面，保留任何未儲存變更。原長文稿只讀開啟，測試未寫回。不要為了跑測試重啟使用者的 App 或直接操作其資料庫。以下第一組指令可在不改動草稿的情況下執行。
+
+**0.3.18 更新（2026-12-13）。** (1) 講者備註／只留在 Word：段尾 ` <!-- can:notes -->`（can_conversion::NOTES）的正文、清單、引文段落不上投影片，Block.notes = true，不參與排版，跟著所在投影片（分頁標記後的備註等下一個物件；沒有後續投影片時併入前一張）。Word 匯出本來就忽略段內 can: 註解。PPTX 新建時寫 notesMaster1（theme2）與 notesSlideN，連結有自己的關聯；從 PPTX 匯入的專案走 patch 時遇到新標成備註的行會拒絕（需新建簡報），讀回 PPTX 仍提示備註只留在原檔。Swift：SlidePlan.fields 排除備註，notes(page) 取備註；DemoWorkspace.keepInWord；Slides 文字框右鍵「只留在 Word（移到講者備註）」，投影片下方列出講者備註，可點選定位或右鍵放回；Word 檢視左側頁邊以灰色虛線標示（drawKeptInWord 畫在 drawBackground，因為文字繪製被裁在文字欄內）。(2) Slides 格式按鈕：單擊文字框會把選取設為整個框，B／I／U／顏色改的是這個框；Formatting.paragraph() 改為找包含游標的區塊（跨多行段落、游標在段尾都可）。(3) 點選效能：SlideCard 收 picked 參數而不是在 body 讀 pickedObject；RichLabel 內容不變不重排；頁腳拆成 StatusBar；Slides 檢視下隱藏的 Word 編輯器（ContentEditor.hidden）暫停同步，回到 Word 再補。量測：Slides 點框 6–14 ms（原約 35），兩者 11–19 ms。(4) 縮放：圖片角落沿對角線投影連續計算、對角固定、受投影片邊界限制，把手 24 pt 可點範圍並用 highPriorityGesture，縮放時顯示尺寸。(5) Word 檢視圖片預覽：圖片行留一個透明字元並以 minimumLineHeight 156 保留空間，圖畫在該行頂端；原本整行隱藏字被排版引擎黏到上一行，緊接標題時預覽會壓到下一段。
 
 **0.3.17 更新（2026-12-13）。** 「兩者」的投影片操作與切換檢視。(1) 卡住的原因：在投影片上拖動跨多行的段落時，SlidePlan.placeObject 用段落第一行的行尾當標記位置，算出負長度範圍並拋出 NSRangeException；AppKit 吞掉例外後狀態半途而廢，接下來的切換就卡住再跳。現在以段落最後一行為準（tools/content_m35_smoke.swift 新增「multi-line box placement」）。(2) 切換檢視：ContentView 只保留一個 Word 編輯器和一個 SlidesPane，用 GeometryReader 擺放與 opacity 隱藏，不再每次重建；Slides 檢視下編輯器維持原寬度與排版模式（editorPaged、heldWidth）。DropEditor.paged 切換時暫停同步重繪排版（switching + setNeedsDisplay avoidAdditionalLayout），只在新寬度排一次；「兩者」欄位用 allowsNonContiguousLayout，Word 頁面仍連續排版；行內邊距固定為 0，改用 inset。切換時頂端那一行保持不動（topCharacter → scrollToTop）。離屏量測 13k 字論文：Slides 33–49 ms、兩者約 85 ms、Word 約 90 ms（原本 50–250 ms 並重建編輯器）。兩欄中間的分隔線可拖動，比例存在 CANContentSplit。(3) 物件操作（Slides/SlidesPane.swift FreeObject）：拖動改在投影片座標空間 "slide" 量測，不再隨物件移動而抖；放開後物件留在放下位置直到新版式到來。圖片四角都能縮放並鎖定比例，文字框左右兩側調寬度，把手可點範圍 18 pt。新建的編輯器不會重播舊的大綱跳轉。
 
@@ -38,7 +40,7 @@ cmp "$demo/new.pptx" "$demo/copy.pptx"
 cat "$demo/readback/document.md"
 ```
 
-無需 Office、模型、API 金鑰或 HUB。未修改的 PPTX 往返應位元組一致。需要開啟視窗時執行 `open "/Applications/CAN CONTENT.app"`。⌘N 新建、⌘O 匯入、⇧⌘I 插圖、⌘S 儲存版本、⌘E 匯出 PPTX。選「匯出」亦可取得 DOCX 或 Markdown 與附件。安裝包位於本機工程的 `target/current/CAN-CONTENT-0.3.17-macOS-arm64.zip`，不在 Git 內。
+無需 Office、模型、API 金鑰或 HUB。未修改的 PPTX 往返應位元組一致。需要開啟視窗時執行 `open "/Applications/CAN CONTENT.app"`。⌘N 新建、⌘O 匯入、⇧⌘I 插圖、⌘S 儲存版本、⌘E 匯出 PPTX。選「匯出」亦可取得 DOCX 或 Markdown 與附件。安裝包位於本機工程的 `target/current/CAN-CONTENT-0.3.18-macOS-arm64.zip`，不在 Git 內。
 
 ## 2. 使用者已定的方向
 

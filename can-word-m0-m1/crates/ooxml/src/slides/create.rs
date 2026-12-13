@@ -36,7 +36,51 @@ fn theme() -> String {
         r#"<a:theme xmlns:a="{A}" name="CAN"><a:themeElements><a:clrScheme name="CAN"><a:dk1><a:srgbClr val="17191B"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1><a:dk2><a:srgbClr val="203246"/></a:dk2><a:lt2><a:srgbClr val="EEEFEF"/></a:lt2><a:accent1><a:srgbClr val="165044"/></a:accent1><a:accent2><a:srgbClr val="A24930"/></a:accent2><a:accent3><a:srgbClr val="466890"/></a:accent3><a:accent4><a:srgbClr val="624183"/></a:accent4><a:accent5><a:srgbClr val="6D7A3A"/></a:accent5><a:accent6><a:srgbClr val="A77733"/></a:accent6><a:hlink><a:srgbClr val="174891"/></a:hlink><a:folHlink><a:srgbClr val="5E3B82"/></a:folHlink></a:clrScheme><a:fontScheme name="CAN"><a:majorFont>{fonts}</a:majorFont><a:minorFont>{fonts}</a:minorFont></a:fontScheme><a:fmtScheme name="CAN"><a:fillStyleLst>{fill}{fill}{fill}</a:fillStyleLst><a:lnStyleLst>{line}{line}{line}</a:lnStyleLst><a:effectStyleLst>{effect}{effect}{effect}</a:effectStyleLst><a:bgFillStyleLst>{fill}{fill}{fill}</a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>"#
     )
 }
-fn scaffold(parts: &mut Parts, count: usize, sizes: [i64; 3]) {
+/// The notes master: required by every notes page, styled by its own copy of the theme.
+fn notes_master(parts: &mut Parts) {
+    part(parts, "ppt/theme/theme2.xml", theme());
+    part(
+        parts,
+        "ppt/notesMasters/notesMaster1.xml",
+        wrap(
+            "notesMaster",
+            "",
+            &format!(
+                r#"<p:cSld><p:spTree>{GROUP}</p:spTree></p:cSld><p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>"#
+            ),
+        ),
+    );
+    part(
+        parts,
+        "ppt/notesMasters/_rels/notesMaster1.xml.rels",
+        rels(&[("theme", "../theme/theme2.xml".into())]),
+    );
+}
+
+/// A slide's speaker notes page: the slide picture above, the paragraphs Word keeps below.
+/// `links` starts with the notes master and the slide; links in the text follow.
+fn notes_page(parts: &mut Parts, num: usize, paragraphs: &[String], links: &[(&str, String)]) {
+    let body: String = paragraphs
+        .iter()
+        .map(|p| format!("<a:p>{p}</a:p>"))
+        .collect();
+    let xml = wrap(
+        "notes",
+        "",
+        &format!(
+            r#"<p:cSld><p:spTree>{GROUP}<p:sp><p:nvSpPr><p:cNvPr id="2" name="Slide Image"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldImg"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="685800" y="1143000"/><a:ext cx="5486400" cy="3086100"/></a:xfrm></p:spPr></p:sp><p:sp><p:nvSpPr><p:cNvPr id="3" name="Notes"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="685800" y="4400550"/><a:ext cx="5486400" cy="3600450"/></a:xfrm></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/>{body}</p:txBody></p:sp></p:spTree></p:cSld>{MAP}"#
+        ),
+    );
+    part(parts, &format!("ppt/notesSlides/notesSlide{num}.xml"), xml);
+    part(
+        parts,
+        &format!("ppt/notesSlides/_rels/notesSlide{num}.xml.rels"),
+        rels(links),
+    );
+}
+
+/// `notes` lists the slides (1-based) that have speaker notes.
+fn scaffold(parts: &mut Parts, count: usize, sizes: [i64; 3], notes: &[usize]) {
     let blank = format!("<p:cSld><p:spTree>{GROUP}</p:spTree></p:cSld>");
     // A white page in every application (Keynote draws a master without a background black).
     let bg = r#"<p:bg><p:bgPr><a:solidFill><a:schemeClr val="bg1"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>"#;
@@ -103,6 +147,23 @@ fn scaffold(parts: &mut Parts, count: usize, sizes: [i64; 3]) {
             r#"<Override PartName="/ppt/slides/slide{i}.xml" ContentType="{SLIDE}"/>"#
         ));
     }
+    let mut master_notes = String::new();
+    if !notes.is_empty() {
+        notes_master(parts);
+        links.push(("notesMaster", "notesMasters/notesMaster1.xml".into()));
+        master_notes = format!(
+            r#"<p:notesMasterIdLst><p:notesMasterId r:id="rId{}"/></p:notesMasterIdLst>"#,
+            links.len()
+        );
+        types.push_str(&format!(
+            r#"<Override PartName="/ppt/notesMasters/notesMaster1.xml" ContentType="{T}notesMaster+xml"/><Override PartName="/ppt/theme/theme2.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>"#
+        ));
+        for n in notes {
+            types.push_str(&format!(
+                r#"<Override PartName="/ppt/notesSlides/notesSlide{n}.xml" ContentType="{T}notesSlide+xml"/>"#
+            ));
+        }
+    }
     part(parts, "[Content_Types].xml", types + "</Types>");
     part(parts, "ppt/_rels/presentation.xml.rels", rels(&links));
     part(
@@ -112,7 +173,7 @@ fn scaffold(parts: &mut Parts, count: usize, sizes: [i64; 3]) {
             "presentation",
             "",
             &format!(
-                r#"<p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst><p:sldIdLst>{ids}</p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/><p:notesSz cx="6858000" cy="9144000"/>"#
+                r#"<p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst>{master_notes}<p:sldIdLst>{ids}</p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/><p:notesSz cx="6858000" cy="9144000"/>"#
             ),
         ),
     );
@@ -289,14 +350,33 @@ pub fn generate(md: &str, read: impl Fn(&Path) -> Result<Vec<u8>>) -> Result<Vec
         return fail("empty Markdown");
     }
     let mut parts = Parts::new();
-    scaffold(&mut parts, pages.len(), plan.sizes);
+    let with_notes: Vec<usize> = pages
+        .iter()
+        .enumerate()
+        .filter(|(_, page)| page.iter().any(|b| b.notes))
+        .map(|(i, _)| i + 1)
+        .collect();
+    scaffold(&mut parts, pages.len(), plan.sizes, &with_notes);
     let mut total = 0;
     for (index, lines) in pages.iter().enumerate() {
         let num = index + 1;
         let mut links = vec![("slideLayout", "../slideLayouts/slideLayout1.xml".into())];
         let mut shapes = String::new();
+        // Paragraphs kept in Word only become this slide's speaker notes.
+        let mut notes = Vec::new();
+        let mut note_links = vec![
+            (
+                "notesMaster",
+                "../notesMasters/notesMaster1.xml".to_string(),
+            ),
+            ("slide", format!("../slides/slide{num}.xml")),
+        ];
         for (i, block) in lines.iter().enumerate() {
             let id = i + 2;
+            if block.notes {
+                notes.push(runs_xml(&block.spans, 12, false, &mut note_links)?);
+                continue;
+            }
             if block.role == "table" {
                 shapes.push_str(&table_xml(id, block, &mut links)?);
                 continue;
@@ -389,6 +469,10 @@ pub fn generate(md: &str, read: impl Fn(&Path) -> Result<Vec<u8>>) -> Result<Vec
             return fail("slide size limit exceeded");
         }
         part(&mut parts, &format!("ppt/slides/slide{num}.xml"), xml);
+        if !notes.is_empty() {
+            links.push(("notesSlide", format!("../notesSlides/notesSlide{num}.xml")));
+            notes_page(&mut parts, num, &notes, &note_links);
+        }
         part(
             &mut parts,
             &format!("ppt/slides/_rels/slide{num}.xml.rels"),
@@ -398,7 +482,7 @@ pub fn generate(md: &str, read: impl Fn(&Path) -> Result<Vec<u8>>) -> Result<Vec
     let raw = zip_parts(&parts)?;
     let projection = inspect(&raw)?;
     if projection.slides != pages.len()
-        || projection.objects.len() != pages.iter().map(Vec::len).sum::<usize>()
+        || projection.objects.len() != pages.iter().flatten().filter(|b| !b.notes).count()
     {
         return fail("slide verification failed");
     }

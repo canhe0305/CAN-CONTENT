@@ -302,3 +302,38 @@ fn word_documents_round_trip_through_slides() {
     // The Markdown read back from the slides is a Word document too.
     assert!(word("back/document.md"), "{back}");
 }
+#[test]
+fn paragraphs_kept_in_word_become_speaker_notes() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("talk.md"),
+        "# 題目\n\n重點\n\n完整的論證只留在 Word。 <!-- can:notes -->\n\n## 第二頁\n\n內容\n",
+    )
+    .unwrap();
+    assert_eq!(run(root, "talk.md", "talk.pptx", true)["slides"], 2);
+    let file = fs::File::open(root.join("talk.pptx")).unwrap();
+    let mut zip = zip::ZipArchive::new(file).unwrap();
+    let mut read = |name: &str| {
+        let mut s = String::new();
+        std::io::Read::read_to_string(&mut zip.by_name(name).unwrap(), &mut s).unwrap();
+        s
+    };
+    let slide = read("ppt/slides/slide1.xml");
+    assert!(slide.contains("重點") && !slide.contains("完整的論證"));
+    assert!(read("ppt/notesSlides/notesSlide1.xml").contains("完整的論證只留在 Word。"));
+    assert!(read("ppt/slides/_rels/slide1.xml.rels").contains("notesSlide1.xml"));
+    assert!(read("ppt/presentation.xml").contains("notesMasterIdLst"));
+    assert!(read("[Content_Types].xml").contains("notesSlide1.xml"));
+    // The second slide has no notes page.
+    assert!(zip.by_name("ppt/notesSlides/notesSlide2.xml").is_err());
+    // An imported deck is patched in place, which cannot move text to the notes: refused, not written.
+    run(root, "talk.pptx", "project", true);
+    let doc = root.join("project/document.md");
+    let md = fs::read_to_string(&doc)
+        .unwrap()
+        .replace("內容", "內容 <!-- can:notes -->");
+    fs::write(&doc, md).unwrap();
+    run(root, "project/document.md", "patched.pptx", false);
+    assert!(!root.join("patched.pptx").exists());
+}

@@ -79,7 +79,7 @@ struct ContentView: View {
                 if showDetails { rule.frame(width: 1); inspectorPane }
             }
             divider
-            footer
+            StatusBar(model: model)
         }
         .background(shell)
         .foregroundStyle(ink)
@@ -272,7 +272,8 @@ struct ContentView: View {
                     document: model.document,
                     editable: model.canWrite,
                     model: model,
-                    paged: paged
+                    paged: paged,
+                    hidden: layout == .slides
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay(alignment: paged ? .top : .topLeading) {
@@ -604,31 +605,6 @@ struct ContentView: View {
         }
     }
 
-    private var footer: some View {
-        HStack(spacing: 8) {
-            if model.busy {
-                ProgressView().controlSize(.mini)
-                Text("處理中")
-            } else {
-                Circle()
-                    .fill(model.dirty ? Color(red: 0.62, green: 0.38, blue: 0.20) : green)
-                    .frame(width: 6, height: 6)
-                Text(model.dirty ? "未儲存草稿" : model.message.isEmpty ? "本機工作空間" : model.message)
-            }
-            Spacer()
-            if model.selection.length > 0, let range = Range(model.selection, in: model.draft) {
-                Text("已選取 \(model.draft[range].count) 字")
-                Text("·")
-            }
-            if model.snapshot != nil { Text("\(model.draft.count) 字") }
-        }
-        .font(.system(size: 11))
-        .foregroundStyle(muted)
-        .padding(.horizontal, 19)
-        .frame(height: 30)
-        .background(shell)
-    }
-
     private var divider: some View { rule.frame(height: 1) }
 
     private func sectionTitle(_ title: String) -> some View {
@@ -706,5 +682,36 @@ private struct Sheet: ViewModifier {
             .overlay(Rectangle().stroke(rule, lineWidth: enabled ? 0.6 : 0).allowsHitTesting(false))
             .shadow(color: .black.opacity(enabled ? 0.045 : 0), radius: 4, y: 2)
             .padding(enabled ? 20 : 0)
+    }
+}
+
+/// The bottom line. A view of its own, so selecting text or typing redraws only this line, not the
+/// whole window.
+private struct StatusBar: View {
+    @Bindable var model: DemoWorkspace
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if model.busy {
+                ProgressView().controlSize(.mini)
+                Text("處理中")
+            } else {
+                Circle()
+                    .fill(model.dirty ? Color(red: 0.62, green: 0.38, blue: 0.20) : green)
+                    .frame(width: 6, height: 6)
+                Text(model.dirty ? "未儲存草稿" : model.message.isEmpty ? "本機工作空間" : model.message)
+            }
+            Spacer()
+            if model.selection.length > 0, let range = Range(model.selection, in: model.draft) {
+                Text("已選取 \(model.draft[range].count) 字")
+                Text("·")
+            }
+            if model.snapshot != nil { Text("\(model.draft.count) 字") }
+        }
+        .font(.system(size: 11))
+        .foregroundStyle(muted)
+        .padding(.horizontal, 19)
+        .frame(height: 30)
+        .background(shell)
     }
 }

@@ -63,9 +63,11 @@ struct SlideBlock: Decodable, Identifiable {
     var marks: [SlideMark] = []
     /// Shown on the slide but changed only in Word (tables, Word image directives).
     var fixed: Bool = false
+    /// Kept in Word only: off the slide, in its speaker notes.
+    var notes: Bool = false
     var picture: SlidePicture? = nil
     var id: Int { line }
-    private enum CodingKeys: String, CodingKey { case line, source, start, length, role, text, x, y, width, height, size, placed, number, level, spans, cells, marks, fixed, picture }
+    private enum CodingKeys: String, CodingKey { case line, source, start, length, role, text, x, y, width, height, size, placed, number, level, spans, cells, marks, fixed, notes, picture }
     init(line: Int, source: Int, start: Int, length: Int, role: String, text: String,
          x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat, size: CGFloat, placed: Bool = false) {
         (self.line, self.source, self.start, self.length, self.role, self.text) = (line, source, start, length, role, text)
@@ -86,6 +88,7 @@ struct SlideBlock: Decodable, Identifiable {
         cells = try c.decodeIfPresent([[[SlideSpan]]].self, forKey: .cells) ?? []
         marks = try c.decodeIfPresent([SlideMark].self, forKey: .marks) ?? []
         fixed = try c.decodeIfPresent(Bool.self, forKey: .fixed) ?? false
+        notes = try c.decodeIfPresent(Bool.self, forKey: .notes) ?? false
         picture = try c.decodeIfPresent(SlidePicture.self, forKey: .picture)
     }
     var end: Int { start + length }
@@ -135,12 +138,18 @@ struct SlidePlan: Decodable {
                                x: 52, y: 136, width: 856, height: 50, size: 19)]
         }
         guard pages.indices.contains(index) else { return [] }
-        var result = pages[index]
+        var result = pages[index].filter { !$0.notes }
         if result.count == 1, let title = result.first, title.heading, title.y + title.height < 435 {
             result.append(SlideBlock(line: title.line + 1, source: title.end, start: title.end, length: 0, role: "body", text: "",
                                      x: 52, y: title.y + title.height + 22, width: 856, height: 50, size: 19))
         }
         return result
+    }
+
+    /// The slide's speaker notes: paragraphs kept in Word only.
+    func notes(_ index: Int) -> [SlideBlock] {
+        guard version == 1, pages.indices.contains(index) else { return [] }
+        return pages[index].filter(\.notes)
     }
 }
 
@@ -203,6 +212,31 @@ extension DemoWorkspace {
         keepPages(before)
         message = place == nil ? "已回到自動版式" : "已移動 · ⌘S 儲存"
     }
+
+    /// Keep a paragraph in Word only (off the slide, in its speaker notes), or put it back on the
+    /// slide. The slide condenses the text; nothing is deleted from the document.
+    func keepInWord(_ field: SlideBlock, _ on: Bool, document expected: UUID) {
+        guard canWrite, expected == document, field.length > 0, !field.fixed, !field.bold,
+              field.role != "image", field.role != "table",
+              let range = Range(NSRange(location: field.start, length: field.length), in: draft),
+              draft[range].utf8.elementsEqual(field.text.utf8) else { return }
+        let before = slidePlan
+        let source = draft as NSString
+        // The trailing mark (a position, or the notes mark) runs from the text to the end of its last line.
+        var end = NSMaxRange(source.lineRange(for: NSRange(location: min(field.end, source.length), length: 0)))
+        while end > field.end, let c = Unicode.Scalar(source.character(at: end - 1)), c == "\n" || c == "\r" { end -= 1 }
+        guard end >= field.end else { return }
+        let span = NSRange(location: field.end, length: end - field.end)
+        let mark = on ? Self.notesMark : ""
+        guard source.substring(with: span) != mark else { return }
+        draft = source.replacingCharacters(in: span, with: mark)
+        selection = NSRange(location: field.start, length: field.length)
+        keepPages(before)
+        message = on ? "已移到講者備註 · 文字仍在 Word" : "已放回投影片"
+    }
+
+    /// Same as can_conversion::NOTES.
+    static let notesMark = " <!-- can:notes -->"
 
     /// Move an object's line to the end of the previous or next slide. Headings define slides and stay.
     func moveObject(_ field: SlideBlock, from page: Int, by delta: Int, document expected: UUID) {
