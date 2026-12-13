@@ -217,6 +217,10 @@ impl<'a> Document<'a> {
                 pending_style = parse_block_style(spec);
                 continue;
             }
+            // The slide style line (see can-conversion::style) has no Word meaning.
+            if raw.starts_with("<!-- can:style ") && raw.ends_with("-->") {
+                continue;
+            }
             if let Some(spec) = raw
                 .strip_prefix("<!-- can:tbl ")
                 .and_then(|s| s.strip_suffix(" -->"))

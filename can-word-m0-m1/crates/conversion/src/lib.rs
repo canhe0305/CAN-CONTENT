@@ -75,6 +75,74 @@ pub struct Plan<'a> {
     pub version: u32,
     pub pages: Vec<Vec<Block<'a>>>,
     pub warning: Option<String>,
+    /// Point sizes for h1, h2 and body text, shared by the Word view and the slides.
+    pub sizes: [i64; 3],
+}
+
+/// Default point sizes for h1, h2 and body text.
+pub const SIZES: [i64; 3] = [40, 29, 19];
+
+/// The document's style line, `<!-- can:style h1=40 h2=29 body=19 -->`, on a line of its own.
+/// Word readers do not show it. Returns None for any other line.
+pub fn style(line: &str) -> Option<[i64; 3]> {
+    let body = line
+        .trim()
+        .strip_prefix("<!-- can:style ")?
+        .strip_suffix("-->")?;
+    let mut sizes = SIZES;
+    for pair in body.split_whitespace() {
+        let (key, value) = pair.split_once('=')?;
+        let slot = ["h1", "h2", "body"].iter().position(|k| *k == key)?;
+        sizes[slot] = value.parse().ok().filter(|v| (8..=120).contains(v))?;
+    }
+    Some(sizes)
+}
+
+/// Write the style line.
+pub fn style_line(sizes: [i64; 3]) -> String {
+    let [h1, h2, body] = sizes;
+    format!("<!-- can:style h1={h1} h2={h2} body={body} -->")
+}
+
+/// Split `**bold**` and `*italic*` into runs of (text, bold, italic). Unbalanced markers stay literal.
+pub fn runs(text: &str) -> Vec<(&str, bool, bool)> {
+    let mut out = Vec::new();
+    let (mut bold, mut italic, mut from, mut i) = (false, false, 0, 0);
+    let bytes = text.as_bytes();
+    while i < bytes.len() {
+        if bytes[i] == b'*' {
+            let double = bytes.get(i + 1) == Some(&b'*');
+            if from < i {
+                out.push((&text[from..i], bold, italic));
+            }
+            if double {
+                bold = !bold;
+                i += 2;
+            } else {
+                italic = !italic;
+                i += 1;
+            }
+            from = i;
+        } else {
+            i += 1;
+        }
+    }
+    if bold || italic {
+        return vec![(text, false, false)];
+    }
+    if from < text.len() {
+        out.push((&text[from..], bold, italic));
+    }
+    out
+}
+
+/// The number of an ordered list line such as `12. text`, and the prefix length.
+pub fn numbered(line: &str) -> Option<(u32, usize)> {
+    let digits = line.bytes().take_while(u8::is_ascii_digit).count();
+    if !(1..=3).contains(&digits) || !line[digits..].starts_with(". ") {
+        return None;
+    }
+    Some((line[..digits].parse().ok()?, digits + 2))
 }
 
 #[derive(Serialize, Debug)]
@@ -92,8 +160,18 @@ pub struct Block<'a> {
     pub size: i64,
     /// True when the user placed this object freely; the flow layout ignores it.
     pub placed: bool,
+    /// The number of an ordered list item, 0 otherwise.
+    pub number: u32,
     #[serde(skip)]
     weight: i64,
+}
+
+fn indent(role: &str) -> i64 {
+    match role {
+        "list" => 23,
+        "number" => 34,
+        _ => 0,
+    }
 }
 
 fn layout(page: &mut [Block<'_>]) -> bool {
@@ -105,7 +183,7 @@ fn layout(page: &mut [Block<'_>]) -> bool {
         if b.placed {
             if b.role != "image" {
                 // A placed text box grows downward when its text needs more room.
-                let width = (b.width - if b.role == "list" { 23 } else { 0 }).max(20) * 10;
+                let width = (b.width - indent(b.role)).max(20) * 10;
                 let rows = ((b.weight * b.size + width - 1) / width).max(1);
                 b.height = b.height.max(rows * (b.size * 3 / 2) + 10);
             }
@@ -120,7 +198,7 @@ fn layout(page: &mut [Block<'_>]) -> bool {
         }
         let heading = b.role.starts_with('h');
         b.width = if image && !heading { 404 } else { 856 };
-        let width = (b.width - if b.role == "list" { 23 } else { 0 }) * 10;
+        let width = (b.width - indent(b.role)) * 10;
         let rows = ((b.weight * b.size + width - 1) / width).max(1);
         b.y = y;
         b.height = rows * (b.size * 3 / 2) + 10;
@@ -138,11 +216,12 @@ pub fn plan(md: &str) -> Plan<'_> {
     let mut current: Vec<Block<'_>> = Vec::new();
     let mut warning = None;
     let mut offset = 0;
+    let sizes = md.lines().filter_map(style).next_back().unwrap_or(SIZES);
     for (i, raw) in md.split_inclusive('\n').enumerate() {
         let line = raw.trim_end_matches(['\r', '\n']);
         let base = offset;
         offset += raw.encode_utf16().count();
-        if line.trim().is_empty() {
+        if line.trim().is_empty() || style(line).is_some() {
             continue;
         }
         if ["\x60\x60\x60", "~~~", "<!--", "|", "### "]
@@ -152,16 +231,20 @@ pub fn plan(md: &str) -> Plan<'_> {
         {
             warning.get_or_insert_with(|| format!("第 {} 行的結構無法以基本版式匯出", i + 1));
         }
+        let [h1, h2, normal] = sizes;
+        let number = numbered(line);
         let (role, prefix, size) = if line.starts_with("# ") {
-            ("h1", 2, 40)
+            ("h1", 2, h1)
         } else if line.starts_with("## ") {
-            ("h2", 3, 29)
+            ("h2", 3, h2)
         } else if line.starts_with("- ") {
-            ("list", 2, 19)
+            ("list", 2, normal)
+        } else if let Some((_, prefix)) = number {
+            ("number", prefix, normal)
         } else if line.starts_with("![") {
             ("image", 0, 0)
         } else {
-            ("body", 0, 19)
+            ("body", 0, normal)
         };
         if !current.is_empty()
             && (line == "---"
@@ -188,6 +271,7 @@ pub fn plan(md: &str) -> Plan<'_> {
         let weight = text
             .chars()
             .map(|c| match c {
+                '*' => 0,
                 '\t' => 24,
                 c if c.is_ascii() => 6,
                 _ => 11,
@@ -206,6 +290,11 @@ pub fn plan(md: &str) -> Plan<'_> {
             height: 0,
             size,
             placed: place.is_some(),
+            number: if role == "number" {
+                number.map_or(0, |n| n.0)
+            } else {
+                0
+            },
             weight,
         });
         if let (Some([x, y, w, h]), Some(b)) = (place, current.last_mut()) {
@@ -235,6 +324,7 @@ pub fn plan(md: &str) -> Plan<'_> {
         version: 1,
         pages,
         warning,
+        sizes,
     }
 }
 
@@ -313,6 +403,32 @@ mod tests {
         // Placing a picture never pulls the next picture onto its slide.
         let two = "# T\n\n![a](assets/a.png \"can:1,1,10,10\")\n\n![b](assets/b.png)";
         assert_eq!(plan(two).pages.len(), 2);
+    }
+    #[test]
+    fn formatting_numbers_and_style_sizes() {
+        assert_eq!(
+            runs("a **b** *c*"),
+            vec![
+                ("a ", false, false),
+                ("b", true, false),
+                (" ", false, false),
+                ("c", false, true)
+            ]
+        );
+        assert_eq!(runs("2 * 3"), vec![("2 * 3", false, false)]);
+        assert_eq!(numbered("12. 項目"), Some((12, 4)));
+        assert_eq!(numbered("2024.12"), None);
+        let src = format!("# 標題\n\n3. 第三\n\n正文\n\n{}", style_line([48, 30, 24]));
+        let p = plan(&src);
+        assert_eq!(p.sizes, [48, 30, 24]);
+        let b = &p.pages[0];
+        assert_eq!(b.len(), 3);
+        assert_eq!(
+            (b[0].size, b[1].role, b[1].number, b[1].text, b[2].size),
+            (48, "number", 3, "第三", 24)
+        );
+        assert!(p.warning.is_none());
+        assert_eq!(style("<!-- can:style h1=999 -->"), None);
     }
     #[test]
     fn reports_invalid_without_losing_text() {

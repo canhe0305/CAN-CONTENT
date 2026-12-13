@@ -7,8 +7,10 @@ struct SlideBlock: Decodable, Identifiable {
     let x, y, width, height, size: CGFloat
     /// Set when the user placed the picture freely on the slide.
     var placed: Bool = false
+    /// The number of an ordered list item, 0 otherwise.
+    var number: Int = 0
     var id: Int { line }
-    private enum CodingKeys: String, CodingKey { case line, source, start, length, role, text, x, y, width, height, size, placed }
+    private enum CodingKeys: String, CodingKey { case line, source, start, length, role, text, x, y, width, height, size, placed, number }
     init(line: Int, source: Int, start: Int, length: Int, role: String, text: String,
          x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat, size: CGFloat, placed: Bool = false) {
         (self.line, self.source, self.start, self.length, self.role, self.text) = (line, source, start, length, role, text)
@@ -23,6 +25,7 @@ struct SlideBlock: Decodable, Identifiable {
                   width: try c.decode(CGFloat.self, forKey: .width), height: try c.decode(CGFloat.self, forKey: .height),
                   size: try c.decode(CGFloat.self, forKey: .size),
                   placed: try c.decodeIfPresent(Bool.self, forKey: .placed) ?? false)
+        number = try c.decodeIfPresent(Int.self, forKey: .number) ?? 0
     }
     var end: Int { start + length }
     var heading: Bool { role == "h1" || role == "h2" }
@@ -32,6 +35,10 @@ struct SlidePlan: Decodable {
     let version: Int
     let pages: [[SlideBlock]]
     let warning: String?
+    /// Point sizes for h1, h2 and body text on the slide.
+    var sizes: [CGFloat]? = nil
+    static let defaultSizes: [CGFloat] = [40, 29, 19]
+    var style: [CGFloat] { sizes?.count == 3 ? sizes! : Self.defaultSizes }
 
     static func read(_ text: String) -> SlidePlan {
         let unavailable = SlidePlan(version: 0, pages: [], warning: "無法預覽，請檢查文稿大小或轉換模組版本")
@@ -178,7 +185,7 @@ extension DemoWorkspace {
         let line = source.lineRange(for: NSRange(location: selection.location, length: 0))
         let value = source.substring(with: line)
         guard !value.hasPrefix("![") else { return }
-        let old = ["## ", "# ", "- "].first(where: { value.hasPrefix($0) }) ?? ""
+        let old = ["## ", "# ", "- "].first(where: { value.hasPrefix($0) }) ?? Self.numberPrefix(value) ?? ""
         let next = old == prefix ? "" : prefix
         let span = NSRange(location: line.location, length: old.utf16.count)
         draft = source.replacingCharacters(in: span, with: next)

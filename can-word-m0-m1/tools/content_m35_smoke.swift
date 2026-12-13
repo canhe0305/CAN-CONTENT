@@ -65,6 +65,24 @@ struct SlidesSmoke {
         let fixed = model.draft
         model.moveObject(heading,from:1,by:-1,document:id)
         try check(model.draft == fixed,"headings stay")
+        // Shared formatting: whole paragraph without a selection, selection, numbering, style sizes.
+        let para = model.slidePlan.pages[0].first(where:{ $0.role == "body" })!
+        model.selection = NSRange(location: para.start, length: 0)
+        model.toggleInline("**")
+        try check(model.draft.contains("**邊界**") && model.slidePlan.pages[0].contains(where:{ $0.text == "**邊界**" }),"bold paragraph")
+        model.selection = NSRange(location: para.start + 2, length: 0)
+        model.toggleInline("**")
+        try check(!model.draft.contains("**邊界**") && model.draft.contains("邊界"),"unbold paragraph")
+        model.selection = NSRange(location: para.start + 1, length: 1)
+        model.toggleInline("*")
+        try check(model.draft.contains("邊*界*"),"italic selection")
+        model.selection = NSRange(location: para.start, length: 0)
+        model.toggleNumbered()
+        try check(model.slidePlan.pages[0].contains(where:{ $0.role == "number" && $0.number == 1 }),"numbered")
+        model.changeSize(0, by: 8)
+        model.changeSize(2, by: 5)
+        try check(model.slidePlan.style == [48, 29, 24] && model.draft.hasSuffix("<!-- can:style h1=48 h2=29 body=24 -->\n"),"style sizes")
+        try check(model.slidePlan.pages[0][0].size == 48,"slide uses style")
         let original = model.draft
         try check(await model.save(),"save")
         let saved = model.snapshot!.revision.id
@@ -75,7 +93,8 @@ struct SlidesSmoke {
         let read = try engine.inspect(branch:"roundtrip").snapshot.text
         try check(read.contains("改字") && read.contains("森林🌳") && SlidePlan.read(read).pages.count == 3,"pptx roundtrip")
         try check(read.contains("\"can:936,516,300,200\")") && SlidePlan.read(read).pages[1].last!.placed,"placed image roundtrip")
-        try check(read.contains("改字 <!-- can:100,420,300,40 -->"),"placed text roundtrip")
+        try check(read.contains("改字 <!-- can:100,420,300,46 -->"),"placed text roundtrip (grown for 24 pt text)")
+        try check(read.contains("1. 邊*界*") && read.contains("<!-- can:style h1=48 h2=29 body=24 -->"),"formatting roundtrip")
         let copy = DemoWorkspace(engine:engine)
         await copy.start()
         try check(copy.draft == original && copy.slidePlan.pages.count == 3,"reopen")
@@ -87,6 +106,6 @@ struct SlidesSmoke {
         try check(model.slidePlan.pages[0][0].text == "直接輸入","body first")
         model.appendSlide()
         try check(model.activeSlide == 1,"append")
-        print("OK · dual editing, Unicode, CRLF, list, stale document, multi-image flow, free image and text placement, moving between slides, save, reopen, DOCX, PPTX readback, new slide")
+        print("OK · dual editing, Unicode, CRLF, list, stale document, multi-image flow, free image and text placement, moving between slides, bold, italic, numbering, style sizes, save, reopen, DOCX, PPTX readback, new slide")
     }
 }

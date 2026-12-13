@@ -100,14 +100,22 @@ private struct SlideCard: View {
     @ViewBuilder private func object(_ b: SlideBlock, scale: CGFloat) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
                 if b.role == "list" { Text("•") }
-                TextField(b.heading ? "輸入標題" : "輸入正文", text: Binding(
-                    get: { model.slidePlan.fields(page).first(where: { $0.line == b.line })?.text ?? b.text },
-                    set: { model.editSlide(b, value: $0, page: page, document: document) }
-                ), axis: .vertical)
-                .textFieldStyle(.plain)
-                .focused($focused, equals: b.line)
-                .disabled(!model.canWrite)
-                .accessibilityLabel("第 \(page + 1) 頁，\(b.heading ? "標題" : "正文")")
+                if b.role == "number" { Text("\(b.number).").monospacedDigit() }
+                ZStack(alignment: .topLeading) {
+                    TextField(b.heading ? "輸入標題" : "輸入正文", text: Binding(
+                        get: { model.slidePlan.fields(page).first(where: { $0.line == b.line })?.text ?? b.text },
+                        set: { model.editSlide(b, value: $0, page: page, document: document) }
+                    ), axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .focused($focused, equals: b.line)
+                    .disabled(!model.canWrite)
+                    // Formatted text shows bold and italic until it is clicked for editing.
+                    .opacity(focused != b.line && b.text.contains("*") ? 0.001 : 1)
+                    .accessibilityLabel("第 \(page + 1) 頁，\(b.heading ? "標題" : "正文")")
+                    if focused != b.line && b.text.contains("*") {
+                        Text(emphasized(b.text)).allowsHitTesting(false)
+                    }
+                }
             }
             .font(.system(size: max(10, b.size * scale), weight: b.heading ? .bold : .regular))
             .padding(.vertical, 3 * scale)

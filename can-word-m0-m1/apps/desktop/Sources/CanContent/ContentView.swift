@@ -37,6 +37,8 @@ struct ContentView: View {
         VStack(spacing: 0) {
             toolbar
             divider
+            FormatBar(model: model)
+            divider
             HStack(spacing: 0) {
                 if showDocuments { sidebar; rule.frame(width: 1) }
                 switch layout {
@@ -220,11 +222,6 @@ struct ContentView: View {
             HStack(spacing: 14) {
                 Label("Word", systemImage: "doc.text").font(.system(size: 15, weight: .semibold))
                 Spacer()
-                Group {
-                    Button("H1") { model.formatParagraph("# ") }.help("主標題 · 開始新投影片")
-                    Button("H2") { model.formatParagraph("## ") }.help("小標題 · 開始新投影片")
-                    Button { model.formatParagraph("- ") } label: { Image(systemName: "list.bullet") }.help("項目符號")
-                }.buttonStyle(.plain).disabled(!model.canWrite)
                 reuseMenu
             }.padding(.horizontal, 20).frame(height: 44).background(paper)
             divider

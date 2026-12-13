@@ -144,6 +144,28 @@ fn a_moved_text_box_keeps_its_place_through_edits() {
     assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stdout));
 }
 #[test]
+fn formatting_numbers_and_sizes_survive_both_directions() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let md = "# 標題\n\n正文 **粗體** 與 *斜體* 和 ***兩者***\n\n3. 第三項\n\n4. 第四項\n\n<!-- can:style h1=48 h2=30 body=24 -->\n";
+    fs::write(root.join("f.md"), md).unwrap();
+    run(root, "f.md", "f.pptx", true);
+    run(root, "f.pptx", "back", true);
+    assert_eq!(
+        md,
+        fs::read_to_string(root.join("back/document.md")).unwrap()
+    );
+    // Formatted text is read-only in place; plain edits elsewhere still patch.
+    let doc = root.join("back/document.md");
+    fs::write(&doc, md.replace("第三項", "改過")).unwrap();
+    assert_eq!(
+        run(root, "back/document.md", "g.pptx", true)["operation"],
+        "patch"
+    );
+    fs::write(&doc, md.replace("粗體", "改")).unwrap();
+    run(root, "back/document.md", "h.pptx", false);
+}
+#[test]
 fn never_overwrite_or_lose_an_unmapped_edit() {
     let tmp = tempdir().unwrap();
     let root = tmp.path();

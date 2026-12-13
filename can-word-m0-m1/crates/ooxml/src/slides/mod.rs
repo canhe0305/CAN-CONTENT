@@ -153,6 +153,21 @@ fn project(p: &Package) -> Result<Projection> {
     let mut media = BTreeMap::new();
     let mut line = 1;
     let mut asset_size = 0;
+    // Style sizes seen on CAN text, so a deck built with custom sizes reads back with its style line.
+    let mut sizes = can_conversion::SIZES;
+    let mut named = None;
+    for (key, bytes) in &p.parts {
+        if key.starts_with("ppt/slideMasters/") && key.ends_with(".xml") {
+            let master = xml(bytes)?;
+            named = named.or_else(|| {
+                let name = child(master.root_element(), P, "cSld")?.attribute("name")?;
+                can_conversion::style(&format!(
+                    "<!-- can:style {} -->",
+                    name.strip_prefix(create::STYLE)?
+                ))
+            });
+        }
+    }
     if p.parts.keys().any(|k| k.contains("/notesSlides/")) {
         out.warnings
             .insert("Speaker notes retained in original only".into());
@@ -213,7 +228,7 @@ fn project(p: &Package) -> Result<Projection> {
             }
             let name = nv.attribute("name").unwrap_or_default();
             let mut range = None;
-            let mut prefix = "";
+            let mut prefix = String::new();
             let value = if image {
                 let Some(rid) = shape
                     .descendants()
@@ -267,17 +282,21 @@ fn project(p: &Package) -> Result<Projection> {
                     continue;
                 };
                 let mut text = String::new();
+                // Runs with their bold and italic flags, merged when the format repeats.
+                let mut pieces: Vec<(String, bool, bool)> = Vec::new();
                 let mut runs = 0;
                 let mut paragraphs = 0;
                 let mut simple = true;
                 for para in body.children().filter(|n| n.has_tag_name((A, "p"))) {
                     if paragraphs > 0 {
-                        text.push_str("  \n")
+                        text.push_str("  \n");
+                        pieces.push(("  \n".into(), false, false));
                     }
                     paragraphs += 1;
                     for elem in para.descendants().filter(|n| n.is_element()) {
                         if elem.has_tag_name((A, "br")) {
                             text.push_str("  \n");
+                            pieces.push(("  \n".into(), false, false));
                             simple = false;
                         }
                         if elem.has_tag_name((A, "fld")) {
@@ -285,7 +304,21 @@ fn project(p: &Package) -> Result<Projection> {
                         }
                         if elem.has_tag_name((A, "t")) {
                             runs += 1;
-                            text.push_str(elem.text().unwrap_or_default());
+                            let value = elem.text().unwrap_or_default();
+                            text.push_str(value);
+                            let props = elem.parent().and_then(|r| child(r, A, "rPr"));
+                            let on = |key| {
+                                props
+                                    .and_then(|p| p.attribute(key))
+                                    .is_some_and(|v| v == "1" || v == "true")
+                            };
+                            let (bold, italic) = (on("b"), on("i"));
+                            match pieces.last_mut() {
+                                Some(last) if (last.1, last.2) == (bold, italic) => {
+                                    last.0.push_str(value)
+                                }
+                                _ => pieces.push((value.into(), bold, italic)),
+                            }
                             if elem.parent().is_some_and(|r| r.has_tag_name((A, "r")))
                                 && elem.children().count() == 1
                             {
@@ -313,12 +346,53 @@ fn project(p: &Package) -> Result<Projection> {
                     .find(|n| n.has_tag_name((P, "ph")))
                     .and_then(|n| n.attribute("type"));
                 let base = name.trim_end_matches(FREE);
+                let start = body
+                    .descendants()
+                    .find(|n| n.has_tag_name((A, "buAutoNum")))
+                    .and_then(|n| n.attribute("startAt").unwrap_or("1").parse::<u32>().ok());
                 prefix = match (base, ph) {
-                    ("CAN:h1", _) | (_, Some("ctrTitle")) => "# ",
-                    ("CAN:h2", _) | (_, Some("title")) => "## ",
-                    ("CAN:list", _) => "- ",
-                    _ => "",
+                    ("CAN:h1", _) | (_, Some("ctrTitle")) => "# ".into(),
+                    ("CAN:h2", _) | (_, Some("title")) => "## ".into(),
+                    ("CAN:list", _) => "- ".into(),
+                    ("CAN:number", _) => format!("{}. ", start.unwrap_or(1)),
+                    _ => String::new(),
                 };
+                // Bold and italic runs come back as Markdown; a heading is bold throughout.
+                let slot = match base {
+                    "CAN:h1" => Some(0),
+                    "CAN:h2" => Some(1),
+                    "CAN:body" | "CAN:list" | "CAN:number" => Some(2),
+                    _ => None,
+                };
+                if let Some(size) = slot.and_then(|_| {
+                    body.descendants()
+                        .find(|n| n.has_tag_name((A, "rPr")))?
+                        .attribute("sz")?
+                        .parse::<i64>()
+                        .ok()
+                }) {
+                    sizes[slot.unwrap_or(2)] = size / 100;
+                }
+                let heading = prefix.starts_with('#');
+                let marked: String = pieces
+                    .iter()
+                    .map(|(t, b, i)| {
+                        let b = *b && !heading && !t.trim().is_empty();
+                        let i = *i && !t.trim().is_empty();
+                        let m = match (b, i) {
+                            (true, true) => "***",
+                            (true, false) => "**",
+                            (false, true) => "*",
+                            _ => "",
+                        };
+                        format!("{m}{t}{m}")
+                    })
+                    .collect();
+                if marked != text {
+                    // Formatted text maps to several runs: read it, rebuild to change it.
+                    range = None;
+                    text = marked;
+                }
                 let mut text = text.replace("\r\n", "\n").replace('\r', "\n");
                 // Text CAN laid out follows the plan; placed or foreign boxes keep their frame.
                 let free = !name.starts_with("CAN:") || name.ends_with(FREE);
@@ -344,13 +418,13 @@ fn project(p: &Package) -> Result<Projection> {
                 id: id.into(),
                 line,
                 part: part.into(),
-                prefix: prefix.into(),
+                prefix: prefix.clone(),
                 rect: rect(shape),
                 range,
                 frame: place,
                 image,
             });
-            out.markdown.push_str(prefix);
+            out.markdown.push_str(&prefix);
             out.markdown.push_str(&value);
             out.markdown.push_str("\n\n");
             line += value.matches('\n').count() + 2;
@@ -367,6 +441,13 @@ fn project(p: &Package) -> Result<Projection> {
     }
     if out.slides == 0 {
         return fail("empty presentation");
+    }
+    let sizes = named.unwrap_or(sizes);
+    if sizes != can_conversion::SIZES
+        && can_conversion::style(&can_conversion::style_line(sizes)).is_some()
+    {
+        out.markdown.push_str(&can_conversion::style_line(sizes));
+        out.markdown.push_str("\n\n");
     }
     out.markdown.pop();
     Ok(out)

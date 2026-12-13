@@ -30,8 +30,17 @@ fn theme() -> String {
         r#"<a:theme xmlns:a="{A}" name="CAN"><a:themeElements><a:clrScheme name="CAN"><a:dk1><a:srgbClr val="17191B"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1><a:dk2><a:srgbClr val="203246"/></a:dk2><a:lt2><a:srgbClr val="EEEFEF"/></a:lt2><a:accent1><a:srgbClr val="165044"/></a:accent1><a:accent2><a:srgbClr val="A24930"/></a:accent2><a:accent3><a:srgbClr val="466890"/></a:accent3><a:accent4><a:srgbClr val="624183"/></a:accent4><a:accent5><a:srgbClr val="6D7A3A"/></a:accent5><a:accent6><a:srgbClr val="A77733"/></a:accent6><a:hlink><a:srgbClr val="174891"/></a:hlink><a:folHlink><a:srgbClr val="5E3B82"/></a:folHlink></a:clrScheme><a:fontScheme name="CAN"><a:majorFont>{fonts}</a:majorFont><a:minorFont>{fonts}</a:minorFont></a:fontScheme><a:fmtScheme name="CAN"><a:fillStyleLst>{fill}{fill}{fill}</a:fillStyleLst><a:lnStyleLst>{line}{line}{line}</a:lnStyleLst><a:effectStyleLst>{effect}{effect}{effect}</a:effectStyleLst><a:bgFillStyleLst>{fill}{fill}{fill}</a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>"#
     )
 }
-fn scaffold(parts: &mut Parts, count: usize) {
+fn scaffold(parts: &mut Parts, count: usize, sizes: [i64; 3]) {
     let blank = format!("<p:cSld><p:spTree>{GROUP}</p:spTree></p:cSld>");
+    // Custom style sizes are named on the master so they read back even without matching text.
+    let master = if sizes == can_conversion::SIZES {
+        blank.clone()
+    } else {
+        let [h1, h2, body] = sizes;
+        format!(
+            r#"<p:cSld name="{STYLE}h1={h1} h2={h2} body={body}"><p:spTree>{GROUP}</p:spTree></p:cSld>"#
+        )
+    };
     part(
         parts,
         "_rels/.rels",
@@ -45,7 +54,7 @@ fn scaffold(parts: &mut Parts, count: usize) {
             "sldMaster",
             "",
             &format!(
-                r#"{blank}<p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst><p:txStyles><p:titleStyle/><p:bodyStyle/><p:otherStyle/></p:txStyles>"#
+                r#"{master}<p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst><p:txStyles><p:titleStyle/><p:bodyStyle/><p:otherStyle/></p:txStyles>"#
             ),
         ),
     );
@@ -133,6 +142,9 @@ fn jpeg(b: &[u8]) -> Result<(i64, i64)> {
     fail("invalid or unsupported JPEG dimensions")
 }
 
+/// Prefix of the master name that records the document's style sizes.
+pub(crate) const STYLE: &str = "CAN:style ";
+
 /// Pictures laid out by the plan; import leaves their position to the plan.
 pub(crate) const AUTO: &str = "CAN:image";
 /// Pictures the user placed; import records their position in the Markdown.
@@ -152,7 +164,7 @@ pub fn generate(md: &str, read: impl Fn(&Path) -> Result<Vec<u8>>) -> Result<Vec
         return fail("empty Markdown");
     }
     let mut parts = Parts::new();
-    scaffold(&mut parts, pages.len());
+    scaffold(&mut parts, pages.len(), plan.sizes);
     let mut total = 0;
     for (index, lines) in pages.iter().enumerate() {
         let num = index + 1;
@@ -210,15 +222,26 @@ pub fn generate(md: &str, read: impl Fn(&Path) -> Result<Vec<u8>>) -> Result<Vec
             let title = role.starts_with('h');
             let free = if block.placed { "@" } else { "" };
             let g = geometry(block.x, block.y, block.width, block.height);
-            let bullets = if role == "list" {
-                r#"<a:pPr marL="285750" indent="-228600"><a:buChar char="•"/></a:pPr>"#
-            } else {
-                "<a:pPr><a:buNone/></a:pPr>"
+            let bullets = match role {
+                "list" => {
+                    r#"<a:pPr marL="285750" indent="-228600"><a:buChar char="•"/></a:pPr>"#.into()
+                }
+                "number" => format!(
+                    r#"<a:pPr marL="431800" indent="-431800"><a:buFont typeface="+mj-lt"/><a:buAutoNum type="arabicPeriod" startAt="{}"/></a:pPr>"#,
+                    block.number
+                ),
+                _ => "<a:pPr><a:buNone/></a:pPr>".into(),
             };
-            let b = u8::from(title);
             let sz = size * 100;
-            let txt = escape(text)?;
-            shapes.push_str(&format!(r#"<p:sp><p:nvSpPr><p:cNvPr id="{id}" name="CAN:{role}{free}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>{g}<a:noFill/><a:ln><a:noFill/></a:ln></p:spPr><p:txBody><a:bodyPr lIns="0" tIns="0" rIns="0" bIns="0" wrap="square"><a:noAutofit/></a:bodyPr><a:lstStyle/><a:p>{bullets}<a:r><a:rPr lang="zh-TW" sz="{sz}" b="{b}"><a:solidFill><a:srgbClr val="172927"/></a:solidFill><a:latin typeface="Arial"/><a:ea typeface="PingFang SC"/></a:rPr><a:t>{txt}</a:t></a:r><a:endParaRPr sz="{sz}"/></a:p></p:txBody></p:sp>"#));
+            // Bold and italic become separate runs; headings are bold throughout.
+            let mut runs = String::new();
+            for (part, bold, italic) in can_conversion::runs(text) {
+                let b = u8::from(title || bold);
+                let i = if italic { r#" i="1""# } else { "" };
+                let txt = escape(part)?;
+                runs.push_str(&format!(r#"<a:r><a:rPr lang="zh-TW" sz="{sz}" b="{b}"{i}><a:solidFill><a:srgbClr val="172927"/></a:solidFill><a:latin typeface="Arial"/><a:ea typeface="PingFang SC"/></a:rPr><a:t>{txt}</a:t></a:r>"#));
+            }
+            shapes.push_str(&format!(r#"<p:sp><p:nvSpPr><p:cNvPr id="{id}" name="CAN:{role}{free}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>{g}<a:noFill/><a:ln><a:noFill/></a:ln></p:spPr><p:txBody><a:bodyPr lIns="0" tIns="0" rIns="0" bIns="0" wrap="square"><a:noAutofit/></a:bodyPr><a:lstStyle/><a:p>{bullets}{runs}<a:endParaRPr sz="{sz}"/></a:p></p:txBody></p:sp>"#));
         }
         let xml = wrap(
             "sld",

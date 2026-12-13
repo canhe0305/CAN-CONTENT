@@ -115,8 +115,11 @@ private final class DropEditor: NSTextView {
         guard let storage = textStorage else { return }
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = 7
+        // Word sizes follow the shared style, scaled from slide points to a comfortable writing size.
+        let style = plan.style
+        let bodySize = max(11, style[2] * 16 / 19)
         let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 16),
+            .font: NSFont.systemFont(ofSize: bodySize),
             .foregroundColor: NSColor(srgbRed: 0.15, green: 0.17, blue: 0.16, alpha: 1),
             .paragraphStyle: paragraph
         ]
@@ -133,13 +136,16 @@ private final class DropEditor: NSTextView {
                     storage.addAttributes([.foregroundColor: NSColor.tertiaryLabelColor, .font: NSFont.systemFont(ofSize: 9)],
                                           range: NSRange(location: b.end, length: end - b.end))
                 }
-                if b.heading || b.role == "list" {
+                if b.role != "image" && b.length > 0 && b.text.contains("*") {
+                    emphasize(storage, from: b.start, text: b.text, size: b.heading ? nil : bodySize)
+                }
+                if b.heading || b.role == "list" || b.role == "number" {
                     let prefix = b.start - b.source
                     let marker = NSRange(location: b.start - prefix, length: prefix)
                     storage.addAttributes([.foregroundColor: NSColor.secondaryLabelColor,
                                            .font: NSFont.systemFont(ofSize: 12)], range: marker)
                     if b.heading && b.length > 0 {
-                        storage.addAttribute(.font, value: NSFont.systemFont(ofSize: b.role == "h1" ? 28 : 21, weight: .semibold),
+                        storage.addAttribute(.font, value: NSFont.systemFont(ofSize: b.role == "h1" ? style[0] * 0.7 : style[1] * 0.72, weight: .semibold),
                                              range: NSRange(location: b.start, length: b.length))
                     }
                 } else if b.role == "image", let path = DraftImages.path(b.text) {
@@ -152,9 +158,50 @@ private final class DropEditor: NSTextView {
                 }
             }
         }
+        // The style line is settings, not prose.
+        let text = storage.string as NSString
+        var at = 0
+        while at < text.length {
+            let line = text.lineRange(for: NSRange(location: at, length: 0))
+            if text.substring(with: line).hasPrefix("<!-- can:style ") {
+                storage.addAttributes([.foregroundColor: NSColor.tertiaryLabelColor, .font: NSFont.systemFont(ofSize: 9)], range: line)
+            }
+            at = NSMaxRange(line)
+        }
         storage.endEditing()
         typingAttributes = attributes
         needsDisplay = true
+    }
+
+    /// Bold and italic for `**…**` and `*…*`, with the markers dimmed. Unbalanced markers stay plain.
+    private func emphasize(_ storage: NSTextStorage, from start: Int, text: String, size: CGFloat?) {
+        let units = Array(text.utf16)
+        let star = UInt16(UInt8(ascii: "*"))
+        var spans: [(NSRange, Bool, Bool)] = [], marks: [NSRange] = []
+        var bold = false, italic = false, from = 0, i = 0
+        while i < units.count {
+            if units[i] == star {
+                if from < i { spans.append((NSRange(location: from, length: i - from), bold, italic)) }
+                let double = i + 1 < units.count && units[i + 1] == star
+                marks.append(NSRange(location: i, length: double ? 2 : 1))
+                if double { bold.toggle() } else { italic.toggle() }
+                i += double ? 2 : 1
+                from = i
+            } else { i += 1 }
+        }
+        guard !bold && !italic else { return }
+        let fonts = NSFontManager.shared
+        for (range, b, it) in spans where b || it {
+            let span = NSRange(location: start + range.location, length: range.length)
+            guard NSMaxRange(span) <= storage.length else { continue }
+            var font = (storage.attribute(.font, at: span.location, effectiveRange: nil) as? NSFont) ?? NSFont.systemFont(ofSize: size ?? 16)
+            if b { font = fonts.convert(font, toHaveTrait: .boldFontMask) }
+            if it { font = fonts.convert(font, toHaveTrait: .italicFontMask) }
+            storage.addAttribute(.font, value: font, range: span)
+        }
+        for m in marks where start + NSMaxRange(m) <= storage.length {
+            storage.addAttribute(.foregroundColor, value: NSColor.tertiaryLabelColor, range: NSRange(location: start + m.location, length: m.length))
+        }
     }
 
     override func draw(_ dirtyRect: NSRect) {
