@@ -1,10 +1,12 @@
-# CAN CONTENT 0.3.26 · Claude 工程交接
+# CAN CONTENT 0.3.27 · Claude 工程交接
 
-2026-12-13 ｜ macOS arm64，build 29 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
+2026-12-13 ｜ macOS arm64，build 30 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
 
 **先確認工作目錄。** 這是 CAN-WORD 倉庫的獨立 Git worktree。正式開發入口是下方目錄。不要在相鄰的 CAN-WORD/main 或舊 M2 工作樹上改本版本。M3.1 是分支名，目前功能進度是 M3.5。從本機工作樹繼續，未推送到遠端。
 
 **交接瞬間。** 上次看到測試分支 draft-4bc68b24 有未儲存的兩頁文字與一張測試圖，切回原分支的操作未確認完成。使用者可能已繼續操作。開始前確認畫面，保留任何未儲存變更。原長文稿只讀開啟，測試未寫回。不要為了跑測試重啟使用者的 App 或直接操作其資料庫。以下第一組指令可在不改動草稿的情況下執行。
+
+**0.3.27 更新（2026-12-13）。** 格式列修正，來自使用者回報：文字不清楚、「字1」看不懂、找不到文字顏色。(1) 文字顏色選單在 0.3.26 根本沒有畫出來：macOS 的選單按鈕只畫文字和圖片，0.3.26 的標籤是 SwiftUI 的 Circle 形狀。現在標籤是 NSImage 畫的「A 加一條彩色線」，旁邊寫「顏色」；選單裡每個顏色前面是畫好的色點圖片（`swatch`）。**選單（Menu）的標籤只能用 Text 或 Image。** (2) 縮寫改成完整的詞：註¹ → 註腳，題 → 題注，Tₓ → 清除格式，A4 → 版面 A4。(3) 格式列文字與圖示用全黑（之前是 0.8 透明度）。
 
 **0.3.26 更新（2026-12-13）。** 使用者看了 0.3.25：黑色沒有活力。給的參考是明亮的印刷色海報（淺灰底、粉紅、藍、黃、綠、橘、條紋與漸層）。之後又補充：整個版面要有活力，但 Word 與 Slides 背後的背景不能密，要是一套好的視覺系統。所以 0.3.26 改成淺色印刷色系統（App/Field.swift）：
 - 介面：淺色外觀，頂列、格式列、面板和狀態列都是近白的 `paper`。
@@ -68,7 +70,7 @@ cmp "$demo/new.pptx" "$demo/copy.pptx"
 cat "$demo/readback/document.md"
 ```
 
-無需 Office、模型、API 金鑰或 HUB。未修改的 PPTX 往返應位元組一致。需要開啟視窗時執行 `open "/Applications/CAN CONTENT.app"`。⌘N 新建、⌘O 匯入、⇧⌘I 插圖、⌘S 儲存版本、⌘E 匯出 PPTX。選「匯出」亦可取得 DOCX 或 Markdown 與附件。安裝包位於本機工程的 `target/current/CAN-CONTENT-0.3.26-macOS-arm64.zip`，不在 Git 內。
+無需 Office、模型、API 金鑰或 HUB。未修改的 PPTX 往返應位元組一致。需要開啟視窗時執行 `open "/Applications/CAN CONTENT.app"`。⌘N 新建、⌘O 匯入、⇧⌘I 插圖、⌘S 儲存版本、⌘E 匯出 PPTX。選「匯出」亦可取得 DOCX 或 Markdown 與附件。安裝包位於本機工程的 `target/current/CAN-CONTENT-0.3.27-macOS-arm64.zip`，不在 Git 內。
 
 ## 2. 使用者已定的方向
 

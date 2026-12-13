@@ -9,8 +9,8 @@ struct FormatBar: View {
         // Scrolls sideways when the window is narrower than every command.
         ScrollView(.horizontal, showsIndicators: false) { commands }
             .font(.system(size: 12.5))
-            .foregroundStyle(ink.opacity(0.8))
-            .tint(ink.opacity(0.8))
+            .foregroundStyle(ink)
+            .tint(ink)
             .frame(height: 34).background(paper)
     }
 
@@ -33,14 +33,15 @@ struct FormatBar: View {
                 Button { model.toggleScript("sub") } label: { Image(systemName: "textformat.subscript") }.help("下標（⌃⌘-）")
                 Button { model.toggleLink() } label: { Image(systemName: "link") }.help("連結（⌘K）· 再按一次取消")
                 Button { model.toggleWrap("<mark>", "</mark>") } label: { Text("ab").font(mono(11, .semibold)).padding(.horizontal, 2).background(yellow) }.help("螢光標記（⇧⌘H）")
-                Button { model.clearFormatting() } label: { Text("T\u{2093}").font(.system(size: 13, weight: .medium, design: .serif)) }.help("清除格式（⌃⌘0）")
+                Button { model.clearFormatting() } label: { Text("清除格式").font(.system(size: 12, weight: .medium)) }.help("清除格式（⌃⌘0）")
                 Menu {
                     ForEach(textColors, id: \.1) { name, hex in
-                        Button { model.setColor(hex) } label: { Label(name, systemImage: "circle.fill") }
+                        Button { model.setColor(hex) } label: { Label { Text(name) } icon: { Image(nsImage: swatch(hex)) } }
                     }
                     Divider()
                     Button("移除顏色") { model.setColor(nil) }
-                } label: { Circle().fill(AngularGradient(colors: [pink, orange, yellow, leaf, blue, pink], center: .center)).frame(width: 11, height: 11) }
+                } label: { Label { Text("顏色") } icon: { Image(nsImage: colourGlyph) } }
+                .labelStyle(.titleAndIcon)
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("文字顏色")
                 rule.frame(width: 1, height: 18)
                 Button { model.align("left") } label: { Image(systemName: "text.alignleft") }.help("靠左（⌘{）")
@@ -74,15 +75,15 @@ struct FormatBar: View {
                     Button(model.layoutSetting("numbers") == nil ? "加上頁碼" : "移除頁碼") {
                         model.setLayout("numbers", model.layoutSetting("numbers") == nil ? "on" : nil)
                     }
-                } label: { Text((model.layoutSetting("paper") ?? "a4").uppercased()).font(mono(11, .medium)) }
+                } label: { Text("版面 " + (model.layoutSetting("paper") ?? "a4").uppercased()).font(.system(size: 12, weight: .medium)) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("版面：紙張、方向、邊界、頁碼")
                 rule.frame(width: 1, height: 18)
-                Button { model.insertFootnote() } label: { Text("註¹").font(.system(size: 12, weight: .medium)) }.help("插入註腳（⌥⌘F）")
+                Button { model.insertFootnote() } label: { Text("註腳").font(.system(size: 12, weight: .medium)) }.help("插入註腳（⌥⌘F）")
                 Button { model.insertContents() } label: { Text("目錄").font(.system(size: 12, weight: .medium)) }.help("插入目錄")
                 Menu {
                     Button("圖題（圖 1：…）") { model.insertCaption("圖") }
                     Button("表題（表 1：…）") { model.insertCaption("表") }
-                } label: { Text("題").font(.system(size: 12, weight: .medium)) }
+                } label: { Text("題注").font(.system(size: 12, weight: .medium)) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("插入題注 · 自動編號")
                 Menu {
                     Button("插入表格") { model.insertTable() }
@@ -113,6 +114,34 @@ struct FormatBar: View {
         }
     }
 }
+
+/// A colour's dot for the menu: menus draw only text and pictures, so it is a picture.
+private func swatch(_ hex: String) -> NSImage {
+    let v = Int(hex, radix: 16) ?? 0
+    let colour = NSColor(srgbRed: CGFloat((v >> 16) & 255) / 255, green: CGFloat((v >> 8) & 255) / 255, blue: CGFloat(v & 255) / 255, alpha: 1)
+    let image = NSImage(size: NSSize(width: 12, height: 12), flipped: false) { rect in
+        colour.setFill()
+        NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1)).fill()
+        return true
+    }
+    image.isTemplate = false
+    return image
+}
+
+/// Text colour, as type tools draw it: an A over a bar of colour.
+private let colourGlyph: NSImage = {
+    let image = NSImage(size: NSSize(width: 16, height: 16), flipped: true) { _ in
+        let a = NSAttributedString(string: "A", attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .bold), .foregroundColor: NSColor.black])
+        a.draw(at: NSPoint(x: 8 - a.size().width / 2, y: -1))
+        NSGradient(colors: [NSColor(srgbRed: 1, green: 0.24, blue: 0.56, alpha: 1), NSColor(srgbRed: 1, green: 0.42, blue: 0.17, alpha: 1),
+                            NSColor(srgbRed: 0.98, green: 0.88, blue: 0.25, alpha: 1), NSColor(srgbRed: 0.18, green: 0.7, blue: 0.42, alpha: 1),
+                            NSColor(srgbRed: 0.33, green: 0.45, blue: 0.98, alpha: 1)])!
+            .draw(in: NSRect(x: 2, y: 12.5, width: 12, height: 3), angle: 0)
+        return true
+    }
+    image.isTemplate = false
+    return image
+}()
 
 /// The deck theme's accents (create.rs theme), so coloured text matches the slides.
 let textColors: [(String, String)] = [
