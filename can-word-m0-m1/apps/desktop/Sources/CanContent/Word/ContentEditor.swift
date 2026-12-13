@@ -462,7 +462,7 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
         // The page is a format the text is poured into, so it says which: no shadow pretending to be
         // paper on a desk, but crop marks and its measurements, as a proof on the press would show.
         let caption: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedSystemFont(ofSize: 9, weight: .regular),
-                                                      .foregroundColor: NSColor.white.withAlphaComponent(0.42)]
+                                                      .foregroundColor: NSColor.black.withAlphaComponent(0.55)]
         let size = "\(Int((A4.paper.width / A4.mm).rounded())) × \(Int((A4.paper.height / A4.mm).rounded())) MM"
         for k in 0..<pages {
             let sheet = NSRect(x: left, y: A4.top + CGFloat(k) * A4.pitch, width: A4.width, height: A4.height)
@@ -476,7 +476,7 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
                 marks.move(to: NSPoint(x: x + dx * 5, y: y)); marks.line(to: NSPoint(x: x + dx * 17, y: y))
                 marks.move(to: NSPoint(x: x, y: y + dy * 5)); marks.line(to: NSPoint(x: x, y: y + dy * 17))
             }
-            NSColor.white.withAlphaComponent(0.5).setStroke()
+            NSColor.black.withAlphaComponent(0.6).setStroke()
             marks.stroke()
             NSAttributedString(string: String(format: "%02d / %02d", k + 1, pages), attributes: caption)
                 .draw(at: NSPoint(x: sheet.minX + 22, y: sheet.minY - 15))

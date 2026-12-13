@@ -11,7 +11,7 @@ struct FormatBar: View {
             .font(.system(size: 12.5))
             .foregroundStyle(ink.opacity(0.8))
             .tint(ink.opacity(0.8))
-            .frame(height: 34).background(void)
+            .frame(height: 34).background(paper)
     }
 
     private var commands: some View {
@@ -32,7 +32,7 @@ struct FormatBar: View {
                 Button { model.toggleScript("sup") } label: { Image(systemName: "textformat.superscript") }.help("上標（⌃⌘=）")
                 Button { model.toggleScript("sub") } label: { Image(systemName: "textformat.subscript") }.help("下標（⌃⌘-）")
                 Button { model.toggleLink() } label: { Image(systemName: "link") }.help("連結（⌘K）· 再按一次取消")
-                Button { model.toggleWrap("<mark>", "</mark>") } label: { Text("ab").font(mono(11, .semibold)).padding(.horizontal, 2).background(signal.opacity(0.35)) }.help("螢光標記（⇧⌘H）")
+                Button { model.toggleWrap("<mark>", "</mark>") } label: { Text("ab").font(mono(11, .semibold)).padding(.horizontal, 2).background(yellow) }.help("螢光標記（⇧⌘H）")
                 Button { model.clearFormatting() } label: { Text("T\u{2093}").font(.system(size: 13, weight: .medium, design: .serif)) }.help("清除格式（⌃⌘0）")
                 Menu {
                     ForEach(textColors, id: \.1) { name, hex in
@@ -40,7 +40,7 @@ struct FormatBar: View {
                     }
                     Divider()
                     Button("移除顏色") { model.setColor(nil) }
-                } label: { Circle().fill(signal).frame(width: 9, height: 9) }
+                } label: { Circle().fill(AngularGradient(colors: [pink, orange, yellow, leaf, blue, pink], center: .center)).frame(width: 11, height: 11) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("文字顏色")
                 rule.frame(width: 1, height: 18)
                 Button { model.align("left") } label: { Image(systemName: "text.alignleft") }.help("靠左（⌘{）")

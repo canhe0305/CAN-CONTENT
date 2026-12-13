@@ -1,7 +1,7 @@
 import SwiftUI
 
 // The palette lives in Field.swift.
-private let rail = Color.white.opacity(0.05)
+private let rail = Color.black.opacity(0.06)
 private let inspectorBackground = paper
 
 private enum InspectorTab: String, CaseIterable {
@@ -74,7 +74,6 @@ struct ContentView: View {
                             .accessibilityHidden(layout == .word)
                     }
                 }
-                .background { ZStack { FieldGrid(); MaterialField(model: model) } }
                 .overlay { FormFlash(stamp: flash, label: flashLabel) }
                 if showDetails { rule.frame(width: 1); inspectorPane }
             }
@@ -233,7 +232,7 @@ struct ContentView: View {
         .frame(height: 32)
         .tint(ink.opacity(0.86))
         .background(DragArea())
-        .background(void)
+        .background(paper)
     }
 
     private var tick: some View { Rectangle().fill(rule).frame(width: 1, height: 14).padding(.horizontal, 6) }
@@ -307,12 +306,12 @@ struct ContentView: View {
     private func writingPane(paged: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
-                Text("WORD").font(mono(11, .semibold)).tracking(1)
+                FormTag("WORD", blue)
                 Text(paged ? "頁面 · \((model.layoutSetting("paper") ?? "a4").uppercased())" : "連續稿面")
                     .font(mono(10.5)).foregroundStyle(muted)
                 Spacer()
                 reuseMenu
-            }.padding(.horizontal, 16).frame(height: 32).background(void)
+            }.padding(.horizontal, 16).frame(height: 32).background(paper)
             divider
 
             if model.snapshot != nil {
@@ -333,6 +332,7 @@ struct ContentView: View {
                     }
                 }
                 .modifier(Sheet(enabled: !paged))
+                .background(FieldGrid(ground: wordGround))
             } else {
                 VStack(spacing: 12) {
                     if model.busy { ProgressView().controlSize(.small) }
@@ -672,12 +672,12 @@ private struct WorkbenchButton: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(mono(11, .medium))
-            .foregroundStyle(primary ? Color.black : ink)
+            .foregroundStyle(primary ? Color.white : ink)
             .padding(.horizontal, 10)
             .frame(height: 26)
-            .background(primary ? signal : Color.white.opacity(0.04))
+            .background(primary ? signal : Color.white.opacity(0.6))
             .overlay {
-                if !primary { Rectangle().strokeBorder(Color.white.opacity(0.16)) }
+                if !primary { Rectangle().strokeBorder(Color.black.opacity(0.2)) }
             }
             .opacity(enabled ? (configuration.isPressed ? 0.68 : 1) : (primary ? 0.52 : 0.47))
     }
@@ -771,7 +771,7 @@ private struct StatusBar: View {
         .foregroundStyle(muted)
         .padding(.horizontal, 16)
         .frame(height: 26)
-        .background(void)
+        .background(paper)
     }
 
     private var seam: some View { Text("/").foregroundStyle(muted.opacity(0.45)) }

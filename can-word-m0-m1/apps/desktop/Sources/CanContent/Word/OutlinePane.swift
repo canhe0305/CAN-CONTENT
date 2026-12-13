@@ -11,7 +11,7 @@ struct OutlinePane: View {
         let current = model.currentHeading(in: items)
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("結構").font(mono(11, .semibold)).tracking(1)
+                FormTag("結構", yellow, text: ink)
                 Spacer()
                 Text("\(items.count) 節").font(mono(10.5)).foregroundStyle(muted)
             }
@@ -43,7 +43,7 @@ struct OutlinePane: View {
                 .padding(.horizontal, 14).frame(height: 26)
         }
         .frame(width: 220)
-        .background(void)
+        .background(paper)
     }
 
     /// Section numbers as a reader counts them: 01, 01.1, 01.1.1.
@@ -64,7 +64,7 @@ struct OutlinePane: View {
         Button { model.jump(to: item) } label: {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(number).font(mono(10, current ? .semibold : .regular))
-                    .foregroundStyle(current ? signal : muted.opacity(0.8))
+                    .foregroundStyle(current ? pink : muted.opacity(0.8))
                 Text(item.title)
                     .font(.system(size: item.level == 1 ? 13 : 12, weight: item.level == 1 ? .semibold : .regular))
                     .foregroundStyle(current ? ink : item.level == 3 ? muted : ink.opacity(0.78))
@@ -72,7 +72,7 @@ struct OutlinePane: View {
             }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.leading, 14 + CGFloat(item.level - 1) * 12).padding(.trailing, 10).padding(.vertical, 5)
-                .background(current ? Color.white.opacity(0.05) : .clear)
+                .background(current ? yellow.opacity(0.55) : .clear)
                 .overlay(alignment: .leading) {
                     if current { signal.frame(width: 2) }
                 }

@@ -122,7 +122,7 @@ public enum ContentWorkspaceWindow {
             window.contentMinSize = NSSize(width: 940, height: 620)
             window.contentViewController = NSHostingController(
                 rootView: ContentView(model: model)
-                    .preferredColorScheme(.dark)
+                    .preferredColorScheme(.light)
             )
             window.setContentSize(NSSize(width: 1190, height: 725))
             window.isReleasedWhenClosed = false

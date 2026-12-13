@@ -12,7 +12,7 @@ struct SlidesPane: View {
         let pickedLines = model.pickedLines
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Text("SLIDES").font(mono(11, .semibold)).tracking(1)
+                FormTag("SLIDES", pink)
                 Text(String(format: "%02d / %02d", model.activeSlide + 1, count)).font(mono(10.5)).foregroundStyle(muted)
                 Spacer()
                 Button("主題") { theming.toggle() }
@@ -30,7 +30,7 @@ struct SlidesPane: View {
                 Button("+ 投影片") { model.appendSlide() }
                     .buttonStyle(ChromeButton()).disabled(!model.canWrite)
                     .help("在最後新增一張投影片")
-            }.padding(.leading, 16).padding(.trailing, 10).frame(height: 32).background(void)
+            }.padding(.leading, 16).padding(.trailing, 10).frame(height: 32).background(paper)
             rule.frame(height: 1)
             if let warning = model.slides.warning {
                 Label(warning, systemImage: "exclamationmark.triangle").font(.caption)
@@ -56,6 +56,7 @@ struct SlidesPane: View {
                 }
                 .onChange(of: model.document) { _, _ in reader.scrollTo(model.activeSlide, anchor: .top) }
             }
+            .background(FieldGrid(ground: slidesGround))
         }
     }
 
@@ -203,7 +204,7 @@ private struct SlideCard: View {
                         .scrollContentBackground(.hidden)
                         .frame(minHeight: 44, maxHeight: 160)
                         .padding(4)
-                        .background(Rectangle().fill(void))
+                        .background(Rectangle().fill(Color.white))
                         .overlay(Rectangle().stroke(signal.opacity(0.6)))
                         .onExitCommand { noteEditing = nil }
                     HStack {
@@ -637,8 +638,8 @@ private struct ObjectBar: View {
                 .disabled(blocks.allSatisfy { $0.fixed && $0.role != "image" && $0.role != "table" })
         }
         .padding(3)
-        .background(Rectangle().fill(void.opacity(0.94)))
-        .overlay(Rectangle().stroke(Color.white.opacity(0.16), lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(paper))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(ink, lineWidth: 1))
         .foregroundStyle(ink)
         .font(mono(10.5, .medium))
     }
@@ -664,8 +665,8 @@ private struct BarButton: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .padding(.horizontal, 7).padding(.vertical, 4)
-            .foregroundStyle(on ? Color.black : ink)
-            .background(Rectangle().fill(on ? signal : configuration.isPressed ? signal.opacity(0.2) : .clear))
+            .foregroundStyle(on ? Color.white : ink)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(on ? pink : configuration.isPressed ? yellow : .clear))
             .contentShape(Rectangle())
     }
 }

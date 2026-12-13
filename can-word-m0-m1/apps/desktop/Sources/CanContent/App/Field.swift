@@ -7,19 +7,33 @@ import SwiftUI
 // keeps. The page and the slide are forms that the material takes when asked; the field is the
 // material.
 
-let void = Color(red: 0.043, green: 0.043, blue: 0.047)
+/// The field: a printed grey, not a desk.
+let void = Color(red: 0.835, green: 0.835, blue: 0.82)
 let shell = void
-/// Panels raised a step from the field.
-let paper = Color(red: 0.071, green: 0.071, blue: 0.078)
-let rule = Color.white.opacity(0.09)
-let muted = Color(red: 0.55, green: 0.545, blue: 0.525)
-let ink = Color(red: 0.93, green: 0.92, blue: 0.89)
-/// The one colour that speaks: the caret, the seam to the slides, what is happening now.
-let signal = Color(red: 1.0, green: 0.31, blue: 0.12)
-let signalNS = NSColor(srgbRed: 1.0, green: 0.31, blue: 0.12, alpha: 1)
+/// Bars and panels: lighter shapes laid on the field.
+let paper = Color(red: 0.955, green: 0.953, blue: 0.94)
+let rule = Color.black.opacity(0.13)
+let muted = Color(red: 0.40, green: 0.40, blue: 0.39)
+let ink = Color(red: 0.07, green: 0.07, blue: 0.08)
+// Print colours, at full strength.
+let pink = Color(red: 1.0, green: 0.24, blue: 0.56)
+let blue = Color(red: 0.33, green: 0.45, blue: 0.98)
+let sky = Color(red: 0.55, green: 0.78, blue: 1.0)
+let yellow = Color(red: 0.98, green: 0.88, blue: 0.25)
+let lime = Color(red: 0.86, green: 0.96, blue: 0.28)
+let leaf = Color(red: 0.18, green: 0.70, blue: 0.42)
+let orange = Color(red: 1.0, green: 0.42, blue: 0.17)
+/// What is happening now: the caret, the current slide, a version being written.
+let signal = pink
+let signalNS = NSColor(srgbRed: 1.0, green: 0.24, blue: 0.56, alpha: 1)
 /// The accent everywhere the earlier palette said green.
 let green = signal
-let selected = signal.opacity(0.16)
+let selected = yellow.opacity(0.55)
+/// Each form of the material keeps its colour: Word blue, both green, Slides pink.
+func formColour(_ layout: PaneLayout) -> Color {
+    switch layout { case .word: blue; case .both: leaf; case .slides: pink }
+}
+let heat = LinearGradient(colors: [pink, orange, yellow], startPoint: .leading, endPoint: .trailing)
 
 func mono(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
     .system(size: size, weight: weight, design: .monospaced)
@@ -34,124 +48,94 @@ struct ChromeButton: ButtonStyle {
     @State private var hovering = false
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(mono(11.5, primary ? .semibold : .medium))
-            .tracking(0.4)
-            .foregroundStyle(primary ? (enabled ? Color.black : muted) : (hovering && enabled) || on ? signal : ink.opacity(0.86))
-            .padding(.horizontal, primary ? 12 : 8)
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        return configuration.label
+            .font(mono(11.5, primary ? .bold : .medium))
+            .tracking(0.3)
+            .foregroundStyle(primary ? (enabled ? ink : muted) : on ? Color.white : ink)
+            .padding(.horizontal, primary ? 13 : 9)
             .frame(height: 24)
-            // The primary command is lit only when there is something for it to do.
-            .background(primary ? (enabled ? signal : .clear) : hovering && enabled ? Color.white.opacity(0.05) : .clear)
-            .overlay { if primary && !enabled { Rectangle().strokeBorder(Color.white.opacity(0.14)) } }
-            .contentShape(Rectangle())
-            .opacity(enabled ? (configuration.isPressed ? 0.6 : 1) : primary ? 1 : 0.32)
+            // The primary command glows only when there is something for it to do.
+            .background {
+                if primary { if enabled { shape.fill(heat) } else { shape.strokeBorder(Color.black.opacity(0.22)) } }
+                else if on { shape.fill(ink) }
+                else if hovering && enabled { shape.fill(yellow) }
+            }
+            .contentShape(shape)
+            .opacity(enabled ? (configuration.isPressed ? 0.6 : 1) : primary ? 1 : 0.35)
             .onHover { hovering = $0 }
     }
 }
 
-/// Word, 兩者, Slides: three forms of the same material, numbered as ⌘1–3.
+/// Word, 兩者, Slides: three forms of the same material, numbered as ⌘1–3, each in its colour.
 struct FormSwitch: View {
     @Binding var layout: PaneLayout
 
     var body: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 3) {
             ForEach(Array(PaneLayout.allCases.enumerated()), id: \.element) { index, form in
                 let on = form == layout
+                let colour = formColour(form)
                 Button { layout = form } label: {
                     HStack(spacing: 5) {
-                        Text("0\(index + 1)").foregroundStyle(on ? signal : muted.opacity(0.6))
-                        Text(form.rawValue.uppercased()).foregroundStyle(on ? ink : muted)
+                        Text("0\(index + 1)").foregroundStyle(on ? Color.white.opacity(0.75) : colour)
+                        Text(form.rawValue.uppercased()).foregroundStyle(on ? Color.white : ink)
                     }
-                    .font(mono(11.5, on ? .semibold : .regular))
+                    .font(mono(11.5, on ? .bold : .medium))
                     .padding(.horizontal, 10)
-                    .frame(height: 32)
-                    .overlay(alignment: .bottom) { (on ? signal : .clear).frame(height: 2) }
+                    .frame(height: 24)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(on ? colour : .clear))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(on ? [.isSelected] : [])
-                if index < PaneLayout.allCases.count - 1 {
-                    Text("/").font(mono(11)).foregroundStyle(muted.opacity(0.4))
-                }
             }
         }
+        .padding(2)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.black.opacity(0.06)))
         .help("Word（⌘1）· 兩者（⌘2）· Slides（⌘3）")
     }
 }
 
-/// The field itself: a measuring grid, not a desk.
+/// A pane's name as a printed tag in its colour.
+struct FormTag: View {
+    let title: String
+    let colour: Color
+    var text: Color = .white
+    init(_ title: String, _ colour: Color, text: Color = .white) { (self.title, self.colour, self.text) = (title, colour, text) }
+
+    var body: some View {
+        Text(title).font(mono(10.5, .bold)).tracking(1).foregroundStyle(text)
+            .padding(.horizontal, 8).frame(height: 18)
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(colour))
+    }
+}
+
+
+/// Each form's ground: Word on pale blue, Slides on pale pink. Flat colour and a faint dot grid,
+/// so the page and the slides carry the detail and the ground only says which form this is.
+let wordGround = Color(red: 0.855, green: 0.885, blue: 0.985)
+let slidesGround = Color(red: 0.985, green: 0.875, blue: 0.915)
+
+/// The field itself: a ground colour with a faint dot grid, not a desk.
 struct FieldGrid: View {
+    var ground: Color = void
     var body: some View {
-        Canvas { g, size in
-            let step: CGFloat = 36, arm: CGFloat = 2.5
-            var path = Path()
-            var y = step / 2
-            while y < size.height {
-                var x = step / 2
-                while x < size.width {
-                    path.move(to: CGPoint(x: x - arm, y: y)); path.addLine(to: CGPoint(x: x + arm, y: y))
-                    path.move(to: CGPoint(x: x, y: y - arm)); path.addLine(to: CGPoint(x: x, y: y + arm))
-                    x += step
+        ZStack {
+            ground
+            Canvas { g, size in
+                let step: CGFloat = 36
+                var path = Path()
+                var y = step / 2
+                while y < size.height {
+                    var x = step / 2
+                    while x < size.width {
+                        path.addRect(CGRect(x: x - 0.75, y: y - 0.75, width: 1.5, height: 1.5))
+                        x += step
+                    }
+                    y += step
                 }
-                y += step
-            }
-            g.stroke(path, with: .color(.white.opacity(0.075)), lineWidth: 0.7)
-        }
-        .background(void)
-        .allowsHitTesting(false)
-    }
-}
-
-/// Under every form, the material: the draft's own source, line by line, with the marks the
-/// views keep hidden (positions, slide words, themes). The page and the slides lie on top of it.
-struct MaterialField: View {
-    @Bindable var model: DemoWorkspace
-
-    var body: some View {
-        let plan = model.slides
-        let page = min(model.activeSlide, max(0, plan.pages.count - 1))
-        let blocks = plan.pages.indices.contains(page) ? plan.pages[page].filter { !$0.only } : []
-        MaterialCanvas(source: model.slidesSource,
-                       hot: NSRange(location: blocks.map(\.start).min() ?? 0,
-                                    length: max(0, (blocks.map(\.end).max() ?? 0) - (blocks.map(\.start).min() ?? 0))))
-            .equatable()
-    }
-}
-
-private struct MaterialCanvas: View, Equatable {
-    let source: String
-    /// The current slide's part of the source, drawn brighter.
-    let hot: NSRange
-
-    var body: some View {
-        Canvas { g, size in
-            let text = source as NSString
-            guard text.length > 0 else { return }
-            let lineHeight: CGFloat = 13
-            let rows = Int(size.height / lineHeight) + 1
-            // Begin a few lines above the current slide.
-            var location = text.lineRange(for: NSRange(location: min(hot.location, text.length), length: 0)).location
-            var number = text.substring(to: location).reduce(0) { $1 == "\n" ? $0 + 1 : $0 }
-            for _ in 0..<5 where location > 0 {
-                location = text.lineRange(for: NSRange(location: location - 1, length: 0)).location
-                number -= 1
-            }
-            var y: CGFloat = 10
-            for _ in 0..<rows {
-                guard location < text.length else { break }
-                let range = text.lineRange(for: NSRange(location: location, length: 0))
-                let line = text.substring(with: NSRange(location: range.location, length: min(range.length, 260)))
-                    .trimmingCharacters(in: .newlines)
-                let inside = NSLocationInRange(range.location, hot) || (hot.length == 0 && range.location == hot.location)
-                let mark = line.contains("<!-- can:")
-                let colour: Color = mark ? signal.opacity(inside ? 0.42 : 0.2) : Color.white.opacity(inside ? 0.17 : 0.07)
-                g.draw(Text(String(format: "%04d", number + 1)).font(mono(8.5)).foregroundColor(.white.opacity(inside ? 0.22 : 0.08)),
-                       at: CGPoint(x: 14, y: y), anchor: .topLeading)
-                g.draw(Text(line.isEmpty ? "¶" : line).font(mono(9)).foregroundColor(colour),
-                       at: CGPoint(x: 46, y: y), anchor: .topLeading)
-                y += lineHeight
-                number += 1
-                location = NSMaxRange(range)
+                g.fill(path, with: .color(ink.opacity(0.16)))
             }
         }
         .allowsHitTesting(false)
@@ -181,24 +165,29 @@ struct Spectrum: View {
                 for (page, b) in blocks where page != lastPage && !b.only {
                     lastPage = page
                     let top = y(b.start)
-                    g.fill(Path(CGRect(x: 0, y: top, width: size.width, height: 0.5)), with: .color(.white.opacity(0.12)))
+                    g.fill(Path(CGRect(x: 0, y: top, width: size.width, height: 0.6)), with: .color(.white.opacity(0.22)))
                 }
                 for (_, b) in blocks {
                     let top = y(b.start), extent = max(1, y(b.end) - top - 0.6)
                     if b.only {
                         // On the slides only: outside the paper, at the strip's edge.
-                        g.fill(Path(ellipseIn: CGRect(x: size.width - 7, y: top - 2, width: 4, height: 4)), with: .color(signal))
+                        g.fill(Path(ellipseIn: CGRect(x: size.width - 8, y: top - 2.5, width: 5, height: 5)), with: .color(lime))
                     } else if b.role == "image" {
-                        g.stroke(Path(CGRect(x: 9, y: top, width: 12, height: max(6, extent))), with: .color(signal), lineWidth: 1)
+                        g.fill(Path(ellipseIn: CGRect(x: 8, y: top, width: 14, height: 14)), with: .color(leaf))
                     } else if b.role.hasPrefix("h") {
-                        g.fill(Path(CGRect(x: 4, y: top, width: size.width - 8, height: 1.6)), with: .color(ink))
+                        g.fill(Path(CGRect(x: 3, y: top, width: size.width - 6, height: 2.4)), with: .color(yellow))
                     } else if b.notes {
-                        g.fill(Path(CGRect(x: 9, y: top, width: 18, height: extent)), with: .color(.white.opacity(0.16)))
+                        g.fill(Path(CGRect(x: 8, y: top, width: 18, height: extent)), with: .color(blue))
                     } else if b.condensed {
-                        g.fill(Path(CGRect(x: 9, y: top, width: 18, height: extent)), with: .color(.white.opacity(0.16)))
-                        g.fill(Path(CGRect(x: 9, y: top, width: 18, height: min(extent, 2.2))), with: .color(signal))
+                        g.fill(Path(CGRect(x: 8, y: top, width: 18, height: extent)), with: .color(sky.opacity(0.9)))
+                        g.fill(Path(CGRect(x: 8, y: top, width: 18, height: min(extent, 2.6))), with: .color(pink))
+                    } else if b.role == "table" {
+                        g.fill(Path(CGRect(x: 8, y: top, width: 18, height: extent)), with: .color(orange))
                     } else {
-                        g.fill(Path(CGRect(x: 9, y: top, width: 18, height: extent)), with: .color(signal.opacity(b.role == "table" ? 0.4 : 0.78)))
+                        // On the slides whole: pink stripes.
+                        var stripes = Path()
+                        for k in 0..<5 { stripes.addRect(CGRect(x: 8 + CGFloat(k) * 4, y: top, width: 2.4, height: extent)) }
+                        g.fill(stripes, with: .color(pink))
                     }
                 }
                 // The caret, and the signal it sends when it moves.
@@ -207,18 +196,17 @@ struct Spectrum: View {
                     let k = age / 0.9
                     let spread = CGFloat(4 + 26 * k)
                     g.fill(Path(CGRect(x: 0, y: at - spread, width: size.width, height: spread * 2)),
-                           with: .color(signal.opacity(0.22 * (1 - k))))
+                           with: .color(lime.opacity(0.4 * (1 - k))))
                 }
-                g.fill(Path(CGRect(x: 0, y: at - 0.75, width: size.width, height: 1.5)), with: .color(signal))
+                g.fill(Path(CGRect(x: 0, y: at - 1, width: size.width, height: 2)), with: .color(lime))
                 var mark = Path()
                 mark.move(to: CGPoint(x: 0, y: at - 4)); mark.addLine(to: CGPoint(x: 5, y: at)); mark.addLine(to: CGPoint(x: 0, y: at + 4))
-                g.fill(mark, with: .color(signal))
-                let percent = Text("\(Int((Double(min(caret, total)) / Double(total) * 100).rounded()))").font(mono(8.5)).foregroundColor(muted)
+                g.fill(mark, with: .color(lime))
+                let percent = Text("\(Int((Double(min(caret, total)) / Double(total) * 100).rounded()))").font(mono(8.5, .bold)).foregroundColor(lime)
                 g.draw(percent, at: CGPoint(x: size.width / 2, y: size.height - 6))
             }
         }
-        .background(void)
-        .overlay(alignment: .trailing) { rule.frame(width: 1) }
+        .background(ink)
         // AppKit takes the clicks, so the first one counts even when the window is in the background.
         .overlay { StripClicks { y, height in jump(y, height: height, total: total, blocks: blocks.map(\.1)) } }
         .onChange(of: caret) { _, _ in
@@ -261,7 +249,7 @@ private struct StripClicks: NSViewRepresentable {
 
     func makeNSView(context: Context) -> Area {
         let area = Area()
-        area.toolTip = "整份文件從上到下：白線是標題，紅色是上了投影片的段落，灰色只留在 Word，紅點只在投影片。點一下或拖動跳過去"
+        area.toolTip = "整份文件從上到下：黃線是標題，粉紅條紋是整段上了投影片，淺藍是濃縮成一句，藍色只留在 Word，綠圓是圖片，綠點只在投影片。點一下或拖動跳過去"
         return area
     }
     func updateNSView(_ view: Area, context: Context) { view.pressed = pressed }
@@ -281,12 +269,18 @@ struct FormFlash: View {
                     let eased = 1 - pow(1 - sweep, 3)
                     let y = eased * size.height
                     let fade = max(0, 1 - max(0, t - 0.55) / 0.6)
-                    let band = CGRect(x: 0, y: max(0, y - 90), width: size.width, height: min(90, y))
-                    g.fill(Path(band), with: .linearGradient(Gradient(colors: [signal.opacity(0), signal.opacity(0.10 * fade)]),
+                    let band = CGRect(x: 0, y: max(0, y - 120), width: size.width, height: min(120, y))
+                    g.fill(Path(band), with: .linearGradient(Gradient(colors: [sky.opacity(0), pink.opacity(0.22 * fade)]),
                                                             startPoint: CGPoint(x: 0, y: band.minY), endPoint: CGPoint(x: 0, y: band.maxY)))
-                    g.fill(Path(CGRect(x: 0, y: y - 0.5, width: size.width, height: 1)), with: .color(signal.opacity(fade)))
-                    let text = Text(label).font(mono(11, .semibold)).foregroundColor(signal.opacity(fade))
-                    g.draw(text, at: CGPoint(x: size.width - 40, y: min(size.height - 14, max(14, y - 12))), anchor: .trailing)
+                    g.fill(Path(CGRect(x: 0, y: y - 5, width: size.width, height: 10)),
+                           with: .linearGradient(Gradient(colors: [pink, orange, yellow, lime, sky, blue].map { $0.opacity(fade) }),
+                                                 startPoint: .zero, endPoint: CGPoint(x: size.width, y: 0)))
+                    let text = Text(label).font(mono(12, .bold)).foregroundColor(ink.opacity(fade))
+                    let at = CGPoint(x: size.width - 40, y: min(size.height - 20, max(20, y - 22)))
+                    let width = CGFloat(label.count) * 9 + 28
+                    g.fill(Path(roundedRect: CGRect(x: at.x - width + 14, y: at.y - 12, width: width, height: 24), cornerRadius: 12),
+                           with: .color(yellow.opacity(fade)))
+                    g.draw(text, at: at, anchor: .trailing)
                 }
             }
             .allowsHitTesting(false)
@@ -320,10 +314,10 @@ extension NSWindow {
     /// No grey title bar: the window's buttons sit in the field's top bar, which carries the title.
     func dressAsField() {
         styleMask.insert(.fullSizeContentView)
-        appearance = NSAppearance(named: .darkAqua)
+        appearance = NSAppearance(named: .aqua)
         titlebarAppearsTransparent = true
         titleVisibility = .hidden
         titlebarSeparatorStyle = .none
-        backgroundColor = NSColor(srgbRed: 0.043, green: 0.043, blue: 0.047, alpha: 1)
+        backgroundColor = NSColor(srgbRed: 0.955, green: 0.953, blue: 0.94, alpha: 1)
     }
 }

@@ -58,8 +58,6 @@ final class DemoWorkspace {
     /// What the views draw. Follows the draft at once, except while typing in Word, where it
     /// waits for a pause so a long document does not redraw every slide on every key.
     private(set) var slides = SlidePlan.read("")
-    /// The draft the shown slides were read from: the field draws it, and only when they change.
-    @ObservationIgnored private(set) var slidesSource = ""
     var draft = "" {
         didSet {
             guard !draft.utf8.elementsEqual(oldValue.utf8) else { return }
@@ -583,11 +581,10 @@ final class DemoWorkspace {
 
     private func showSlides(later: Bool) {
         pendingSlides?.cancel()
-        guard later else { slidesSource = draft; slides = slidePlan; return }
+        guard later else { slides = slidePlan; return }
         pendingSlides = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(350))
             guard !Task.isCancelled, let self else { return }
-            self.slidesSource = self.draft
             self.slides = self.slidePlan
         }
     }
