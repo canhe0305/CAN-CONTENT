@@ -93,6 +93,11 @@ extension DemoWorkspace {
     }
 
     func align(_ value: String) {
+        // On a slide: the boxes' alignment there, not the paper's.
+        if let (_, blocks) = slideTargets {
+            setSlideAlign(blocks, value, document: document)
+            return
+        }
         if fanOut({ align(value) }) { return }
         setParagraph("align", value == "left" ? nil : value)
     }

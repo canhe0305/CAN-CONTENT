@@ -22,6 +22,25 @@ pub unsafe extern "C" fn can_content_slide_plan(bytes: *const u8, length: usize)
     into_c_string(json!(can_conversion::plan(text)))
 }
 
+/// Runs (JSON, as in a slide plan) back to Markdown, as a JSON string; null when unreadable.
+///
+/// # Safety
+/// bytes points to length readable UTF-8 bytes for this call. Free the result with
+/// can_engine_free_string.
+#[no_mangle]
+pub unsafe extern "C" fn can_content_markup(bytes: *const u8, length: usize) -> *mut c_char {
+    if bytes.is_null() || length > can_format::MAX_MARKDOWN {
+        return ptr::null_mut();
+    }
+    let Ok(text) = std::str::from_utf8(slice::from_raw_parts(bytes, length)) else {
+        return ptr::null_mut();
+    };
+    match serde_json::from_str::<Vec<can_conversion::Span>>(text) {
+        Ok(runs) => into_c_string(json!(can_conversion::markup(&runs))),
+        Err(_) => ptr::null_mut(),
+    }
+}
+
 /// # Safety
 /// Path is a valid UTF-8 C string. error_out, if non-null, is a writable C string pointer.
 /// The caller frees a reported error using can_engine_free_string.

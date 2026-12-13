@@ -340,7 +340,10 @@ struct SlidesSmoke {
         let pair = model.slidePlan.pages[0].filter { $0.text == "乙" || $0.text == "丙" }.map(\.line)
         model.pick(page: 0, lines: pair)
         step { model.toggleInline("**") }
-        try check(model.draft.contains("**乙**") && model.draft.contains("**丙**") && !model.draft.contains("**甲**"),"bold every picked object")
+        // Formatting picked boxes changes the slide's words only.
+        let boldBoxes = model.slidePlan.pages[0].filter { pair.contains($0.line) }
+        try check(boldBoxes.allSatisfy { $0.rewritten && $0.runs.allSatisfy(\.bold) } && model.draft.contains("\n乙 <!-- can:point~")
+                  && model.draft.contains("\n丙 <!-- can:point~") && !model.draft.contains("**甲**"),"bold every picked object, on the slide only")
         step { model.nudge(dx: 10, dy: 0) }
         let nudged = model.slidePlan.pages[0].filter { pair.contains($0.line) }
         try check(nudged.count == 2 && nudged.allSatisfy { $0.placed && $0.x == 62 },"nudge picked objects")
@@ -398,6 +401,38 @@ struct SlidesSmoke {
         try check(model.slideWords(model.slidePlan.notes(0)[0]) == "提示 ","a space in a prompt stays")
         step { model.editPaper(typed, value: "論文改了。", document: model.document) }
         try check(model.draft.contains("論文改了。 <!-- can:point~") && model.slidePlan.pages[0][1].point?.stale == true,"notes edit the paper")
+        // The slides' theme: its own line, read back by the plan, gone when plain again.
+        step { model.draft = "# 題\n\n文\n" }
+        var theme = SlideTheme.presets[3].theme
+        theme.head = "serif"
+        step { model.setTheme(theme) }
+        try check(model.slidePlan.look == theme && model.draft.hasSuffix(theme.line + "\n") && model.slidePlan.pages.joined().count == 2,"slide theme")
+        step { model.setTheme(.plain) }
+        try check(model.draft == "# 題\n\n文\n" && model.slidePlan.look == .plain,"plain theme removes the line")
+        // Alignment on the slide only: the paper's text and its own alignment stay.
+        step { model.draft = "# 題\n\n文字\n\n<!-- can:only 500,100,300,60 框 -->\n" }
+        let alignBoxes = model.slidePlan.pages[0].filter { $0.text == "文字" || $0.text == "框" }
+        step { model.setSlideAlign(alignBoxes, "center", document: model.document) }
+        let centred = model.slidePlan.pages[0].filter { $0.text == "文字" || $0.text == "框" }
+        try check(centred.count == 2 && centred.allSatisfy { $0.align == "center" } && model.draft.hasPrefix("# 題\n\n文字 <!-- can:align=center -->")
+                  && model.draft.contains(",center 框 -->"),"centre on the slide only")
+        step { model.placeObjects([(centred[0], CGRect(x: 40, y: 200, width: 400, height: 60))], document: model.document) }
+        try check(model.slidePlan.pages[0].first { $0.text == "文字" }?.align == "center","moving keeps the alignment")
+        step { model.setSlideAlign(model.slidePlan.pages[0].filter { $0.text == "文字" || $0.text == "框" }, "left", document: model.document) }
+        try check(!model.draft.contains("can:align") && model.draft.contains("can:only 500,100,300,38 框"),"left again removes the mark")
+        // The slide editor: part of the words in bold, saved back as Markdown.
+        let editorView = SlideTextView()
+        let plainRun = SlideSpan(text: "一粗二")
+        editorView.textStorage?.setAttributedString(NSAttributedString(string: plainRun.text, attributes: slideAttributes(plainRun, size: 20, heading: false, look: .plain, align: .natural)))
+        editorView.setSelectedRange(NSRange(location: 1, length: 1))
+        editorView.apply(.bold)
+        editorView.setSelectedRange(NSRange(location: 2, length: 1))
+        editorView.apply(.underline)
+        try check(SlideSpan.markup(editorView.runs) == "一**粗**<u>二</u>","bold and underline part of a slide box")
+        editorView.setSelectedRange(NSRange(location: 1, length: 1))
+        editorView.apply(.bold)
+        try check(SlideSpan.markup(editorView.runs) == "一粗<u>二</u>","bold again takes it off")
+        try check(SlideSpan.markup([SlideSpan(text: "上\n下")]) == "上\n下","lines stay lines")
         print("OK · dual editing, Unicode, CRLF, list, stale document, multi-image flow, free image and text placement, moving between slides, bold, italic, numbering, style sizes, several pictures per slide, automatic rebuild, save, reopen, DOCX, PPTX readback, new slide, Word marks, headings 3–6, tables, page breaks, multi-line paragraphs, strikethrough, underline, scripts, colour, links, Word view marks, undo across views, object copy, paste and delete, footnotes, quotes, contents, captions, tables, paragraph and page settings, highlight, clear formatting, outline, multi-line sbox placement and formatting, speaker notes, pinned slides, multiple selection, condensing, slide-only text")
     }
 }

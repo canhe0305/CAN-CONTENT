@@ -379,3 +379,41 @@ fn condensed_paragraphs_and_slide_only_text() {
             && !doc.contains("這裡停一下")
     );
 }
+
+#[test]
+fn slide_theme_colours_and_fonts() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("talk.md"),
+        "# 題目\n\n內文 <!-- can:align=center -->\n\n<!-- can:theme bg=101820 ink=F2F2F2 title=E8C547 head=serif font=hei -->\n",
+    )
+    .unwrap();
+    run(root, "talk.md", "talk.pptx", true);
+    let file = fs::File::open(root.join("talk.pptx")).unwrap();
+    let mut zip = zip::ZipArchive::new(file).unwrap();
+    let mut read = |name: &str| {
+        let mut s = String::new();
+        std::io::Read::read_to_string(&mut zip.by_name(name).unwrap(), &mut s).unwrap();
+        s
+    };
+    assert!(read("ppt/slideMasters/slideMaster1.xml").contains(r#"<a:srgbClr val="101820"/>"#));
+    let slide = read("ppt/slides/slide1.xml");
+    assert!(
+        slide.contains(r#"<a:srgbClr val="E8C547"/>"#)
+            && slide.contains(r#"<a:ea typeface="Songti TC"/>"#)
+    );
+    assert!(
+        slide.contains(r#"<a:srgbClr val="F2F2F2"/>"#)
+            && slide.contains(r#"<a:ea typeface="Heiti TC"/>"#)
+    );
+    // Centred on the slide only.
+    assert!(slide.contains(r#"<a:pPr algn="ctr"><a:buNone/></a:pPr><a:r>"#));
+    // The paper has no theme.
+    let r = Command::new(env!("CARGO_BIN_EXE_canword"))
+        .current_dir(root)
+        .args(["new", "talk.md", "--out", "paper.docx"])
+        .output()
+        .unwrap();
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stdout));
+}

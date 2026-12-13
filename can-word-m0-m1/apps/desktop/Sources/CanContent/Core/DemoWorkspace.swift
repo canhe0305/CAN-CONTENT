@@ -80,6 +80,8 @@ final class DemoWorkspace {
     var pickedLines: Set<Int> = []
     /// A slide object to start editing (a new text box), taken by its slide.
     var slideEditRequest: Int? = nil
+    /// The slide box being edited (its slide and line), for formatting its words.
+    @ObservationIgnored var slideEditing: (page: Int, line: Int)? = nil
     @ObservationIgnored var fanning = false
     /// The clipboard for slide objects; tests use a private one.
     @ObservationIgnored var pasteboard = NSPasteboard.general
@@ -121,7 +123,8 @@ final class DemoWorkspace {
     var canPin: Bool { snapshot != nil && !dirty && !busy && selection.length > 0 }
     var title: String {
         documentNames[branch] ?? draft.split(whereSeparator: { $0.isNewline }).first.map {
-            String($0.drop(while: { $0 == "#" || $0 == " " }).prefix(42))
+            // Without the slide marks and Markdown syntax on the line.
+            String(Self.plainTitle(String($0.drop(while: { $0 == "#" || $0 == " " }))).prefix(42))
         } ?? "未命名"
     }
 

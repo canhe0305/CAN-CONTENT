@@ -75,7 +75,7 @@ extension DemoWorkspace {
         while probe > 0 {
             let line = source.lineRange(for: NSRange(location: probe - 1, length: 0))
             let text = source.substring(with: line).trimmingCharacters(in: .whitespacesAndNewlines)
-            if text.hasPrefix("<!-- can:style ") || text.hasPrefix(Self.layoutPrefix) {
+            if text.hasPrefix("<!-- can:style ") || text.hasPrefix("<!-- can:theme ") || text.hasPrefix(Self.layoutPrefix) {
                 end = line.location
             } else if !text.isEmpty {
                 break

@@ -80,10 +80,12 @@ fn notes_page(parts: &mut Parts, num: usize, paragraphs: &[String], links: &[(&s
 }
 
 /// `notes` lists the slides (1-based) that have speaker notes.
-fn scaffold(parts: &mut Parts, count: usize, sizes: [i64; 3], notes: &[usize]) {
+fn scaffold(parts: &mut Parts, count: usize, sizes: [i64; 3], background: u32, notes: &[usize]) {
     let blank = format!("<p:cSld><p:spTree>{GROUP}</p:spTree></p:cSld>");
     // A white page in every application (Keynote draws a master without a background black).
-    let bg = r#"<p:bg><p:bgPr><a:solidFill><a:schemeClr val="bg1"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>"#;
+    let bg = format!(
+        r#"<p:bg><p:bgPr><a:solidFill><a:srgbClr val="{background:06X}"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>"#
+    );
     // Custom style sizes are named on the master so they read back even without matching text.
     let name = if sizes == can_conversion::SIZES {
         String::new()
@@ -233,11 +235,33 @@ fn link(url: &str) -> Option<String> {
     .flatten()
 }
 
-/// Runs for formatted text. A heading is bold throughout; "\n" is a line break.
+/// The slides' colours and typefaces (can_conversion::Theme).
+#[derive(Clone, Copy)]
+struct Look {
+    ink: u32,
+    title: u32,
+    text: (&'static str, &'static str),
+    head: (&'static str, &'static str),
+}
+
+impl Look {
+    fn of(t: &can_conversion::Theme) -> Self {
+        Self {
+            ink: t.ink,
+            title: t.title,
+            text: can_conversion::faces(t.font),
+            head: can_conversion::faces(t.head),
+        }
+    }
+}
+
+/// Runs for formatted text. A heading is bold throughout, in the title colour and font; "\n" is a
+/// line break.
 fn runs_xml(
     spans: &[can_conversion::Span],
     size: i64,
     bold_all: bool,
+    look: &Look,
     links: &mut Vec<(&'static str, String)>,
 ) -> Result<String> {
     let sz = size * 100;
@@ -259,7 +283,9 @@ fn runs_xml(
         } else if span.sub {
             attrs.push_str(r#" baseline="-25000""#);
         }
-        let color = span.color.map_or(INK.to_string(), |c| format!("{c:06X}"));
+        let ink = if bold_all { look.title } else { look.ink };
+        let color = format!("{:06X}", span.color.unwrap_or(ink));
+        let (latin, ea) = if bold_all { look.head } else { look.text };
         let mut hlink = String::new();
         if let Some(target) = span.link.as_deref().and_then(link) {
             links.push(("hyperlink", target));
@@ -269,7 +295,7 @@ fn runs_xml(
             format!(r#"<a:highlight><a:srgbClr val="{c:06X}"/></a:highlight>"#)
         });
         let props = format!(
-            r#"<a:rPr {attrs}><a:solidFill><a:srgbClr val="{color}"/></a:solidFill>{mark}<a:latin typeface="Arial"/><a:ea typeface="PingFang SC"/>{hlink}</a:rPr>"#
+            r#"<a:rPr {attrs}><a:solidFill><a:srgbClr val="{color}"/></a:solidFill>{mark}<a:latin typeface="{latin}"/><a:ea typeface="{ea}"/>{hlink}</a:rPr>"#
         );
         for (k, piece) in span.text.split('\n').enumerate() {
             if k > 0 {
@@ -311,13 +337,20 @@ fn table_xml(
         body.push_str(&format!(r#"<a:tr h="{row_h}">"#));
         for c in 0..cols {
             let text = match row.get(c) {
-                Some(spans) => runs_xml(spans, block.size, false, links)?,
+                // A table stays black on white on any background, as Word prints it.
+                Some(spans) => runs_xml(
+                    spans,
+                    block.size,
+                    false,
+                    &Look::of(&Default::default()),
+                    links,
+                )?,
                 None => String::new(),
             };
             let fill = if r == 0 {
                 r#"<a:solidFill><a:srgbClr val="EEEFEF"/></a:solidFill>"#
             } else {
-                "<a:noFill/>"
+                r#"<a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill>"#
             };
             body.push_str(&format!(r#"<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p>{text}<a:endParaRPr sz="{sz}"/></a:p></a:txBody><a:tcPr marL="68580" marR="68580" marT="34290" marB="34290">{edges}{fill}</a:tcPr></a:tc>"#));
         }
@@ -356,7 +389,16 @@ pub fn generate(md: &str, read: impl Fn(&Path) -> Result<Vec<u8>>) -> Result<Vec
         .filter(|(_, page)| page.iter().any(|b| b.notes || !b.full.is_empty()))
         .map(|(i, _)| i + 1)
         .collect();
-    scaffold(&mut parts, pages.len(), plan.sizes, &with_notes);
+    let look = Look::of(&plan.theme);
+    // Speaker notes are printed on white: they keep the plain look.
+    let plain = Look::of(&can_conversion::Theme::default());
+    scaffold(
+        &mut parts,
+        pages.len(),
+        plan.sizes,
+        plan.theme.bg,
+        &with_notes,
+    );
     let mut total = 0;
     for (index, lines) in pages.iter().enumerate() {
         let num = index + 1;
@@ -374,12 +416,12 @@ pub fn generate(md: &str, read: impl Fn(&Path) -> Result<Vec<u8>>) -> Result<Vec
         for (i, block) in lines.iter().enumerate() {
             let id = i + 2;
             if block.notes {
-                notes.push(runs_xml(&block.spans, 12, false, &mut note_links)?);
+                notes.push(runs_xml(&block.spans, 12, false, &plain, &mut note_links)?);
                 continue;
             }
             // A condensed paragraph: one sentence on the slide, the whole of it in the notes.
             if !block.full.is_empty() {
-                notes.push(runs_xml(&block.full, 12, false, &mut note_links)?);
+                notes.push(runs_xml(&block.full, 12, false, &plain, &mut note_links)?);
             }
             if block.role == "table" {
                 shapes.push_str(&table_xml(id, block, &mut links)?);
@@ -460,7 +502,19 @@ pub fn generate(md: &str, read: impl Fn(&Path) -> Result<Vec<u8>>) -> Result<Vec
                 _ => "<a:pPr><a:buNone/></a:pPr>".into(),
             };
             let sz = size * 100;
-            let runs = runs_xml(&block.spans, size, title, &mut links)?;
+            // Alignment on the slide.
+            let bullets = match block.align {
+                Some(a @ ("center" | "right" | "justify")) => {
+                    let algn = match a {
+                        "center" => "ctr",
+                        "right" => "r",
+                        _ => "just",
+                    };
+                    bullets.replacen("<a:pPr", &format!(r#"<a:pPr algn="{algn}""#), 1)
+                }
+                _ => bullets,
+            };
+            let runs = runs_xml(&block.spans, size, title, &look, &mut links)?;
             shapes.push_str(&format!(r#"<p:sp><p:nvSpPr><p:cNvPr id="{id}" name="CAN:{name}{free}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>{g}<a:noFill/><a:ln><a:noFill/></a:ln></p:spPr><p:txBody><a:bodyPr lIns="0" tIns="0" rIns="0" bIns="0" wrap="square"><a:noAutofit/></a:bodyPr><a:lstStyle/><a:p>{bullets}{runs}<a:endParaRPr sz="{sz}"/></a:p></p:txBody></p:sp>"#));
         }
         let xml = wrap(

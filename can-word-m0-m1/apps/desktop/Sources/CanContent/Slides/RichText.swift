@@ -7,8 +7,10 @@ struct RichLabel: NSViewRepresentable {
     let spans: [SlideSpan]
     let size: CGFloat
     let heading: Bool
+    var look: SlideTheme = .plain
+    var align: String? = nil
 
-    final class Coordinator { var shown: ([SlideSpan], CGFloat, Bool)? }
+    final class Coordinator { var shown: ([SlideSpan], CGFloat, Bool, SlideTheme, String?)? }
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> NSTextField {
@@ -21,9 +23,13 @@ struct RichLabel: NSViewRepresentable {
 
     func updateNSView(_ field: NSTextField, context: Context) {
         // Lay the text out again only when it changed, not on every redraw of the slide.
-        if let shown = context.coordinator.shown, shown.0 == spans, shown.1 == size, shown.2 == heading { return }
-        context.coordinator.shown = (spans, size, heading)
-        field.attributedStringValue = richSlideText(spans, size: size, heading: heading)
+        if let shown = context.coordinator.shown, shown.0 == spans, shown.1 == size, shown.2 == heading, shown.3 == look, shown.4 == align { return }
+        context.coordinator.shown = (spans, size, heading, look, align)
+        let text = NSMutableAttributedString(attributedString: richSlideText(spans, size: size, heading: heading, look: look))
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = slideAlignment(align)
+        text.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: text.length))
+        field.attributedStringValue = text
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView field: NSTextField, context: Context) -> CGSize? {
@@ -34,15 +40,60 @@ struct RichLabel: NSViewRepresentable {
 }
 
 let slideInk = NSColor(srgbRed: 0.09, green: 0.16, blue: 0.15, alpha: 1)
+
+/// The slides' look (can_conversion::Theme): colours as 0xRRGGBB, fonts by name.
+struct SlideTheme: Codable, Equatable {
+    var bg = 0xFFFFFF, ink = 0x172927, title = 0x172927
+    var head = "sans", font = "sans"
+    static let plain = SlideTheme()
+
+    /// The fonts a theme can name, with what they are called in the app.
+    static let fonts: [(key: String, name: String, family: String?)] = [
+        ("sans", "系統黑體（蘋方）", nil), ("hei", "黑體", "Heiti TC"), ("serif", "宋體", "Songti TC"), ("kai", "楷體", "Kaiti TC"),
+    ]
+
+    /// Ready-made looks: background, text, titles.
+    static let presets: [(name: String, theme: SlideTheme)] = [
+        ("白底", SlideTheme()),
+        ("米白", SlideTheme(bg: 0xF6F1E7, ink: 0x2B2620, title: 0x7A3E1D)),
+        ("淺灰", SlideTheme(bg: 0xEEF0F1, ink: 0x1E2428, title: 0x1F4E79)),
+        ("墨綠", SlideTheme(bg: 0x173B31, ink: 0xEEF3EF, title: 0xF3D27A)),
+        ("藏青", SlideTheme(bg: 0x14213D, ink: 0xF1F3F8, title: 0x8FC1FF)),
+        ("深色", SlideTheme(bg: 0x111315, ink: 0xE9EAEB, title: 0xFFFFFF)),
+    ]
+
+    var line: String {
+        let hex = { (v: Int) in String(format: "%06X", v) }
+        return "<!-- can:theme bg=\(hex(bg)) ink=\(hex(ink)) title=\(hex(title)) head=\(head) font=\(font) -->"
+    }
+}
+
+func slideColor(_ rgb: Int) -> NSColor {
+    NSColor(srgbRed: CGFloat((rgb >> 16) & 255) / 255, green: CGFloat((rgb >> 8) & 255) / 255, blue: CGFloat(rgb & 255) / 255, alpha: 1)
+}
+
+func slideRGB(_ color: NSColor) -> Int {
+    let c = color.usingColorSpace(.sRGB) ?? color
+    return Int((c.redComponent * 255).rounded()) << 16 | Int((c.greenComponent * 255).rounded()) << 8 | Int((c.blueComponent * 255).rounded())
+}
+
+/// A slide font by theme name; the system font when the family is not installed.
+func slideFont(_ key: String, size: CGFloat, bold: Bool) -> NSFont {
+    let system = NSFont.systemFont(ofSize: size, weight: bold ? .bold : .regular)
+    guard let family = SlideTheme.fonts.first(where: { $0.key == key })?.family,
+          let font = NSFontManager.shared.font(withFamily: family, traits: bold ? .boldFontMask : [], weight: bold ? 9 : 5, size: size)
+    else { return system }
+    return font
+}
 private let slideLink = NSColor(srgbRed: 0.09, green: 0.28, blue: 0.57, alpha: 1)
 
-func richSlideText(_ spans: [SlideSpan], size: CGFloat, heading: Bool) -> NSAttributedString {
+func richSlideText(_ spans: [SlideSpan], size: CGFloat, heading: Bool, look: SlideTheme = .plain) -> NSAttributedString {
     let out = NSMutableAttributedString()
     for span in spans {
         let small = span.sup || span.sub
-        var font = NSFont.systemFont(ofSize: small ? size * 0.65 : size, weight: heading || span.bold ? .bold : .regular)
+        var font = slideFont(heading ? look.head : look.font, size: small ? size * 0.65 : size, bold: heading || span.bold)
         if span.italic { font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) }
-        var color = slideInk
+        var color = slideColor(heading ? look.title : look.ink)
         if let rgb = span.color {
             color = NSColor(srgbRed: CGFloat((rgb >> 16) & 255) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
                             blue: CGFloat(rgb & 255) / 255, alpha: 1)
@@ -62,4 +113,197 @@ func richSlideText(_ spans: [SlideSpan], size: CGFloat, heading: Bool) -> NSAttr
         out.append(NSAttributedString(string: span.text, attributes: attributes))
     }
     return out
+}
+
+// MARK: Editing slide text as it is shown
+
+extension NSAttributedString.Key {
+    /// The marks of a run of slide text (SlideSpan.marksKey), so edited text goes back to Markdown.
+    static let slideMarks = NSAttributedString.Key("CANSlideMarks")
+}
+
+/// A format command on slide text.
+enum SlideStyle: Equatable {
+    case bold, italic, underline, strike, mark, sup, sub, color(Int?)
+    init?(_ open: String) {
+        switch open {
+        case "**": self = .bold
+        case "*": self = .italic
+        case "<u>": self = .underline
+        case "~~": self = .strike
+        case "<mark>": self = .mark
+        default: return nil
+        }
+    }
+    /// Whether a run has it.
+    func on(_ s: SlideSpan) -> Bool {
+        switch self {
+        case .bold: s.bold
+        case .italic: s.italic
+        case .underline: s.underline
+        case .strike: s.strike
+        case .mark: s.highlight == 0xFFFF00
+        case .sup: s.sup
+        case .sub: s.sub
+        case .color(let c): s.color == c
+        }
+    }
+    func set(_ s: inout SlideSpan, _ value: Bool) {
+        switch self {
+        case .bold: s.bold = value
+        case .italic: s.italic = value
+        case .underline: s.underline = value
+        case .strike: s.strike = value
+        case .mark: s.highlight = value ? 0xFFFF00 : nil
+        case .sup: s.sup = value; if value { s.sub = false }
+        case .sub: s.sub = value; if value { s.sup = false }
+        case .color(let c): s.color = c
+        }
+    }
+}
+
+/// The attributes of one run of slide text, with its marks kept for saving.
+func slideAttributes(_ span: SlideSpan, size: CGFloat, heading: Bool, look: SlideTheme, align: NSTextAlignment) -> [NSAttributedString.Key: Any] {
+    var attributes = richSlideText([SlideSpan(text: " ", marks: span.marksKey)], size: size, heading: heading, look: look)
+        .attributes(at: 0, effectiveRange: nil)
+    let paragraph = NSMutableParagraphStyle()
+    paragraph.alignment = align
+    attributes[.paragraphStyle] = paragraph
+    attributes[.slideMarks] = span.marksKey
+    return attributes
+}
+
+func slideAlignment(_ value: String?) -> NSTextAlignment {
+    switch value {
+    case "center": .center
+    case "right": .right
+    case "justify": .justified
+    default: .natural
+    }
+}
+
+/// The text view of a slide box being edited: formatted as on the slide, Return for a new line,
+/// Esc to finish. Format commands change the selected words.
+final class SlideTextView: NSTextView {
+    var size: CGFloat = 19
+    var heading = false
+    var look = SlideTheme.plain
+    var align: NSTextAlignment = .natural
+    var changed: (() -> Void)?
+
+    /// The text as runs with their marks.
+    var runs: [SlideSpan] {
+        guard let storage = textStorage else { return [] }
+        var out: [SlideSpan] = []
+        storage.enumerateAttribute(.slideMarks, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            out.append(SlideSpan(text: (storage.string as NSString).substring(with: range), marks: value as? String ?? ""))
+        }
+        return out
+    }
+
+    func apply(_ style: SlideStyle) {
+        guard let storage = textStorage else { return }
+        let picked = selectedRange()
+        if picked.length == 0 {
+            // Nothing selected: what is typed next.
+            var marks = SlideSpan(text: "", marks: typingAttributes[.slideMarks] as? String ?? "")
+            style.set(&marks, !style.on(marks) || { if case .color = style { return true }; return false }())
+            typingAttributes = slideAttributes(marks, size: size, heading: heading, look: look, align: align)
+            return
+        }
+        var all = true
+        storage.enumerateAttribute(.slideMarks, in: picked) { value, _, _ in
+            if !style.on(SlideSpan(text: "", marks: value as? String ?? "")) { all = false }
+        }
+        let value: Bool = { if case .color = style { return true }; return !all }()
+        guard shouldChangeText(in: picked, replacementString: nil) else { return }
+        storage.beginEditing()
+        storage.enumerateAttribute(.slideMarks, in: picked) { old, range, _ in
+            var marks = SlideSpan(text: "", marks: old as? String ?? "")
+            style.set(&marks, value)
+            storage.setAttributes(slideAttributes(marks, size: size, heading: heading, look: look, align: align), range: range)
+        }
+        storage.endEditing()
+        didChangeText()
+        setSelectedRange(picked)
+    }
+
+    // Pasted text takes the look of the box, not of where it came from.
+    override func paste(_ sender: Any?) { pasteAsPlainText(sender) }
+}
+
+/// SwiftUI host of SlideTextView.
+struct SlideEditor: NSViewRepresentable {
+    let spans: [SlideSpan]
+    let size: CGFloat
+    let heading: Bool
+    let look: SlideTheme
+    let align: String?
+    let save: (String) -> Void
+    let done: () -> Void
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var parent: SlideEditor
+        init(_ parent: SlideEditor) { self.parent = parent }
+        func textDidChange(_ note: Notification) {
+            guard let view = note.object as? SlideTextView else { return }
+            parent.save(SlideSpan.markup(view.runs))
+        }
+        func textDidEndEditing(_ note: Notification) { parent.done() }
+        func textView(_ view: NSTextView, doCommandBy selector: Selector) -> Bool {
+            if selector == #selector(NSResponder.cancelOperation(_:)) { parent.done(); return true }
+            return false
+        }
+    }
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView view: SlideTextView, context: Context) -> CGSize? {
+        let width = proposal.width ?? 400
+        guard let container = view.textContainer, let manager = view.layoutManager else { return nil }
+        container.containerSize = NSSize(width: width, height: .greatestFiniteMagnitude)
+        manager.ensureLayout(for: container)
+        return CGSize(width: width, height: max(size * 1.3, manager.usedRect(for: container).height))
+    }
+
+    func makeNSView(context: Context) -> SlideTextView {
+        let view = SlideTextView()
+        view.isRichText = true
+        view.importsGraphics = false
+        view.allowsUndo = true
+        view.drawsBackground = false
+        view.textContainerInset = .zero
+        view.textContainer?.lineFragmentPadding = 0
+        view.textContainer?.widthTracksTextView = true
+        view.isVerticallyResizable = true
+        view.delegate = context.coordinator
+        configure(view)
+        let text = NSMutableAttributedString()
+        let runs = spans.isEmpty ? [SlideSpan(text: "")] : spans
+        for run in runs {
+            text.append(NSAttributedString(string: run.text, attributes: slideAttributes(run, size: size, heading: heading, look: look, align: view.align)))
+        }
+        view.textStorage?.setAttributedString(text)
+        view.typingAttributes = slideAttributes(runs.last ?? SlideSpan(text: ""), size: size, heading: heading, look: look, align: view.align)
+        DispatchQueue.main.async {
+            view.window?.makeFirstResponder(view)
+            view.setSelectedRange(NSRange(location: (view.string as NSString).length, length: 0))
+        }
+        return view
+    }
+
+    func updateNSView(_ view: SlideTextView, context: Context) {
+        context.coordinator.parent = self
+        // Alignment changed from the toolbar while editing.
+        let next = slideAlignment(align)
+        if view.align != next, let storage = view.textStorage {
+            configure(view)
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.alignment = next
+            storage.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: storage.length))
+        }
+    }
+
+    private func configure(_ view: SlideTextView) {
+        (view.size, view.heading, view.look, view.align) = (size, heading, look, slideAlignment(align))
+    }
 }

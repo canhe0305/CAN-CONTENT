@@ -28,11 +28,21 @@ extension DemoWorkspace {
     /// already wrapped, inside or just outside the selection.
     func toggleWrap(_ open: String, _ close: String) {
         guard canWrite else { return }
+        // On a slide: the slide's words change, not the paper.
+        if let style = SlideStyle(open), slideFormat(style, { Self.wrapping($0, $1, open, close) }) { return }
         if fanOut({ toggleWrap(open, close) }) { return }
         // A slide text field that is being edited shows raw Markdown; end editing so the result shows.
         formatEpoch += 1
         guard let target = target() else { return }
-        let source = draft as NSString
+        let (text, picked) = Self.wrapping(draft, target, open, close)
+        draft = text
+        selection = picked
+    }
+
+    /// Wrap a range of Markdown in marks, or take them off when they are there; returns the text and
+    /// the range of the formatted words.
+    static func wrapping(_ text: String, _ target: NSRange, _ open: String, _ close: String) -> (String, NSRange) {
+        let source = text as NSString
         let (o, c) = (open.utf16.count, close.utf16.count)
         let inner = source.substring(with: target)
         // `*` must not mistake `**bold**` for italic.
@@ -41,22 +51,19 @@ extension DemoWorkspace {
             && !(single && inner.hasPrefix("**") && !inner.hasPrefix("***"))
         if wrappedInside {
             let plain = String(inner.dropFirst(open.count).dropLast(close.count))
-            draft = source.replacingCharacters(in: target, with: plain)
-            selection = NSRange(location: target.location, length: plain.utf16.count)
+            return (source.replacingCharacters(in: target, with: plain), NSRange(location: target.location, length: plain.utf16.count))
         } else if target.location >= o, NSMaxRange(target) + c <= source.length,
                   source.substring(with: NSRange(location: target.location - o, length: o)) == open,
                   source.substring(with: NSRange(location: NSMaxRange(target), length: c)) == close {
             let outer = NSRange(location: target.location - o, length: target.length + o + c)
-            draft = source.replacingCharacters(in: outer, with: inner)
-            selection = NSRange(location: outer.location, length: target.length)
-        } else {
-            draft = source.replacingCharacters(in: target, with: open + inner + close)
-            selection = NSRange(location: target.location + o, length: target.length)
+            return (source.replacingCharacters(in: outer, with: inner), NSRange(location: outer.location, length: target.length))
         }
+        return (source.replacingCharacters(in: target, with: open + inner + close), NSRange(location: target.location + o, length: target.length))
     }
 
     /// Superscript and subscript exclude each other: switching replaces the other one.
     func toggleScript(_ tag: String) {
+        if slideFormat(tag == "sup" ? .sup : .sub, { Self.wrapping($0, $1, "<\(tag)>", "</\(tag)>") }) { return }
         if fanOut({ toggleScript(tag) }) { return }
         let other = tag == "sup" ? "sub" : "sup"
         if let target = target() {
@@ -97,10 +104,19 @@ extension DemoWorkspace {
     /// Colour the selection (nil removes it); a coloured selection is recoloured, not nested.
     func setColor(_ hex: String?) {
         guard canWrite else { return }
+        if slideFormat(.color(hex.flatMap { Int($0, radix: 16) }), { Self.colouring($0, $1, hex) }) { return }
         if fanOut({ setColor(hex) }) { return }
         formatEpoch += 1
-        guard var target = target() else { return }
-        let source = draft as NSString
+        guard let target = target() else { return }
+        let (text, picked) = Self.colouring(draft, target, hex)
+        draft = text
+        selection = picked
+    }
+
+    /// Colour a range of Markdown (nil removes it); returns the text and the range of the words.
+    static func colouring(_ text: String, _ range: NSRange, _ hex: String?) -> (String, NSRange) {
+        var target = range
+        let source = text as NSString
         let close = "</span>"
         let open = #"<span style="color:#[0-9A-Fa-f]{6}">"#
         var inner = source.substring(with: target)
@@ -115,9 +131,8 @@ extension DemoWorkspace {
             target = NSRange(location: target.location - o, length: target.length + o + close.utf16.count)
         }
         let start = hex.map { "<span style=\"color:#\($0)\">" } ?? ""
-        let text = hex == nil ? inner : start + inner + close
-        draft = source.replacingCharacters(in: target, with: text)
-        selection = NSRange(location: target.location + start.utf16.count, length: inner.utf16.count)
+        let coloured = hex == nil ? inner : start + inner + close
+        return (source.replacingCharacters(in: target, with: coloured), NSRange(location: target.location + start.utf16.count, length: inner.utf16.count))
     }
 
     /// Toggle an ordered list item, continuing the number of the item above.
@@ -173,6 +188,24 @@ extension DemoWorkspace {
         guard text != source as String else { return }
         draft = text
         selection = NSRange(location: min(selection.location, draft.utf16.count), length: 0)
+    }
+
+    /// The slides' colours and fonts. Kept on a line of its own at the end of the draft; removed
+    /// when the look is back to the plain one. The paper does not use it.
+    func setTheme(_ theme: SlideTheme) {
+        guard canWrite else { return }
+        var lines = draft.components(separatedBy: "\n")
+        lines.removeAll { $0.trimmingCharacters(in: .whitespaces).hasPrefix("<!-- can:theme ") }
+        var text = lines.joined(separator: "\n")
+        while text.hasSuffix("\n\n") { text.removeLast() }
+        if theme != .plain {
+            if !text.isEmpty && !text.hasSuffix("\n") { text += "\n" }
+            text += (text.isEmpty ? "" : "\n") + theme.line + "\n"
+        }
+        guard text != draft else { return }
+        let caret = selection
+        draft = text
+        selection = NSRange(location: min(caret.location, draft.utf16.count), length: 0)
     }
 
     /// A footnote at the caret, numbered after the last one; its text goes at the end of the

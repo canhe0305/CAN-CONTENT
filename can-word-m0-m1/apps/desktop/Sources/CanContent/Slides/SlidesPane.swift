@@ -3,6 +3,7 @@ import SwiftUI
 
 struct SlidesPane: View {
     @Bindable var model: DemoWorkspace
+    @State private var theming = false
 
     var body: some View {
         let count = max(1, model.slides.pages.count)
@@ -15,6 +16,10 @@ struct SlidesPane: View {
                     .font(.system(size: 15, weight: .semibold))
                 Text("\(model.activeSlide + 1) / \(count)").monospacedDigit().foregroundStyle(muted)
                 Spacer()
+                Button("主題", systemImage: "paintpalette") { theming.toggle() }
+                    .buttonStyle(.plain).disabled(!model.canWrite)
+                    .help("投影片的背景顏色、文字顏色與字體（論文不受影響）")
+                    .popover(isPresented: $theming, arrowEdge: .bottom) { ThemePanel(model: model) }
                 Button("文字框", systemImage: "character.textbox") {
                     model.addTextBox(page: model.activeSlide, document: model.document)
                 }.buttonStyle(.plain).disabled(!model.canWrite || model.slides.pages.isEmpty)
@@ -256,7 +261,7 @@ private struct SlideCard: View {
         let rects = Dictionary(blocks.map { ($0.line, rect($0)) }, uniquingKeysWith: { a, _ in a })
         // When the plan brings the moved objects to their new place, the live offset ends.
         let placement = blocks.map { "\($0.line):\(Int($0.x)),\(Int($0.y)),\(Int($0.width))" }.joined(separator: ";")
-        return Color.white.aspectRatio(16.0 / 9.0, contentMode: .fit)
+        return Color(nsColor: slideColor(model.slides.look.bg)).aspectRatio(16.0 / 9.0, contentMode: .fit)
             .contentShape(Rectangle())
             .gesture(marqueeGesture(blocks, rects))
             .simultaneousGesture(SpatialTapGesture(count: 2).onEnded { tap in
@@ -344,8 +349,12 @@ private struct SlideCard: View {
                 }
             }
             .onChange(of: editing) { _, line in
-                // The text field appears first, then takes focus.
-                if let line { DispatchQueue.main.async { focused = line } }
+                model.slideEditing = line.map { (page, $0) }
+                guard let line, let block = blocks.first(where: { $0.line == line }) else { return }
+                // An empty field takes focus once it appears; a box being edited takes it itself.
+                if block.length == 0 { DispatchQueue.main.async { focused = line }; return }
+                let caret = NSRange(location: block.end, length: 0)
+                if document == model.document, model.selection != caret { model.selectionFromSlides = true; model.selection = caret }
             }
             .onChange(of: focused) { _, line in
                 guard let line else { editing = nil; return }
@@ -471,6 +480,8 @@ private struct SlideCard: View {
 
     @ViewBuilder private func object(_ b: SlideBlock, scale: CGFloat) -> some View {
         let size = max(10, b.size * scale)
+        let look = model.slides.look
+        let font = Font(slideFont(b.bold ? look.head : look.font, size: size, bold: b.bold))
         HStack(alignment: .firstTextBaseline, spacing: 4) {
             if b.role == "list" { Text("•") }
             if b.role == "number" { Text("\(b.number).").monospacedDigit() }
@@ -485,25 +496,86 @@ private struct SlideCard: View {
                 .accessibilityLabel("第 \(page + 1) 頁，\(b.heading ? "標題" : "正文")")
             } else if editing == b.line {
                 // Return starts a new line; Esc or a click elsewhere ends the edit. Only the slide changes.
-                TextEditor(text: Binding(
-                    get: { model.slides.fields(page).first(where: { $0.line == b.line }).map(model.slideWords) ?? model.slideWords(b) },
-                    set: { model.editSlide(model.slides.fields(page).first(where: { $0.line == b.line }) ?? b, value: $0, page: page, document: document) }
-                ))
-                .scrollContentBackground(.hidden)
-                .scrollIndicators(.never)
-                .font(.system(size: size, weight: b.bold ? .bold : .regular))
-                .focused($focused, equals: b.line)
-                .disabled(!model.canWrite)
-                .padding(.leading, -5)
+                // Formatted as on the slide: the format bar changes the selected words; Return starts a
+                // new line; Esc or a click elsewhere ends the edit. Only the slide changes.
+                SlideEditor(spans: b.runs, size: size, heading: b.bold, look: look, align: b.align, save: { value in
+                    model.editSlide(model.slides.fields(page).first(where: { $0.line == b.line }) ?? b, value: value, page: page, document: document)
+                }, done: { if editing == b.line { editing = nil } })
                 .accessibilityLabel("第 \(page + 1) 頁，\(b.heading ? "標題" : "正文")，只改投影片")
             } else {
-                // Shown as Word formats it; double-click to edit the Markdown.
-                RichLabel(spans: b.runs, size: size, heading: b.bold).allowsHitTesting(false)
+                // Shown as the slide formats it; double-click to edit.
+                RichLabel(spans: b.runs, size: size, heading: b.bold, look: look, align: b.align).allowsHitTesting(false)
             }
         }
-        .font(.system(size: size, weight: b.bold ? .bold : .regular))
+        .font(font)
+        .foregroundStyle(Color(nsColor: slideColor(b.bold ? look.title : look.ink)))
         .padding(.vertical, 3 * scale)
         .background(editing == b.line ? green.opacity(0.06) : Color.clear)
+    }
+}
+
+/// The slides' look: a ready-made one, or background, text and title colours and two fonts.
+private struct ThemePanel: View {
+    @Bindable var model: DemoWorkspace
+
+    var body: some View {
+        let look = model.slides.look
+        VStack(alignment: .leading, spacing: 14) {
+            Text("投影片主題").font(.headline)
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(78), spacing: 10), count: 3), spacing: 10) {
+                ForEach(SlideTheme.presets, id: \.name) { preset in
+                    let t = SlideTheme(bg: preset.theme.bg, ink: preset.theme.ink, title: preset.theme.title, head: look.head, font: look.font)
+                    Button { model.setTheme(t) } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("標題").font(.system(size: 12, weight: .bold)).foregroundStyle(Color(nsColor: slideColor(t.title)))
+                            Text("內文文字").font(.system(size: 9)).foregroundStyle(Color(nsColor: slideColor(t.ink)))
+                        }
+                        .padding(8).frame(width: 78, height: 46, alignment: .topLeading)
+                        .background(Color(nsColor: slideColor(t.bg)))
+                        .overlay(RoundedRectangle(cornerRadius: 4).stroke(look.bg == t.bg && look.ink == t.ink && look.title == t.title ? green : rule,
+                                                                         lineWidth: look.bg == t.bg && look.ink == t.ink && look.title == t.title ? 2 : 1))
+                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                    }.buttonStyle(.plain).help(preset.name)
+                }
+            }
+            Divider()
+            colour("背景", \.bg)
+            colour("標題文字", \.title)
+            colour("內文文字", \.ink)
+            Divider()
+            fontPicker("標題字體", \.head)
+            fontPicker("內文字體", \.font)
+            HStack {
+                Text("匯出 PPTX 時一併套用；Word 論文不受影響").font(.system(size: 10)).foregroundStyle(muted)
+                Spacer()
+                Button("還原預設") { model.setTheme(.plain) }.controlSize(.small).disabled(look == .plain)
+            }
+        }
+        .padding(16).frame(width: 300)
+    }
+
+    private func colour(_ title: String, _ key: WritableKeyPath<SlideTheme, Int>) -> some View {
+        ColorPicker(title, selection: Binding(
+            get: { Color(nsColor: slideColor(model.slides.look[keyPath: key])) },
+            set: { c in
+                var t = model.slides.look
+                t[keyPath: key] = slideRGB(NSColor(c))
+                model.setTheme(t)
+            }), supportsOpacity: false)
+    }
+
+    private func fontPicker(_ title: String, _ key: WritableKeyPath<SlideTheme, String>) -> some View {
+        Picker(title, selection: Binding(
+            get: { model.slides.look[keyPath: key] },
+            set: { v in
+                var t = model.slides.look
+                t[keyPath: key] = v
+                model.setTheme(t)
+            })) {
+            ForEach(SlideTheme.fonts, id: \.key) { f in
+                Text(f.name).font(Font(slideFont(f.key, size: 13, bold: false))).tag(f.key)
+            }
+        }
     }
 }
 
@@ -551,6 +623,16 @@ private struct ObjectBar: View {
                 if b.only { tag("只在投影片") }
             } else {
                 tag("已選 \(blocks.count) 個")
+            }
+            let texts = blocks.filter { $0.role != "image" && $0.role != "table" && !$0.fixed && $0.length > 0 }
+            if !texts.isEmpty {
+                divider
+                // Alignment on the slide only; the paper keeps its own.
+                let current = Set(texts.map { $0.align ?? "left" })
+                ForEach([("left", "text.alignleft", "靠左"), ("center", "text.aligncenter", "置中"), ("right", "text.alignright", "靠右")], id: \.0) { value, icon, name in
+                    Button { model.setSlideAlign(texts, value, document: document) } label: { Image(systemName: icon) }
+                        .buttonStyle(BarButton(on: current == [value])).help("\(name)（只改投影片）")
+                }
             }
             divider
             item("刪除", "trash") { model.deleteObject() }
@@ -864,7 +946,7 @@ private struct SlideTable: View {
                         RichLabel(spans: c < row.count ? row[c] : [], size: size, heading: false)
                             .padding(.horizontal, 5 * scale).padding(.vertical, 3 * scale)
                             .frame(maxWidth: .infinity, alignment: .topLeading)
-                            .background(r == 0 ? Color(white: 0.937) : Color.clear)
+                            .background(r == 0 ? Color(white: 0.937) : Color.white)
                             .overlay(Rectangle().stroke(Color(white: 0.8), lineWidth: 0.5))
                     }
                 }

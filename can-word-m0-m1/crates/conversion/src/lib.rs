@@ -6,7 +6,7 @@
 //! Word image directives) and every inline mark (bold, italic, strikethrough, underline,
 //! superscript, subscript, colour, links) has one meaning in both views.
 use can_format::{Document, Inline, Kind};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub const MAX_SLIDES: usize = 1500;
 
@@ -35,7 +35,12 @@ pub fn slide_line(line: &str) -> Option<(Option<[i64; 4]>, usize, usize)> {
     let end = body.strip_suffix(' ').unwrap_or(body).len();
     if let Some(rest) = body.strip_prefix(ONLY) {
         let (coords, _) = rest.split_once(' ').unwrap_or((rest.trim_end(), ""));
-        let v: Vec<i64> = coords
+        // x,y,w,h and, optionally, the alignment.
+        let numbers = match coords.rsplit_once(',') {
+            Some((head, tail)) if ALIGNS.contains(&tail) => head,
+            _ => coords,
+        };
+        let v: Vec<i64> = numbers
             .split(',')
             .map(|n| n.trim().parse().ok())
             .collect::<Option<_>>()?;
@@ -77,6 +82,46 @@ pub fn slide_spans(text: &str) -> Vec<Span> {
     out
 }
 
+/// Alignment of text on its slide only: a trailing ` <!-- can:align=center -->`.
+pub const ALIGNS: [&str; 4] = ["left", "center", "right", "justify"];
+
+fn align_mark(line: &str) -> (&str, Option<&'static str>) {
+    let found = line.strip_suffix(" -->").and_then(|rest| {
+        let at = rest.rfind(" <!-- can:align=")?;
+        let value = &rest[at + 16..];
+        ALIGNS
+            .iter()
+            .copied()
+            .find(|a| *a == value)
+            .map(|a| (&line[..at], a))
+    });
+    match found {
+        Some((text, a)) => (text, Some(a)),
+        None => (line, None),
+    }
+}
+
+/// The slide-only marks after a text line's words (the position already taken off), in any
+/// order: how it is condensed, and its alignment.
+pub fn slide_marks(line: &str) -> (&str, Option<Choice<'_>>, Option<&'static str>) {
+    let (mut text, mut choice, mut align) = (line, None, None);
+    loop {
+        if choice.is_none() {
+            if let (t, Some(c)) = point(text) {
+                (text, choice) = (t, Some(c));
+                continue;
+            }
+        }
+        if align.is_none() {
+            if let (t, Some(a)) = align_mark(text) {
+                (text, align) = (t, Some(a));
+                continue;
+            }
+        }
+        return (text, choice, align);
+    }
+}
+
 /// Split a trailing point marker from a text line.
 pub fn point(line: &str) -> (&str, Option<Choice<'_>>) {
     let Some(rest) = line.strip_suffix(" -->") else {
@@ -86,6 +131,10 @@ pub fn point(line: &str) -> (&str, Option<Choice<'_>>) {
         return (line, None);
     };
     let spec = &rest[at + POINT.len()..];
+    // The words never hold a comment's end: one that does runs into the next mark.
+    if spec.contains("-->") {
+        return (line, None);
+    }
     let choice = if let Some(own) = spec.strip_prefix(':') {
         Choice::Own(own, None)
     } else if let Some((hash, own)) = spec.strip_prefix('~').and_then(|s| s.split_once(':')) {
@@ -252,6 +301,71 @@ pub struct Plan<'a> {
     pub warning: Option<String>,
     /// Point sizes for h1, h2 and body text, shared by the Word view and the slides.
     pub sizes: [i64; 3],
+    /// Colours and fonts of the slides only.
+    pub theme: Theme,
+}
+
+/// The slides' look: background, text and title colours (0xRRGGBB), and the fonts of titles and
+/// text by name (sans, serif, hei, kai). Written as `<!-- can:theme bg=FFFFFF ink=172927
+/// title=172927 head=sans font=sans -->`; the paper does not use it.
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Theme {
+    pub bg: u32,
+    pub ink: u32,
+    pub title: u32,
+    pub head: &'static str,
+    pub font: &'static str,
+}
+
+impl Default for Theme {
+    fn default() -> Self {
+        Self {
+            bg: 0xFFFFFF,
+            ink: 0x172927,
+            title: 0x172927,
+            head: "sans",
+            font: "sans",
+        }
+    }
+}
+
+pub const FONTS: [&str; 4] = ["sans", "serif", "hei", "kai"];
+
+/// Latin and East Asian typefaces for a font name, as PowerPoint and Keynote know them.
+pub fn faces(font: &str) -> (&'static str, &'static str) {
+    match font {
+        "serif" => ("Georgia", "Songti TC"),
+        "hei" => ("Helvetica Neue", "Heiti TC"),
+        "kai" => ("Georgia", "Kaiti TC"),
+        _ => ("Arial", "PingFang SC"),
+    }
+}
+
+/// The theme line, on a line of its own; None for any other line.
+pub fn theme(line: &str) -> Option<Theme> {
+    let body = line
+        .trim()
+        .strip_prefix("<!-- can:theme ")?
+        .strip_suffix("-->")?;
+    let mut t = Theme::default();
+    for pair in body.split_whitespace() {
+        let (key, value) = pair.split_once('=')?;
+        let colour = || {
+            u32::from_str_radix(value, 16)
+                .ok()
+                .filter(|_| value.len() == 6)
+        };
+        let font = || FONTS.iter().copied().find(|f| *f == value);
+        match key {
+            "bg" => t.bg = colour()?,
+            "ink" => t.ink = colour()?,
+            "title" => t.title = colour()?,
+            "head" => t.head = font()?,
+            "font" => t.font = font()?,
+            _ => return None,
+        }
+    }
+    Some(t)
 }
 
 /// Default point sizes for h1, h2 and body text.
@@ -280,7 +394,8 @@ pub fn style_line(sizes: [i64; 3]) -> String {
 }
 
 /// A run of text with the marks Word gives it.
-#[derive(Serialize, Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
+#[serde(default)]
 pub struct Span {
     pub text: String,
     #[serde(skip_serializing_if = "no")]
@@ -601,6 +716,9 @@ pub struct Block<'a> {
     /// Only on the slide (a text box or a presenter's note), not in the paper.
     #[serde(skip_serializing_if = "no")]
     pub only: bool,
+    /// Alignment on the slide (left, center, right, justify); the paper keeps its own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub align: Option<&'static str>,
     /// A long paragraph condensed to one sentence (or the writer's words) on the slide.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub point: Option<Point>,
@@ -925,10 +1043,10 @@ impl<'a> Builder<'a> {
         } else {
             marker(raw)
         };
-        let (text, choice) = if role == "image" || role == "table" {
-            (text, None)
+        let (text, choice, align) = if role == "image" || role == "table" {
+            (text, None, None)
         } else {
-            point(text)
+            slide_marks(text)
         };
         let [h1, h2, body] = self.sizes;
         let size = match role {
@@ -961,6 +1079,7 @@ impl<'a> Builder<'a> {
             notes,
             picture: None,
             only: false,
+            align,
             point: None,
             full: Vec::new(),
             weight: 0,
@@ -992,6 +1111,14 @@ impl<'a> Builder<'a> {
         let mut b = self.block(from, a, from + z, "body");
         b.only = true;
         b.notes = place.is_none();
+        let coords = md[from..end]
+            .strip_prefix(ONLY)
+            .and_then(|r| r.split(' ').next())
+            .unwrap_or("");
+        b.align = coords
+            .rsplit(',')
+            .next()
+            .and_then(|a| ALIGNS.iter().copied().find(|x| *x == a));
         b.spans = slide_spans(b.text);
         b.marks.clear();
         b.measure();
@@ -1277,6 +1404,7 @@ pub fn plan(md: &str) -> Plan<'_> {
         pages: pager.pages,
         warning: pager.warning,
         sizes,
+        theme: md.lines().filter_map(theme).next_back().unwrap_or_default(),
     }
 }
 
@@ -1419,6 +1547,44 @@ mod tests {
         // A line break makes the box taller.
         let one = plan("短句。 <!-- can:point:一行 -->\n").pages[0][0].height;
         assert!(body.height > one);
+    }
+    #[test]
+    fn theme_line() {
+        let p = plan(
+            "# 題\n\n<!-- can:theme bg=101820 ink=F2F2F2 title=E8C547 head=serif font=hei -->\n",
+        );
+        assert_eq!(p.pages.iter().flatten().count(), 1);
+        assert_eq!(
+            p.theme,
+            Theme {
+                bg: 0x101820,
+                ink: 0xF2F2F2,
+                title: 0xE8C547,
+                head: "serif",
+                font: "hei"
+            }
+        );
+        assert_eq!(plan("# 題\n").theme, Theme::default());
+        assert!(theme("<!-- can:theme bg=12 -->").is_none());
+    }
+    #[test]
+    fn slide_alignment_and_markup() {
+        let md = "# 題 <!-- can:align=center -->\n\n文字 <!-- can:point~00000000:**改** --> <!-- can:align=right --> <!-- can:10,20,300,60 -->\n\n<!-- can:only 600,100,300,60,center 框 -->\n";
+        let p = plan(md);
+        let page = &p.pages[0];
+        assert_eq!((page[0].text, page[0].align), ("題", Some("center")));
+        assert_eq!(
+            (page[1].text, page[1].align, page[1].x),
+            ("文字", Some("right"), 10)
+        );
+        assert!(page[1].spans[0].bold);
+        assert_eq!(
+            (page[2].text, page[2].align, page[2].x),
+            ("框", Some("center"), 600)
+        );
+        // Runs back to Markdown, the inverse of `spans`.
+        let runs = spans("一**粗**<u>線</u>");
+        assert_eq!(markup(&runs), "一**粗**<u>線</u>");
     }
     #[test]
     fn utf16_spans() {

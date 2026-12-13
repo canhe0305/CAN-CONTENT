@@ -16,6 +16,7 @@ void can_engine_free_string(char *ptr);
 typedef struct CanContentWorkspace CanContentWorkspace;
 /* Request/response JSON is UTF-8. Responses and open errors use can_engine_free_string. */
 char *can_content_slide_plan(const uint8_t *bytes, size_t length);
+char *can_content_markup(const uint8_t *bytes, size_t length);
 CanContentWorkspace *can_content_workspace_open(const char *path, char **error_out);
 void can_content_workspace_close(CanContentWorkspace *workspace);
 char *can_content_workspace_request(const CanContentWorkspace *workspace, const uint8_t *bytes, size_t length);
