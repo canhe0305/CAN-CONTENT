@@ -73,6 +73,27 @@ impl Store {
         patch: Option<&Patch>,
         items: Vec<Position>,
     ) -> Result<(Revision, u32)> {
+        self.save_sheet_assets(branch, expected, base, patch, items, None)
+    }
+
+    /// Shared CAS for text, layout and the complete asset snapshot of an image drop.
+    pub fn save_sheet_assets(
+        &mut self,
+        branch: &str,
+        expected: RevisionId,
+        base: u32,
+        patch: Option<&Patch>,
+        items: Vec<Position>,
+        assets: Option<&[crate::Artifact]>,
+    ) -> Result<(Revision, u32)> {
+        if let Some(files) = assets {
+            if patch.is_none() {
+                return Err(Error::Input(
+                    "inserting assets requires a text change".into(),
+                ));
+            }
+            crate::managed::validate_files(files)?;
+        }
         validate(&items)?;
         let tx = begin(&mut self.connection)?;
         check_head(&tx, branch, expected)?;
@@ -96,6 +117,9 @@ impl Store {
             )?,
             None => snapshot(&tx, expected)?.revision,
         };
+        if let Some(files) = assets {
+            crate::managed::write_assets(&tx, revision.id, files)?;
+        }
         let mut version = base;
         if layout.items != items {
             version = base

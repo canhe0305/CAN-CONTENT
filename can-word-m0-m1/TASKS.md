@@ -1,5 +1,20 @@
 # Can.word 任务清单![[film-production-pipeline.skill]]
 
+## 0.3.5 Word 与 Slides
+
+- [x] 取消表格入口，双栏同步编辑、拖入图片、多页预览、独立转换模块和新建 PPTX 共享规则。
+- [ ] 跨应用真实拖放、中文输入法长文压力、复杂 PPTX 原件与文本框几何映射、PowerPoint 和 Windows 回归。表格与 XLSX 暂缓。以下为历史任务。
+
+## 0.3.4 单窗口与图片
+
+- [x] 单窗口启动、粘贴图片和预览、画布拖入处理、原生 PPTX 导入导出、图片与正文及坐标原子提交，macOS 本机安装与旧版清理。
+- [ ] Finder 实际鼠标跨窗口拖放回归，图片缩放与裁切，画布的真实页序和几何坐标到 PPTX 的双向映射，恢复同窗口分页与打印能力。
+
+## CAN CONTENT · 演示交换预览
+
+- [x] 离线新建可编辑 PPTX，读取幻灯片顺序，提取文字和 PNG/JPEG，原包直出及单段单 run 局部改字，独立 CLI 和 Mac 启动脚本。
+- [ ] AppKit 工作空间接入、稳定跨页对象身份、复杂文本与图片替换、字体溢出实测、多人改动冲突、PowerPoint / LibreOffice / Windows 验收。
+
 [白皮书](docs/spec-v0.3/WHITEPAPER.md) 和 [GATES](docs/spec-v0.3/GATES.md) 定义最终范围及通过条件。当前没有关闭 M0 或 M1 阶段验收。
 
 ## M0 · 文档核心与格式

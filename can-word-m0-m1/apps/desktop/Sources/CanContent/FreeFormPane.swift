@@ -136,6 +136,7 @@ private struct EditableCanvas: View {
                     focus = nil
                     pending = nil
                     selectedPage = $0
+                    model.activeCanvasPage = $0
                 })) {
                     ForEach(pages, id: \.self) { Text("第 \($0 + 1) 頁").tag($0) }
                 }.labelsHidden().frame(width: 108)
@@ -164,6 +165,7 @@ private struct EditableCanvas: View {
                         .onTapGesture { focus = nil; pending = nil }
                     ForEach(visible) { item in
                         EditableBox(item: item, scale: scale, focus: $focus,
+                                    picture: DraftImages.path(model.sheet.value(item.id)).flatMap { model.media.image($0) },
                                     text: Binding(get: { model.sheet.value(item.id) }, set: { value in
                             let isNew = pending?.id == item.id
                             model.editCell(item.id, text: value, position: isNew ? item : nil)
@@ -175,13 +177,20 @@ private struct EditableCanvas: View {
                     }
                 }
                 .frame(width: 1600 * scale, height: 900 * scale)
+                .dropDestination(for: URL.self) { urls, point in
+                    guard !urls.isEmpty else {return false}
+                    model.activeCanvasPage = page
+                    model.insertImages(urls,point:CGPoint(x:point.x/scale,y:point.y/scale))
+                    return true
+                }
                 .clipped().shadow(color: .black.opacity(0.1), radius: 8, y: 3)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            Text("點擊文字即可編輯，拖動左側把手移位。雙擊空白處新增文字框。")
+            Text("拖入圖片，或雙擊空白處新增文字框。拖動左側把手移位。")
                 .font(.caption).foregroundStyle(muted)
         }
         .padding(14).background(shell)
+        .onChange(of: page, initial:true) { _, current in model.activeCanvasPage = current }
         .onAppear { selectedPage = boxes.first(where: { $0.id == active })?.page ?? 0 }
         .onChange(of: focus) { _, cell in
             if let cell { active = cell }
@@ -210,6 +219,7 @@ private struct EditableBox: View {
     let item: BoxPosition
     let scale: CGFloat
     var focus: FocusState<Cell?>.Binding
+    let picture:NSImage?
     @Binding var text: String
     let move: (BoxPosition) -> Void
     @GestureState private var shift = CGSize.zero
@@ -229,12 +239,17 @@ private struct EditableBox: View {
                                      x: item.x + Int(drag.translation.width / scale),
                                      y: item.y + Int(drag.translation.height / scale)))
                 })
+            if let picture {
+                Image(nsImage:picture).resizable().scaledToFit().frame(maxWidth:.infinity,maxHeight:.infinity)
+                    .contextMenu { Button("移除圖片") { text="" } }
+            } else {
             TextField("輸入文字", text: $text, axis: .vertical)
                 .textFieldStyle(.plain).font(.system(size: max(12, 40 * scale)))
                 .lineLimit(1...3).focused(focus, equals: item.id)
                 .accessibilityLabel("文字框 \(item.id.label)")
                 .onSubmit { focus.wrappedValue = nil }
                 .help("每個文字框對應一格。貼上的換行和 Tab 會轉為空格。")
+            }
         }
         .padding(.horizontal, 6)
         .frame(width: 700 * scale, height: 180 * scale)

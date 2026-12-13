@@ -2,6 +2,7 @@ mod content;
 mod mcp;
 mod project;
 mod revisions;
+mod slides;
 mod storage;
 mod text;
 
@@ -28,7 +29,8 @@ const HELP: &str = "Can.word headless conversion prototype
   canword outline document.md [--json]
   canword stats document.md [--json]
   canword text input.docx|document.md|project/ [--json]
-  canword content --help       (CAN CONTENT M0 workspace)
+  canword content --help       (CAN CONTENT workspace)
+  canword content slides --help (Markdown and PPTX)
   canword mcp                  (MCP JSON-RPC 2.0 over stdio)
   canword plugins <plugins-dir> [--json]
 

@@ -7,12 +7,23 @@ struct ContentEditor: NSViewRepresentable {
     @Binding var selection: NSRange
     let document: UUID
     let editable: Bool
+    let model: DemoWorkspace
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scroll = NSTextView.scrollableTextView()
-        guard let view = scroll.documentView as? NSTextView else { return scroll }
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        let view = DropEditor(frame: NSRect(x:0,y:0,width:480,height:400))
+        view.isVerticallyResizable = true
+        view.isHorizontallyResizable = false
+        view.minSize = .zero
+        view.maxSize = NSSize(width:CGFloat.greatestFiniteMagnitude,height:CGFloat.greatestFiniteMagnitude)
+        view.autoresizingMask = [.width]
+        view.textContainer?.containerSize = NSSize(width:480,height:CGFloat.greatestFiniteMagnitude)
+        view.textContainer?.widthTracksTextView = true
+        scroll.documentView = view
+        view.workspace = model
         scroll.borderType = .noBorder
         scroll.drawsBackground = false
         scroll.autohidesScrollers = true
@@ -25,19 +36,31 @@ struct ContentEditor: NSViewRepresentable {
         view.isAutomaticDashSubstitutionEnabled = false
         view.isAutomaticTextReplacementEnabled = false
         view.textContainerInset = NSSize(width: 30, height: 22)
+        view.registerForDraggedTypes(view.registeredDraggedTypes + [.fileURL])
         view.setAccessibilityLabel("正文編輯器")
         return scroll
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
-        guard let view = scroll.documentView as? NSTextView else { return }
+        guard let view = scroll.documentView as? DropEditor else { return }
         let coordinator = context.coordinator
         coordinator.parent = self
         view.isEditable = editable
         let changedPage = coordinator.document != document
         // Updating a SwiftUI binding must not reset an active IME composition.
         if !changedPage && view.hasMarkedText() { return }
-        guard changedPage || !view.string.utf8.elementsEqual(text.utf8) else { return }
+        let contentChanged = changedPage || !view.string.utf8.elementsEqual(text.utf8)
+        if !contentChanged {
+            _ = model.media.projection
+            if !view.figures.isEmpty { view.needsDisplay = true }
+            if view.selectedRange() != selection && NSMaxRange(selection) <= text.utf16.count {
+                coordinator.updating = true
+                view.setSelectedRange(selection)
+                view.scrollRangeToVisible(selection)
+                coordinator.updating = false
+            }
+            return
+        }
         coordinator.updating = true
         defer { coordinator.updating = false }
         if changedPage {
@@ -46,19 +69,16 @@ struct ContentEditor: NSViewRepresentable {
             scroll.contentView.scroll(to: .zero)
             scroll.reflectScrolledClipView(scroll.contentView)
         }
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = 8
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 16),
-            .foregroundColor: NSColor(srgbRed: 0.17, green: 0.20, blue: 0.17, alpha: 1),
-            .paragraphStyle: paragraph
-        ]
-        view.textStorage?.setAttributedString(NSAttributedString(string: text, attributes: attributes))
-        view.typingAttributes = attributes
+        if !changedPage {
+            view.breakUndoCoalescing()
+            view.undoManager?.removeAllActions(withTarget: view)
+        }
+        view.string = text
+        view.style(model.slidePlan)
         view.insertionPointColor = NSColor(srgbRed: 0.21, green: 0.36, blue: 0.29, alpha: 1)
-        if changedPage {
+        if NSMaxRange(selection) <= text.utf16.count {
             view.setSelectedRange(selection)
-            if selection.length > 0 { view.scrollRangeToVisible(selection) }
+            view.scrollRangeToVisible(selection)
         }
     }
 
@@ -71,7 +91,10 @@ struct ContentEditor: NSViewRepresentable {
 
         func textDidChange(_ notification: Notification) {
             guard !updating, let view = notification.object as? NSTextView, !view.hasMarkedText() else { return }
+            updating = true
+            defer { updating = false }
             parent.text = view.string
+            (view as? DropEditor)?.style(parent.model.slidePlan)
             parent.selection = view.selectedRange()
         }
 
@@ -79,5 +102,114 @@ struct ContentEditor: NSViewRepresentable {
             guard !updating, let view = notification.object as? NSTextView, !view.hasMarkedText() else { return }
             parent.selection = view.selectedRange()
         }
+    }
+}
+
+/// Format the original characters so references, undo and native input keep UTF-16 positions.
+private final class DropEditor: NSTextView {
+    weak var workspace: DemoWorkspace?
+
+    var figures: [(NSRange, String)] = []
+
+    func style(_ plan: SlidePlan) {
+        guard let storage = textStorage else { return }
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = 7
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 16),
+            .foregroundColor: NSColor(srgbRed: 0.15, green: 0.17, blue: 0.16, alpha: 1),
+            .paragraphStyle: paragraph
+        ]
+        figures.removeAll(keepingCapacity: true)
+        storage.beginEditing()
+        storage.setAttributes(attributes, range: NSRange(location: 0, length: storage.length))
+        for page in plan.pages {
+            for b in page where b.end <= storage.length {
+                if b.heading || b.role == "list" {
+                    let prefix = b.start - b.source
+                    let marker = NSRange(location: b.start - prefix, length: prefix)
+                    storage.addAttributes([.foregroundColor: NSColor.secondaryLabelColor,
+                                           .font: NSFont.systemFont(ofSize: 12)], range: marker)
+                    if b.heading && b.length > 0 {
+                        storage.addAttribute(.font, value: NSFont.systemFont(ofSize: b.role == "h1" ? 28 : 21, weight: .semibold),
+                                             range: NSRange(location: b.start, length: b.length))
+                    }
+                } else if b.role == "image", let path = DraftImages.path(b.text) {
+                    let span = NSRange(location: b.start, length: b.length)
+                    let style = NSMutableParagraphStyle()
+                    style.paragraphSpacing = 154
+                    storage.addAttributes([.font: NSFont.systemFont(ofSize: 10),
+                                           .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: style], range: span)
+                    figures.append((span,path))
+                }
+            }
+        }
+        storage.endEditing()
+        typingAttributes = attributes
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard !figures.isEmpty, !hasMarkedText(), let layoutManager, let textContainer else { return }
+        for (span,path) in figures where NSMaxRange(span) <= (textStorage?.length ?? 0) {
+            let glyphs = layoutManager.glyphRange(forCharacterRange: span, actualCharacterRange: nil)
+            let label = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
+            let top = textContainerOrigin.y + label.maxY + 5
+            guard top < dirtyRect.maxY, top + 140 > dirtyRect.minY, let image = workspace?.media.image(path) else { continue }
+            let scale = min(140 / image.size.height, max(1, bounds.width - 70) / image.size.width)
+            let rect = NSRect(x: textContainerOrigin.x + 5, y: top, width: image.size.width * scale, height: image.size.height * scale)
+            image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        }
+    }
+
+    private func files(_ board:NSPasteboard) -> [URL] {
+        (board.readObjects(forClasses:[NSURL.self], options:[.urlReadingFileURLsOnly:true]) as? [URL]) ?? []
+    }
+
+    override func draggingEntered(_ sender:NSDraggingInfo) -> NSDragOperation {
+        if !files(sender.draggingPasteboard).isEmpty { return isEditable ? .copy : [] }
+        return super.draggingEntered(sender)
+    }
+    override func draggingUpdated(_ sender:NSDraggingInfo) -> NSDragOperation {
+        if sender.draggingPasteboard.types?.contains(.fileURL) == true { return isEditable ? .copy : [] }
+        return super.draggingUpdated(sender)
+    }
+    override func performDragOperation(_ sender:NSDraggingInfo) -> Bool {
+        let urls=files(sender.draggingPasteboard)
+        guard !urls.isEmpty else { return super.performDragOperation(sender) }
+        let point=convert(sender.draggingLocation,from:nil)
+        return receive(urls,at:characterIndexForInsertion(at:point))
+    }
+    override func paste(_ sender:Any?) {
+        let board=NSPasteboard.general
+        let urls=files(board)
+        if !urls.isEmpty { _ = receive(urls,at:selectedRange().location);return }
+        if isEditable, let model=workspace, model.canWrite,
+           let data=board.data(forType:.png) ?? board.data(forType:.tiff) {
+            do { insertTags([try model.media.stage(data,name:"剪貼簿")], at:selectedRange().location) }
+            catch { model.error=error.localizedDescription }
+            return
+        }
+        super.paste(sender)
+    }
+    private func receive(_ urls:[URL],at offset:Int) -> Bool {
+        guard let model=workspace, isEditable, model.canWrite, !hasMarkedText() else {return false}
+        if urls.count == 1, let url=urls.first, ["pptx","docx","md","txt","markdown"].contains(url.pathExtension.lowercased()){
+            Task { await model.importFile(url) }
+            return true
+        }
+        do {
+            guard urls.count <= 12 else { throw DemoError.engine(code:"drop", message:"每次最多插入 12 張圖片。") }
+            insertTags(try urls.map {try model.media.stage($0)}, at:offset)
+            return true
+        } catch { model.error=error.localizedDescription; return false }
+    }
+    private func insertTags(_ tags:[String],at offset:Int) {
+        let range=NSRange(location:offset,length:0)
+        guard let pos=Range(range,in:string)?.lowerBound else {return}
+        let block=DemoWorkspace.imageBlock(tags,before:String(string[..<pos].suffix(1)),after:String(string[pos...].prefix(1)))
+        insertText(block,replacementRange:range)
+        workspace?.message="已插入圖片 · ⌘S 儲存至文稿"
     }
 }

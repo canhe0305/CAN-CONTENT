@@ -1,0 +1,41 @@
+{
+  "version": "0.3.5",
+  "build": "8",
+  "macOS": "26.3.1",
+  "arch": "arm64",
+  "installed": "/Applications/CAN CONTENT.app",
+  "archive_sha256": "95259c2d5eaf32449d332e8615970455d1da6ce29e5cdbf0b23dabb9af75420d",
+  "archive_bytes": 4123383,
+  "installed_matches_archive": true,
+  "sha256": {
+    "Cargo.lock": "486022cabe9f312a7e2d4a7c7a63843f0056dceecd29f375bb06ed0c13e6a949",
+    "tools/content_m35_smoke.swift": "486d4ae818c42051ea6c8b1a02eb3df53457820a8295cf7b7d659c173658ec58",
+    "docs/spec-v0.3/reference-v0.1/example/assets/work.png": "a07c128ce2f3bbf4cc6a6e5d5392f6cfa23665da596ba07166a7c97dee2268d7",
+    "crates/conversion/src/lib.rs": "17068740ac97ef2d43be4c4e9ee0a79358aaaf0895dda3f37b22d5521dc204e2",
+    "/Applications/CAN CONTENT.app/Contents/MacOS/canword-engine": "500365fcac12557908f0a78b5ba1fcba29268a6ac0b856ec28ed8b6a2765c76b",
+    "/Applications/CAN CONTENT.app/Contents/MacOS/CanContent": "ace7ebcfbe808d617a3a50bbf0da5b314730f01e2ece85b66ce9dad523421374"
+  },
+  "rust": {
+    "passed": 105,
+    "failed": 0,
+    "ignored": 2
+  },
+  "swift": [
+    "OK · dual editing, Unicode, CRLF, list, stale document, multi-image flow, save, reopen, DOCX, PPTX readback, new slide",
+    "OK · blank workspace, Unicode, PNG, save, remove original, reopen, DOCX, canvas image and position, stale CAS, backup and restore, PPTX original and patch",
+    "Swift M3.3 OK. Mixed endings, Unicode, Markdown, blank cells, TSV, automatic forms, unsaved round trip, new box, drag bounds, layout-only save, backup, reopen, stale layout and history."
+  ],
+  "desktop": [
+    "Word to two slides",
+    "Edit page 2 text and type consecutive characters, Word updated",
+    "Paste PNG file into Word, slide shows image",
+    "Reopen 12969-character document with 27 preview pages, no indentation warning"
+  ],
+  "unverified": [
+    "Finder mouse drag across windows",
+    "PowerPoint and Word desktop fidelity",
+    "Windows",
+    "large-document IME and undo stress"
+  ],
+  "registration": "can-content"
+}

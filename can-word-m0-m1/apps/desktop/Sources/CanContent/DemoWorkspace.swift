@@ -56,7 +56,10 @@ final class DemoWorkspace {
     var snapshot: ContentSnapshot?
     var history: [Revision] = []
     var document = UUID()
-    var draft = ""
+    private(set) var slidePlan = SlidePlan.read("")
+    var draft = "" {
+        didSet { slidePlan = SlidePlan.read(draft) }
+    }
     var selection = NSRange(location: 0, length: 0)
     var quote: Quote?
     var detail: RevisionDetail?
@@ -64,6 +67,11 @@ final class DemoWorkspace {
     var searchResult: SearchResult?
     var externalHit: SearchHit?
     var busy = false
+    var media = DraftImages()
+    var documentNames: [String:String] = [:]
+    var activeCanvasPage = 0
+    var titleKey: String { "content.labels." + engine.workspace.path }
+    var activeKey: String { "content.last." + engine.workspace.path }
     var message = ""
     var error: String?
 
@@ -83,7 +91,30 @@ final class DemoWorkspace {
     var canSave: Bool { canWrite && dirty }
     var canPin: Bool { mode == .text && snapshot != nil && !dirty && !busy && selection.length > 0 }
     var title: String {
-        branch == "main" || branch == "exhibition" ? "研究筆記" : branch
+        documentNames[branch] ?? draft.split(whereSeparator: { $0.isNewline }).first.map {
+            String($0.drop(while: { $0 == "#" || $0 == " " }).prefix(42))
+        } ?? "未命名"
+    }
+
+    func start() async {
+        guard !busy, snapshot == nil else { return }
+        let engine = engine
+        guard await perform({ try engine.prepareWorkspace() }) != nil else { return }
+        await openWorkspace(engine)
+    }
+
+    func newDocument() async {
+        guard !busy, await prepareToNavigate() else { return }
+        let engine = engine
+        let name = "draft-" + UUID().uuidString.prefix(8).lowercased()
+        guard let (updated, page) = await perform({
+            try engine.blank(branch: name)
+            return (try engine.catalog(), try engine.inspect(branch: name))
+        }) else { return }
+        catalog = updated
+        branch = name
+        show(page)
+        message = "已建立空白文稿"
     }
 
     func load() async {
@@ -91,16 +122,18 @@ final class DemoWorkspace {
     }
 
     private func openWorkspace(_ engine: ContentEngine, seed: Bool = false) async {
+        let last = seed ? nil : UserDefaults.standard.string(forKey: "content.last." + engine.workspace.path)
         guard let (catalog, active, page, quote, sources) = await perform({
             if seed { try engine.prepareSample() }
             let catalog = try engine.catalog()
-            let active = catalog.branches.first(where: { $0.name == "main" })?.name
+            let active = catalog.branches.first(where: { $0.name == last })?.name ?? catalog.branches.first(where: { $0.name == "main" })?.name
                 ?? catalog.branches.first?.name
             let page = try active.map(engine.inspect)
             let quote = try catalog.references.first.map(engine.quote)
             return (catalog, active, page, quote, try engine.sources())
         }) else { return }
         self.engine = engine
+        documentNames = UserDefaults.standard.dictionary(forKey: titleKey) as? [String:String] ?? [:]
         mode = .text
         form = nil
         self.catalog = catalog
@@ -149,12 +182,21 @@ final class DemoWorkspace {
         let branch = branch
         let text = draft
         let revision: Revision
-        if positions != savedPositions, let version = sheetVersion {
+        let pending = media.pending.filter { text.contains("](" + $0 + ")") }
+        let root = media.root
+        if !pending.isEmpty && sheetVersion == nil {
+            guard let layout = await perform({ try engine.sheetLayout(branch: branch, revision: current.revision.id) }) else { return false }
+            sheetVersion = layout.version
+            positions = Dictionary(uniqueKeysWithValues: layout.items.map { ($0.id, $0) })
+            savedPositions = positions
+        }
+        if (positions != savedPositions || !pending.isEmpty), let version = sheetVersion {
             let items = positions.values.sorted { ($0.row, $0.col) < ($1.row, $1.col) }
             guard let result = await perform({
                 try engine.saveSheet(branch: branch, revision: current.revision.id, base: version,
-                                     items: items, patch: patch)
+                                     items: items, patch: patch, imageRoot: root, images: pending)
             }) else { return false }
+            media.committed(pending)
             sheetVersion = result.version
             savedPositions = positions
             revision = result.revision
@@ -543,9 +585,9 @@ final class DemoWorkspace {
         guard !busy else { return }
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.plainText, UTType(filenameExtension: "md") ?? .plainText,
-                                     UTType(filenameExtension: "docx") ?? .data]
+                                     UTType(filenameExtension: "docx") ?? .data, UTType(filenameExtension:"pptx") ?? .data]
         panel.canChooseDirectories = true
-        panel.message = "選擇 DOCX、Markdown、純文字或 CAN WORD 專案資料夾。原件將保留。"
+        panel.message = "選擇 PPTX、DOCX、Markdown、純文字或 CAN WORD 專案資料夾。原件將保留。"
         panel.allowsMultipleSelection = false
         panel.prompt = "匯入"
         guard panel.runModal() == .OK, let file = panel.url else { return }
@@ -566,8 +608,10 @@ final class DemoWorkspace {
         }) else { return }
         self.catalog = catalog
         branch = name
+        documentNames[name] = file.deletingPathExtension().lastPathComponent
+        UserDefaults.standard.set(documentNames, forKey:titleKey)
         show(page)
-        message = "已匯入文字"
+        message = file.pathExtension.lowercased() == "pptx" ? "已保留簡報原件 · 複雜物件僅保留於原件" : "已匯入文稿"
     }
 
     func selectQuote(_ name: String) async {
@@ -598,6 +642,9 @@ final class DemoWorkspace {
         form = nil
         resetSheet()
         self.snapshot = snapshot
+        media = DraftImages()
+        activeCanvasPage = 0
+        UserDefaults.standard.set(branch, forKey:activeKey)
         document = UUID()
         draft = snapshot.text
         selection = NSRange(location: 0, length: 0)
@@ -612,7 +659,7 @@ final class DemoWorkspace {
     func prepareToNavigate() async -> Bool {
         guard dirty else { return true }
         let alert = NSAlert()
-        alert.messageText = "目前有未儲存的內容或畫布位置"
+        alert.messageText = "目前有未儲存的內容"
         alert.informativeText = "切換前可以先儲存變更。"
         alert.addButton(withTitle: "儲存後繼續")
         alert.addButton(withTitle: "取消")
@@ -624,7 +671,7 @@ final class DemoWorkspace {
         }
     }
 
-    private func perform<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async -> T? {
+    func perform<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async -> T? {
         guard !busy else { return nil }
         busy = true
         defer { busy = false }

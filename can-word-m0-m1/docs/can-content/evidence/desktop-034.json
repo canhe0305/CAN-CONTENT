@@ -1,0 +1,25 @@
+{
+  "version": "0.3.4",
+  "installed": "/Applications/CAN CONTENT.app",
+  "archive_sha256": "9a2947ba8e363b9c2c8319732edf1184ff0b1e356ba729bf0f6f580aae504d76",
+  "archive_bytes": 4210475,
+  "tests": {
+    "passed": 101,
+    "failed": 0,
+    "ignored": 2
+  },
+  "swift": "OK · blank workspace, Unicode, PNG, save, remove original, reopen, DOCX, canvas image and position, stale CAS, backup and restore, PPTX original and patch",
+  "ui": [
+    "single main window",
+    "paste PNG in NSTextView",
+    "canvas image",
+    "discard test edit",
+    "new blank editor focused"
+  ],
+  "unverified": [
+    "physical cross-window drag",
+    "PowerPoint",
+    "Windows",
+    "canvas to exported geometry"
+  ]
+}

@@ -77,6 +77,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "can-conversion"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "can-document-core"
 version = "0.0.1"
 dependencies = [
@@ -88,6 +95,7 @@ name = "can-engine-ffi"
 version = "0.0.1"
 dependencies = [
  "can-content",
+ "can-conversion",
  "can-format",
  "can-layout",
  "can-ooxml",
@@ -118,6 +126,7 @@ dependencies = [
 name = "can-ooxml"
 version = "0.0.1"
 dependencies = [
+ "can-conversion",
  "can-format",
  "roxmltree",
  "zip",

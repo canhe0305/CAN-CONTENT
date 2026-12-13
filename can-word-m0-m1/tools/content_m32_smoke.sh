@@ -6,6 +6,6 @@ cargo build --release --locked -p can-engine-ffi
 src=apps/desktop/Sources
 swiftc -swift-version 6 -I "$src/CCanEngine/include" -L target/release -lcan_engine_ffi \
   "$src/CanContent/NativeContentSession.swift" "$src/CanContent/ContentEngine.swift" "$src/CanContent/FreeSheet.swift" \
-  "$src/CanContent/ManagedProjection.swift" "$src/CanContent/DemoWorkspace.swift" tools/content_m32_smoke.swift \
+  "$src/CanContent/ManagedProjection.swift" "$src/CanContent/DemoWorkspace.swift" "$src/CanContent/SlidePlan.swift" "$src/CanContent/DraftImages.swift" tools/content_m32_smoke.swift \
   -o target/content-m32-smoke
 target/content-m32-smoke

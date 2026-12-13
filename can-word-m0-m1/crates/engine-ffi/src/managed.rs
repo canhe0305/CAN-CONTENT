@@ -25,6 +25,30 @@ pub fn import(store: &mut Store, branch: &str, input: &Path) -> Result<Revision>
         import_legacy(input, original_name)?
     } else if input
         .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("pptx"))
+    {
+        let bytes = read_bounded(input, MAX_PACKAGE)?;
+        let deck = can_ooxml::slides::inspect(&bytes).map_err(format_error)?;
+        // v6 stores a Markdown projection with an explicitly tagged source package.
+        Migration {
+            format: DocumentFormat::Markdown,
+            originals: vec![Artifact {
+                path: original_name.clone(),
+                bytes,
+            }],
+            original_name,
+            text: deck.markdown,
+            layout: Some(
+                json!({"source":"pptx","slide_count":deck.slides,"warnings":deck.warnings}),
+            ),
+            assets: deck
+                .assets
+                .into_iter()
+                .map(|(path, bytes)| Artifact { path, bytes })
+                .collect(),
+        }
+    } else if input
+        .extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| ext.eq_ignore_ascii_case("docx"))
     {
@@ -76,7 +100,7 @@ pub fn import(store: &mut Store, branch: &str, input: &Path) -> Result<Revision>
         }
     } else {
         return Err(Error::Input(
-            "select a DOCX, UTF-8 Markdown/text file or CAN WORD project".into(),
+            "select a PPTX, DOCX, UTF-8 Markdown/text file or CAN WORD project".into(),
         ));
     };
     store.migrate_document(branch, migration)
@@ -187,6 +211,79 @@ pub fn checkout(
         Ok(())
     })?;
     store.checkout(revision, destination)
+}
+
+pub fn dropped_assets(
+    store: &Store,
+    revision: RevisionId,
+    root: &Path,
+    images: &[String],
+) -> Result<Vec<Artifact>> {
+    let mut out = Capture::default();
+    for a in store.projection_assets(revision)? {
+        out.push(&a.path, a.bytes)?;
+    }
+    let root = fs::canonicalize(root)?;
+    for name in images {
+        validate_path(name)?;
+        if !name.starts_with("assets/") || !name.ends_with(".png") || out.files.contains_key(name) {
+            return Err(Error::Input("invalid or duplicate drop path".into()));
+        }
+        let data = read_within(&root, name, MAX_ATTACHMENT_BYTES)?;
+        if !data.starts_with(b"\x89PNG\r\n\x1a\n") {
+            return Err(Error::Input("invalid PNG drop".into()));
+        }
+        out.push(name, data)?;
+    }
+    Ok(out.files())
+}
+
+pub fn export_pptx(
+    store: &Store,
+    revision: RevisionId,
+    destination: &Path,
+    rebuild: bool,
+) -> Result<Value> {
+    let info = store.managed_document(revision)?;
+    let assets = store.projection_assets(revision)?;
+    let snapshot = store.read(revision)?;
+    let (mode, raw) = if let Some(source) = info.filter(|i| {
+        !rebuild && i.layout.as_ref().and_then(|v| v["source"].as_str()) == Some("pptx")
+    }) {
+        if !same_assets(&assets, &store.projection_assets(source.initial_revision)?) {
+            return Err(Error::Unsupported(
+                "新增圖片需要選擇「重新排版為 PPTX」，原版面仍保留在原件。".into(),
+            ));
+        }
+        let originals = store.original_files(revision)?;
+        let original = originals
+            .iter()
+            .find(|a| a.path == source.original_name)
+            .ok_or_else(|| Error::Input("missing original PPTX".into()))?;
+        let bytes =
+            can_ooxml::slides::patch(&original.bytes, snapshot.text()).map_err(format_error)?;
+        ("preserve", bytes)
+    } else {
+        let page = store.compose(revision)?;
+        if page
+            .embeds
+            .iter()
+            .any(|e| e.status != can_content::Status::Resolved)
+        {
+            return Err(Error::Unsupported("請先修正無法解析的引用".into()));
+        }
+        let bytes = can_ooxml::slides::generate(&page.text, |path| {
+            assets
+                .iter()
+                .find(|a| Path::new(&a.path) == path)
+                .map(|a| a.bytes.clone())
+                .ok_or_else(|| format!("找不到圖片 {}", path.display()).into())
+        })
+        .map_err(format_error)?;
+        ("new", bytes)
+    };
+    write_new(destination, &raw)?;
+    Ok(json!({"mode":mode,"bytes":raw.len()}))
 }
 
 pub fn export_docx(store: &Store, revision: RevisionId, destination: &Path) -> Result<Value> {

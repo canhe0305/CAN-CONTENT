@@ -12,7 +12,8 @@
 ## CAN CONTENT 阶段与回归
 
 - [当前状态](docs/can-content/STATUS.md) 是里程碑和产物入口。[CAN CONTENT 白皮书](docs/can-content/WHITEPAPER.md) 第 13 节定义阶段顺序，第 14 节定义验收。它与本目录上文所列 CAN WORD 文档转换门槛分别记录。
+- 2026-12-13 最新范围按用户要求只显示 Word 与 Slides 双栏，暂缓表格与 XLSX。分段、分页与来源映射独立在 can-conversion。见 [ADR 0007](adr/0007-word-slides.md)。以下三形态要求仅适用于历史兼容回归。
 - M3 保持同一 Rust 内容工作空间，在现有 Swift/AppKit 中接入文本、基础表格和序列画布的编辑映射。验收须检查三形态共享内容、常规切换无需生成 Office 文件、可编辑 PPTX 在对照软件中打开。M4 再做 PPTX 原包局部回写与 XLSX。继续保留原 DOCX、分页、导出、版本、引用及备份还原。
 - 使用副本验证迁移，使用隔离目录验证 App。更动涉及内容权威或格式时，重跑 [M2 验收](docs/can-content/M2-TESTS.md) 的相关项并记录新增证据。
 
-- M3.1 的 [物件映射与回写](docs/can-content/M3.1.md) 采用 v4。[M3.2](docs/can-content/M3.2.md) 新增 v5 布局历史、形态切换和批量投影。[M3.3](docs/can-content/M3.3.md) 的 v6 新增按分支和单元格地址记录的画布布局。三形态默认共享当前草稿。显式引用保留独立入口。使用投影的 editable 和显示时的 revision，禁止用最新分支头替换过期预期版本。保留 M1/M2 工作副本、App 和迁移前快照。
+- M3.1 的 [物件映射与回写](docs/can-content/M3.1.md) 采用 v4。[M3.2](docs/can-content/M3.2.md) 新增 v5 布局历史、形态切换和批量投影。[M3.3](docs/can-content/M3.3.md) 的 v6 新增按分支和单元格地址记录的画布布局。三形态默认共享当前草稿。显式引用保留独立入口。使用投影的 editable 和显示时的 revision，禁止用最新分支头替换过期预期版本。保留 M1/M2 源码工作副本和迁移前快照。按用户 2026-12-13 要求，CAN CONTENT 发布更新后只留当前应用及最新版安装包。先确认新版签名、启动、文稿读写与 HUB 注册指向，再清理旧 App、旧安装包和独立临时工具。按 Bundle ID 和版本核对，不能连带删除任何项目、工作空间、图片原件、用户修改过的样例、备份、测试记录或其他 CAN 产品。旧版兼容测试从历史源码在临时目录构建，测试后清理。

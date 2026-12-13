@@ -1,0 +1,159 @@
+import AppKit
+import ImageIO
+import Observation
+import UniformTypeIdentifiers
+
+/// Each open revision owns its temporary files. Only a successful save makes new images durable.
+@MainActor @Observable
+final class DraftImages {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("can-drop-" + UUID().uuidString)
+    var pending: [String] = []
+    var projection: ManagedProjection?
+    private var local = Set<String>()
+    private let cache = NSCache<NSString,NSImage>()
+
+    init() { cache.totalCostLimit = 32 * 1024 * 1024 }
+    deinit { try? FileManager.default.removeItem(at: root) }
+
+    func committed(_ paths: [String]) {
+        let saved = Set(paths)
+        pending.removeAll { saved.contains($0) }
+    }
+
+    static func path(_ value: String) -> String? {
+        guard value.hasPrefix("!["), value.hasSuffix(")"), let r = value.range(of: "](") else { return nil }
+        let p = String(value[r.upperBound...].dropLast())
+        guard p.hasPrefix("assets/"), !p.contains("\\"), !p.contains(":"),
+              !p.split(separator:"/").contains("..") else { return nil }
+        return p
+    }
+
+    func image(_ path: String) -> NSImage? {
+        if let existing = cache.object(forKey: path as NSString) { return existing }
+        guard let base = local.contains(path) ? root : projection?.markdownURL.deletingLastPathComponent(),
+              let source = CGImageSourceCreateWithURL(base.appendingPathComponent(path) as CFURL, nil),
+              let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceThumbnailMaxPixelSize: 640,
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true
+              ] as CFDictionary) else { return nil }
+        let thumb = NSImage(cgImage:cg,size:NSSize(width:cg.width,height:cg.height))
+        cache.setObject(thumb,forKey:path as NSString,cost:cg.bytesPerRow * cg.height)
+        return thumb
+    }
+
+    static func normalize(_ data: Data) throws -> Data {
+        guard data.count <= 64*1024*1024,
+              let src = CGImageSourceCreateWithData(data as CFData,nil),
+              CGImageSourceGetCount(src) == 1,
+              let meta = CGImageSourceCopyPropertiesAtIndex(src,0,nil) as? [CFString:Any],
+              let width = meta[kCGImagePropertyPixelWidth] as? Int,
+              let height = meta[kCGImagePropertyPixelHeight] as? Int,
+              height > 0, width > 0, width <= 40_000_000 / height,
+              let bitmap = CGImageSourceCreateThumbnailAtIndex(src,0,[
+                kCGImageSourceThumbnailMaxPixelSize:max(width,height),
+                kCGImageSourceCreateThumbnailFromImageAlways:true,
+                kCGImageSourceCreateThumbnailWithTransform:true
+              ] as CFDictionary) else {
+            throw DemoError.engine(code:"image",message:"請選擇可讀取的單張圖片，最多 4,000 萬像素及 64 MiB。")
+        }
+        let data = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1,nil) else {
+            throw DemoError.invalidResponse
+        }
+        CGImageDestinationAddImage(dest, bitmap,nil)
+        guard CGImageDestinationFinalize(dest), data.length <= 64*1024*1024 else {
+            throw DemoError.engine(code:"image",message:"轉換後的 PNG 大於 64 MiB，請縮小圖片。")
+        }
+        return data as Data
+    }
+
+    func stage(_ data: Data, name: String) throws -> String {
+        let path = "assets/" + UUID().uuidString.lowercased() + ".png"
+        let url = root.appendingPathComponent(path)
+        try FileManager.default.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
+        let png = try Self.normalize(data)
+        try png.write(to:url,options:.withoutOverwriting)
+        local.insert(path)
+        pending.append(path)
+        let alt=String(name.prefix(60)).map { "[]()|\\\n\r\t".contains($0) ? " " : $0 }
+        return "![\(String(alt))](\(path))"
+    }
+
+    func stage(_ file: URL) throws -> String {
+        let info = try file.resourceValues(forKeys:[.isRegularFileKey,.fileSizeKey,.isSymbolicLinkKey])
+        guard info.isRegularFile == true, info.isSymbolicLink != true, (info.fileSize ?? Int.max) <= 64*1024*1024 else {
+            throw DemoError.engine(code:"image",message:"請選擇 64 MiB 以內的本機圖片檔案。")
+        }
+        return try stage(Data(contentsOf:file,options:.mappedIfSafe),name:file.deletingPathExtension().lastPathComponent)
+    }
+}
+
+extension DemoWorkspace {
+    func loadThumbnails() async {
+        guard draft.contains("!["), let id = snapshot?.revision.id, media.projection == nil else { return }
+        let engine=engine, branch=branch, owner=media
+        let result = await Task.detached(priority:.utility) { try? engine.projection(branch:branch, revision:id) }.value
+        if media === owner { owner.projection=result }
+    }
+
+    func chooseImages() {
+        guard canWrite, mode != .table, form == nil else { return }
+        let panel=NSOpenPanel()
+        panel.allowedContentTypes=[.png,.jpeg,.heic,.tiff]
+        panel.allowsMultipleSelection=true
+        panel.prompt="插入圖片"
+        if panel.runModal() == .OK { insertImages(panel.urls) }
+    }
+
+    func insertImages(_ urls:[URL], point:CGPoint? = nil) {
+        guard canWrite, mode != .table, form == nil, !urls.isEmpty else { return }
+        do {
+            guard urls.count <= 12 else { throw DemoError.engine(code:"limit",message:"每次最多插入 12 張圖片。") }
+            let tags=try urls.map { try media.stage($0) }
+            if mode == .canvas {
+                for (n,tag) in tags.enumerated() {
+                    let cell=Cell(row:sheet.nextRow,col:0)
+                    let slot=BoxPosition.slot(sheet.boxes(positions).filter{$0.page == activeCanvasPage}.count)
+                    let x=point.map { Int($0.x) - 350 + n*36 } ?? slot.x
+                    let y=point.map { Int($0.y) - 90 + n*36 } ?? slot.y
+                    editCell(cell,text:tag,position:BoxPosition(cell,page:activeCanvasPage,x:x,y:y))
+                }
+            } else {
+                let offset=min(max(0,selection.location),draft.utf16.count)
+                guard let at=Range(NSRange(location:offset,length:0),in:draft)?.lowerBound else { throw DemoError.invalidSelection }
+                let block=Self.imageBlock(tags,before:String(draft[..<at].suffix(1)),after:String(draft[at...].prefix(1)))
+                draft.insert(contentsOf:block,at:at)
+                selection=NSRange(location:offset+block.utf16.count,length:0)
+            }
+            message="已插入 \(tags.count) 張圖片 · ⌘S 儲存至文稿"
+        } catch { self.error=error.localizedDescription }
+    }
+
+    static func imageBlock(_ tags:[String],before:String,after:String)->String {
+        (before.isEmpty || before.last?.isNewline == true ? "" : "\n") + tags.joined(separator:"\n\n") +
+        (after.first?.isNewline == true ? "" : "\n")
+    }
+
+    func exportCurrent(_ format:String, rebuild:Bool=false) async {
+        guard !busy, snapshot != nil else { return }
+        if dirty { guard await save() else {return} }
+        guard let id=snapshot?.revision.id else { return }
+        if format == "docx" { await exportManagedDOCX(); return }
+        let folder=format=="md"
+        let panel=NSSavePanel()
+        let stem=String(title.prefix(60)).replacingOccurrences(of:"/",with:"-").replacingOccurrences(of:":",with:"-")
+        panel.nameFieldStringValue = stem + (folder ? "-Markdown" : ".pptx")
+        if folder {panel.message="儲存至新資料夾，包含 document.md 和圖片素材。"}
+        else {panel.allowedContentTypes=[UTType(filenameExtension:"pptx") ?? .data]}
+        guard panel.runModal() == .OK, let dest=panel.url else{return}
+        let engine=engine
+        if await perform({
+            if folder {try engine.exportFolder(revision:id,to:dest)}
+            else {try engine.exportSlides(revision:id,to:dest,rebuild:rebuild)}
+        }) != nil {
+            message="已匯出 " + dest.lastPathComponent
+            NSWorkspace.shared.activateFileViewerSelecting([dest])
+        }
+    }
+}

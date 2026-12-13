@@ -1,0 +1,35 @@
+{
+  "baseline": "2c30623",
+  "platform": "macOS arm64",
+  "rust": {
+    "passed": 101,
+    "failed": 0,
+    "ignored": 2
+  },
+  "swift": "Swift M3.3 OK. Mixed endings, Unicode, Markdown, blank cells, TSV, automatic forms, unsaved round trip, new box, drag bounds, layout-only save, backup, reopen, stale layout and history.",
+  "cliBytes": 2438512,
+  "previousLocalCliBytes": 2405280,
+  "sha256": {
+    "CAN-CONTENT-Slides-arm64.zip": "9e0fe9a2933bb8b2f38760bd7d46499f6fcb8e2b6ce21185dabd63a60023e9d7",
+    "Forest.md": "04f1b4308c0007154299bef8573700ede4269437fff307506a2fc3c36333fd9f",
+    "Forest.pptx": "3e525a9c265803d6749af58601b9ee25a7fcd25e3eabc3e7424eb84d2cfcd7bc",
+    "image1.png": "a07c128ce2f3bbf4cc6a6e5d5392f6cfa23665da596ba07166a7c97dee2268d7",
+    "forest.md": "6590d0809869a2549f6fa838b1ad30925273d06874792351265b2c5a46090595",
+    "edited.pptx": "5653e9fcb763c7b6ac923f83961647b6eb00d6d050a2a582c68b11469dc6cde6",
+    "final.pptx": "0dd541618eb6f1cb0d54b45b1e13c81dccb28f03651aee2233c89b3286f3ef49"
+  },
+  "archiveSmoke": "three slides, one image, original identical, changed slide3.xml only, reimport matched",
+  "external": "ONLYOFFICE x2t ODP roundtrip; image alt lost in ODP; direct sample preserved",
+  "slide2TopEmu": {
+    "office": 558684,
+    "revised": 694756,
+    "reread": 694756
+  },
+  "notVerified": [
+    "PowerPoint",
+    "LibreOffice",
+    "GUI",
+    "Windows",
+    "large files"
+  ]
+}

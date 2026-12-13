@@ -7,6 +7,7 @@ edition = "2021"
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
+can-conversion = { path = "../conversion" }
 can-content = { path = "../content" }
 serde = { version = "1", features = ["derive"] }
 tempfile = "3"

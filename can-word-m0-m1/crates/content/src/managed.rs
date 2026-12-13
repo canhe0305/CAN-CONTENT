@@ -294,7 +294,11 @@ fn inherited_manifest(conn: &Connection, revision: RevisionId) -> Result<Manifes
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
-fn write_assets(conn: &Connection, revision: RevisionId, files: &[Artifact]) -> Result<()> {
+pub(crate) fn write_assets(
+    conn: &Connection,
+    revision: RevisionId,
+    files: &[Artifact],
+) -> Result<()> {
     if files
         .iter()
         .any(|file| reserved_projection_path(&file.path))
@@ -457,7 +461,7 @@ pub fn validate_path(path: &str) -> Result<()> {
     Ok(())
 }
 
-fn validate_files(files: &[Artifact]) -> Result<()> {
+pub(crate) fn validate_files(files: &[Artifact]) -> Result<()> {
     if files.len() > 8192 {
         return Err(Error::Input("too many attachment files".into()));
     }

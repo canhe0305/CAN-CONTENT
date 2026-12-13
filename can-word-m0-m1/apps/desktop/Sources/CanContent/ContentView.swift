@@ -4,9 +4,9 @@ private let ink = Color(red: 0.14, green: 0.18, blue: 0.15)
 let muted = Color(red: 0.36, green: 0.40, blue: 0.36)
 let green = Color(red: 0.20, green: 0.34, blue: 0.28)
 let rule = Color(red: 0.85, green: 0.86, blue: 0.82)
-let shell = Color(red: 0.94, green: 0.94, blue: 0.91)
+let shell = Color(red: 0.945, green: 0.948, blue: 0.946)
 private let rail = Color(red: 0.92, green: 0.93, blue: 0.89)
-let paper = Color(red: 0.992, green: 0.989, blue: 0.975)
+let paper = Color(red: 0.993, green: 0.993, blue: 0.99)
 private let inspectorBackground = Color(red: 0.965, green: 0.966, blue: 0.938)
 let selected = Color(red: 0.87, green: 0.91, blue: 0.86)
 
@@ -23,23 +23,20 @@ struct ContentView: View {
     @State private var naming: NamingAction?
     @State private var searchText = ""
     @State private var preview = false
+    @State private var showDocuments = false
+    @State private var showDetails = false
 
     var body: some View {
         VStack(spacing: 0) {
             toolbar
             divider
             HStack(spacing: 0) {
-                sidebar
-                rule.frame(width: 1)
-                if model.mode != .text, let form = model.form {
-                    FormPane(model: model, form: form)
-                } else if model.mode != .text {
-                    FreeFormPane(model: model).id(model.document)
-                } else {
-                    writingPane
+                if showDocuments { sidebar; rule.frame(width: 1) }
+                HSplitView {
+                    writingPane.frame(minWidth: 312, idealWidth: 560, maxWidth: .infinity)
+                    SlidesPane(model: model).frame(minWidth: 326, idealWidth: 590, maxWidth: .infinity)
                 }
-                rule.frame(width: 1)
-                inspectorPane
+                if showDetails { rule.frame(width: 1); inspectorPane }
             }
             divider
             footer
@@ -47,6 +44,7 @@ struct ContentView: View {
         .background(shell)
         .foregroundStyle(ink)
         .frame(minWidth: 940, minHeight: 620)
+        .task(id:model.document) { await model.loadThumbnails() }
         .sheet(item: $naming) { action in
             NamingSheet(action: action) { name in
                 naming = nil
@@ -86,27 +84,34 @@ struct ContentView: View {
 
     private var toolbar: some View {
         HStack(spacing: 12) {
-            Picker("內容形態", selection: Binding(
-                get: { model.mode },
-                set: { next in Task { await model.switchForm(next) } }
-            )) {
-                ForEach(ContentMode.allCases, id: \.self) { mode in
-                    Text(mode.rawValue).tag(mode)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(width: 210)
-            .disabled(model.busy || model.snapshot == nil || !model.isHead)
-            .help("文字、表格與畫布共用同一份草稿")
+            Button { showDetails = false; showDocuments.toggle() } label: { Image(systemName:"sidebar.left") }
+                .help("文稿與分支").buttonStyle(.plain)
+            Button { Task { await model.newDocument() } } label: {Image(systemName:"square.and.pencil")}
+                .buttonStyle(.plain).help("新增空白文稿（⌘N）").disabled(model.busy)
+            Button("開啟",systemImage:"folder") {Task {await model.chooseImport()}}
+                .buttonStyle(WorkbenchButton()).disabled(model.busy)
             Spacer()
+            Text(model.title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+            if !model.isHead && model.snapshot != nil {
+                Text("歷史版本 · 唯讀").foregroundStyle(muted)
+                Button("回到最新") { Task { await model.switchBranch(model.branch) } }.disabled(model.busy)
+            }
+            Spacer()
+            Button("圖片",systemImage:"photo") { model.chooseImages() }
+                .buttonStyle(WorkbenchButton()).disabled(!model.canWrite)
+            Menu {
+                Button("PowerPoint（.pptx）…") { Task {await model.exportCurrent("pptx")} }
+                Button("Markdown 與素材…") { Task {await model.exportCurrent("md")} }
+                Button("Word（.docx）…") { Task {await model.exportCurrent("docx")} }
+                Divider()
+                Button("以基本版式重建 PPTX…") { Task {await model.exportCurrent("pptx",rebuild:true)} }
+            } label: {Label("匯出",systemImage:"square.and.arrow.up")}
+                .fixedSize().disabled(model.busy || model.snapshot == nil)
             Menu {
                 Button("開啟工作空間…") { Task { await model.chooseWorkspace() } }
                 Button("重新讀取分支") { Task { await model.switchBranch(model.branch) } }
                     .disabled(model.snapshot == nil)
                 Divider()
-                Button("匯出目前版本為 DOCX…") { Task { await model.exportManagedDOCX() } }
-                    .disabled(model.snapshot == nil || model.dirty)
                 Button("還原原始文檔副本…") { Task { await model.restoreOriginalFiles() } }
                     .disabled(model.snapshot == nil)
                 Divider()
@@ -115,17 +120,12 @@ struct ContentView: View {
                 Divider()
                 Button("重建搜尋索引") { Task { await model.rebuildSearch() } }
             } label: {
-                Label("工作空間", systemImage: "externaldrive")
+                Image(systemName:"ellipsis.circle")
             }
             .fixedSize()
             .disabled(model.busy)
-            Button("納入文檔", systemImage: "arrow.down.doc") { Task { await model.chooseImport() } }
-                .buttonStyle(WorkbenchButton())
-                .disabled(model.busy)
-            Button("分頁編輯", systemImage: "doc.richtext", action: ContentWorkspaceWindow.showPagedDocument)
-                .buttonStyle(WorkbenchButton())
-                .disabled(!model.isHead || model.busy)
-                .help("以原生分頁編輯器編輯目前分支")
+            Button { showDocuments = false; showDetails.toggle() } label: { Image(systemName:"sidebar.right") }
+                .buttonStyle(.plain).help("版本、引用、搜尋與來源")
             Button("儲存版本", systemImage: "checkmark") { Task { await model.save() } }
                 .buttonStyle(WorkbenchButton(primary: true))
                 .disabled(!model.canSave)
@@ -133,14 +133,14 @@ struct ContentView: View {
         }
         .padding(.leading, 22)
         .padding(.trailing, 22)
-        .frame(height: 58)
+        .frame(height: 52)
         .background(shell)
     }
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                sectionTitle("分支")
+                sectionTitle("文稿與分支")
                 Spacer()
                 Button { naming = .branch } label: {
                     Image(systemName: "plus")
@@ -165,7 +165,7 @@ struct ContentView: View {
                                 Image(systemName: active ? "circle.fill" : "circle")
                                     .font(.system(size: 6, weight: .semibold))
                                     .foregroundStyle(active ? green : muted)
-                                Text(branch.name)
+                                Text(model.documentNames[branch.name] ?? branch.name)
                                     .font(.system(size: 13, weight: active ? .semibold : .regular, design: .monospaced))
                                     .lineLimit(1)
                                 Spacer(minLength: 0)
@@ -191,63 +191,51 @@ struct ContentView: View {
 
     private var writingPane: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center, spacing: 14) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(model.snapshot == nil ? "工作空間" : model.title)
-                        .font(.system(size: 32, weight: .semibold))
-                        .lineLimit(1)
-                        .accessibilityAddTraits(.isHeader)
-                    if let revision = model.snapshot?.revision {
-                        HStack(spacing: 8) {
-                            Image(systemName: model.isHead ? "circle.fill" : "clock")
-                                .font(.system(size: model.isHead ? 6 : 10, weight: .semibold))
-                            Text(model.isHead ? "分支最新版本" : "歷史版本 · 唯讀")
-                            Text(revision.id.prefix(8))
-                                .font(.system(size: 11, design: .monospaced))
-                                .textSelection(.enabled)
-                        }
-                        .foregroundStyle(muted)
-                        .font(.system(size: 12))
-                    }
-                }
-                Spacer(minLength: 4)
-                if model.snapshot != nil, !model.isHead {
-                    Button("回到最新") {
-                        Task { await model.switchBranch(model.branch) }
-                    }
-                    .buttonStyle(WorkbenchButton())
-                    .disabled(model.busy)
-                }
+            HStack(spacing: 14) {
+                Label("Word", systemImage: "doc.text").font(.system(size: 15, weight: .semibold))
+                Spacer()
+                Group {
+                    Button("H1") { model.formatParagraph("# ") }.help("主標題 · 開始新投影片")
+                    Button("H2") { model.formatParagraph("## ") }.help("小標題 · 開始新投影片")
+                    Button { model.formatParagraph("- ") } label: { Image(systemName: "list.bullet") }.help("項目符號")
+                }.buttonStyle(.plain).disabled(!model.canWrite)
                 reuseMenu
-            }
-            .padding(.horizontal, 34)
-            .padding(.top, 33)
-            .padding(.bottom, 21)
-            divider.padding(.horizontal, 34)
+            }.padding(.horizontal, 20).frame(height: 44).background(paper)
+            divider
 
             if model.snapshot != nil {
                 ContentEditor(
                     text: $model.draft,
                     selection: $model.selection,
                     document: model.document,
-                    editable: model.canWrite
+                    editable: model.canWrite,
+                    model: model
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment:.topLeading) {
+                    if model.draft.isEmpty {
+                        Text("輸入正文，或拖入圖片與文稿").font(.system(size:16)).foregroundStyle(muted)
+                            .padding(.leading,35).padding(.top,23).allowsHitTesting(false)
+                    }
+                }
+                .background(Color.white)
+                .overlay(Rectangle().stroke(rule, lineWidth: 0.6).allowsHitTesting(false))
+                .shadow(color: .black.opacity(0.045), radius: 4, y: 2)
+                .padding(20)
             } else {
                 VStack(spacing: 12) {
                     if model.busy { ProgressView().controlSize(.small) }
                     Text(model.busy ? "正在開啟工作空間…" : "工作空間尚未開啟")
                         .foregroundStyle(muted)
                     if !model.busy {
-                        Button("重新開啟") { Task { await model.load() } }
+                        Button("重新開啟") { Task { await model.start() } }
                             .buttonStyle(WorkbenchButton())
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .background(paper)
-        .layoutPriority(1)
+        .background(shell)
     }
 
     private var inspectorPane: some View {
@@ -346,8 +334,6 @@ struct ContentView: View {
 
     private var reuseMenu: some View {
         Menu {
-            Button("加入引用片段…") { naming = .share }.disabled(!model.isHead)
-            Divider()
             Button("固定到目前版本") { naming = .reference }
             Button("跟隨分支更新") { naming = .live }.disabled(!model.isHead)
             Button("另存獨立副本") { naming = .independent }
@@ -646,209 +632,5 @@ private struct NamingSheet: View {
         .padding(25)
         .frame(width: 385)
         .onAppear { focused = true }
-    }
-}
-
-private struct FormPane: View {
-    @Bindable var model: DemoWorkspace
-    let form: BranchForm
-    @State private var editing: ObjectProjection?
-    @State private var selectedPage = 0
-
-    private var pages: [Int] { Set(form.items.map(\.page)).sorted() }
-    private var page: Int { pages.contains(selectedPage) ? selectedPage : (pages.first ?? 0) }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(model.title).font(.title2.weight(.semibold)).lineLimit(1)
-                    Text("\(form.items.count) 個物件  ·  布局 v\(form.version)  ·  \(form.revision.prefix(8))")
-                        .font(.system(size: 11, design: .monospaced)).foregroundStyle(muted)
-                }
-                Spacer()
-                Button("重新讀取", systemImage: "arrow.clockwise") {
-                    Task { await model.switchLinkedForm(model.mode) }
-                }.labelStyle(.iconOnly).buttonStyle(.borderless)
-                Button("全部內容") { Task { await model.switchForm(model.mode) } }
-                Button("選取原文", systemImage: "text.cursor") {
-                    Task { await model.switchForm(.text) }
-                }.buttonStyle(WorkbenchButton())
-            }.padding(22)
-            rule.frame(height: 1)
-            if form.items.isEmpty {
-                ContentUnavailableView {
-                    Label("尚未加入共用內容", systemImage: "text.badge.plus")
-                } description: {
-                    Text("在文字中選取已儲存的片段，從「重用選區」選擇「加入引用片段」。")
-                } actions: {
-                    Button("回到文字") { Task { await model.switchForm(.text) } }
-                }
-            } else if model.mode == .table {
-                table
-            } else {
-                canvas
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(paper).layoutPriority(1)
-        .disabled(model.busy)
-        .sheet(isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } })) {
-            if let view = editing {
-                SourceEditor(model: model, view: view)
-            }
-        }
-    }
-
-    private func move(_ index: Int, _ change: Int) {
-        var items = form.items
-        guard items.indices.contains(index + change) else { return }
-        items.swapAt(index, index + change)
-        let result = items
-        Task { await model.saveLayout(result, base: form) }
-    }
-
-    private var table: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text("欄位").frame(width: 105, alignment: .leading)
-                Text("原文內容").frame(maxWidth: .infinity, alignment: .leading)
-                Text("順序")
-            }
-            .font(.caption.weight(.medium)).foregroundStyle(muted)
-            .padding(.horizontal, 20).padding(.vertical, 11).background(inspectorBackground)
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(Array(form.projections.enumerated()), id: \.element.object.id) { index, view in
-                        HStack(spacing: 8) {
-                            Text(view.source.name).lineLimit(1).font(.system(.body, design: .monospaced))
-                                .frame(width: 105, alignment: .leading).help(view.source.name)
-                            Button { editing = view } label: {
-                                HStack {
-                                    Text(view.source.text ?? "來源無法定位")
-                                        .lineLimit(3).multilineTextAlignment(.leading)
-                                    Spacer(minLength: 3)
-                                    Image(systemName: view.editable ? "pencil" : "lock").foregroundStyle(muted)
-                                }.contentShape(Rectangle())
-                            }.buttonStyle(.plain).disabled(!view.editable)
-                            Button { move(index, -1) } label: { Image(systemName: "chevron.up") }
-                                .disabled(index == 0).accessibilityLabel("上移")
-                            Button { move(index, 1) } label: { Image(systemName: "chevron.down") }
-                                .disabled(index + 1 == form.items.count).accessibilityLabel("下移")
-                        }.buttonStyle(.borderless).padding(.horizontal, 20).padding(.vertical, 16)
-                        rule.frame(height: 1)
-                    }
-                }
-            }
-            Text("按內容編輯來源。調整順序只改變表格布局。")
-                .font(.caption).foregroundStyle(muted).padding(14)
-        }
-    }
-
-    private var canvas: some View {
-        VStack(spacing: 16) {
-            HStack {
-                Text("16 : 9").font(.system(.caption, design: .monospaced))
-                Spacer()
-                Picker("頁面", selection: Binding(get: { page }, set: { selectedPage = $0 })) {
-                    ForEach(pages, id: \.self) { p in Text("第 \(p + 1) 頁").tag(p) }
-                }.labelsHidden().frame(width: 112)
-            }
-            GeometryReader { proxy in
-                let scale = min(proxy.size.width / 1600, proxy.size.height / 900)
-                ZStack(alignment: .topLeading) {
-                    Color.white
-                    ForEach(Array(form.items.enumerated()), id: \.element.id) { index, item in
-                        if item.page == page {
-                            let view = form.projections[index]
-                            CanvasCard(item: item, view: view, scale: scale) { editing = view } onMove: { position in
-                                var items = form.items
-                                items[index] = position
-                                let result = items
-                                Task { await model.saveLayout(result, base: form) }
-                            }
-                        }
-                    }
-                }
-                .frame(width: 1600 * scale, height: 900 * scale)
-                .clipped().shadow(color: .black.opacity(0.09), radius: 8, y: 3)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            Text("拖動物件會自動儲存位置。按鉛筆編輯來源。")
-                .font(.caption).foregroundStyle(muted)
-        }.padding(20).background(shell)
-    }
-}
-
-private struct CanvasCard: View {
-    let item: Placement
-    let view: ObjectProjection
-    let scale: CGFloat
-    let edit: () -> Void
-    let onMove: (Placement) -> Void
-    @GestureState private var translation = CGSize.zero
-
-    var body: some View {
-        HStack(spacing: 5) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(view.source.name).font(.system(size: 10, weight: .medium, design: .monospaced))
-                    .foregroundStyle(green).lineLimit(1)
-                Text(view.source.text ?? "來源無法定位").font(.system(size: max(12, 46 * scale), weight: .medium))
-                    .lineLimit(1)
-            }.frame(maxWidth: .infinity, alignment: .leading)
-            Button(action: edit) { Image(systemName: view.editable ? "pencil" : "lock") }
-                .buttonStyle(.borderless).disabled(!view.editable).accessibilityLabel("編輯來源")
-        }
-        .padding(.horizontal, 9)
-        .frame(width: 700 * scale, height: 180 * scale)
-        .background(selected, in: RoundedRectangle(cornerRadius: 4))
-        .contentShape(Rectangle())
-        .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .global)
-            .updating($translation) { value, state, _ in state = value.translation }
-            .onEnded { value in
-                guard scale > 0 else { return }
-                var result = item
-                result.x = min(900, max(0, item.x + Int((value.translation.width / scale).rounded())))
-                result.y = min(720, max(0, item.y + Int((value.translation.height / scale).rounded())))
-                onMove(result)
-            })
-        .offset(x: CGFloat(item.x) * scale + translation.width,
-                y: CGFloat(item.y) * scale + translation.height)
-        .help(view.source.text ?? "來源無法定位")
-    }
-}
-
-private struct SourceEditor: View {
-    @Bindable var model: DemoWorkspace
-    let view: ObjectProjection
-    @State private var text = ""
-    @State private var diagnostic: String?
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(view.source.name).font(.title2.weight(.semibold))
-            Text("儲存後，原文及共用這段內容的物件會一起更新。").foregroundStyle(muted)
-            TextEditor(text: $text).font(.body).padding(8)
-                .overlay(RoundedRectangle(cornerRadius: 5).stroke(rule))
-            if let diagnostic { Text(diagnostic).foregroundStyle(.red).textSelection(.enabled) }
-            HStack {
-                Spacer()
-                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("寫回來源") {
-                    Task {
-                        if await model.commitObject(view, text: text) {
-                            dismiss()
-                        } else {
-                            diagnostic = model.error ?? "來源已變更。請保留草稿並重新讀取。"
-                            model.error = nil
-                        }
-                    }
-                }.keyboardShortcut(.defaultAction).disabled(text.isEmpty)
-            }
-        }
-        .disabled(model.busy).interactiveDismissDisabled()
-        .padding(22).frame(width: 480, height: 300)
-        .onAppear { text = view.source.text ?? "" }
     }
 }

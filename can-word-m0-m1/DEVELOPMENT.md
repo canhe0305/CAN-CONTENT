@@ -1,5 +1,23 @@
 # Can.word 开发记录
 
+## 2026-12-13 · CAN CONTENT 0.3.5（8）
+
+新增独立 can-conversion 0.1.0，复用 serde，无新外部依赖或数据库迁移。双栏共享草稿、UTF-16 反向编辑、图片分页与基本版式 PPTX 共用计划。见 [工程交接、实测命令和限制](../HANDOFF.md)、[ADR 0007](adr/0007-word-slides.md) 和[机器可读证据](docs/can-content/evidence/desktop-035.json)。
+
+macOS 26.3.1 arm64，部署目标 14.0。Rust 105 通过、2 忽略，fmt 与 Clippy 通过，Swift 33、34、35 通过。实机验证两页联动、连续输入、贴图与长文打开。安装版约 7.9 MiB，签名、ZIP 校验和本机注册通过。Windows、Office 实机、跨窗鼠标拖放和性能门槛仍待验证。
+
+## 2026-12-13 · 0.3.4 单窗口与图片
+
+详见 [M3.4](docs/can-content/M3.4.md) 和[测试数据](docs/can-content/evidence/desktop-034.json)。101 项 Rust 测试通过，2 个辅助入口忽略。Swift 33 与 34 测试通过。用户要求验证后清理旧版本，保留现行应用及安装包。无新依赖、外部服务或 schema 迁移。
+
+## 2026-12-13 · CAN CONTENT Markdown ↔ PPTX 独立交换预览
+
+基线 2c30623。复用有界 OPC，新增 PresentationML 适配与 CLI。无新依赖或锁文件变更。详见 [ADR-0006](adr/0006-slide-roundtrip.md)、[使用方法](docs/can-content/SLIDES.md) 和[测试数据](docs/can-content/evidence/slides-20261213.json)。未修改桌面安装或迁移数据库。
+
+在 macOS arm64 执行 `cargo fmt --all -- --check`、`cargo clippy --workspace --locked --offline --all-targets -- -D warnings`、`cargo test --locked --offline --workspace --no-fail-fast`、`MACOSX_DEPLOYMENT_TARGET=14.0 cargo build --release -p can-cli --locked --offline`。101 项通过，2 个辅助进程入口忽略。Swift 默认缓存不可写，改用工作区内 CLANG_MODULE_CACHE_PATH 和 SWIFT_MODULECACHE_PATH 后，`sh tools/content_m33_smoke.sh` 通过。0.3.3 隔离预览启动返回 SIGABRT，窗口未验收。
+
+ONLYOFFICE x2t 10.0.0.169 将测试稿转 ODP，在 ODP 中改第二页标题和纵坐标后转回 PPTX，再经 Markdown 改第三页。比较解包内容只改变 slide3.xml。ODP 中转过程中图片说明丢失，CAN 直接往返样例保留。x2t 直接输出 PDF 对空白对照稿也失败，指定本机字体目录和 AllFonts.js 后成功渲染三页，已检查正文、图片和标题。此项不能替代 Microsoft PowerPoint 窗口验收。脚本传入路径模式已复验，Finder 选择窗口、Windows、压力与内存峰值未测。
+
 ## 2026-12-12 · CAN CONTENT M3.3
 
 `07baa17` 在 0.3.3 实现同一草稿的网格与画布编辑，保存时按需原子提交文字和位置。94 项 Rust 测试通过，2 项辅助进程入口忽略。Swift 无窗口测试、打包签名和 v2 至 v5 升级回退通过。尚未实测窗口。操作、取舍、构建条件和证据见 [M3.3](docs/can-content/M3.3.md)。

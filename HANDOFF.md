@@ -1,0 +1,79 @@
+# CAN CONTENT 0.3.5 · Claude 工程交接
+
+2026-12-13 ｜ macOS arm64，build 8 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
+
+**先確認工作目錄。** 這是 CAN-WORD 倉庫的獨立 Git worktree。正式開發入口是下方目錄。不要在相鄰的 CAN-WORD/main 或舊 M2 工作樹上改本版本。M3.1 是分支名，目前功能進度是 M3.5。從本機工作樹繼續，未推送到遠端。
+
+**交接瞬間。** 上次看到測試分支 draft-4bc68b24 有未儲存的兩頁文字與一張測試圖，切回原分支的操作未確認完成。使用者可能已繼續操作。開始前確認畫面，保留任何未儲存變更。原長文稿只讀開啟，測試未寫回。不要為了跑測試重啟使用者的 App 或直接操作其資料庫。以下第一組指令可在不改動草稿的情況下執行。
+
+## 1. 一分鐘確認本機版本與轉換
+
+```sh
+cd "$HOME/Documents/GitHub/CAN-CONTENT-M3.1/can-word-m0-m1"
+git status -sb
+git log -1 --oneline
+app="/Applications/CAN CONTENT.app"
+engine="$app/Contents/MacOS/canword-engine"
+/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist"
+codesign --verify --deep --strict "$app"
+"$engine" content slides --help
+demo=$(mktemp -d /tmp/can-content-try.XXXXXXXX)
+printf '# 夜間觀察\n\n## 道路\n\n- 光線與樹影\n' > "$demo/example.md"
+"$engine" content slides "$demo/example.md" --out "$demo/new.pptx"
+"$engine" content slides "$demo/new.pptx" --out "$demo/readback"
+"$engine" content slides "$demo/readback" --out "$demo/copy.pptx"
+cmp "$demo/new.pptx" "$demo/copy.pptx"
+cat "$demo/readback/document.md"
+```
+
+無需 Office、模型、API 金鑰或 HUB。未修改的 PPTX 往返應位元組一致。需要開啟視窗時執行 `open "/Applications/CAN CONTENT.app"`。⌘N 新建、⌘O 匯入、⌘I 插圖、⌘S 儲存版本、⌘E 匯出 PPTX。選「匯出」亦可取得 DOCX 或 Markdown 與附件。安裝包位於本機工程的 `target/current/CAN-CONTENT-0.3.5-macOS-arm64.zip`，不在 Git 內。
+
+## 2. 使用者已定的方向
+
+- 一個視窗，左側 Word 連續文稿，右側可編輯 Slides。兩欄共用草稿，拖動分隔線調整寬度。表格、獨立畫布和 XLSX 暫停，舊資料相容性保留。避免把歷史三形態路線圖當成本輪需求。
+- 轉換是獨立維護的核心能力。CAN CONTENT 負責內容、映射與檔案交換。CAN GRAPHIC 的排版評分和 HUB 的插件調度仍屬草案，基本操作維持離線可用。
+- 更新時只留現行 App 與一份當前安裝包。先驗證簽名、啟動、讀寫及 HUB 註冊，再清理已核對的過時發行物。保留工作空間、原稿、圖片、備份、歷史源碼、編譯快取與獨立 CAN WORD。
+
+## 3. 從哪裡改
+
+下列相對路徑以 can-word-m0-m1 為根。Swift 檔案位於 apps/desktop/Sources/CanContent。
+
+| 需求 | 入口與約束 |
+| --- | --- |
+| 視窗與雙欄 | ContentDesktopDelegate.swift、ContentWorkspaceWindow.swift、ContentView.swift。CanWord/App.swift 依品牌進入工作空間。打包腳本設定 CANContentWorkspace |
+| 兩側同步 | DemoWorkspace.swift 持有 draft，變更後重算 SlidePlan。ContentEditor.swift 負責 NSTextView、輸入法與樣式。SlidesPane.swift 顯示 16:9 頁面，SlidePlan.swift 的 editSlide 依文件、行、角色及 UTF-16 範圍改回原文 |
+| 分頁與映射 | crates/conversion/src/lib.rs 的 can_conversion::plan。v1 包含頁序、行、角色、來源範圍、960 × 540 點座標及警告。crates/engine-ffi/src/content_abi.rs 的 can_content_slide_plan 對應 CCanEngine/include/can_engine.h。更改契約時同步版本及 Swift 解碼。此模組靜態連結，需重新打包 |
+| PPTX | crates/ooxml/src/slides/create.rs 以相同計畫新建。mod.rs 的 inspect、patch 處理原包。crates/cli/src/slides.rs 是命令列入口，crates/engine-ffi/src/managed.rs 是工作空間匯出入口 |
+| 儲存與圖片 | DraftImages.swift、ContentEngine.swift、NativeContentSession.swift、crates/content。Rust Store 持有已儲存版本，依預期版本提交並檢查衝突。附件與文字一起儲存。未增加資料庫遷移 |
+| 系列資訊 | 本分支 can-manifest.json、相鄰 CAN-HUB/series/registry.json 與 CAN-HUB/docs/series/HANDOFF.md。App 啟動自動寫入 ~/.can/apps/can-content.json。HUB 可用 can apps 查看、can launch can-content 啟動。MCP 只提供既有六個 word_* 工具，投影片請直接用上面的 CLI |
+
+預設資料目錄是 `~/Library/Application Support/CAN CONTENT/workspace`。隔離測試使用臨時工作空間，CAN_CONTENT_DEMO_HOME 改變資料根目錄，CAN_SUITE_HOME 改變註冊根目錄，兩者用途不同。現有 App 若已啟動，重新 open 可能沿用原進程。優先使用下方自建臨時目錄的測試。
+
+## 4. 已驗證及未完成
+
+- 105 項 Rust 通過，0 失敗，2 忽略。fmt、Clippy 和 Swift 33／34／35 通過。實機驗證左側輸入產生兩頁，第二頁改中文字、連續輸入回寫左側，Word 貼入 PNG 後右側顯示圖片。12,969 字文稿可預覽 27 頁。修正縮排阻擋匯出，已用獨立樣本驗證 Tab 和空格往返。未將使用者長稿另行匯出。
+- Word 保留 Markdown 標記，尚無完整 Word 分頁。兩級標題或獨立三條短橫起新頁，超長單段需拆開。每頁一圖，第二張自動換頁。程式碼圍欄、表格等仍有匯出限制。Slides 是基本版式，未還原外部簡報的母版與動畫。
+- 對既有簡報，普通匯出保留原包，只支援簡單單段文字回寫。新增圖片、增刪頁等結構變動請另選基本版式重建，會失去原版式。未驗證 Microsoft Office 實際顯示、Windows、Finder 跨視窗滑鼠拖放及長文中文輸入法壓力。
+- 建議下一輪先回歸跨窗拖圖、圖片重開、中文組字、撤銷及段落重排時的游標，再比較原始 PPTX 的文字框位置與預覽。全篇每次編輯重算計畫，先量測長文延遲，再決定是否做增量更新。等待使用者試用回饋，避免擴大本輪範圍。
+
+## 5. 重跑測試與打包
+
+在 can-word-m0-m1 下執行。離線模式需要本機已有依賴。打包輸出必須是新路徑，在 /tmp 簽名可避開同步資料夾附加的 Finder 屬性。新建置只作驗證，不會直接覆蓋使用者的 App。
+
+```sh
+export MACOSX_DEPLOYMENT_TARGET=14.0 CARGO_NET_OFFLINE=true
+export CLANG_MODULE_CACHE_PATH="$PWD/target/slides-check/swiftmodules"
+export SWIFT_MODULECACHE_PATH="$CLANG_MODULE_CACHE_PATH"
+cargo test --locked --offline -p can-conversion
+cargo fmt --all -- --check
+cargo clippy --workspace --locked --offline --all-targets -- -D warnings
+cargo test --workspace --locked --offline --no-fail-fast
+for suite in 33 34 35; do sh tools/content_m33_smoke.sh "$suite" || break; done
+out=$(mktemp -d /tmp/can-content-buildcheck.XXXXXXXX)
+sh tools/build_content_demo.sh "$out/CAN CONTENT.app"
+codesign --verify --deep --strict "$out/CAN CONTENT.app"
+```
+
+現有發行包校驗用 `sh tools/Preview-CAN-CONTENT.command --check`，依賴本機 ZIP。發新版需在 tools/build_content_demo.sh 更新版本與 build，並同步校驗腳本的 ZIP 路徑與 SHA-256、交接文件、產品清單和 HUB 記錄。
+
+[使用指南](can-word-m0-m1/docs/can-content/M3.5.md) · [轉換模組決策](can-word-m0-m1/adr/0007-word-slides.md) · [驗證與雜湊](can-word-m0-m1/docs/can-content/evidence/desktop-035.json) · [工程約束](can-word-m0-m1/AGENTS.md) · [歷史與相容性](can-word-m0-m1/docs/can-content/STATUS.md)

@@ -1,8 +1,18 @@
+# CAN CONTENT 0.3.5
+
+本分支在一个窗口中同步编辑左侧 Word 与右侧 Slides。转换规则由独立 Rust 模块 can-conversion 维护。表格与 XLSX 暂缓。
+
+**[Claude 接手与快速验证](HANDOFF.md)** · [使用指南](can-word-m0-m1/docs/can-content/M3.5.md) · [工程约束](AGENTS.md) · [测试证据](can-word-m0-m1/docs/can-content/evidence/desktop-035.json)
+
+本机启动 `open "/Applications/CAN CONTENT.app"`。构建与测试从 `can-word-m0-m1/` 执行。下方保留原 CAN WORD 工程说明，所列产物、版本、界面及工具名仅对应原工作线。
+
+---
+
 <p align="center">
   <img src="can-word-m0-m1/apps/desktop/Resources/AppIcon.png" width="96" height="96" alt="CAN WORD Logo" />
 </p>
 
-<h1 align="center">CAN WORD</h1>
+<h2 align="center">CAN WORD · 历史工程说明</h2>
 
 <p align="center">
   离线优先的原生文字处理与排版软件。以 Markdown 为底层权威模型，原生读写 Word（<code>.docx</code>）并导出矢量 PDF。

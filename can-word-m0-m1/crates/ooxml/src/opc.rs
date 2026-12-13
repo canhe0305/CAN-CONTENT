@@ -32,6 +32,10 @@ pub(crate) struct Relationship {
 
 impl Package {
     pub fn read(raw: &[u8]) -> Result<Self> {
+        Self::read_as(raw, MAIN_TYPE)
+    }
+
+    pub(crate) fn read_as(raw: &[u8], main_type: &str) -> Result<Self> {
         if raw.len() > MAX_PACKAGE {
             return fail("compressed DOCX size limit exceeded");
         }
@@ -75,10 +79,10 @@ impl Package {
             total += size;
             parts.insert(name, bytes);
         }
-        Self::check(parts)
+        Self::check(parts, main_type)
     }
 
-    fn check(parts: BTreeMap<String, Vec<u8>>) -> Result<Self> {
+    fn check(parts: BTreeMap<String, Vec<u8>>, main_type: &str) -> Result<Self> {
         let types_xml = parts
             .get("[Content_Types].xml")
             .ok_or("missing [Content_Types].xml")?;
@@ -116,9 +120,13 @@ impl Package {
         let source = document_links
             .next()
             .ok_or("missing Transitional Office document relationship")?;
-        if source.external || document_links.next().is_some() || types[&source.target] != MAIN_TYPE
+        if source.external || document_links.next().is_some() || types[&source.target] != main_type
         {
-            return fail("expected a single internal WordprocessingML DOCX main part");
+            return fail(if main_type == MAIN_TYPE {
+                "expected a single internal WordprocessingML DOCX main part"
+            } else {
+                "expected a single internal PresentationML PPTX main part"
+            });
         }
         for (name, data) in &parts {
             if name == "[Content_Types].xml" || name.ends_with(".rels") {
@@ -147,7 +155,14 @@ impl Package {
         }
         let main = source.target.clone();
         let parsed = xml(&parts[&main])?;
-        body(&parsed)?;
+        if main_type == MAIN_TYPE {
+            body(&parsed)?;
+        } else if !parsed
+            .root_element()
+            .has_tag_name((crate::slides::P, "presentation"))
+        {
+            return fail("invalid presentation root");
+        }
         Ok(Self {
             parts,
             relationships,

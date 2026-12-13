@@ -5,6 +5,19 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 @main
+enum DesktopMain {
+    @MainActor static func main() {
+        if DesktopBrand.hasContentWorkspace {
+            #if DEBUG
+            if CommandLine.arguments.dropFirst() == ["--managed-smoke"] { CanWordApp.main(); return }
+            #endif
+            ContentWorkspaceWindow.runDesktop(register: { CanSuiteRegistration.registerInBackground() })
+        } else {
+            CanWordApp.main()
+        }
+    }
+}
+
 struct CanWordApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var model = Workspace.shared

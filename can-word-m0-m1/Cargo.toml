@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "crates/conversion",
     "crates/content",
     "crates/document-core",
     "crates/format",

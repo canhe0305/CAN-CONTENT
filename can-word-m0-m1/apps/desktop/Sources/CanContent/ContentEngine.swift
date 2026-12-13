@@ -316,6 +316,29 @@ struct ContentEngine: Sendable {
         let _: Acknowledgement = try call("verify")
     }
 
+    func blank(branch:String) throws {
+        try temporaryFile(Data()) { file in
+            let _: Commit = try call("import", [file.path, "--branch", branch])
+        }
+    }
+
+    func prepareWorkspace() throws {
+        try FileManager.default.createDirectory(at: workspace.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if !FileManager.default.fileExists(atPath: workspace.appendingPathComponent("content.sqlite").path) {
+            try createWorkspace()
+        }
+        if try catalog().branches.isEmpty { try blank(branch: "main") }
+    }
+
+    func exportSlides(revision: String, to url: URL, rebuild: Bool) throws {
+        let _: Acknowledgement = try session.request(["action":"export_pptx", "revision":revision,
+            "destination":url.path, "rebuild":rebuild])
+    }
+
+    func exportFolder(revision: String, to url: URL) throws {
+        let _: ProjectionReport = try session.request(["action":"checkout", "revision":revision, "destination":url.path])
+    }
+
     func prepareSample() throws {
         let files = FileManager.default
         guard !files.fileExists(atPath: workspace.path) else { return }
@@ -511,11 +534,15 @@ extension ContentEngine {
     }
 
     func saveSheet(branch: String, revision: String, base: Int, items: [BoxPosition],
-                   patch: ContentPatch?) throws -> SheetCommit {
+                   patch: ContentPatch?, imageRoot:URL? = nil, images:[String] = []) throws -> SheetCommit {
         var request: [String: Any] = [
             "action": "save_sheet", "branch": branch, "expected": revision, "base": base,
             "items": try JSONSerialization.jsonObject(with: JSONEncoder().encode(items))
         ]
+        if let imageRoot, !images.isEmpty {
+            request["image_root"] = imageRoot.path
+            request["images"] = images
+        }
         if let patch {
             request["patch"] = ["start": patch.start, "end": patch.end, "text": patch.text] as [String: Any]
         }

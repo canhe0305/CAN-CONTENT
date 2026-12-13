@@ -1,5 +1,9 @@
 # Can.word
 
+[CAN CONTENT 0.3.5](docs/can-content/M3.5.md) 在同一窗口同步编辑 Word 与 Slides，工具栏提供图片、PPTX、Markdown 与 DOCX。旧 CAN WORD 原型文档仅作参考。
+
+CAN CONTENT 分支的 [Markdown ↔ PPTX 交换预览](docs/can-content/SLIDES.md) 可通过 `canword content slides --help` 试用，支持从演示生成 Markdown 项目及保留原版面的文字回写。
+
 Can.word 使用 Markdown 作为原生工作格式，通过 Rust CLI 导入、检查和生成 DOCX。当前实现覆盖 M0/M1 的 headless 转换切片。长期桌面功能、排版引擎及阶段门槛见 [v0.3 白皮书](docs/spec-v0.3/WHITEPAPER.md) 和 [GATES](docs/spec-v0.3/GATES.md)。
 
 CAN CONTENT 分支已交付 M2 的 macOS Demo 0.3.0。原生連續編輯與分頁編輯共用 Rust 版本工作空間，並支援引用、搜尋及可回退匯入。見 [當前狀態](docs/can-content/STATUS.md) 和 [操作與實測](docs/can-content/README.md)。

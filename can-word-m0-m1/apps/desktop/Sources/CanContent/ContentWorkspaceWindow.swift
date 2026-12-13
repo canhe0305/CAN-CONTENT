@@ -4,6 +4,27 @@ import SwiftUI
 @MainActor
 public enum ContentWorkspaceWindow {
     private static var controller: Controller?
+    private static var loading: Task<Void,Never>?
+    static var activeModel:DemoWorkspace? { controller?.model }
+
+    public static func runDesktop(register: @escaping @MainActor () -> Void) {
+        let app = NSApplication.shared
+        let delegate = ContentDesktopDelegate(register:register)
+        app.setActivationPolicy(.regular)
+        app.delegate = delegate
+        withExtendedLifetime(delegate) { app.run() }
+    }
+
+    static func openFile(_ file:URL) async {
+        show()
+        await loading?.value
+        guard let model=controller?.model else{return}
+        if ["png","jpeg","jpg","heic","tiff"].contains(file.pathExtension.lowercased()) {
+            if model.mode == .table {await model.switchForm(.text)}
+            model.insertImages([file])
+        } else {await model.importFile(file)}
+    }
+
     public static var openPagedDocument: ((ManagedProjection) throws -> Void)?
 
     public static var isKey: Bool { controller?.window?.isKeyWindow == true }
@@ -12,8 +33,11 @@ public enum ContentWorkspaceWindow {
 
     public static func show() {
         let controller = showWindow()
-        if controller.model.snapshot == nil {
-            Task { await controller.model.load() }
+        if controller.model.snapshot == nil, loading == nil {
+            loading = Task {
+                defer { loading = nil }
+                await controller.model.start()
+            }
         }
     }
 
@@ -93,7 +117,7 @@ public enum ContentWorkspaceWindow {
                 backing: .buffered,
                 defer: false
             )
-            window.title = "CAN CONTENT · 版本與引用"
+            window.title = "CAN CONTENT"
             window.contentMinSize = NSSize(width: 940, height: 620)
             window.contentViewController = NSHostingController(
                 rootView: ContentView(model: model)
@@ -101,6 +125,7 @@ public enum ContentWorkspaceWindow {
             )
             window.setContentSize(NSSize(width: 1190, height: 725))
             window.isReleasedWhenClosed = false
+            window.setFrameAutosaveName("CANContentMain")
             window.center()
             super.init(window: window)
             window.delegate = self

@@ -1,10 +1,11 @@
-//! Bounded OPC reader and strict WordprocessingML projection.
+//! Bounded OPC reader and WordprocessingML / PresentationML projection.
 mod generate;
 mod import_rich;
 mod opc;
 mod original;
 mod projection_lists;
 mod projection_metadata;
+pub mod slides;
 
 use std::{error::Error, fmt, path::Path};
 

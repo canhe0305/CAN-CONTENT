@@ -1,0 +1,457 @@
+//! PresentationML is a separate adapter. DOCX and PPTX share the bounded OPC reader.
+use crate::{
+    fail,
+    opc::{xml, zip_parts},
+    push_xml, Package, Result, A, MAX_PACKAGE, R,
+};
+use roxmltree::Node;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Range,
+    path::Path,
+};
+mod create;
+pub use create::generate;
+pub(crate) const P: &str = "http://schemas.openxmlformats.org/presentationml/2006/main";
+const PPTX: &str =
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml";
+const SLIDE: &str = "application/vnd.openxmlformats-officedocument.presentationml.slide+xml";
+use can_conversion::MAX_SLIDES;
+type Parts = BTreeMap<String, Vec<u8>>;
+
+fn escape(s: &str) -> Result<String> {
+    let mut out = String::new();
+    push_xml(&mut out, s)?;
+    Ok(out)
+}
+
+#[derive(Debug)]
+pub struct Projection {
+    pub markdown: String,
+    pub assets: Parts,
+    pub slides: usize,
+    pub warnings: BTreeSet<String>,
+    pub objects: Vec<Object>,
+}
+#[derive(Debug)]
+pub struct Object {
+    pub page: usize,
+    pub id: String,
+    pub line: usize,
+    pub part: String,
+    pub prefix: String,
+    pub rect: Option<[i64; 4]>,
+    range: Option<Range<usize>>,
+}
+impl Object {
+    pub fn editable(&self) -> bool {
+        self.range.is_some()
+    }
+}
+fn child<'a, 'b>(n: Node<'a, 'b>, ns: &str, tag: &str) -> Option<Node<'a, 'b>> {
+    n.children().find(|e| e.has_tag_name((ns, tag)))
+}
+fn rect(shape: Node<'_, '_>) -> Option<[i64; 4]> {
+    let xf = child(child(shape, P, "spPr")?, A, "xfrm")?;
+    let pos = child(xf, A, "off")?;
+    let dim = child(xf, A, "ext")?;
+    Some([
+        pos.attribute("x")?.parse().ok()?,
+        pos.attribute("y")?.parse().ok()?,
+        dim.attribute("cx")?.parse().ok()?,
+        dim.attribute("cy")?.parse().ok()?,
+    ])
+}
+fn relation<'a>(p: &'a Package, owner: &str, id: &str, kind: &str) -> Result<&'a str> {
+    let r = p.relationship(owner, id).ok_or("missing relationship")?;
+    if r.external || r.kind != format!("{R}/{kind}") {
+        return fail("expected internal slide or image");
+    }
+    Ok(&r.target)
+}
+
+pub fn inspect(raw: &[u8]) -> Result<Projection> {
+    project(&Package::read_as(raw, PPTX)?)
+}
+
+fn project(p: &Package) -> Result<Projection> {
+    let mut out = Projection {
+        markdown: String::new(),
+        assets: Parts::new(),
+        slides: 0,
+        warnings: BTreeSet::new(),
+        objects: Vec::new(),
+    };
+    let doc = xml(&p.parts[&p.main])?;
+    let root = doc.root_element();
+    let list = child(root, P, "sldIdLst").ok_or("missing slide list")?;
+    let mut seen = BTreeSet::new();
+    let mut media = BTreeMap::new();
+    let mut line = 1;
+    let mut asset_size = 0;
+    if p.parts.keys().any(|k| k.contains("/notesSlides/")) {
+        out.warnings
+            .insert("Speaker notes retained in original only".into());
+    }
+    if p.relationships
+        .values()
+        .any(|rels| rels.values().any(|r| r.external))
+    {
+        out.warnings
+            .insert("External links not fetched; retained in original".into());
+    }
+    for slide in list.children().filter(|n| n.has_tag_name((P, "sldId"))) {
+        let part = relation(
+            p,
+            &p.main,
+            slide.attribute((R, "id")).ok_or("missing slide id")?,
+            "slide",
+        )?;
+        if !seen.insert(part) || seen.len() > MAX_SLIDES || p.types[part] != SLIDE {
+            return fail("invalid or duplicate slide");
+        }
+        out.slides += 1;
+        let page = out.slides;
+        let sx = xml(&p.parts[part])?;
+        let root = sx.root_element();
+        if !root.has_tag_name((P, "sld")) {
+            return fail("invalid slide root");
+        }
+        let tree = child(root, P, "cSld")
+            .and_then(|c| child(c, P, "spTree"))
+            .ok_or("missing slide shape tree")?;
+        if child(root, P, "timing").is_some() || child(root, P, "transition").is_some() {
+            out.warnings.insert(format!(
+                "Slide {page}: timing or transition retained only in PPTX"
+            ));
+        }
+        let mut ids = BTreeSet::new();
+        let mut first = true;
+        for shape in tree.children().filter(|s| s.is_element()) {
+            if shape.has_tag_name((P, "nvGrpSpPr")) || shape.has_tag_name((P, "grpSpPr")) {
+                continue;
+            }
+            let image = shape.has_tag_name((P, "pic"));
+            if !image && !shape.has_tag_name((P, "sp")) {
+                out.warnings.insert(format!(
+                    "Slide {page}: {} retained only in PPTX",
+                    shape.tag_name().name()
+                ));
+                continue;
+            }
+            let nv = shape
+                .descendants()
+                .find(|n| n.has_tag_name((P, "cNvPr")))
+                .ok_or("missing nonvisual properties")?;
+            let id = nv.attribute("id").ok_or("missing shape id")?;
+            if id.len() > 16 || id.parse::<u32>().is_err() || !ids.insert(id) {
+                return fail("duplicate shape id");
+            }
+            let name = nv.attribute("name").unwrap_or_default();
+            let mut range = None;
+            let mut prefix = "";
+            let value = if image {
+                let Some(rid) = shape
+                    .descendants()
+                    .find(|n| n.has_tag_name((A, "blip")))
+                    .and_then(|n| n.attribute((R, "embed")))
+                else {
+                    out.warnings
+                        .insert(format!("Slide {page}: linked image retained only in PPTX"));
+                    continue;
+                };
+                let target = relation(p, part, rid, "image")?;
+                let bytes = &p.parts[target];
+                let ext = match p.types[target].as_str() {
+                    "image/png" if bytes.starts_with(b"\x89PNG\r\n\x1a\n") => "png",
+                    "image/jpeg" if bytes.starts_with(&[255, 216]) => "jpg",
+                    _ => {
+                        out.warnings.insert(format!(
+                            "Slide {page}: unsupported image retained only in PPTX"
+                        ));
+                        continue;
+                    }
+                };
+                let next = media.len() + 1;
+                let path = media
+                    .entry(target)
+                    .or_insert_with(|| format!("assets/image{next}.{ext}"));
+                if !out.assets.contains_key(path) {
+                    asset_size += bytes.len();
+                    if asset_size > MAX_PACKAGE {
+                        return fail("media limit");
+                    }
+                    out.assets.insert(path.clone(), bytes.clone());
+                }
+                let alt = nv
+                    .attribute("descr")
+                    .unwrap_or("")
+                    .replace(['\r', '\n', ']', '['], " ");
+                format!("![{alt}]({path})")
+            } else {
+                let Some(body) = child(shape, P, "txBody") else {
+                    out.warnings
+                        .insert(format!("Slide {page}: drawing retained only in PPTX"));
+                    continue;
+                };
+                let mut text = String::new();
+                let mut runs = 0;
+                let mut paragraphs = 0;
+                let mut simple = true;
+                for para in body.children().filter(|n| n.has_tag_name((A, "p"))) {
+                    if paragraphs > 0 {
+                        text.push_str("  \n")
+                    }
+                    paragraphs += 1;
+                    for elem in para.descendants().filter(|n| n.is_element()) {
+                        if elem.has_tag_name((A, "br")) {
+                            text.push_str("  \n");
+                            simple = false;
+                        }
+                        if elem.has_tag_name((A, "fld")) {
+                            simple = false;
+                        }
+                        if elem.has_tag_name((A, "t")) {
+                            runs += 1;
+                            text.push_str(elem.text().unwrap_or_default());
+                            if elem.parent().is_some_and(|r| r.has_tag_name((A, "r")))
+                                && elem.children().count() == 1
+                            {
+                                range = elem
+                                    .first_child()
+                                    .filter(|c| c.is_text())
+                                    .map(|c| c.range());
+                            } else {
+                                simple = false;
+                            }
+                        }
+                    }
+                }
+                if text.trim().is_empty() {
+                    continue;
+                }
+                if runs != 1 || paragraphs != 1 || !simple || text.contains(['\n', '\r']) {
+                    range = None;
+                    out.warnings.insert(format!(
+                        "Slide {page}: complex text is read-only in Markdown"
+                    ));
+                }
+                let ph = shape
+                    .descendants()
+                    .find(|n| n.has_tag_name((P, "ph")))
+                    .and_then(|n| n.attribute("type"));
+                prefix = match (name, ph) {
+                    ("CAN:h1", _) | (_, Some("ctrTitle")) => "# ",
+                    ("CAN:h2", _) | (_, Some("title")) => "## ",
+                    ("CAN:list", _) => "- ",
+                    _ => "",
+                };
+                text.replace("\r\n", "\n").replace('\r', "\n")
+            };
+            if first && page > 1 && !prefix.starts_with('#') {
+                out.markdown.push_str("---\n\n");
+                line += 2;
+            }
+            first = false;
+            out.objects.push(Object {
+                page,
+                id: id.into(),
+                line,
+                part: part.into(),
+                prefix: prefix.into(),
+                rect: rect(shape),
+                range,
+            });
+            out.markdown.push_str(prefix);
+            out.markdown.push_str(&value);
+            out.markdown.push_str("\n\n");
+            line += value.matches('\n').count() + 2;
+            if out.markdown.len() > can_format::MAX_MARKDOWN || out.objects.len() > 50_000 {
+                return fail("projection size limit");
+            }
+        }
+        if first {
+            out.markdown.push_str("---\n\n");
+            line += 2;
+            out.warnings
+                .insert(format!("Slide {page}: no projected content"));
+        }
+    }
+    if out.slides == 0 {
+        return fail("empty presentation");
+    }
+    out.markdown.pop();
+    Ok(out)
+}
+
+/// Reconstruct the mapping from the actual package. Never take XML offsets from disk.
+pub fn patch(raw: &[u8], md: &str) -> Result<Vec<u8>> {
+    let mut package = Package::read_as(raw, PPTX)?;
+    let before = project(&package)?;
+    if md == before.markdown {
+        return Ok(raw.to_vec());
+    }
+    let main = xml(&package.parts[&package.main])?;
+    if main
+        .descendants()
+        .any(|n| n.has_tag_name((P, "modifyVerifier")))
+    {
+        return fail("protected presentation");
+    }
+    if md.len() > can_format::MAX_MARKDOWN
+        || md.matches('\n').count() > 200_000
+        || before.markdown.matches('\n').count() > 200_000
+    {
+        return fail("text patch limit exceeded");
+    }
+    let old: Vec<_> = before.markdown.split('\n').collect();
+    let new: Vec<_> = md.split('\n').collect();
+    if old.len() != new.len() {
+        return fail("line structure changed; create a new presentation");
+    }
+    let mut edits = BTreeMap::<&str, Vec<(Range<usize>, String)>>::new();
+    for obj in &before.objects {
+        let i = obj.line - 1;
+        if old[i] == new[i] {
+            continue;
+        }
+        let range = obj
+            .range
+            .clone()
+            .ok_or("complex text or picture cannot be edited in place")?;
+        let text = new[i]
+            .strip_prefix(&obj.prefix)
+            .filter(|t| !t.trim().is_empty())
+            .ok_or("changed block type or empty text")?;
+        if text.contains('\r')
+            || ["# ", "## ", "- ", "!["]
+                .iter()
+                .any(|s| text.starts_with(s))
+            || text == "---"
+        {
+            return fail("ambiguous block change");
+        }
+        edits
+            .entry(&obj.part)
+            .or_default()
+            .push((range, escape(text)?));
+    }
+    for (part, changes) in edits {
+        let bytes = package.parts.get_mut(part).ok_or("missing slide part")?;
+        let mut new_bytes = Vec::new();
+        let mut start = 0;
+        for (range, text) in changes {
+            new_bytes.extend_from_slice(&bytes[start..range.start]);
+            new_bytes.extend_from_slice(text.as_bytes());
+            start = range.end;
+        }
+        new_bytes.extend_from_slice(&bytes[start..]);
+        *bytes = new_bytes;
+    }
+    let bytes = zip_parts(&package.parts)?;
+    if inspect(&bytes)?.markdown != md {
+        return fail("unsupported structural or non-text change");
+    }
+    Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const PART: &str = "ppt/slides/slide2.xml";
+    fn sample() -> Package {
+        let raw = generate("# First\n\n## Second\n\nHello\n", |_| unreachable!()).unwrap();
+        assert!(Package::read(&raw).is_err());
+        Package::read_as(&raw, PPTX).unwrap()
+    }
+    fn change(p: &mut Package, key: &str, old: &str, new: &str) {
+        let s = String::from_utf8(p.parts.remove(key).unwrap()).unwrap();
+        assert!(s.contains(old));
+        p.parts
+            .insert(key.into(), s.replacen(old, new, 1).into_bytes());
+    }
+    #[test]
+    fn indented_text_survives_export_and_reverse_edit() {
+        let md = "# Example\n\n    {\n\n\t\"type\": \"text\"\n\n    }\n";
+        let raw = generate(md, |_| unreachable!()).unwrap();
+        assert_eq!(inspect(&raw).unwrap().markdown, md);
+        let changed = md.replace("text", "文字");
+        let edited = patch(&raw, &changed).unwrap();
+        assert_eq!(inspect(&edited).unwrap().markdown, changed);
+    }
+
+    #[test]
+    fn presentation_edits_and_position_survive_markdown_patch() {
+        let mut deck = sample();
+        change(&mut deck, PART, "Hello", "Edited in presentation");
+        change(&mut deck, PART, "x=\"660400\"", "x=\"799000\"");
+        let bytes = zip_parts(&deck.parts).unwrap();
+        let read = inspect(&bytes).unwrap();
+        assert_eq!(read.objects[1].rect.unwrap()[0], 799000);
+        assert!(read.markdown.contains("Edited in presentation"));
+        let out = patch(&bytes, &read.markdown.replace("Second", "第二頁")).unwrap();
+        let patched = Package::read_as(&out, PPTX).unwrap();
+        change(&mut deck, PART, "Second", "第二頁");
+        assert_eq!(deck.parts, patched.parts);
+    }
+    #[test]
+    fn respects_slide_list_order_instead_of_zip_names() {
+        let mut deck = sample();
+        change(
+            &mut deck,
+            "ppt/presentation.xml",
+            "r:id=\"rId2\"",
+            "r:id=\"tmp\"",
+        );
+        change(
+            &mut deck,
+            "ppt/presentation.xml",
+            "r:id=\"rId3\"",
+            "r:id=\"rId2\"",
+        );
+        change(
+            &mut deck,
+            "ppt/presentation.xml",
+            "r:id=\"tmp\"",
+            "r:id=\"rId3\"",
+        );
+        let bytes = zip_parts(&deck.parts).unwrap();
+        let read = inspect(&bytes).unwrap();
+        assert_eq!(read.markdown, "## Second\n\nHello\n\n# First\n");
+    }
+    #[test]
+    fn multiple_runs_and_unknown_objects_remain_intact() {
+        let mut deck = sample();
+        change(&mut deck, PART, "Hello", "Hel</a:t></a:r><a:r><a:t>lo");
+        change(
+            &mut deck,
+            PART,
+            "</p:spTree>",
+            "<p:graphicFrame/></p:spTree>",
+        );
+        let bytes = zip_parts(&deck.parts).unwrap();
+        let read = inspect(&bytes).unwrap();
+        assert!(!read.objects[2].editable());
+        assert_eq!(read.warnings.len(), 2);
+        assert!(patch(&bytes, &read.markdown.replace("Hello", "changed")).is_err());
+        let edited = patch(&bytes, &read.markdown.replace("First", "Title")).unwrap();
+        assert_eq!(
+            deck.parts[PART],
+            Package::read_as(&edited, PPTX).unwrap().parts[PART]
+        );
+    }
+    #[test]
+    fn external_slide_and_malformed_package_are_rejected() {
+        let mut deck = sample();
+        change(
+            &mut deck,
+            "ppt/_rels/presentation.xml.rels",
+            "Target=\"slides/slide2.xml\"",
+            "TargetMode=\"External\" Target=\"https://example.org/2.xml\"",
+        );
+        assert!(inspect(&zip_parts(&deck.parts).unwrap()).is_err());
+        let mut deck = sample();
+        deck.parts.insert("../bad".into(), vec![]);
+        assert!(inspect(&zip_parts(&deck.parts).unwrap()).is_err());
+    }
+}

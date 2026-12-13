@@ -9,6 +9,20 @@ const REQUEST_LIMIT: usize = 96 * 1024 * 1024;
 pub struct CanContentWorkspace(Mutex<Store>);
 
 /// # Safety
+/// bytes points to length readable UTF-8 bytes for this call. Free the
+/// returned JSON with can_engine_free_string. No workspace is accessed.
+#[no_mangle]
+pub unsafe extern "C" fn can_content_slide_plan(bytes: *const u8, length: usize) -> *mut c_char {
+    if bytes.is_null() || length > can_format::MAX_MARKDOWN {
+        return ptr::null_mut();
+    }
+    let Ok(text) = std::str::from_utf8(slice::from_raw_parts(bytes, length)) else {
+        return ptr::null_mut();
+    };
+    into_c_string(json!(can_conversion::plan(text)))
+}
+
+/// # Safety
 /// Path is a valid UTF-8 C string. error_out, if non-null, is a writable C string pointer.
 /// The caller frees a reported error using can_engine_free_string.
 #[no_mangle]
@@ -137,6 +151,9 @@ enum Request {
         base: u32,
         items: Vec<can_content::sheet::Position>,
         patch: Option<Patch>,
+        image_root: Option<String>,
+        #[serde(default)]
+        images: Vec<String>,
     },
     EditUtf16 {
         branch: String,
@@ -162,6 +179,12 @@ enum Request {
         expected: RevisionId,
         markdown: String,
         assets_root: String,
+    },
+    ExportPptx {
+        revision: RevisionId,
+        destination: String,
+        #[serde(default)]
+        rebuild: bool,
     },
     ExportDocx {
         revision: RevisionId,
@@ -191,6 +214,8 @@ fn run(store: &mut Store, request: Request) -> Result<Value> {
             base,
             items,
             mut patch,
+            image_root,
+            images,
         } => {
             if let Some(change) = patch.as_mut() {
                 let current = store.read(expected)?;
@@ -198,8 +223,27 @@ fn run(store: &mut Store, request: Request) -> Result<Value> {
                 change.start = bytes.start;
                 change.end = bytes.end;
             }
-            let (revision, version) =
-                store.save_sheet(&branch, expected, base, patch.as_ref(), items)?;
+            let assets = if images.is_empty() {
+                None
+            } else {
+                let root = image_root
+                    .as_deref()
+                    .ok_or_else(|| Error::Input("missing image staging root".into()))?;
+                Some(managed::dropped_assets(
+                    store,
+                    expected,
+                    Path::new(root),
+                    &images,
+                )?)
+            };
+            let (revision, version) = store.save_sheet_assets(
+                &branch,
+                expected,
+                base,
+                patch.as_ref(),
+                items,
+                assets.as_deref(),
+            )?;
             json!({"revision":revision, "version":version})
         }
         Request::EditUtf16 {
@@ -238,6 +282,11 @@ fn run(store: &mut Store, request: Request) -> Result<Value> {
         } => {
             json!({"revision":managed::save_projection(store, &branch, expected, &markdown, Path::new(&assets_root))?})
         }
+        Request::ExportPptx {
+            revision,
+            destination,
+            rebuild,
+        } => managed::export_pptx(store, revision, Path::new(&destination), rebuild)?,
         Request::ExportDocx {
             revision,
             destination,

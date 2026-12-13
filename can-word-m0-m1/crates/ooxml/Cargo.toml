@@ -4,6 +4,7 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
+can-conversion = { path = "../conversion" }
 can-format = { path = "../format" }
 roxmltree = "0.21.2"
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
