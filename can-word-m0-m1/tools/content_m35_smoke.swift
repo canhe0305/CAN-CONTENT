@@ -135,6 +135,23 @@ struct SlidesSmoke {
         try check(model.slidePlan.pages[0][0].text == "直接輸入","body first")
         model.appendSlide()
         try check(model.activeSlide == 1,"append")
-        print("OK · dual editing, Unicode, CRLF, list, stale document, multi-image flow, free image and text placement, moving between slides, bold, italic, numbering, style sizes, several pictures per slide, automatic rebuild, save, reopen, DOCX, PPTX readback, new slide")
+        // Word and Slides read the same Markdown: marks, Word headings 3–6, tables, page breaks.
+        model.draft = "# 甲\n\n### 小節\n\n~~刪~~ <u>底</u> x<sup>2</sup> [連結](https://example.org)\n\n| 欄 | 值 |\n| --- | --- |\n| 1 | 2 |\n\n::pagebreak\n\n第一行\n第二行\n\n## 乙\n\n文"
+        let all = model.slidePlan.pages.flatMap { $0 }
+        try check(model.slidePlan.warning == nil && model.slidePlan.pages.count == 3,"Word page break")
+        try check(all[1].role == "h3" && all[1].level == 3 && all[1].bold && !all[1].heading,"Word heading 3")
+        let marks = all[2].runs
+        try check(marks.contains(where:{ $0.strike && $0.text == "刪" }) && marks.contains(where:{ $0.underline && $0.text == "底" })
+                  && marks.contains(where:{ $0.sup && $0.text == "2" }) && marks.contains(where:{ $0.link == "https://example.org" }),"Word marks on the slide")
+        let table = all.first(where:{ $0.role == "table" })!
+        try check(table.fixed && table.cells.count == 2 && table.cells[1][1].first?.text == "2","table on the slide")
+        let draftBefore = model.draft
+        model.placeObject(table,at:CGRect(x:10,y:10,width:200,height:80),document:model.document)
+        try check(model.draft == draftBefore,"tables change in Word")
+        // A paragraph over two lines is one object and moves as one.
+        let two = model.slidePlan.pages[1].first(where:{ $0.text == "第一行\n第二行" })!
+        model.moveObject(two,from:1,by:1,document:model.document)
+        try check(model.slidePlan.pages.last!.contains(where:{ $0.text == "第一行\n第二行" }) && model.draft.hasSuffix("文\n\n第一行\n第二行"),"move a two-line paragraph")
+        print("OK · dual editing, Unicode, CRLF, list, stale document, multi-image flow, free image and text placement, moving between slides, bold, italic, numbering, style sizes, several pictures per slide, automatic rebuild, save, reopen, DOCX, PPTX readback, new slide, Word marks, headings 3–6, tables, page breaks, multi-line paragraphs")
     }
 }

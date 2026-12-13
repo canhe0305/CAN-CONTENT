@@ -66,7 +66,7 @@ private struct SlideCard: View {
                     ZStack(alignment: .topLeading) {
                         ForEach(blocks) { field in
                             if field.role == "image" {
-                                let picture = DraftImages.path(field.text).flatMap { model.media.image($0) }
+                                let picture = field.imagePath.flatMap { model.media.image($0) }
                                 FreeObject(model: model, block: field, page: page, document: document, scale: scale,
                                            base: fitted(field, picture?.size), picture: true,
                                            selected: $selected, editing: $editing) { _ in
@@ -81,7 +81,11 @@ private struct SlideCard: View {
                                 FreeObject(model: model, block: field, page: page, document: document, scale: scale,
                                            base: CGRect(x: field.x, y: field.y, width: field.width, height: field.height),
                                            picture: false, selected: $selected, editing: $editing) { _ in
-                                    object(field, scale: scale)
+                                    if field.role == "table" {
+                                        SlideTable(block: field, scale: scale)
+                                    } else {
+                                        object(field, scale: scale)
+                                    }
                                 }
                             }
                         }
@@ -122,7 +126,7 @@ private struct SlideCard: View {
             if b.role == "list" { Text("•") }
             if b.role == "number" { Text("\(b.number).").monospacedDigit() }
             if editing == b.line || b.length == 0 {
-                TextField(b.heading ? "輸入標題" : "輸入正文", text: Binding(
+                TextField(b.bold ? "輸入標題" : "輸入正文", text: Binding(
                     get: { model.slidePlan.fields(page).first(where: { $0.line == b.line })?.text ?? b.text },
                     set: { model.editSlide(b, value: $0, page: page, document: document) }
                 ), axis: .vertical)
@@ -131,11 +135,11 @@ private struct SlideCard: View {
                 .disabled(!model.canWrite)
                 .accessibilityLabel("第 \(page + 1) 頁，\(b.heading ? "標題" : "正文")")
             } else {
-                // Shown as formatted text; double-click to edit the Markdown.
-                RichLabel(text: b.text, size: size, heading: b.heading).allowsHitTesting(false)
+                // Shown as Word formats it; double-click to edit the Markdown.
+                RichLabel(spans: b.runs, size: size, heading: b.bold).allowsHitTesting(false)
             }
         }
-        .font(.system(size: size, weight: b.heading ? .bold : .regular))
+        .font(.system(size: size, weight: b.bold ? .bold : .regular))
         .padding(.vertical, 3 * scale)
         .background(editing == b.line ? green.opacity(0.06) : Color.clear)
     }
@@ -172,7 +176,8 @@ private struct FreeObject<Content: View>: View {
         let width = max(picture ? 16 : 40, base.width + grow)
         let height = picture ? base.height * width / max(1, base.width) : base.height
         let live = CGRect(x: base.minX + move.width, y: base.minY + move.height, width: width, height: height)
-        let real = block.length > 0 && model.canWrite
+        // Tables and Word image directives are shown here but changed in Word.
+        let real = block.length > 0 && model.canWrite && !block.fixed
         let isEditing = editing == block.line
         let isSelected = selected == block.line && !isEditing
         let dragging = move != .zero || grow != 0
@@ -199,17 +204,19 @@ private struct FreeObject<Content: View>: View {
             .offset(x: live.minX * scale, y: live.minY * scale)
             .modifier(BodyDrag(enabled: real && !isEditing, gesture: drag(live)))
             .onTapGesture(count: 2) {
-                guard model.canWrite, !picture else { return }
+                guard model.canWrite, !picture, !block.fixed else { return }
                 selected = block.line
                 editing = block.line
             }
             .onTapGesture {
                 selected = block.line
                 if editing != block.line { editing = nil }
-                if picture { model.selection = NSRange(location: block.start, length: block.length) }
+                if picture || block.fixed { model.selection = NSRange(location: block.start, length: block.length) }
             }
             .contextMenu {
-                if !picture {
+                if block.fixed {
+                    Button("在 Word 中編輯") { model.selection = NSRange(location: block.start, length: block.length) }
+                } else if !picture {
                     Button("編輯文字") { selected = block.line; editing = block.line }.disabled(!model.canWrite)
                 }
                 Button("回到自動版式") { model.placeObject(block, at: nil, document: document) }
@@ -259,5 +266,30 @@ private struct BodyDrag<G: Gesture>: ViewModifier {
     let gesture: G
     func body(content: Content) -> some View {
         if enabled { content.gesture(gesture) } else { content }
+    }
+}
+
+/// A Word table on the slide: thin rules, the header row on a light fill.
+private struct SlideTable: View {
+    let block: SlideBlock
+    let scale: CGFloat
+
+    var body: some View {
+        let cols = max(1, block.cells.map(\.count).max() ?? 1)
+        let size = max(8, block.size * scale)
+        VStack(spacing: 0) {
+            ForEach(Array(block.cells.enumerated()), id: \.offset) { r, row in
+                HStack(alignment: .top, spacing: 0) {
+                    ForEach(0..<cols, id: \.self) { c in
+                        RichLabel(spans: c < row.count ? row[c] : [], size: size, heading: false)
+                            .padding(.horizontal, 5 * scale).padding(.vertical, 3 * scale)
+                            .frame(maxWidth: .infinity, alignment: .topLeading)
+                            .background(r == 0 ? Color(white: 0.937) : Color.clear)
+                            .overlay(Rectangle().stroke(Color(white: 0.8), lineWidth: 0.5))
+                    }
+                }
+            }
+        }
+        .allowsHitTesting(false)
     }
 }

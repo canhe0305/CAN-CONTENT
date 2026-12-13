@@ -136,16 +136,17 @@ private final class DropEditor: NSTextView {
                     storage.addAttributes([.foregroundColor: NSColor.tertiaryLabelColor, .font: NSFont.systemFont(ofSize: 9)],
                                           range: NSRange(location: b.end, length: end - b.end))
                 }
-                if b.heading || b.role == "list" || b.role == "number" {
+                if b.bold || b.role == "list" || b.role == "number" {
                     let prefix = b.start - b.source
                     let marker = NSRange(location: b.start - prefix, length: prefix)
                     storage.addAttributes([.foregroundColor: NSColor.secondaryLabelColor,
                                            .font: NSFont.systemFont(ofSize: 12)], range: marker)
-                    if b.heading && b.length > 0 {
-                        storage.addAttribute(.font, value: NSFont.systemFont(ofSize: b.role == "h1" ? style[0] * 0.7 : style[1] * 0.72, weight: .semibold),
+                    if b.bold && b.length > 0 {
+                        let size = b.role == "h1" ? style[0] * 0.7 : b.role == "h2" ? style[1] * 0.72 : (style[1] + style[2]) * 0.38
+                        storage.addAttribute(.font, value: NSFont.systemFont(ofSize: size, weight: .semibold),
                                              range: NSRange(location: b.start, length: b.length))
                     }
-                } else if b.role == "image", let path = DraftImages.path(b.text) {
+                } else if b.role == "image", let path = b.imagePath {
                     let span = NSRange(location: b.start, length: b.length)
                     let style = NSMutableParagraphStyle()
                     style.paragraphSpacing = 154
@@ -155,7 +156,7 @@ private final class DropEditor: NSTextView {
                 }
                 // After the heading font, so emphasis inside a heading keeps its size.
                 if b.role != "image" && b.length > 0 && b.text.contains("*") {
-                    emphasize(storage, from: b.start, text: b.text, size: b.heading ? nil : bodySize)
+                    emphasize(storage, from: b.start, text: b.text, size: b.bold ? nil : bodySize)
                 }
             }
         }

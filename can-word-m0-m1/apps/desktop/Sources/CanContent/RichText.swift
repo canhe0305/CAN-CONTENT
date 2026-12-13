@@ -1,10 +1,10 @@
 import AppKit
 import SwiftUI
 
-/// Slide text with `**bold**` and `*italic*` shown as formatting (markers hidden). Uses AppKit so
-/// Chinese italic can be slanted, which SwiftUI Text cannot do.
+/// Slide text drawn from the runs the conversion module reads (the same reading as Word), so the
+/// slide never interprets Markdown on its own. AppKit, so Chinese italic can be slanted.
 struct RichLabel: NSViewRepresentable {
-    let text: String
+    let spans: [SlideSpan]
     let size: CGFloat
     let heading: Bool
 
@@ -17,7 +17,7 @@ struct RichLabel: NSViewRepresentable {
     }
 
     func updateNSView(_ field: NSTextField, context: Context) {
-        field.attributedStringValue = richSlideText(text, size: size, heading: heading)
+        field.attributedStringValue = richSlideText(spans, size: size, heading: heading)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView field: NSTextField, context: Context) -> CGSize? {
@@ -27,43 +27,29 @@ struct RichLabel: NSViewRepresentable {
     }
 }
 
-func richSlideText(_ text: String, size: CGFloat, heading: Bool) -> NSAttributedString {
-    let out = NSMutableAttributedString()
-    let ink = NSColor(srgbRed: 0.09, green: 0.16, blue: 0.15, alpha: 1)
-    var bold = false, italic = false
-    var buffer = ""
-    func flush() {
-        guard !buffer.isEmpty else { return }
-        var font = NSFont.systemFont(ofSize: size, weight: heading || bold ? .bold : .regular)
-        if italic { font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) }
-        var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: ink]
-        if italic { attributes[.obliqueness] = 0.2 }
-        out.append(NSAttributedString(string: buffer, attributes: attributes))
-        buffer = ""
-    }
-    guard balanced(text) else {
-        return NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: size, weight: heading ? .bold : .regular), .foregroundColor: ink])
-    }
-    let chars = Array(text)
-    var i = 0
-    while i < chars.count {
-        if chars[i] == "*" {
-            flush()
-            if i + 1 < chars.count, chars[i + 1] == "*" { bold.toggle(); i += 2 } else { italic.toggle(); i += 1 }
-        } else { buffer.append(chars[i]); i += 1 }
-    }
-    flush()
-    return out
-}
+let slideInk = NSColor(srgbRed: 0.09, green: 0.16, blue: 0.15, alpha: 1)
+private let slideLink = NSColor(srgbRed: 0.09, green: 0.28, blue: 0.57, alpha: 1)
 
-func balanced(_ text: String) -> Bool {
-    var bold = false, italic = false
-    let chars = Array(text)
-    var i = 0
-    while i < chars.count {
-        if chars[i] == "*" {
-            if i + 1 < chars.count, chars[i + 1] == "*" { bold.toggle(); i += 2 } else { italic.toggle(); i += 1 }
-        } else { i += 1 }
+func richSlideText(_ spans: [SlideSpan], size: CGFloat, heading: Bool) -> NSAttributedString {
+    let out = NSMutableAttributedString()
+    for span in spans {
+        let small = span.sup || span.sub
+        var font = NSFont.systemFont(ofSize: small ? size * 0.65 : size, weight: heading || span.bold ? .bold : .regular)
+        if span.italic { font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) }
+        var color = slideInk
+        if let rgb = span.color {
+            color = NSColor(srgbRed: CGFloat((rgb >> 16) & 255) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
+                            blue: CGFloat(rgb & 255) / 255, alpha: 1)
+        }
+        if span.link != nil { color = slideLink }
+        var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
+        // Chinese fonts have no italic face; slant the glyphs instead.
+        if span.italic { attributes[.obliqueness] = 0.2 }
+        if span.underline || span.link != nil { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+        if span.strike { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
+        if span.sup { attributes[.baselineOffset] = size * 0.35 }
+        if span.sub { attributes[.baselineOffset] = -size * 0.15 }
+        out.append(NSAttributedString(string: span.text, attributes: attributes))
     }
-    return !bold && !italic
+    return out
 }

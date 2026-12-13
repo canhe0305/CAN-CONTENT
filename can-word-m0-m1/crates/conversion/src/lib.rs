@@ -1,5 +1,11 @@
 //! Pure, versioned Word/Slides projection. Coordinates are in points on a
 //! 960 × 540 slide. UTF-16 spans refer to the input, excluding structural prefixes.
+//!
+//! The slides read Markdown with the same parser as the Word (DOCX) projection, `can_format`,
+//! so every block Word understands (headings 1–6, paragraphs, lists, tables, page breaks,
+//! Word image directives) and every inline mark (bold, italic, strikethrough, underline,
+//! superscript, subscript, colour, links) has one meaning in both views.
+use can_format::{Document, Inline, Kind};
 use serde::Serialize;
 
 pub const MAX_SLIDES: usize = 1500;
@@ -110,36 +116,212 @@ pub fn style_line(sizes: [i64; 3]) -> String {
     format!("<!-- can:style h1={h1} h2={h2} body={body} -->")
 }
 
-/// Split `**bold**` and `*italic*` into runs of (text, bold, italic). Unbalanced markers stay literal.
-pub fn runs(text: &str) -> Vec<(&str, bool, bool)> {
-    let mut out = Vec::new();
-    let (mut bold, mut italic, mut from, mut i) = (false, false, 0, 0);
-    let bytes = text.as_bytes();
-    while i < bytes.len() {
-        if bytes[i] == b'*' {
-            let double = bytes.get(i + 1) == Some(&b'*');
-            if from < i {
-                out.push((&text[from..i], bold, italic));
-            }
-            if double {
-                bold = !bold;
-                i += 2;
-            } else {
-                italic = !italic;
-                i += 1;
-            }
-            from = i;
-        } else {
-            i += 1;
+/// A run of text with the marks Word gives it.
+#[derive(Serialize, Debug, Clone, Default, PartialEq, Eq)]
+pub struct Span {
+    pub text: String,
+    #[serde(skip_serializing_if = "no")]
+    pub bold: bool,
+    #[serde(skip_serializing_if = "no")]
+    pub italic: bool,
+    #[serde(skip_serializing_if = "no")]
+    pub strike: bool,
+    #[serde(skip_serializing_if = "no")]
+    pub underline: bool,
+    #[serde(skip_serializing_if = "no")]
+    pub sup: bool,
+    #[serde(skip_serializing_if = "no")]
+    pub sub: bool,
+    /// 0xRRGGBB.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
+}
+
+fn no(value: &bool) -> bool {
+    !*value
+}
+
+impl Span {
+    pub fn plain(text: &str) -> Self {
+        Self {
+            text: text.into(),
+            ..Self::default()
         }
     }
-    if bold || italic {
-        return vec![(text, false, false)];
+    /// Same marks, any text.
+    pub fn same_marks(&self, other: &Span) -> bool {
+        (
+            self.bold,
+            self.italic,
+            self.strike,
+            self.underline,
+            self.sup,
+            self.sub,
+            self.color,
+            &self.link,
+        ) == (
+            other.bold,
+            other.italic,
+            other.strike,
+            other.underline,
+            other.sup,
+            other.sub,
+            other.color,
+            &other.link,
+        )
     }
-    if from < text.len() {
-        out.push((&text[from..], bold, italic));
+}
+
+/// Append, merging with the previous run when the marks are the same.
+pub fn push_span(out: &mut Vec<Span>, span: Span) {
+    if span.text.is_empty() {
+        return;
+    }
+    match out.last_mut() {
+        Some(last) if last.same_marks(&span) => last.text.push_str(&span.text),
+        _ => out.push(span),
+    }
+}
+
+/// Runs from Word's inline model. Hard breaks become "\n"; inline pictures are left out.
+pub fn from_inlines(items: &[Inline]) -> Vec<Span> {
+    fn walk(items: &[Inline], link: Option<&str>, out: &mut Vec<Span>) {
+        for item in items {
+            match item {
+                Inline::Text(text, m) => push_span(
+                    out,
+                    Span {
+                        text: text.clone(),
+                        bold: m.bold,
+                        italic: m.italic,
+                        strike: m.strike,
+                        underline: m.underline,
+                        sup: m.superscript,
+                        sub: m.subscript,
+                        color: m.color_rgb,
+                        link: link.map(str::to_owned),
+                    },
+                ),
+                Inline::Break => push_span(
+                    out,
+                    Span {
+                        link: link.map(str::to_owned),
+                        ..Span::plain("\n")
+                    },
+                ),
+                Inline::Link { url, content, .. } => walk(content, Some(url), out),
+                Inline::Image(_) => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(items, None, &mut out);
+    out
+}
+
+/// The runs of one paragraph of inline Markdown, read as Word reads it. Text Word cannot read
+/// as inline Markdown stays literal.
+pub fn spans(text: &str) -> Vec<Span> {
+    if text.is_empty() {
+        return Vec::new();
+    }
+    can_format::inline_content(text)
+        .map(|items| from_inlines(&items))
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| vec![Span::plain(text)])
+}
+
+fn merged(spans: &[Span]) -> Vec<Span> {
+    let mut out = Vec::new();
+    for s in spans {
+        push_span(&mut out, s.clone());
     }
     out
+}
+
+/// Markdown for runs, the inverse of [`spans`]: plain where that reads back the same,
+/// with punctuation escaped otherwise.
+pub fn markup(runs: &[Span]) -> String {
+    let want = merged(runs);
+    let plain = write_runs(&want, false);
+    if spans(&plain) == want {
+        return plain;
+    }
+    write_runs(&want, true)
+}
+
+fn write_runs(runs: &[Span], escape: bool) -> String {
+    let mut out = String::new();
+    let mut i = 0;
+    while i < runs.len() {
+        let link = &runs[i].link;
+        let j = i + runs[i..].iter().take_while(|s| &s.link == link).count();
+        let inner: String = runs[i..j].iter().map(|s| write_run(s, escape)).collect();
+        match link {
+            Some(url) => out.push_str(&format!("[{inner}]({url})")),
+            None => out.push_str(&inner),
+        }
+        i = j;
+    }
+    out
+}
+
+fn write_run(s: &Span, escape: bool) -> String {
+    if s.text.contains('\n') {
+        return s
+            .text
+            .split('\n')
+            .map(|piece| {
+                write_run(
+                    &Span {
+                        text: piece.into(),
+                        ..s.clone()
+                    },
+                    escape,
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("  \n");
+    }
+    let core = s.text.trim();
+    if core.is_empty() {
+        return s.text.clone();
+    }
+    let lead = &s.text[..s.text.len() - s.text.trim_start().len()];
+    let trail = &s.text[s.text.trim_end().len()..];
+    let mut t: String = if escape {
+        core.chars()
+            .flat_map(|c| {
+                let e = matches!(c, '\\' | '*' | '_' | '~' | '[' | ']' | '<' | '>' | '`');
+                e.then_some('\\').into_iter().chain([c])
+            })
+            .collect()
+    } else {
+        core.into()
+    };
+    if s.sup {
+        t = format!("<sup>{t}</sup>");
+    } else if s.sub {
+        t = format!("<sub>{t}</sub>");
+    }
+    if s.underline {
+        t = format!("<u>{t}</u>");
+    }
+    if let Some(c) = s.color {
+        t = format!("<span style=\"color:#{c:06X}\">{t}</span>");
+    }
+    if s.strike {
+        t = format!("~~{t}~~");
+    }
+    let m = match (s.bold, s.italic) {
+        (true, true) => "***",
+        (true, false) => "**",
+        (false, true) => "*",
+        _ => "",
+    };
+    format!("{lead}{m}{t}{m}{trail}")
 }
 
 /// The number of an ordered list line such as `12. text`, and the prefix length.
@@ -151,12 +333,21 @@ pub fn numbered(line: &str) -> Option<(u32, usize)> {
     Some((line[..digits].parse().ok()?, digits + 2))
 }
 
-#[derive(Serialize, Debug)]
+/// A picture: Markdown `![alt](path)` or a Word `::image[alt]{src=…}` directive.
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct Picture {
+    pub alt: String,
+    pub path: String,
+}
+
+#[derive(Serialize, Debug, Clone)]
 pub struct Block<'a> {
+    /// Line of the block's first character, also its identity in the editor.
     pub line: usize,
     pub source: usize,
     pub start: usize,
     pub length: usize,
+    /// h1, h2, h3 (Word headings 3–6), body, list, number, image or table.
     pub role: &'static str,
     pub text: &'a str,
     pub x: i64,
@@ -166,10 +357,28 @@ pub struct Block<'a> {
     pub size: i64,
     /// True when the user placed this object freely; the flow layout ignores it.
     pub placed: bool,
-    /// The number of an ordered list item, 0 otherwise.
+    /// The number of an ordered list item, as Word numbers it; 0 otherwise.
     pub number: u32,
+    /// Word heading level, 1–6; 0 for other blocks.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub level: u8,
+    /// The text as formatted runs.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub spans: Vec<Span>,
+    /// Table cells as runs; the first row is the header.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub cells: Vec<Vec<Vec<Span>>>,
+    /// Shown on the slide but changed only in Word: tables and Word image directives.
+    #[serde(skip_serializing_if = "no")]
+    pub fixed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub picture: Option<Picture>,
     #[serde(skip)]
     weight: i64,
+}
+
+fn is_zero(v: &u8) -> bool {
+    *v == 0
 }
 
 /// Keep a placed object wholly on the 960 × 540 slide, shrinking it (aspect kept) when larger,
@@ -191,6 +400,22 @@ fn indent(role: &str) -> i64 {
     }
 }
 
+fn weigh(text: &str) -> i64 {
+    text.chars()
+        .map(|c| match c {
+            '\t' => 24,
+            c if c.is_ascii() => 6,
+            _ => 11,
+        })
+        .sum()
+}
+
+/// Rows of text a block of this weight needs at this width.
+fn rows(weight: i64, size: i64, width: i64) -> i64 {
+    let width = width.max(20) * 10;
+    ((weight * size + width - 1) / width).max(1)
+}
+
 fn layout(page: &mut [Block<'_>]) -> bool {
     let title = page[0].role.starts_with('h');
     let pictures = page
@@ -205,8 +430,7 @@ fn layout(page: &mut [Block<'_>]) -> bool {
         if b.placed {
             if b.role != "image" {
                 // A placed text box grows downward when its text needs more room.
-                let width = (b.width - indent(b.role)).max(20) * 10;
-                let rows = ((b.weight * b.size + width - 1) / width).max(1);
+                let rows = rows(b.weight, b.size, b.width - indent(b.role));
                 b.height = b.height.max(rows * (b.size * 3 / 2) + 10);
             }
             continue;
@@ -230,10 +454,25 @@ fn layout(page: &mut [Block<'_>]) -> bool {
         }
         let heading = b.role.starts_with('h');
         b.width = if image && !heading { 404 } else { 856 };
-        let width = (b.width - indent(b.role)) * 10;
-        let rows = ((b.weight * b.size + width - 1) / width).max(1);
         b.y = y;
-        b.height = rows * (b.size * 3 / 2) + 10;
+        b.height = if b.role == "table" {
+            // Each row is as tall as its fullest cell.
+            let cols = b.cells.iter().map(Vec::len).max().unwrap_or(1).max(1) as i64;
+            let cell = b.width / cols - 12;
+            b.cells
+                .iter()
+                .map(|row| {
+                    let need = row
+                        .iter()
+                        .map(|c| rows(c.iter().map(|s| weigh(&s.text)).sum(), b.size, cell))
+                        .max()
+                        .unwrap_or(1);
+                    need * (b.size * 3 / 2) + 10
+                })
+                .sum()
+        } else {
+            rows(b.weight, b.size, b.width - indent(b.role)) * (b.size * 3 / 2) + 10
+        };
         y += b.height;
         if y > 500 || (heading && image && y > 146) {
             return false;
@@ -243,85 +482,144 @@ fn layout(page: &mut [Block<'_>]) -> bool {
     true
 }
 
-pub fn plan(md: &str) -> Plan<'_> {
-    let mut pages = Vec::new();
-    let mut current: Vec<Block<'_>> = Vec::new();
-    let mut warning = None;
-    let mut offset = 0;
-    let sizes = md.lines().filter_map(style).next_back().unwrap_or(SIZES);
-    for (i, raw) in md.split_inclusive('\n').enumerate() {
-        let line = raw.trim_end_matches(['\r', '\n']);
-        let base = offset;
-        offset += raw.encode_utf16().count();
-        if line.trim().is_empty() || style(line).is_some() {
-            continue;
+/// Byte offsets to lines and UTF-16 offsets.
+struct Index<'a> {
+    md: &'a str,
+    starts: Vec<usize>,
+    units: Vec<usize>,
+}
+
+impl<'a> Index<'a> {
+    fn new(md: &'a str) -> Self {
+        let (mut starts, mut units) = (vec![0], vec![0]);
+        let (mut byte, mut unit) = (0, 0);
+        for raw in md.split_inclusive('\n') {
+            byte += raw.len();
+            unit += raw.encode_utf16().count();
+            starts.push(byte);
+            units.push(unit);
         }
-        let brk = line == "---" || line.trim() == PAGE;
-        if ["\x60\x60\x60", "~~~", "<!--", "|", "### "]
-            .iter()
-            .any(|p| line.starts_with(p))
-            && line.trim() != PAGE
-            || (i == 0 && line == "---")
-        {
-            warning.get_or_insert_with(|| format!("第 {} 行的結構無法以基本版式匯出", i + 1));
+        Self { md, starts, units }
+    }
+    fn line(&self, byte: usize) -> usize {
+        self.starts
+            .partition_point(|&s| s <= byte)
+            .saturating_sub(1)
+    }
+    fn utf16(&self, byte: usize) -> usize {
+        let l = self.line(byte);
+        self.units[l] + self.md[self.starts[l]..byte].encode_utf16().count()
+    }
+    /// Lines within a byte range, as (start, end without the line break).
+    fn lines(&self, range: std::ops::Range<usize>) -> Vec<(usize, usize)> {
+        let mut out = Vec::new();
+        let mut at = range.start;
+        for raw in self.md[range].split_inclusive('\n') {
+            let text = raw.trim_end_matches(['\r', '\n']);
+            out.push((at, at + text.len()));
+            at += raw.len();
         }
-        let [h1, h2, normal] = sizes;
-        let number = numbered(line);
-        let (role, prefix, size) = if line.starts_with("# ") {
-            ("h1", 2, h1)
-        } else if line.starts_with("## ") {
-            ("h2", 3, h2)
-        } else if line.starts_with("- ") {
-            ("list", 2, normal)
-        } else if let Some((_, prefix)) = number {
-            ("number", prefix, normal)
-        } else if line.starts_with("![") {
-            ("image", 0, 0)
-        } else {
-            ("body", 0, normal)
-        };
-        // An automatic picture gets a slide of its own next to text; placed pictures share a slide.
-        let auto_image = role == "image" && image(line).is_some_and(|i| i.place.is_none());
-        if !current.is_empty()
-            && (brk
-                || role.starts_with('h')
-                || current.len() >= 20
-                // Up to four automatic pictures share a slide.
+        out
+    }
+}
+
+/// Builds slides block by block: a new slide at every h1 or h2, every break, after 20 blocks,
+/// for a fifth automatic picture, and when the next block no longer fits.
+struct Pager<'a> {
+    pages: Vec<Vec<Block<'a>>>,
+    current: Vec<Block<'a>>,
+    warning: Option<String>,
+    full: bool,
+}
+
+impl<'a> Pager<'a> {
+    fn new() -> Self {
+        Self {
+            pages: Vec::new(),
+            current: Vec::new(),
+            warning: None,
+            full: false,
+        }
+    }
+    fn flush(&mut self) {
+        if !self.current.is_empty() {
+            self.pages.push(std::mem::take(&mut self.current));
+            self.full = self.pages.len() >= MAX_SLIDES;
+        }
+    }
+    fn push(&mut self, b: Block<'a>) {
+        if self.full {
+            self.warning = Some("超過 1500 頁，請拆分文稿".into());
+            return;
+        }
+        let auto_image = b.role == "image" && !b.placed;
+        if !self.current.is_empty()
+            && (b.role == "h1"
+                || b.role == "h2"
+                || self.current.len() >= 20
                 || (auto_image
-                    && current
+                    && self
+                        .current
                         .iter()
                         .filter(|b| b.role == "image" && !b.placed)
                         .count()
                         >= MAX_PICTURES))
         {
-            pages.push(std::mem::take(&mut current));
+            self.flush();
+            if self.full {
+                self.warning = Some("超過 1500 頁，請拆分文稿".into());
+                return;
+            }
         }
-        if brk {
-            continue;
+        let line = b.line;
+        self.current.push(b);
+        if !layout(&mut self.current) {
+            if self.current.len() > 1 {
+                let last = self.current.pop().unwrap();
+                layout(&mut self.current);
+                self.flush();
+                if self.full {
+                    self.warning = Some("超過 1500 頁，請拆分文稿".into());
+                    return;
+                }
+                self.current.push(last);
+            }
+            if !layout(&mut self.current) {
+                self.warning.get_or_insert_with(|| {
+                    format!("第 {} 行過長，請在 Word 分段後再匯出", line + 1)
+                });
+            }
         }
-        if pages.len() >= MAX_SLIDES {
-            warning = Some("超過 1500 頁，請拆分文稿".into());
-            break;
-        }
-        let (body, place) = if role == "image" {
-            (line, image(line).and_then(|i| i.place))
-        } else {
-            marker(line)
+    }
+}
+
+fn fits_alone(b: &Block<'_>) -> bool {
+    layout(&mut [b.clone()])
+}
+
+struct Builder<'a> {
+    ix: Index<'a>,
+    sizes: [i64; 3],
+    pager: Pager<'a>,
+}
+
+impl<'a> Builder<'a> {
+    fn block(&self, from: usize, prefix: usize, end: usize, role: &'static str) -> Block<'a> {
+        let md = self.ix.md;
+        let (text, place) = marker(&md[from + prefix..end]);
+        let [h1, h2, body] = self.sizes;
+        let size = match role {
+            "h1" => h1,
+            "h2" => h2,
+            "h3" => (h2 + body) / 2,
+            "table" => (body * 4 / 5).max(12),
+            "image" => 0,
+            _ => body,
         };
-        let text = body.get(prefix..).unwrap_or_default();
-        let weight = text
-            .chars()
-            .map(|c| match c {
-                '*' => 0,
-                '\t' => 24,
-                c if c.is_ascii() => 6,
-                _ => 11,
-            })
-            .sum();
-        current.push(Block {
-            line: i,
-            source: base,
-            start: base + prefix,
+        let mut b = Block {
+            line: self.ix.line(from),
+            source: self.ix.utf16(from),
+            start: self.ix.utf16(from + prefix),
             length: text.encode_utf16().count(),
             role,
             text,
@@ -331,42 +629,286 @@ pub fn plan(md: &str) -> Plan<'_> {
             height: 0,
             size,
             placed: place.is_some(),
-            number: if role == "number" {
-                number.map_or(0, |n| n.0)
-            } else {
-                0
-            },
-            weight,
-        });
-        if let (Some(rect), Some(b)) = (place, current.last_mut()) {
+            number: 0,
+            level: 0,
+            spans: Vec::new(),
+            cells: Vec::new(),
+            fixed: false,
+            picture: None,
+            weight: 0,
+        };
+        if role != "image" && role != "table" {
+            b.spans = spans(text);
+            b.weight = b.spans.iter().map(|s| weigh(&s.text)).sum();
+        }
+        if let Some(rect) = place {
             (b.x, b.y, b.width, b.height) = inside(rect).into();
         }
-        if !layout(&mut current) {
-            if current.len() > 1 {
-                let last = current.pop().unwrap();
-                layout(&mut current);
-                pages.push(std::mem::take(&mut current));
-                if pages.len() >= MAX_SLIDES {
-                    warning = Some("超過 1500 頁，請拆分文稿".into());
+        b
+    }
+
+    fn picture(&mut self, from: usize, end: usize) {
+        let md = self.ix.md;
+        let line = &md[from..end];
+        let Some(img) = image(line) else { return };
+        let mut b = self.block(from, 0, end, "image");
+        b.text = line;
+        b.length = line.encode_utf16().count();
+        b.placed = img.place.is_some();
+        if let Some(rect) = img.place {
+            (b.x, b.y, b.width, b.height) = inside(rect).into();
+        }
+        b.picture = Some(Picture {
+            alt: img.alt.into(),
+            path: img.path.into(),
+        });
+        self.pager.push(b);
+    }
+
+    /// Paragraph lines; a line holding only a picture becomes a picture of its own. A long
+    /// paragraph that cannot fit on one slide is split at its line breaks.
+    fn paragraph(&mut self, range: std::ops::Range<usize>, literal: bool) {
+        let lines = self.ix.lines(range);
+        if literal {
+            // Text Word does not read as Markdown stays as written, a line per object.
+            for (from, end) in lines {
+                if !self.ix.md[from..end].trim().is_empty() {
+                    self.text_run(&[(from, end)], true);
+                }
+            }
+            return;
+        }
+        let mut run: Vec<(usize, usize)> = Vec::new();
+        for &(from, end) in &lines {
+            let text = &self.ix.md[from..end];
+            if text.trim().is_empty() {
+                continue;
+            }
+            if !literal && image(text).is_some() {
+                self.text_run(&run, literal);
+                run.clear();
+                self.picture(from, end);
+            } else {
+                run.push((from, end));
+            }
+        }
+        self.text_run(&run, literal);
+    }
+
+    fn text_run(&mut self, run: &[(usize, usize)], literal: bool) {
+        let (Some(first), Some(last)) = (run.first(), run.last()) else {
+            return;
+        };
+        let mut b = self.block(first.0, 0, last.1, "body");
+        if literal {
+            b.spans = vec![Span::plain(b.text)];
+        }
+        if run.len() > 1 && !fits_alone(&b) {
+            for &(from, end) in run {
+                self.text_run(&[(from, end)], literal);
+            }
+            return;
+        }
+        self.pager.push(b);
+    }
+
+    fn heading(&mut self, range: std::ops::Range<usize>, level: u8) {
+        let Some(&(from, end)) = self.ix.lines(range).first() else {
+            return;
+        };
+        let line = &self.ix.md[from..end];
+        let hashes = line.bytes().take_while(|&b| b == b'#').count();
+        let prefix = if hashes > 0 {
+            hashes + line[hashes..].bytes().take_while(|&b| b == b' ').count()
+        } else {
+            0
+        };
+        let role = match level {
+            1 => "h1",
+            2 => "h2",
+            _ => "h3",
+        };
+        let mut b = self.block(from, prefix, end, role);
+        b.level = level;
+        self.pager.push(b);
+    }
+
+    /// One slide object per item, numbered as Word numbers them.
+    fn list(&mut self, range: std::ops::Range<usize>, start: Option<u64>, count: usize) -> bool {
+        let mut items: Vec<(usize, usize, usize)> = Vec::new();
+        for (from, end) in self.ix.lines(range) {
+            let text = &self.ix.md[from..end];
+            if let Some(prefix) = list_marker(text) {
+                items.push((from, prefix, end));
+            } else if text.trim().is_empty() {
+                continue;
+            } else if let Some(item) = items.last_mut() {
+                item.2 = end;
+            } else {
+                return false;
+            }
+        }
+        if items.len() != count {
+            return false;
+        }
+        for (i, (from, prefix, end)) in items.into_iter().enumerate() {
+            let role = if start.is_some() { "number" } else { "list" };
+            let mut b = self.block(from, prefix, end, role);
+            b.number = start.map_or(0, |s| (s as u32).saturating_add(i as u32));
+            self.pager.push(b);
+        }
+        true
+    }
+
+    fn table(&mut self, range: std::ops::Range<usize>, table: &can_format::Table) {
+        let end = range.start + self.ix.md[range.clone()].trim_end().len();
+        let mut b = self.block(range.start, 0, end, "table");
+        b.fixed = true;
+        b.cells = table
+            .rows
+            .iter()
+            .map(|row| row.iter().map(|c| from_inlines(&c.content)).collect())
+            .collect();
+        self.pager.push(b);
+    }
+}
+
+/// The prefix length of a list item line: up to three spaces, `-`, `*`, `+`, `N.` or `N)`,
+/// and the spaces after it.
+fn list_marker(line: &str) -> Option<usize> {
+    let indent = line.bytes().take_while(|&b| b == b' ').count();
+    if indent > 3 {
+        return None;
+    }
+    let rest = &line[indent..];
+    let mark = match rest.bytes().next()? {
+        b'-' | b'*' | b'+' => 1,
+        b'0'..=b'9' => {
+            let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+            if digits > 9 || !matches!(rest.as_bytes().get(digits), Some(b'.' | b')')) {
+                return None;
+            }
+            digits + 1
+        }
+        _ => return None,
+    };
+    let spaces = rest[mark..].bytes().take_while(|&b| b == b' ').count();
+    (spaces > 0 || rest.len() == mark).then_some(indent + mark + spaces)
+}
+
+pub fn plan(md: &str) -> Plan<'_> {
+    let sizes = md.lines().filter_map(style).next_back().unwrap_or(SIZES);
+    let mut builder = Builder {
+        ix: Index::new(md),
+        sizes,
+        pager: Pager::new(),
+    };
+    match Document::parse(md) {
+        Ok(doc) => {
+            // Hidden slide breaks are not Word blocks; find them by line.
+            let mut breaks = builder
+                .ix
+                .lines(0..md.len())
+                .into_iter()
+                .filter(|&(from, end)| md[from..end].trim() == PAGE)
+                .map(|(from, _)| from)
+                .peekable();
+            for block in &doc.blocks {
+                while breaks.next_if(|&at| at < block.range.start).is_some() {
+                    builder.pager.flush();
+                }
+                if builder.pager.full {
                     break;
                 }
-                current.push(last);
+                let range = block.range.clone();
+                let raw = block.source.trim();
+                match &block.kind {
+                    Kind::PageBreak => builder.pager.flush(),
+                    Kind::Heading(level, _) => builder.heading(range, *level),
+                    Kind::Paragraph(items)
+                        if raw.starts_with("::")
+                            && matches!(items.as_slice(), [Inline::Image(_)]) =>
+                    {
+                        if let [Inline::Image(img)] = items.as_slice() {
+                            directive_picture(&mut builder, range, img);
+                        }
+                    }
+                    Kind::Float(img) => directive_picture(&mut builder, range, img),
+                    Kind::Paragraph(_) => builder.paragraph(range, false),
+                    Kind::List { start, items } => {
+                        if !builder.list(range.clone(), *start, items.len()) {
+                            builder.paragraph(range, true);
+                        }
+                    }
+                    Kind::Table(table) => builder.table(range, table),
+                    Kind::Opaque(_) => {}
+                    // `---` separates slides; Word has no rule, and the hidden break replaces it.
+                    Kind::Unsupported(_) if matches!(raw, "---" | "***" | "___") => {
+                        builder.pager.flush()
+                    }
+                    Kind::Unsupported(_) if raw.starts_with("<!--") && raw.ends_with("-->") => {}
+                    // What Word cannot export stays on the slide as written, and neither exports.
+                    Kind::Unsupported(_) => {
+                        let line = builder.ix.line(range.start) + 1;
+                        builder.pager.warning.get_or_insert_with(|| {
+                            format!(
+                                "第 {line} 行的寫法 Word 無法匯出，投影片也一樣；請改寫後再匯出"
+                            )
+                        });
+                        builder.paragraph(range, true)
+                    }
+                }
             }
-            if !layout(&mut current) {
-                warning
-                    .get_or_insert_with(|| format!("第 {} 行過長，請在 Word 分段後再匯出", i + 1));
+        }
+        Err(error) => {
+            // Word cannot read the draft either; preview it line by line and say why.
+            builder.pager.warning = Some(format!("Word 也無法讀取這份文稿：{}", error.message));
+            for (from, end) in builder.ix.lines(0..md.len()) {
+                let line = &md[from..end];
+                if line.trim().is_empty() || style(line).is_some() {
+                    continue;
+                }
+                if line == "---" || line.trim() == PAGE {
+                    builder.pager.flush();
+                } else if image(line).is_some() {
+                    builder.picture(from, end);
+                } else {
+                    builder.text_run(&[(from, end)], true);
+                }
+                if builder.pager.full {
+                    break;
+                }
             }
         }
     }
-    if !current.is_empty() {
-        pages.push(current)
-    }
+    let mut pager = builder.pager;
+    pager.flush();
     Plan {
         version: 1,
-        pages,
-        warning,
+        pages: pager.pages,
+        warning: pager.warning,
         sizes,
     }
+}
+
+fn directive_picture(
+    builder: &mut Builder<'_>,
+    range: std::ops::Range<usize>,
+    img: &can_format::Image,
+) {
+    let Some(&(from, end)) = builder.ix.lines(range).first() else {
+        return;
+    };
+    let mut b = builder.block(from, 0, end, "image");
+    b.text = &builder.ix.md[from..end];
+    b.length = b.text.encode_utf16().count();
+    b.placed = false;
+    b.fixed = true;
+    b.picture = Some(Picture {
+        alt: img.alt.clone(),
+        path: img.path.clone(),
+    });
+    builder.pager.push(b);
 }
 
 #[cfg(test)]
@@ -382,7 +924,7 @@ mod tests {
     }
     #[test]
     fn flow_preserves_content() {
-        let src = "段落\n".repeat(25) + "![x](assets/1.png)\n![y](assets/2.png)";
+        let src = "段落\n\n".repeat(25) + "![x](assets/1.png)\n![y](assets/2.png)";
         let p = plan(&src);
         assert!(p.warning.is_none());
         assert_eq!(p.pages.iter().flatten().count(), 27);
@@ -489,16 +1031,19 @@ mod tests {
     }
     #[test]
     fn formatting_numbers_and_style_sizes() {
+        let b = |t: &str| Span {
+            bold: true,
+            ..Span::plain(t)
+        };
+        let i = |t: &str| Span {
+            italic: true,
+            ..Span::plain(t)
+        };
         assert_eq!(
-            runs("a **b** *c*"),
-            vec![
-                ("a ", false, false),
-                ("b", true, false),
-                (" ", false, false),
-                ("c", false, true)
-            ]
+            spans("a **b** *c*"),
+            vec![Span::plain("a "), b("b"), Span::plain(" "), i("c")]
         );
-        assert_eq!(runs("2 * 3"), vec![("2 * 3", false, false)]);
+        assert_eq!(spans("2 * 3"), vec![Span::plain("2 * 3")]);
         assert_eq!(numbered("12. 項目"), Some((12, 4)));
         assert_eq!(numbered("2024.12"), None);
         let src = format!("# 標題\n\n3. 第三\n\n正文\n\n{}", style_line([48, 30, 24]));
@@ -520,5 +1065,102 @@ mod tests {
         assert!(p.warning.is_some());
         assert_eq!(p.pages[0][0].text, s);
         assert!(plan("   \n").pages.is_empty());
+    }
+
+    #[test]
+    fn reads_markdown_as_word_does() {
+        let src = "# 論文\n\n### 小節\n\n文 ~~刪~~ <u>底</u> x<sup>2</sup> H<sub>2</sub>O [連結](https://a.b) <span style=\"color:#A24930\">紅</span>\n\n* 甲\n* 乙\n\n3) 丙\n4) 丁\n\n| 欄 | **粗** |\n|---|---|\n| 1 | 2 |\n\n::pagebreak\n\n<!-- can:id=p-1 -->\n第二段\n續行\n\n![圖](assets/a.png)\n\n::image[說明]{src=\"assets/b.png\" width=\"50%\"}\n";
+        assert!(can_format::Document::parse(src).is_ok());
+        let p = plan(src);
+        assert!(p.warning.is_none(), "{:?}", p.warning);
+        // The table no longer fits under the lists, so it opens the next slide; the Word page
+        // break then starts another.
+        assert_eq!(p.pages.len(), 3);
+        let all: Vec<_> = p.pages.iter().flatten().collect();
+        let roles: Vec<_> = all.iter().map(|b| b.role).collect();
+        assert_eq!(
+            roles,
+            [
+                "h1", "h3", "body", "list", "list", "number", "number", "table", "body", "image",
+                "image"
+            ]
+        );
+        assert_eq!(p.pages[1][0].role, "table");
+        assert_eq!((all[1].level, all[1].text), (3, "小節"));
+        let marks = &all[2].spans;
+        assert!(marks.iter().any(|s| s.strike && s.text == "刪"));
+        assert!(marks.iter().any(|s| s.underline && s.text == "底"));
+        assert!(marks.iter().any(|s| s.sup && s.text == "2"));
+        assert!(marks.iter().any(|s| s.sub && s.text == "2"));
+        assert!(marks
+            .iter()
+            .any(|s| s.link.as_deref() == Some("https://a.b") && s.text == "連結"));
+        assert!(marks
+            .iter()
+            .any(|s| s.color == Some(0xA24930) && s.text == "紅"));
+        assert_eq!((all[3].text, all[5].number, all[6].number), ("甲", 3, 4));
+        let table = all[7];
+        assert!(table.fixed);
+        assert_eq!(table.cells.len(), 2);
+        assert!(table.cells[0][1][0].bold);
+        // A paragraph over two lines is one object; a picture line stays a picture.
+        assert_eq!(all[8].text, "第二段\n續行");
+        assert_eq!(all[8].line, 19);
+        assert_eq!(all[9].picture.as_ref().unwrap().path, "assets/a.png");
+        let directive = all[10];
+        assert!(directive.fixed);
+        assert_eq!(
+            directive.picture,
+            Some(Picture {
+                alt: "說明".into(),
+                path: "assets/b.png".into()
+            })
+        );
+        // Every block's span points at its own text.
+        let units: Vec<u16> = src.encode_utf16().collect();
+        for b in p.pages.iter().flatten() {
+            let text = String::from_utf16(&units[b.start..b.start + b.length]).unwrap();
+            assert_eq!(text, b.text);
+        }
+    }
+    #[test]
+    fn markup_inverts_spans() {
+        for src in [
+            "文 ~~刪~~ <u>底</u> x<sup>2</sup> [連結](https://a.b) **粗** ***斜***",
+            "<span style=\"color:#A24930\">紅</span> 2 * 3",
+            "a  \nb",
+        ] {
+            assert_eq!(markup(&spans(src)), src);
+        }
+        // Literal punctuation from a slide is escaped only where it would change meaning.
+        let literal = vec![Span::plain("*不是斜體*")];
+        assert_eq!(markup(&literal), "\\*不是斜體\\*");
+        assert_eq!(spans(&markup(&literal)), literal);
+    }
+    #[test]
+    fn a_long_paragraph_splits_at_line_breaks_and_rules_separate_slides() {
+        let long = "很長的一行文字，".repeat(12);
+        let src = format!("# T\n\n{}", [long.as_str(); 8].join("\n"));
+        let p = plan(&src);
+        assert!(p.warning.is_none());
+        assert!(
+            p.pages
+                .iter()
+                .flatten()
+                .filter(|b| b.role == "body")
+                .count()
+                > 1
+        );
+        let p = plan("# A\n\n文\n\n---\n\n文\n\n<!-- 註解 -->\n");
+        assert_eq!(p.pages.len(), 2);
+        assert_eq!(p.pages.iter().flatten().count(), 3);
+        assert!(p.warning.is_none());
+        // Word cannot export a quote: shown as written, and the reason names the line.
+        let p = plan("# A\n\n> 引文\n");
+        assert_eq!(p.pages[0][1].text, "> 引文");
+        assert!(p.warning.unwrap().starts_with("第 3 行"));
+        // Word cannot read it: still previewed, with the reason.
+        let p = plan("<!-- can:id=x -->\n");
+        assert!(p.warning.unwrap().contains("Word"));
     }
 }

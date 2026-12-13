@@ -55,8 +55,8 @@ struct Runs {
     template: Option<Range<usize>>,
     heading: bool,
 }
-/// Copy a run property element with bold and italic set; bold None keeps the template's.
-fn with_flags(template: &str, prefix: &str, bold: Option<bool>, italic: bool) -> String {
+/// Copy a run property element with the given attributes set (Some) or removed (None).
+fn with_attrs(template: &str, prefix: &str, set: &[(&str, Option<&str>)]) -> String {
     let tag = format!("<{prefix}:rPr");
     let base = if template.starts_with(&tag) {
         template.to_string()
@@ -71,25 +71,114 @@ fn with_flags(template: &str, prefix: &str, bold: Option<bool>, italic: bool) ->
     } else {
         ""
     };
-    for key in [" b=\"", " i=\""] {
-        if key == " b=\"" && bold.is_none() {
-            continue;
-        }
-        if let Some(at) = head.find(key) {
-            let end = head[at + key.len()..]
+    let mut flags = String::new();
+    for (key, value) in set {
+        let key_eq = format!(" {key}=\"");
+        if let Some(at) = head.find(&key_eq) {
+            let end = head[at + key_eq.len()..]
                 .find('"')
-                .map_or(head.len(), |e| at + key.len() + e + 1);
+                .map_or(head.len(), |e| at + key_eq.len() + e + 1);
             head.replace_range(at..end, "");
         }
+        if let Some(v) = value {
+            flags.push_str(&format!(" {key}=\"{v}\""));
+        }
     }
-    let mut flags = String::new();
-    if let Some(b) = bold {
-        flags.push_str(if b { r#" b="1""# } else { r#" b="0""# });
-    }
-    flags.push_str(if italic { r#" i="1""# } else { r#" i="0""# });
     head.insert_str(tag.len(), &flags);
     format!("{head}{closing}{rest}")
 }
+
+/// A run's text with its marks. Colour is read only on CAN's own text, where it was written
+/// from the Markdown; links only to web and mail addresses.
+fn read_span(
+    p: &Package,
+    part: &str,
+    props: Option<Node<'_, '_>>,
+    text: &str,
+    own: bool,
+) -> can_conversion::Span {
+    let attr = |k: &str| props.and_then(|n| n.attribute(k));
+    let on = |k: &str| attr(k).is_some_and(|v| v == "1" || v == "true");
+    let baseline = attr("baseline")
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(0);
+    let color = props
+        .filter(|_| own)
+        .and_then(|n| child(n, A, "solidFill"))
+        .and_then(|f| child(f, A, "srgbClr"))
+        .and_then(|c| c.attribute("val"))
+        .filter(|v| v.len() == 6 && !v.eq_ignore_ascii_case(create::INK))
+        .and_then(|v| u32::from_str_radix(v, 16).ok());
+    let link = props
+        .and_then(|n| child(n, A, "hlinkClick"))
+        .and_then(|h| h.attribute((R, "id")))
+        .and_then(|id| p.relationship(part, id))
+        .filter(|r| r.external && r.kind.ends_with("/hyperlink"))
+        .map(|r| r.target.clone())
+        .filter(|t| {
+            let t = t.to_ascii_lowercase();
+            ["http://", "https://", "mailto:"]
+                .iter()
+                .any(|p| t.starts_with(p))
+                && !t.contains([' ', '(', ')', '<', '>'])
+        });
+    can_conversion::Span {
+        text: text.into(),
+        bold: on("b"),
+        italic: on("i"),
+        underline: attr("u").is_some_and(|v| v != "none"),
+        strike: attr("strike").is_some_and(|v| v != "noStrike"),
+        sup: baseline > 0,
+        sub: baseline < 0,
+        color,
+        link,
+    }
+}
+
+/// A table read as a Markdown table: the first row is the header, every row as wide as the grid.
+fn read_table(p: &Package, part: &str, tbl: Node<'_, '_>, own: bool) -> Option<String> {
+    let cols = child(tbl, A, "tblGrid")?
+        .children()
+        .filter(|n| n.has_tag_name((A, "gridCol")))
+        .count();
+    if cols == 0 {
+        return None;
+    }
+    let mut lines = Vec::new();
+    for (r, tr) in tbl
+        .children()
+        .filter(|n| n.has_tag_name((A, "tr")))
+        .enumerate()
+    {
+        let mut cells = Vec::new();
+        for tc in tr.children().filter(|n| n.has_tag_name((A, "tc"))) {
+            let mut spans = Vec::new();
+            for (k, para) in tc
+                .descendants()
+                .filter(|n| n.has_tag_name((A, "p")))
+                .enumerate()
+            {
+                if k > 0 {
+                    can_conversion::push_span(&mut spans, can_conversion::Span::plain(" "));
+                }
+                for t in para.descendants().filter(|n| n.has_tag_name((A, "t"))) {
+                    let props = t.parent().and_then(|r| child(r, A, "rPr"));
+                    let span = read_span(p, part, props, t.text().unwrap_or_default(), own);
+                    can_conversion::push_span(&mut spans, span);
+                }
+            }
+            let text = can_conversion::markup(&spans).replace('|', "\\|");
+            cells.push(text.replace('\n', " ").trim().to_string());
+        }
+        cells.resize(cols, String::new());
+        lines.push(format!("| {} |", cells.join(" | ")));
+        if r == 0 {
+            lines.push(format!("|{}|", vec![" --- "; cols].join("|")));
+        }
+    }
+    (lines.len() >= 2).then(|| lines.join("\n"))
+}
+
 /// Where an object's position lives in the slide XML, so a move can be written back.
 #[derive(Debug)]
 struct Frame {
@@ -217,10 +306,10 @@ fn project(p: &Package) -> Result<Projection> {
         out.warnings
             .insert("Speaker notes retained in original only".into());
     }
-    if p.relationships
-        .values()
-        .any(|rels| rels.values().any(|r| r.external))
-    {
+    if p.relationships.values().any(|rels| {
+        rels.values()
+            .any(|r| r.external && !r.kind.ends_with("/hyperlink"))
+    }) {
         out.warnings
             .insert("External links not fetched; retained in original".into());
     }
@@ -256,6 +345,45 @@ fn project(p: &Package) -> Result<Projection> {
                 continue;
             }
             let image = shape.has_tag_name((P, "pic"));
+            if shape.has_tag_name((P, "graphicFrame")) {
+                let nv = shape.descendants().find(|n| n.has_tag_name((P, "cNvPr")));
+                let own = nv.and_then(|n| n.attribute("name")) == Some(create::TABLE);
+                let value = shape
+                    .descendants()
+                    .find(|n| n.has_tag_name((A, "tbl")))
+                    .and_then(|tbl| read_table(p, part, tbl, own));
+                let (Some(nv), Some(value)) = (nv, value) else {
+                    out.warnings
+                        .insert(format!("Slide {page}: graphicFrame retained only in PPTX"));
+                    continue;
+                };
+                let id = nv.attribute("id").ok_or("missing shape id")?;
+                if id.len() > 16 || id.parse::<u32>().is_err() || !ids.insert(id) {
+                    return fail("duplicate shape id");
+                }
+                if first && page > 1 {
+                    out.markdown.push_str(can_conversion::PAGE);
+                    out.markdown.push_str("\n\n");
+                    line += 2;
+                }
+                first = false;
+                out.objects.push(Object {
+                    page,
+                    id: id.into(),
+                    line,
+                    part: part.into(),
+                    prefix: String::new(),
+                    rect: None,
+                    range: None,
+                    frame: None,
+                    image: false,
+                    runs: None,
+                });
+                out.markdown.push_str(&value);
+                out.markdown.push_str("\n\n");
+                line += value.matches('\n').count() + 2;
+                continue;
+            }
             if !image && !shape.has_tag_name((P, "sp")) {
                 out.warnings.insert(format!(
                     "Slide {page}: {} retained only in PPTX",
@@ -328,8 +456,9 @@ fn project(p: &Package) -> Result<Projection> {
                     continue;
                 };
                 let mut text = String::new();
-                // Runs with their bold and italic flags, merged when the format repeats.
-                let mut pieces: Vec<(String, bool, bool)> = Vec::new();
+                // Runs with their marks, merged when the format repeats.
+                let own = name.starts_with("CAN:");
+                let mut pieces: Vec<can_conversion::Span> = Vec::new();
                 let mut runs = 0;
                 let mut paragraphs = 0;
                 let mut simple = true;
@@ -338,13 +467,16 @@ fn project(p: &Package) -> Result<Projection> {
                 for para in body.children().filter(|n| n.has_tag_name((A, "p"))) {
                     if paragraphs > 0 {
                         text.push_str("  \n");
-                        pieces.push(("  \n".into(), false, false));
+                        can_conversion::push_span(&mut pieces, can_conversion::Span::plain("\n"));
                     }
                     paragraphs += 1;
                     for elem in para.descendants().filter(|n| n.is_element()) {
                         if elem.has_tag_name((A, "br")) {
                             text.push_str("  \n");
-                            pieces.push(("  \n".into(), false, false));
+                            can_conversion::push_span(
+                                &mut pieces,
+                                can_conversion::Span::plain("\n"),
+                            );
                             simple = false;
                         }
                         if elem.has_tag_name((A, "fld")) {
@@ -355,18 +487,10 @@ fn project(p: &Package) -> Result<Projection> {
                             let value = elem.text().unwrap_or_default();
                             text.push_str(value);
                             let props = elem.parent().and_then(|r| child(r, A, "rPr"));
-                            let on = |key| {
-                                props
-                                    .and_then(|p| p.attribute(key))
-                                    .is_some_and(|v| v == "1" || v == "true")
-                            };
-                            let (bold, italic) = (on("b"), on("i"));
-                            match pieces.last_mut() {
-                                Some(last) if (last.1, last.2) == (bold, italic) => {
-                                    last.0.push_str(value)
-                                }
-                                _ => pieces.push((value.into(), bold, italic)),
-                            }
+                            can_conversion::push_span(
+                                &mut pieces,
+                                read_span(p, part, props, value, own),
+                            );
                             if let Some(run) = elem.parent().filter(|r| r.has_tag_name((A, "r"))) {
                                 let r = run.range();
                                 if span.is_none() {
@@ -409,7 +533,12 @@ fn project(p: &Package) -> Result<Projection> {
                     .descendants()
                     .find(|n| n.has_tag_name((A, "buAutoNum")))
                     .and_then(|n| n.attribute("startAt").unwrap_or("1").parse::<u32>().ok());
+                let level = base
+                    .strip_prefix("CAN:h")
+                    .and_then(|n| n.parse::<usize>().ok())
+                    .filter(|n| (3..=6).contains(n));
                 prefix = match (base, ph) {
+                    _ if level.is_some() => format!("{} ", "#".repeat(level.unwrap_or(3))),
                     ("CAN:h1", _) | (_, Some("ctrTitle")) => "# ".into(),
                     ("CAN:h2", _) | (_, Some("title")) => "## ".into(),
                     ("CAN:list", _) => "- ".into(),
@@ -433,20 +562,12 @@ fn project(p: &Package) -> Result<Projection> {
                     sizes[slot.unwrap_or(2)] = size / 100;
                 }
                 let heading = prefix.starts_with('#');
-                let marked: String = pieces
-                    .iter()
-                    .map(|(t, b, i)| {
-                        let b = *b && !heading && !t.trim().is_empty();
-                        let i = *i && !t.trim().is_empty();
-                        let m = match (b, i) {
-                            (true, true) => "***",
-                            (true, false) => "**",
-                            (false, true) => "*",
-                            _ => "",
-                        };
-                        format!("{m}{t}{m}")
-                    })
-                    .collect();
+                if heading {
+                    for piece in &mut pieces {
+                        piece.bold = false;
+                    }
+                }
+                let marked = can_conversion::markup(&pieces);
                 if marked != text {
                     // Formatted text maps to several runs: read it, rebuild to change it.
                     range = None;
@@ -467,8 +588,10 @@ fn project(p: &Package) -> Result<Projection> {
                 text
             };
             let place = frame(shape, nv.attribute_node("name"), image);
-            if first && page > 1 && !prefix.starts_with('#') {
-                out.markdown.push_str("---\n\n");
+            // A slide that does not open with h1 or h2 gets a hidden break; Word shows none.
+            if first && page > 1 && prefix != "# " && prefix != "## " {
+                out.markdown.push_str(can_conversion::PAGE);
+                out.markdown.push_str("\n\n");
                 line += 2;
             }
             first = false;
@@ -497,7 +620,8 @@ fn project(p: &Package) -> Result<Projection> {
             }
         }
         if first {
-            out.markdown.push_str("---\n\n");
+            out.markdown.push_str(can_conversion::PAGE);
+            out.markdown.push_str("\n\n");
             line += 2;
             out.warnings
                 .insert(format!("Slide {page}: no projected content"));
@@ -595,7 +719,8 @@ pub fn patch(raw: &[u8], md: &str) -> Result<Vec<u8>> {
         {
             return fail("ambiguous block change");
         }
-        let formatted = text.contains('*') || old[i].contains('*');
+        let plain = |t: &str| can_conversion::spans(t) == [can_conversion::Span::plain(t)];
+        let formatted = !plain(text) || !plain(&was[obj.prefix.len().min(was.len())..]);
         match (&obj.range, &obj.runs) {
             (Some(range), _) if !formatted => {
                 edits
@@ -613,12 +738,31 @@ pub fn patch(raw: &[u8], md: &str) -> Result<Vec<u8>> {
                     .unwrap_or("a");
                 let template = runs.template.clone().map_or("", |r| &xml[r]);
                 let mut out = String::new();
-                for (part, bold, italic) in can_conversion::runs(text) {
-                    let props =
-                        with_flags(template, prefix, (!runs.heading).then_some(bold), italic);
+                for span in can_conversion::spans(text) {
+                    // Colour and links need new elements and relationships: rebuild for those.
+                    if span.color.is_some() || span.link.is_some() || span.text.contains('\n') {
+                        return fail("colour, links or line breaks need a new presentation");
+                    }
+                    let flag = |on: bool| Some(if on { "1" } else { "0" });
+                    let mut set = vec![
+                        ("i", flag(span.italic)),
+                        ("u", Some(if span.underline { "sng" } else { "none" })),
+                        (
+                            "strike",
+                            Some(if span.strike { "sngStrike" } else { "noStrike" }),
+                        ),
+                        (
+                            "baseline",
+                            span.sup.then_some("30000").or(span.sub.then_some("-25000")),
+                        ),
+                    ];
+                    if !runs.heading {
+                        set.push(("b", flag(span.bold)));
+                    }
+                    let props = with_attrs(template, prefix, &set);
                     out.push_str(&format!(
                         "<{prefix}:r>{props}<{prefix}:t>{}</{prefix}:t></{prefix}:r>",
-                        escape(part)?
+                        escape(&span.text)?
                     ));
                 }
                 edits
@@ -666,8 +810,29 @@ mod tests {
     }
     #[test]
     fn indented_text_survives_export_and_reverse_edit() {
+        // Word reads indented lines as code it cannot export, so CAN never writes them;
+        // a deck that has them still reads back and takes edits in place.
         let md = "# Example\n\n    {\n\n\t\"type\": \"text\"\n\n    }\n";
-        let raw = generate(md, |_| unreachable!()).unwrap();
+        assert!(generate(md, |_| unreachable!()).is_err());
+        let mut p = Package::read_as(
+            &generate("# Example\n\nA\n\nB\n", |_| unreachable!()).unwrap(),
+            PPTX,
+        )
+        .unwrap();
+        change(
+            &mut p,
+            "ppt/slides/slide1.xml",
+            "<a:t>A</a:t>",
+            "<a:t>    {</a:t>",
+        );
+        change(
+            &mut p,
+            "ppt/slides/slide1.xml",
+            "<a:t>B</a:t>",
+            "<a:t>\ttext</a:t>",
+        );
+        let raw = zip_parts(&p.parts).unwrap();
+        let md = "# Example\n\n    {\n\n\ttext\n";
         assert_eq!(inspect(&raw).unwrap().markdown, md);
         let changed = md.replace("text", "文字");
         let edited = patch(&raw, &changed).unwrap();

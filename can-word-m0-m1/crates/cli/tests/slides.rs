@@ -198,7 +198,7 @@ fn several_pictures_share_a_slide() {
     assert_eq!(run(root, "two.md", "two.pptx", true)["slides"], 2);
     run(root, "two.pptx", "two", true);
     let back = fs::read_to_string(root.join("two/document.md")).unwrap();
-    // Both pictures come back on slide one with their rectangles; the hidden break reads back as ---.
+    // Both pictures come back on slide one with their rectangles; the hidden break reads back.
     assert!(
         back.starts_with(
             "# 兩張\n\n![a](assets/image1.png \"can:60,150,300,200\")\n\n![b](assets/image"
@@ -206,7 +206,7 @@ fn several_pictures_share_a_slide() {
         "{back}"
     );
     assert!(
-        back.contains("\"can:500,150,300,200\")\n\n---\n\n第二頁"),
+        back.contains("\"can:500,150,300,200\")\n\n<!-- can:page -->\n\n第二頁"),
         "{back}"
     );
 }
@@ -245,7 +245,7 @@ fn invalid_sources_and_unsafe_assets_are_rejected() {
         "![](assets/../private.png)",
         "![](https://example.org/a.jpg)",
         "![](assets/missing.png)",
-        "| unsupported |",
+        "> 引文",
         "~~~\n## fake\n~~~",
         "---\nkey: value\n---",
     ] {
@@ -256,4 +256,49 @@ fn invalid_sources_and_unsafe_assets_are_rejected() {
     fs::write(root.join("bad.pptx"), "not a zip").unwrap();
     run(root, "bad.pptx", "no", false);
     assert!(!root.join("no").exists());
+}
+/// One document, one meaning: everything CAN WORD exports to Word also goes to slides and comes
+/// back as Markdown that Word reads the same way.
+#[test]
+fn word_documents_round_trip_through_slides() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    fixture(root);
+    let md = "# 論文\n\n### 小節\n\n文 ~~刪~~ <u>底</u> x<sup>2</sup> H<sub>2</sub>O [連結](https://example.org/a?b=1&c=2) <span style=\"color:#A24930\">紅</span> **粗** *斜*\n\n- 甲\n- 乙\n\n3. 丙\n4. 丁\n\n::pagebreak\n\n| 欄 | **粗** |\n| --- | --- |\n| 1 | [二](https://example.org) |\n\n<!-- can:id=p-1 -->\n第二段\n\n![圖示](assets/image1.png)\n";
+    fs::write(root.join("paper.md"), md).unwrap();
+    let word = |file: &str| {
+        let r = Command::new(env!("CARGO_BIN_EXE_canword"))
+            .current_dir(root)
+            .args(["validate", file, "--json"])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&r.stdout).contains("\"status\":\"ok\"")
+    };
+    assert!(word("paper.md"));
+    let made = run(root, "paper.md", "paper.pptx", true);
+    assert_eq!(made["slides"], 2);
+    assert_eq!(made["objects"], 10);
+    run(root, "paper.pptx", "back", true);
+    let back = fs::read_to_string(root.join("back/document.md")).unwrap();
+    for part in [
+        "# 論文\n",
+        "### 小節\n",
+        "~~刪~~",
+        "<u>底</u>",
+        "x<sup>2</sup>",
+        "H<sub>2</sub>O",
+        "[連結](https://example.org/a?b=1&c=2)",
+        "<span style=\"color:#A24930\">紅</span>",
+        "**粗** *斜*",
+        "- 甲\n",
+        "3. 丙\n\n4. 丁",
+        "<!-- can:page -->\n\n| 欄 | **粗** |\n| --- | --- |\n| 1 | [二](https://example.org) |",
+        "第二段",
+        "![圖示](assets/image1.png)",
+    ] {
+        assert!(back.contains(part), "{part}\n---\n{back}");
+    }
+    assert!(!back.contains("\n---\n"), "{back}");
+    // The Markdown read back from the slides is a Word document too.
+    assert!(word("back/document.md"), "{back}");
 }

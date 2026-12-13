@@ -7,8 +7,14 @@ fn rels(links: &[(&str, String)]) -> String {
         r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
     );
     for (i, (kind, target)) in links.iter().enumerate() {
+        // Links leave the package; their URL was checked and escaped by `link`.
+        let mode = if *kind == "hyperlink" {
+            r#" TargetMode="External""#
+        } else {
+            ""
+        };
         xml.push_str(&format!(
-            r#"<Relationship Id="rId{}" Type="{R}/{kind}" Target="{target}"/>"#,
+            r#"<Relationship Id="rId{}" Type="{R}/{kind}" Target="{target}"{mode}/>"#,
             i + 1
         ));
     }
@@ -32,15 +38,16 @@ fn theme() -> String {
 }
 fn scaffold(parts: &mut Parts, count: usize, sizes: [i64; 3]) {
     let blank = format!("<p:cSld><p:spTree>{GROUP}</p:spTree></p:cSld>");
+    // A white page in every application (Keynote draws a master without a background black).
+    let bg = r#"<p:bg><p:bgPr><a:solidFill><a:schemeClr val="bg1"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>"#;
     // Custom style sizes are named on the master so they read back even without matching text.
-    let master = if sizes == can_conversion::SIZES {
-        blank.clone()
+    let name = if sizes == can_conversion::SIZES {
+        String::new()
     } else {
         let [h1, h2, body] = sizes;
-        format!(
-            r#"<p:cSld name="{STYLE}h1={h1} h2={h2} body={body}"><p:spTree>{GROUP}</p:spTree></p:cSld>"#
-        )
+        format!(r#" name="{STYLE}h1={h1} h2={h2} body={body}""#)
     };
+    let master = format!("<p:cSld{name}>{bg}<p:spTree>{GROUP}</p:spTree></p:cSld>");
     part(
         parts,
         "_rels/.rels",
@@ -150,6 +157,121 @@ pub(crate) const AUTO: &str = "CAN:image";
 /// Pictures the user placed; import records their position in the Markdown.
 pub(crate) const PLACED: &str = "CAN:placed";
 
+/// Text CAN writes in its own colour; other colours come from the Markdown.
+pub(crate) const INK: &str = "172927";
+
+/// Web and mail links become hyperlinks; anything else stays plain text.
+fn link(url: &str) -> Option<String> {
+    let lower = url.to_ascii_lowercase();
+    (["http://", "https://", "mailto:"]
+        .iter()
+        .any(|p| lower.starts_with(p))
+        && url.len() <= 2048
+        && !url.chars().any(char::is_control))
+    .then(|| escape(url).ok())
+    .flatten()
+}
+
+/// Runs for formatted text. A heading is bold throughout; "\n" is a line break.
+fn runs_xml(
+    spans: &[can_conversion::Span],
+    size: i64,
+    bold_all: bool,
+    links: &mut Vec<(&'static str, String)>,
+) -> Result<String> {
+    let sz = size * 100;
+    let mut out = String::new();
+    for span in spans {
+        let b = u8::from(bold_all || span.bold);
+        let mut attrs = format!(r#"lang="zh-TW" sz="{sz}" b="{b}""#);
+        if span.italic {
+            attrs.push_str(r#" i="1""#);
+        }
+        if span.underline {
+            attrs.push_str(r#" u="sng""#);
+        }
+        if span.strike {
+            attrs.push_str(r#" strike="sngStrike""#);
+        }
+        if span.sup {
+            attrs.push_str(r#" baseline="30000""#);
+        } else if span.sub {
+            attrs.push_str(r#" baseline="-25000""#);
+        }
+        let color = span.color.map_or(INK.to_string(), |c| format!("{c:06X}"));
+        let mut hlink = String::new();
+        if let Some(target) = span.link.as_deref().and_then(link) {
+            links.push(("hyperlink", target));
+            hlink = format!(r#"<a:hlinkClick r:id="rId{}"/>"#, links.len());
+        }
+        let props = format!(
+            r#"<a:rPr {attrs}><a:solidFill><a:srgbClr val="{color}"/></a:solidFill><a:latin typeface="Arial"/><a:ea typeface="PingFang SC"/>{hlink}</a:rPr>"#
+        );
+        for (k, piece) in span.text.split('\n').enumerate() {
+            if k > 0 {
+                out.push_str(&format!("<a:br>{props}</a:br>"));
+            }
+            if !piece.is_empty() {
+                out.push_str(&format!("<a:r>{props}<a:t>{}</a:t></a:r>", escape(piece)?));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// A Word table as a PowerPoint table: thin rules, the header row on a light fill.
+fn table_xml(
+    id: usize,
+    block: &can_conversion::Block<'_>,
+    links: &mut Vec<(&'static str, String)>,
+) -> Result<String> {
+    let cols = block.cells.iter().map(Vec::len).max().unwrap_or(0);
+    let rows = block.cells.len();
+    if cols == 0 || rows == 0 || cols > 64 || rows > 500 {
+        return fail("unsupported table size");
+    }
+    let width = block.width * EMU_PT;
+    let col = width / cols as i64;
+    let row_h = block.height * EMU_PT / rows as i64;
+    let rule = r#"<a:solidFill><a:srgbClr val="C9CCCB"/></a:solidFill>"#;
+    let edges: String = ["lnL", "lnR", "lnT", "lnB"]
+        .iter()
+        .map(|e| format!(r#"<a:{e} w="6350">{rule}</a:{e}>"#))
+        .collect();
+    let grid: String = (0..cols)
+        .map(|_| format!(r#"<a:gridCol w="{col}"/>"#))
+        .collect();
+    let sz = block.size * 100;
+    let mut body = String::new();
+    for (r, row) in block.cells.iter().enumerate() {
+        body.push_str(&format!(r#"<a:tr h="{row_h}">"#));
+        for c in 0..cols {
+            let text = match row.get(c) {
+                Some(spans) => runs_xml(spans, block.size, false, links)?,
+                None => String::new(),
+            };
+            let fill = if r == 0 {
+                r#"<a:solidFill><a:srgbClr val="EEEFEF"/></a:solidFill>"#
+            } else {
+                "<a:noFill/>"
+            };
+            body.push_str(&format!(r#"<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p>{text}<a:endParaRPr sz="{sz}"/></a:p></a:txBody><a:tcPr marL="68580" marR="68580" marT="34290" marB="34290">{edges}{fill}</a:tcPr></a:tc>"#));
+        }
+        body.push_str("</a:tr>");
+    }
+    Ok(format!(
+        r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="{id}" name="{TABLE}"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="{}" y="{}"/><a:ext cx="{width}" cy="{}"/></p:xfrm><a:graphic><a:graphicData uri="{TBL}"><a:tbl><a:tblPr firstRow="1"/><a:tblGrid>{grid}</a:tblGrid>{body}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>"#,
+        block.x * EMU_PT,
+        block.y * EMU_PT,
+        block.height * EMU_PT
+    ))
+}
+
+/// Tables CAN laid out from Markdown.
+pub(crate) const TABLE: &str = "CAN:table";
+pub(crate) const TBL: &str = "http://schemas.openxmlformats.org/drawingml/2006/table";
+const EMU_PT: i64 = 12700;
+
 /// 960 x 540 points. The editor can reposition every object separately.
 pub fn generate(md: &str, read: impl Fn(&Path) -> Result<Vec<u8>>) -> Result<Vec<u8>> {
     if md.len() > can_format::MAX_MARKDOWN {
@@ -171,11 +293,14 @@ pub fn generate(md: &str, read: impl Fn(&Path) -> Result<Vec<u8>>) -> Result<Vec
         let mut links = vec![("slideLayout", "../slideLayouts/slideLayout1.xml".into())];
         let mut shapes = String::new();
         for (i, block) in lines.iter().enumerate() {
-            let line = block.text;
             let id = i + 2;
+            if block.role == "table" {
+                shapes.push_str(&table_xml(id, block, &mut links)?);
+                continue;
+            }
             if block.role == "image" {
-                let can_conversion::Image { alt, path, place } =
-                    can_conversion::image(line).ok_or("invalid Markdown image")?;
+                let picture = block.picture.as_ref().ok_or("invalid Markdown image")?;
+                let (alt, path) = (picture.alt.as_str(), picture.path.as_str());
                 if !path.starts_with("assets/")
                     || path.contains(['\\', ':', '%', '(', ')'])
                     || path.split('/').any(|s| matches!(s, "" | "." | ".."))
@@ -194,7 +319,7 @@ pub fn generate(md: &str, read: impl Fn(&Path) -> Result<Vec<u8>>) -> Result<Vec
                     ("jpg", jpeg(&bytes)?)
                 };
                 // Several pictures on one slide each get their own part and relationship.
-                let pictures = links.len() - 1;
+                let pictures = links.iter().filter(|l| l.0 == "image").count();
                 let file = if pictures == 0 {
                     format!("media/image{num}.{ext}")
                 } else {
@@ -212,22 +337,29 @@ pub fn generate(md: &str, read: impl Fn(&Path) -> Result<Vec<u8>>) -> Result<Vec
                 if cw == 0 || ch == 0 {
                     return fail("unsupported image aspect ratio");
                 }
-                // A placed picture keeps exactly the rectangle stored in the Markdown.
-                let g = match place {
-                    Some([x, y, w, h]) => geometry(x, y, w, h),
-                    None => geometry(left + (mw - cw) / 2, top + (mh - ch) / 2, cw, ch),
+                // A placed picture keeps exactly its rectangle on the slide.
+                let g = if block.placed {
+                    geometry(left, top, mw, mh)
+                } else {
+                    geometry(left + (mw - cw) / 2, top + (mh - ch) / 2, cw, ch)
                 };
                 let alt = escape(alt)?;
-                let kind = if place.is_some() { PLACED } else { AUTO };
+                let kind = if block.placed { PLACED } else { AUTO };
                 shapes.push_str(&format!(r#"<p:pic><p:nvPicPr><p:cNvPr id="{id}" name="{kind}" descr="{alt}"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>{g}</p:spPr></p:pic>"#));
                 continue;
             }
-            let (role, text, size) = (block.role, block.text, block.size);
-            if text.trim().is_empty() || text.contains("![") {
-                return fail("empty block or inline picture; put a picture on its own line");
+            let (role, size) = (block.role, block.size);
+            if block.spans.iter().all(|s| s.text.trim().is_empty()) {
+                return fail("empty block");
             }
             let title = role.starts_with('h');
             let free = if block.placed { "@" } else { "" };
+            // Word heading levels 3–6 keep their level in the name.
+            let name = if role == "h3" {
+                format!("h{}", block.level.clamp(3, 6))
+            } else {
+                role.to_string()
+            };
             let g = geometry(block.x, block.y, block.width, block.height);
             let bullets = match role {
                 "list" => {
@@ -240,15 +372,8 @@ pub fn generate(md: &str, read: impl Fn(&Path) -> Result<Vec<u8>>) -> Result<Vec
                 _ => "<a:pPr><a:buNone/></a:pPr>".into(),
             };
             let sz = size * 100;
-            // Bold and italic become separate runs; headings are bold throughout.
-            let mut runs = String::new();
-            for (part, bold, italic) in can_conversion::runs(text) {
-                let b = u8::from(title || bold);
-                let i = if italic { r#" i="1""# } else { "" };
-                let txt = escape(part)?;
-                runs.push_str(&format!(r#"<a:r><a:rPr lang="zh-TW" sz="{sz}" b="{b}"{i}><a:solidFill><a:srgbClr val="172927"/></a:solidFill><a:latin typeface="Arial"/><a:ea typeface="PingFang SC"/></a:rPr><a:t>{txt}</a:t></a:r>"#));
-            }
-            shapes.push_str(&format!(r#"<p:sp><p:nvSpPr><p:cNvPr id="{id}" name="CAN:{role}{free}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>{g}<a:noFill/><a:ln><a:noFill/></a:ln></p:spPr><p:txBody><a:bodyPr lIns="0" tIns="0" rIns="0" bIns="0" wrap="square"><a:noAutofit/></a:bodyPr><a:lstStyle/><a:p>{bullets}{runs}<a:endParaRPr sz="{sz}"/></a:p></p:txBody></p:sp>"#));
+            let runs = runs_xml(&block.spans, size, title, &mut links)?;
+            shapes.push_str(&format!(r#"<p:sp><p:nvSpPr><p:cNvPr id="{id}" name="CAN:{name}{free}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>{g}<a:noFill/><a:ln><a:noFill/></a:ln></p:spPr><p:txBody><a:bodyPr lIns="0" tIns="0" rIns="0" bIns="0" wrap="square"><a:noAutofit/></a:bodyPr><a:lstStyle/><a:p>{bullets}{runs}<a:endParaRPr sz="{sz}"/></a:p></p:txBody></p:sp>"#));
         }
         let xml = wrap(
             "sld",

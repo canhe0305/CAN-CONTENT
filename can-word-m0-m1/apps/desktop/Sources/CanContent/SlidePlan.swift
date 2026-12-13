@@ -1,6 +1,33 @@
 import CCanEngine
 import Foundation
 
+/// A run of slide text with the marks Word gives it (from can_conversion::Span).
+struct SlideSpan: Decodable, Equatable {
+    var text: String
+    var bold = false, italic = false, strike = false, underline = false, sup = false, sub = false
+    /// 0xRRGGBB.
+    var color: Int? = nil
+    var link: String? = nil
+    private enum CodingKeys: String, CodingKey { case text, bold, italic, strike, underline, sup, sub, color, link }
+    init(text: String) { self.text = text }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        text = try c.decode(String.self, forKey: .text)
+        bold = try c.decodeIfPresent(Bool.self, forKey: .bold) ?? false
+        italic = try c.decodeIfPresent(Bool.self, forKey: .italic) ?? false
+        strike = try c.decodeIfPresent(Bool.self, forKey: .strike) ?? false
+        underline = try c.decodeIfPresent(Bool.self, forKey: .underline) ?? false
+        sup = try c.decodeIfPresent(Bool.self, forKey: .sup) ?? false
+        sub = try c.decodeIfPresent(Bool.self, forKey: .sub) ?? false
+        color = try c.decodeIfPresent(Int.self, forKey: .color)
+        link = try c.decodeIfPresent(String.self, forKey: .link)
+    }
+}
+
+struct SlidePicture: Decodable, Equatable {
+    let alt, path: String
+}
+
 struct SlideBlock: Decodable, Identifiable {
     let line, source, start, length: Int
     let role, text: String
@@ -9,8 +36,17 @@ struct SlideBlock: Decodable, Identifiable {
     var placed: Bool = false
     /// The number of an ordered list item, 0 otherwise.
     var number: Int = 0
+    /// Word heading level 1–6, 0 for other blocks.
+    var level: Int = 0
+    /// The text as Word formats it; the slide draws these instead of reading Markdown itself.
+    var spans: [SlideSpan] = []
+    /// Table cells as runs; the first row is the header.
+    var cells: [[[SlideSpan]]] = []
+    /// Shown on the slide but changed only in Word (tables, Word image directives).
+    var fixed: Bool = false
+    var picture: SlidePicture? = nil
     var id: Int { line }
-    private enum CodingKeys: String, CodingKey { case line, source, start, length, role, text, x, y, width, height, size, placed, number }
+    private enum CodingKeys: String, CodingKey { case line, source, start, length, role, text, x, y, width, height, size, placed, number, level, spans, cells, fixed, picture }
     init(line: Int, source: Int, start: Int, length: Int, role: String, text: String,
          x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat, size: CGFloat, placed: Bool = false) {
         (self.line, self.source, self.start, self.length, self.role, self.text) = (line, source, start, length, role, text)
@@ -26,9 +62,18 @@ struct SlideBlock: Decodable, Identifiable {
                   size: try c.decode(CGFloat.self, forKey: .size),
                   placed: try c.decodeIfPresent(Bool.self, forKey: .placed) ?? false)
         number = try c.decodeIfPresent(Int.self, forKey: .number) ?? 0
+        level = try c.decodeIfPresent(Int.self, forKey: .level) ?? 0
+        spans = try c.decodeIfPresent([SlideSpan].self, forKey: .spans) ?? []
+        cells = try c.decodeIfPresent([[[SlideSpan]]].self, forKey: .cells) ?? []
+        fixed = try c.decodeIfPresent(Bool.self, forKey: .fixed) ?? false
+        picture = try c.decodeIfPresent(SlidePicture.self, forKey: .picture)
     }
     var end: Int { start + length }
+    /// h1 and h2 open slides; Word headings 3–6 sit inside one.
     var heading: Bool { role == "h1" || role == "h2" }
+    var bold: Bool { role.hasPrefix("h") }
+    var imagePath: String? { picture?.path }
+    var runs: [SlideSpan] { spans.isEmpty ? [SlideSpan(text: text)] : spans }
 }
 
 struct SlidePlan: Decodable {
@@ -87,7 +132,7 @@ extension DemoWorkspace {
     var activeSlide: Int { slidePlan.page(at: selection.location) }
 
     func editSlide(_ field: SlideBlock, value: String, page: Int, document expected: UUID) {
-        guard canWrite, expected == document, field.role != "image",
+        guard canWrite, expected == document, field.role != "image", !field.fixed,
               let live = slidePlan.fields(page).first(where: { $0.line == field.line && $0.role == field.role }),
               live.start == field.start,
               let range = Range(NSRange(location: live.start, length: live.length), in: draft),
@@ -106,7 +151,7 @@ extension DemoWorkspace {
     /// Store a free position for an object, in points on the 960 × 540 slide; nil returns it to the
     /// automatic layout. Pictures keep it in the image title, text in a trailing `<!-- can:… -->`.
     func placeObject(_ field: SlideBlock, at rect: CGRect?, document expected: UUID) {
-        guard canWrite, expected == document, field.length > 0,
+        guard canWrite, expected == document, field.length > 0, !field.fixed,
               let range = Range(NSRange(location: field.start, length: field.length), in: draft),
               draft[range].utf8.elementsEqual(field.text.utf8) else { return }
         let before = slidePlan
@@ -140,12 +185,13 @@ extension DemoWorkspace {
     /// Move an object's line to the end of the previous or next slide. Headings define slides and stay.
     func moveObject(_ field: SlideBlock, from page: Int, by delta: Int, document expected: UUID) {
         let target = page + delta
-        guard canWrite, expected == document, field.length > 0, !field.heading,
+        guard canWrite, expected == document, field.length > 0, !field.heading, !field.fixed,
               slidePlan.pages.indices.contains(page), slidePlan.pages.indices.contains(target),
               slidePlan.pages[page].contains(where: { $0.line == field.line && $0.start == field.start }),
               let anchor = slidePlan.pages[target].last(where: { $0.line != field.line }) else { return }
         let source = draft as NSString
-        var cut = source.lineRange(for: NSRange(location: field.start, length: 0))
+        // The whole block, which may run over several lines (one Word paragraph).
+        var cut = source.lineRange(for: NSRange(location: field.source, length: max(0, field.end - field.source)))
         var text = source.substring(with: cut).trimmingCharacters(in: .newlines)
         // An automatic picture joining a slide that already has one becomes placed, so both stay together.
         if field.role == "image", !field.placed, slidePlan.pages[target].contains(where: { $0.role == "image" }),
@@ -183,7 +229,7 @@ extension DemoWorkspace {
     /// The picture fitted inside its automatic box, or its placed rectangle, in slide points.
     func fittedRect(_ block: SlideBlock) -> CGRect {
         let box = CGRect(x: block.x, y: block.y, width: block.width, height: block.height)
-        guard !block.placed, let size = DraftImages.path(block.text).flatMap({ media.image($0) })?.size,
+        guard !block.placed, let size = block.imagePath.flatMap({ media.image($0) })?.size,
               size.width > 0, size.height > 0 else { return box }
         let w = min(box.width, box.height * size.width / size.height), h = w * size.height / size.width
         return CGRect(x: box.midX - w / 2, y: box.midY - h / 2, width: w, height: h)

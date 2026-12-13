@@ -617,6 +617,24 @@ fn apply_table_meta(table: &mut Table, meta: &TableMeta, text_width_emu: i64) {
     }
 }
 
+/// One paragraph of inline Markdown, read exactly as the DOCX projection reads it, so other
+/// views (slides) show the same marks as Word. None when the text is not one paragraph of
+/// supported inline content.
+pub fn inline_content(text: &str) -> Option<Vec<Inline>> {
+    if extensions::has_inline_directive(text) {
+        return None;
+    }
+    let events: Vec<_> = markdown_parser(text).collect();
+    match (events.first(), events.last()) {
+        (Some(Event::Start(Tag::Paragraph)), Some(Event::End(TagEnd::Paragraph)))
+            if events.len() >= 2 =>
+        {
+            inlines(&events[1..events.len() - 1])
+        }
+        _ => None,
+    }
+}
+
 fn markdown_parser(source: &str) -> Parser<'_> {
     let options = Options::ENABLE_TABLES
         | Options::ENABLE_TASKLISTS

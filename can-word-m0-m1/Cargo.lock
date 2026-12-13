@@ -80,6 +80,7 @@ dependencies = [
 name = "can-conversion"
 version = "0.1.0"
 dependencies = [
+ "can-format",
  "serde",
 ]
 
