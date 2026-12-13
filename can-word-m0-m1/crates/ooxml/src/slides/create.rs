@@ -208,6 +208,7 @@ pub fn generate(md: &str, read: impl Fn(&Path) -> Result<Vec<u8>>) -> Result<Vec
                 return fail("empty block or inline picture; put a picture on its own line");
             }
             let title = role.starts_with('h');
+            let free = if block.placed { "@" } else { "" };
             let g = geometry(block.x, block.y, block.width, block.height);
             let bullets = if role == "list" {
                 r#"<a:pPr marL="285750" indent="-228600"><a:buChar char="•"/></a:pPr>"#
@@ -217,7 +218,7 @@ pub fn generate(md: &str, read: impl Fn(&Path) -> Result<Vec<u8>>) -> Result<Vec
             let b = u8::from(title);
             let sz = size * 100;
             let txt = escape(text)?;
-            shapes.push_str(&format!(r#"<p:sp><p:nvSpPr><p:cNvPr id="{id}" name="CAN:{role}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>{g}<a:noFill/><a:ln><a:noFill/></a:ln></p:spPr><p:txBody><a:bodyPr lIns="0" tIns="0" rIns="0" bIns="0" wrap="square"><a:noAutofit/></a:bodyPr><a:lstStyle/><a:p>{bullets}<a:r><a:rPr lang="zh-TW" sz="{sz}" b="{b}"><a:solidFill><a:srgbClr val="172927"/></a:solidFill><a:latin typeface="Arial"/><a:ea typeface="PingFang SC"/></a:rPr><a:t>{txt}</a:t></a:r><a:endParaRPr sz="{sz}"/></a:p></p:txBody></p:sp>"#));
+            shapes.push_str(&format!(r#"<p:sp><p:nvSpPr><p:cNvPr id="{id}" name="CAN:{role}{free}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>{g}<a:noFill/><a:ln><a:noFill/></a:ln></p:spPr><p:txBody><a:bodyPr lIns="0" tIns="0" rIns="0" bIns="0" wrap="square"><a:noAutofit/></a:bodyPr><a:lstStyle/><a:p>{bullets}<a:r><a:rPr lang="zh-TW" sz="{sz}" b="{b}"><a:solidFill><a:srgbClr val="172927"/></a:solidFill><a:latin typeface="Arial"/><a:ea typeface="PingFang SC"/></a:rPr><a:t>{txt}</a:t></a:r><a:endParaRPr sz="{sz}"/></a:p></p:txBody></p:sp>"#));
         }
         let xml = wrap(
             "sld",

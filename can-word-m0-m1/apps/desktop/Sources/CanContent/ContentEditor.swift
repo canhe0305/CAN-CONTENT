@@ -125,6 +125,14 @@ private final class DropEditor: NSTextView {
         storage.setAttributes(attributes, range: NSRange(location: 0, length: storage.length))
         for page in plan.pages {
             for b in page where b.end <= storage.length {
+                if b.placed && b.role != "image" {
+                    // The slide position comment stays in the text but out of the way.
+                    var end = NSMaxRange((storage.string as NSString).lineRange(for: NSRange(location: b.end, length: 0)))
+                    while end > b.end, let c = Unicode.Scalar((storage.string as NSString).character(at: end - 1)),
+                          c == "\n" || c == "\r" { end -= 1 }
+                    storage.addAttributes([.foregroundColor: NSColor.tertiaryLabelColor, .font: NSFont.systemFont(ofSize: 9)],
+                                          range: NSRange(location: b.end, length: end - b.end))
+                }
                 if b.heading || b.role == "list" {
                     let prefix = b.start - b.source
                     let marker = NSRange(location: b.start - prefix, length: prefix)

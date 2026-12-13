@@ -43,28 +43,69 @@ pub struct Object {
     pub rect: Option<[i64; 4]>,
     range: Option<Range<usize>>,
     frame: Option<Frame>,
+    image: bool,
 }
-/// Where a picture's position lives in the slide XML, so a move can be written back.
+/// Where an object's position lives in the slide XML, so a move can be written back.
 #[derive(Debug)]
 struct Frame {
     off: Range<usize>,
     ext: Range<usize>,
-    /// The `CAN:image` name, renamed when the picture becomes placed.
-    auto: Option<Range<usize>>,
+    /// A CAN name for an automatic object and the name it takes once placed.
+    rename: Option<(Range<usize>, String)>,
+}
+/// Text boxes CAN placed carry this suffix on their `CAN:role` name.
+const FREE: char = '@';
+fn placed_name(name: &str, image: bool) -> Option<String> {
+    if image {
+        (name == create::AUTO).then(|| create::PLACED.into())
+    } else {
+        (name.starts_with("CAN:") && !name.ends_with(FREE)).then(|| format!("{name}{FREE}"))
+    }
 }
 const EMU: i64 = 12700;
 fn points(rect: [i64; 4]) -> [i64; 4] {
     rect.map(|v| (v as f64 / EMU as f64).round() as i64)
 }
-fn frame(shape: Node<'_, '_>, name: Option<roxmltree::Attribute<'_, '_>>) -> Option<Frame> {
+fn frame(
+    shape: Node<'_, '_>,
+    name: Option<roxmltree::Attribute<'_, '_>>,
+    image: bool,
+) -> Option<Frame> {
     let xf = child(child(shape, P, "spPr")?, A, "xfrm")?;
     Some(Frame {
         off: child(xf, A, "off")?.range(),
         ext: child(xf, A, "ext")?.range(),
-        auto: name
-            .filter(|n| n.value() == create::AUTO)
-            .map(|n| n.range_value()),
+        rename: name.and_then(|n| Some((n.range_value(), placed_name(n.value(), image)?))),
     })
+}
+/// Rewrite only a:off and a:ext (keeping rotation and flips), and mark a CAN object as placed.
+fn move_frame(
+    changes: &mut Vec<(Range<usize>, String)>,
+    source: &[u8],
+    frame: &Frame,
+    [x, y, w, h]: [i64; 4],
+) -> Result<()> {
+    let source = std::str::from_utf8(source).map_err(|_| "invalid slide XML")?;
+    let tag = |r: &Range<usize>| -> String {
+        source[r.start + 1..r.end]
+            .split(|c: char| c.is_whitespace() || c == '/' || c == '>')
+            .next()
+            .unwrap_or_default()
+            .to_string()
+    };
+    if let Some((range, name)) = &frame.rename {
+        changes.push((range.clone(), name.clone()));
+    }
+    let (off, ext) = (tag(&frame.off), tag(&frame.ext));
+    changes.push((
+        frame.off.clone(),
+        format!(r#"<{off} x="{}" y="{}"/>"#, x * EMU, y * EMU),
+    ));
+    changes.push((
+        frame.ext.clone(),
+        format!(r#"<{ext} cx="{}" cy="{}"/>"#, w * EMU, h * EMU),
+    ));
+    Ok(())
 }
 impl Object {
     pub fn editable(&self) -> bool {
@@ -172,7 +213,6 @@ fn project(p: &Package) -> Result<Projection> {
             }
             let name = nv.attribute("name").unwrap_or_default();
             let mut range = None;
-            let mut place = None;
             let mut prefix = "";
             let value = if image {
                 let Some(rid) = shape
@@ -219,7 +259,6 @@ fn project(p: &Package) -> Result<Projection> {
                         can_conversion::image(&can_conversion::image_line("", "p", Some(*r)))
                             .is_some()
                     });
-                place = frame(shape, nv.attribute_node("name"));
                 can_conversion::image_line(&alt, path, at)
             } else {
                 let Some(body) = child(shape, P, "txBody") else {
@@ -273,14 +312,28 @@ fn project(p: &Package) -> Result<Projection> {
                     .descendants()
                     .find(|n| n.has_tag_name((P, "ph")))
                     .and_then(|n| n.attribute("type"));
-                prefix = match (name, ph) {
+                let base = name.trim_end_matches(FREE);
+                prefix = match (base, ph) {
                     ("CAN:h1", _) | (_, Some("ctrTitle")) => "# ",
                     ("CAN:h2", _) | (_, Some("title")) => "## ",
                     ("CAN:list", _) => "- ",
                     _ => "",
                 };
-                text.replace("\r\n", "\n").replace('\r', "\n")
+                let mut text = text.replace("\r\n", "\n").replace('\r', "\n");
+                // Text CAN laid out follows the plan; placed or foreign boxes keep their frame.
+                let free = !name.starts_with("CAN:") || name.ends_with(FREE);
+                if let Some(at) = rect(shape)
+                    .map(points)
+                    .filter(|_| free && !text.contains('\n'))
+                {
+                    let mark = can_conversion::marker_text(at);
+                    if can_conversion::marker(&format!("x{mark}")).1.is_some() {
+                        text.push_str(&mark);
+                    }
+                }
+                text
             };
+            let place = frame(shape, nv.attribute_node("name"), image);
             if first && page > 1 && !prefix.starts_with('#') {
                 out.markdown.push_str("---\n\n");
                 line += 2;
@@ -295,6 +348,7 @@ fn project(p: &Package) -> Result<Projection> {
                 rect: rect(shape),
                 range,
                 frame: place,
+                image,
             });
             out.markdown.push_str(prefix);
             out.markdown.push_str(&value);
@@ -349,51 +403,46 @@ pub fn patch(raw: &[u8], md: &str) -> Result<Vec<u8>> {
         if old[i] == new[i] {
             continue;
         }
-        if let Some(frame) = &obj.frame {
+        let source = &package.parts[&obj.part];
+        if obj.image {
             let (Some(was), Some(now)) =
                 (can_conversion::image(old[i]), can_conversion::image(new[i]))
             else {
                 return fail("a picture line can only change its position");
             };
-            let Some([x, y, w, h]) = now.place else {
+            let Some(place) = now.place else {
                 return fail("picture position reset requires a new presentation");
             };
             if (was.alt, was.path) != (now.alt, now.path) {
                 return fail("replacing a picture requires a new presentation");
             }
-            let source =
-                std::str::from_utf8(&package.parts[&obj.part]).map_err(|_| "invalid slide XML")?;
-            let tag = |r: &Range<usize>| -> String {
-                source[r.start + 1..r.end]
-                    .split(|c: char| c.is_whitespace() || c == '/' || c == '>')
-                    .next()
-                    .unwrap_or_default()
-                    .to_string()
-            };
-            let changes = edits.entry(&obj.part).or_default();
-            if let Some(name) = &frame.auto {
-                changes.push((name.clone(), create::PLACED.into()));
-            }
-            changes.push((
-                frame.off.clone(),
-                format!(r#"<{} x="{}" y="{}"/>"#, tag(&frame.off), x * EMU, y * EMU),
-            ));
-            changes.push((
-                frame.ext.clone(),
-                format!(
-                    r#"<{} cx="{}" cy="{}"/>"#,
-                    tag(&frame.ext),
-                    w * EMU,
-                    h * EMU
-                ),
-            ));
+            let frame = obj
+                .frame
+                .as_ref()
+                .ok_or("picture position comes from the layout")?;
+            move_frame(edits.entry(&obj.part).or_default(), source, frame, place)?;
+            continue;
+        }
+        let ((was, old_place), (now, new_place)) = (
+            can_conversion::marker(old[i]),
+            can_conversion::marker(new[i]),
+        );
+        if old_place != new_place {
+            let place = new_place.ok_or("text position reset requires a new presentation")?;
+            let frame = obj
+                .frame
+                .as_ref()
+                .ok_or("text position comes from the layout")?;
+            move_frame(edits.entry(&obj.part).or_default(), source, frame, place)?;
+        }
+        if was == now {
             continue;
         }
         let range = obj
             .range
             .clone()
             .ok_or("complex text or picture cannot be edited in place")?;
-        let text = new[i]
+        let text = now
             .strip_prefix(&obj.prefix)
             .filter(|t| !t.trim().is_empty())
             .ok_or("changed block type or empty text")?;

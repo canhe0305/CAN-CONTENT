@@ -96,22 +96,74 @@ extension DemoWorkspace {
         selection = NSRange(location: live.start + replacement.utf16.count, length: 0)
     }
 
-    /// Store a free position for a picture, in points on the 960 × 540 slide. nil returns it to the automatic layout.
-    func placeImage(_ field: SlideBlock, at rect: CGRect?, document expected: UUID) {
-        guard canWrite, expected == document, field.role == "image",
+    /// Store a free position for an object, in points on the 960 × 540 slide; nil returns it to the
+    /// automatic layout. Pictures keep it in the image title, text in a trailing `<!-- can:… -->`.
+    func placeObject(_ field: SlideBlock, at rect: CGRect?, document expected: UUID) {
+        guard canWrite, expected == document, field.length > 0,
               let range = Range(NSRange(location: field.start, length: field.length), in: draft),
-              draft[range].utf8.elementsEqual(field.text.utf8),
-              let parts = DraftImages.parts(field.text) else { return }
+              draft[range].utf8.elementsEqual(field.text.utf8) else { return }
         let place = rect.map { r -> [Int] in
             let w = Int(r.width.rounded()).clamped(8, 3840), h = Int(r.height.rounded()).clamped(8, 2160)
-            // Keep at least a corner on the slide so the picture can always be grabbed again.
+            // Keep at least a corner on the slide so the object can always be grabbed again.
             return [Int(r.minX.rounded()).clamped(24 - w, 936), Int(r.minY.rounded()).clamped(24 - h, 516), w, h]
         }
-        let line = DraftImages.line(alt: parts.alt, path: parts.path, place: place)
-        guard line != field.text else { return }
-        draft.replaceSubrange(range, with: line)
-        selection = NSRange(location: field.start, length: line.utf16.count)
-        message = place == nil ? "圖片已回到自動版式" : "已移動圖片 · ⌘S 儲存"
+        if field.role == "image" {
+            guard let parts = DraftImages.parts(field.text) else { return }
+            let line = DraftImages.line(alt: parts.alt, path: parts.path, place: place)
+            guard line != field.text else { return }
+            draft.replaceSubrange(range, with: line)
+            selection = NSRange(location: field.start, length: line.utf16.count)
+        } else {
+            // The marker sits between the text and the end of its line.
+            let source = draft as NSString
+            var end = NSMaxRange(source.lineRange(for: NSRange(location: field.start, length: 0)))
+            while end > field.end, let c = Unicode.Scalar(source.character(at: end - 1)), c == "\n" || c == "\r" { end -= 1 }
+            let marker = place.map { " <!-- can:\($0[0]),\($0[1]),\($0[2]),\($0[3]) -->" } ?? ""
+            let span = NSRange(location: field.end, length: end - field.end)
+            guard source.substring(with: span) != marker else { return }
+            draft = source.replacingCharacters(in: span, with: marker)
+            selection = NSRange(location: field.end, length: 0)
+        }
+        message = place == nil ? "已回到自動版式" : "已移動 · ⌘S 儲存"
+    }
+
+    /// Move an object's line to the end of the previous or next slide. Headings define slides and stay.
+    func moveObject(_ field: SlideBlock, from page: Int, by delta: Int, document expected: UUID) {
+        let target = page + delta
+        guard canWrite, expected == document, field.length > 0, !field.heading,
+              slidePlan.pages.indices.contains(page), slidePlan.pages.indices.contains(target),
+              slidePlan.pages[page].contains(where: { $0.line == field.line && $0.start == field.start }),
+              let anchor = slidePlan.pages[target].last(where: { $0.line != field.line }) else { return }
+        if field.role == "image", slidePlan.pages[target].contains(where: { $0.role == "image" }) {
+            message = "第 \(target + 1) 頁已有圖片，每頁目前只能放一張"
+            return
+        }
+        let source = draft as NSString
+        var cut = source.lineRange(for: NSRange(location: field.start, length: 0))
+        let text = source.substring(with: cut).trimmingCharacters(in: .newlines)
+        // Take one neighbouring blank line with it so paragraphs stay separated by exactly one.
+        if NSMaxRange(cut) < source.length {
+            let next = source.lineRange(for: NSRange(location: NSMaxRange(cut), length: 0))
+            if source.substring(with: next).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { cut.length += next.length }
+        }
+        var at = NSMaxRange(source.lineRange(for: NSRange(location: anchor.start, length: 0)))
+        while at > anchor.end, let c = Unicode.Scalar(source.character(at: at - 1)), c == "\n" || c == "\r" { at -= 1 }
+        let insert = "\n\n" + text
+        var next = source as String as NSString
+        var caret: Int
+        if at > cut.location {
+            next = next.replacingCharacters(in: NSRange(location: at, length: 0), with: insert) as NSString
+            next = next.replacingCharacters(in: cut, with: "") as NSString
+            caret = at + 2 - cut.length
+        } else {
+            next = next.replacingCharacters(in: cut, with: "") as NSString
+            next = next.replacingCharacters(in: NSRange(location: at, length: 0), with: insert) as NSString
+            caret = at + 2
+        }
+        draft = next as String
+        caret += field.start - cut.location
+        selection = NSRange(location: min(caret, draft.utf16.count), length: 0)
+        message = "已移到第 \(target + 1) 頁 · ⌘S 儲存"
     }
 
     func appendSlide() {

@@ -109,6 +109,41 @@ fn a_moved_picture_is_written_back_and_read_again() {
     run(root, "again/document.md", "reset.pptx", false);
 }
 #[test]
+fn a_moved_text_box_keeps_its_place_through_edits() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    fixture(root);
+    let doc = root.join("project/document.md");
+    let md = fs::read_to_string(&doc).unwrap();
+    // Move one box and rewrite its text in the same save; the other boxes stay as they were.
+    let moved = md.replace("- 照明 <通行>", "- 夜間 <照明> <!-- can:520,380,360,60 -->");
+    fs::write(&doc, &moved).unwrap();
+    assert_eq!(
+        run(root, "project/document.md", "moved.pptx", true)["operation"],
+        "patch"
+    );
+    run(root, "moved.pptx", "again", true);
+    assert_eq!(
+        moved,
+        fs::read_to_string(root.join("again/document.md")).unwrap()
+    );
+    // A new deck from the same Markdown keeps the rectangle and reads back unchanged.
+    fs::write(root.join("again/new.md"), &moved).unwrap();
+    run(root, "again/new.md", "new.pptx", true);
+    run(root, "new.pptx", "third", true);
+    assert_eq!(
+        moved,
+        fs::read_to_string(root.join("third/document.md")).unwrap()
+    );
+    // DOCX does not show the position comment.
+    let r = Command::new(env!("CARGO_BIN_EXE_canword"))
+        .current_dir(root.join("again"))
+        .args(["new", "new.md", "--out", "out.docx"])
+        .output()
+        .unwrap();
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stdout));
+}
+#[test]
 fn never_overwrite_or_lose_an_unmapped_edit() {
     let tmp = tempdir().unwrap();
     let root = tmp.path();

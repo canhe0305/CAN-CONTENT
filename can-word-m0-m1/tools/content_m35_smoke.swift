@@ -32,15 +32,39 @@ struct SlidesSmoke {
         try check(model.slidePlan.pages.count == 3 && model.slidePlan.pages[1].last?.role == "image","flow")
         // Free placement: drag a picture to a new rectangle, then store and reopen it.
         let picture = model.slidePlan.pages[1].last!
-        model.placeImage(picture,at:CGRect(x:610.4,y:-15,width:300,height:200),document:id)
+        model.placeObject(picture,at:CGRect(x:610.4,y:-15,width:300,height:200),document:id)
         let placed = model.slidePlan.pages[1].last!
         try check(placed.placed && (placed.x,placed.y,placed.width,placed.height) == (610,-15,300,200),"place image")
         try check(model.slidePlan.pages[1].first(where:{ $0.role == "list" || $0.role == "body" })?.width == 856,"text ignores placed image")
-        model.placeImage(placed,at:CGRect(x:5000,y:5000,width:300,height:200),document:id)
+        model.placeObject(placed,at:CGRect(x:5000,y:5000,width:300,height:200),document:id)
         let clamped = model.slidePlan.pages[1].last!
         try check(clamped.x == 936 && clamped.y == 516,"keep a corner on the slide")
-        model.placeImage(clamped,at:CGRect(x:600,y:40,width:300,height:200),document:UUID())
+        model.placeObject(clamped,at:CGRect(x:600,y:40,width:300,height:200),document:UUID())
         try check(model.slidePlan.pages[1].last!.x == 936,"stale document cannot move")
+        // Text boxes: place, keep the marker out of the slide text, edit, reset.
+        let item = model.slidePlan.pages[1].first(where:{ $0.role == "body" || $0.role == "list" })!
+        model.placeObject(item,at:CGRect(x:100,y:420,width:300,height:40),document:id)
+        let free = model.slidePlan.pages[1].first(where:{ $0.line == item.line })!
+        try check(free.placed && free.x == 100 && free.text == item.text && model.draft.contains(item.text + " <!-- can:100,420,300,40 -->"),"place text")
+        model.editSlide(free,value:"改字",page:1,document:id)
+        let edited = model.slidePlan.pages[1].first(where:{ $0.line == item.line })!
+        try check(edited.text == "改字" && edited.placed && edited.x == 100,"edit placed text")
+        model.placeObject(edited,at:nil,document:id)
+        try check(!model.slidePlan.pages[1].first(where:{ $0.line == item.line })!.placed,"reset text")
+        model.placeObject(model.slidePlan.pages[1].first(where:{ $0.line == item.line })!,at:CGRect(x:100,y:420,width:300,height:40),document:id)
+        // Move between slides: the line travels, its position comes along, headings stay.
+        let pagesBefore = model.slidePlan.pages.count
+        let mover = model.slidePlan.pages[1].first(where:{ $0.placed && $0.role != "image" })!
+        model.moveObject(mover,from:1,by:-1,document:id)
+        try check(model.slidePlan.pages.count == pagesBefore && model.slidePlan.pages[0].contains(where:{ $0.text == "改字" && $0.placed }),"move to previous slide")
+        try check(!model.draft.contains("\n\n\n"),"single blank line after move")
+        let back = model.slidePlan.pages[0].first(where:{ $0.text == "改字" })!
+        model.moveObject(back,from:0,by:1,document:id)
+        try check(model.slidePlan.pages[1].contains(where:{ $0.text == "改字" }),"move to next slide")
+        let heading = model.slidePlan.pages[1][0]
+        let fixed = model.draft
+        model.moveObject(heading,from:1,by:-1,document:id)
+        try check(model.draft == fixed,"headings stay")
         let original = model.draft
         try check(await model.save(),"save")
         let saved = model.snapshot!.revision.id
@@ -49,8 +73,9 @@ struct SlidesSmoke {
         try engine.exportDOCX(revision:saved,to:folder.appendingPathComponent("test.docx"))
         try engine.importFile(out,branch:"roundtrip")
         let read = try engine.inspect(branch:"roundtrip").snapshot.text
-        try check(read.contains("路燈") && read.contains("森林🌳") && SlidePlan.read(read).pages.count == 3,"pptx roundtrip")
+        try check(read.contains("改字") && read.contains("森林🌳") && SlidePlan.read(read).pages.count == 3,"pptx roundtrip")
         try check(read.contains("\"can:936,516,300,200\")") && SlidePlan.read(read).pages[1].last!.placed,"placed image roundtrip")
+        try check(read.contains("改字 <!-- can:100,420,300,40 -->"),"placed text roundtrip")
         let copy = DemoWorkspace(engine:engine)
         await copy.start()
         try check(copy.draft == original && copy.slidePlan.pages.count == 3,"reopen")
@@ -62,6 +87,6 @@ struct SlidesSmoke {
         try check(model.slidePlan.pages[0][0].text == "直接輸入","body first")
         model.appendSlide()
         try check(model.activeSlide == 1,"append")
-        print("OK · dual editing, Unicode, CRLF, list, stale document, multi-image flow, free image placement, save, reopen, DOCX, PPTX readback, new slide")
+        print("OK · dual editing, Unicode, CRLF, list, stale document, multi-image flow, free image and text placement, moving between slides, save, reopen, DOCX, PPTX readback, new slide")
     }
 }

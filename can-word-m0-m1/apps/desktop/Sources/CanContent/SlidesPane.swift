@@ -55,11 +55,22 @@ private struct SlideCard: View {
                     ZStack(alignment: .topLeading) {
                         ForEach(blocks) { field in
                             if field.role == "image" {
-                                SlideImage(model: model, block: field, scale: scale, document: document)
+                                let picture = DraftImages.path(field.text).flatMap { model.media.image($0) }
+                                FreeObject(model: model, block: field, page: page, document: document, scale: scale,
+                                           base: fitted(field, picture?.size), picture: true) { _ in
+                                    if let picture {
+                                        Image(nsImage: picture).resizable().interpolation(.medium)
+                                    } else {
+                                        Label("圖片未載入", systemImage: "photo").foregroundStyle(muted)
+                                            .frame(maxWidth: .infinity, maxHeight: .infinity).background(shell)
+                                    }
+                                }
                             } else {
-                                object(field, scale: scale)
-                                    .frame(width: field.width * scale, height: field.height * scale, alignment: .topLeading)
-                                    .offset(x: field.x * scale, y: field.y * scale)
+                                FreeObject(model: model, block: field, page: page, document: document, scale: scale,
+                                           base: CGRect(x: field.x, y: field.y, width: field.width, height: field.height),
+                                           picture: false) { _ in
+                                    object(field, scale: scale)
+                                }
                             }
                         }
                     }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -104,71 +115,112 @@ private struct SlideCard: View {
     }
 }
 
-/// A picture is a free object on the slide: drag to move, drag the corner to resize.
-/// The rectangle is written to the Markdown only when the gesture ends.
-private struct SlideImage: View {
+/// The picture fitted inside its automatic box, or its placed rectangle.
+private func fitted(_ block: SlideBlock, _ size: CGSize?) -> CGRect {
+    let box = CGRect(x: block.x, y: block.y, width: block.width, height: block.height)
+    guard !block.placed, let size, size.width > 0, size.height > 0 else { return box }
+    let w = min(box.width, box.height * size.width / size.height), h = w * size.height / size.width
+    return CGRect(x: box.midX - w / 2, y: box.midY - h / 2, width: w, height: h)
+}
+
+/// Any object on a slide behaves like a canvas item. Pictures move by dragging their body and
+/// keep their aspect ratio; text boxes move by the grip on their left and change width on the right,
+/// so typing and selecting text still work. Releasing beyond the top or bottom edge moves the
+/// object to the previous or next slide. The Markdown changes only when a gesture ends.
+private struct FreeObject<Content: View>: View {
     @Bindable var model: DemoWorkspace
     let block: SlideBlock
-    let scale: CGFloat
+    let page: Int
     let document: UUID
+    let scale: CGFloat
+    let base: CGRect
+    let picture: Bool
+    @ViewBuilder let content: (CGSize) -> Content
     @State private var move = CGSize.zero
     @State private var grow: CGFloat = 0
     @State private var hovering = false
 
     var body: some View {
-        let image = DraftImages.path(block.text).flatMap { model.media.image($0) }
-        let base = rect(image)
-        let width = max(16, base.width + grow), height = base.height * width / max(1, base.width)
+        let width = max(picture ? 16 : 40, base.width + grow)
+        let height = picture ? base.height * width / max(1, base.width) : base.height
         let live = CGRect(x: base.minX + move.width, y: base.minY + move.height, width: width, height: height)
-        let selected = model.selection.location == block.start && model.selection.length == block.length
-        Group {
-            if let image {
-                Image(nsImage: image).resizable().interpolation(.medium)
-            } else {
-                Label("圖片未載入", systemImage: "photo").foregroundStyle(muted)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity).background(shell)
+        let real = block.length > 0 && model.canWrite
+        let selected = model.selection.location == block.start && model.selection.length == block.length && picture
+        let show = real && (selected || hovering || move != .zero || grow != 0)
+        content(live.size)
+            .frame(width: live.width * scale, height: live.height * scale, alignment: .topLeading)
+            .overlay(Rectangle().stroke(green.opacity(picture ? 1 : 0.5), style: StrokeStyle(lineWidth: 1, dash: picture ? [] : [4, 3]))
+                .opacity(show ? 1 : 0).allowsHitTesting(false))
+            .overlay(alignment: picture ? .bottomTrailing : .trailing) {
+                if show {
+                    handle(picture ? "arrow.up.left.and.arrow.down.right" : "arrow.left.and.right")
+                        .offset(x: 7, y: picture ? 7 : 0)
+                        .gesture(DragGesture(minimumDistance: 1)
+                            .onChanged { grow = $0.translation.width / scale }
+                            .onEnded { _ in commit(live) })
+                        .help(picture ? "拖動調整大小" : "拖動調整寬度")
+                }
             }
-        }
-        .frame(width: live.width * scale, height: live.height * scale)
-        .overlay(Rectangle().stroke(green, lineWidth: 1.5).opacity(selected || hovering ? 1 : 0))
-        .overlay(alignment: .bottomTrailing) {
-            if model.canWrite && (selected || hovering) {
-                Rectangle().fill(.white).overlay(Rectangle().stroke(green, lineWidth: 1.5))
-                    .frame(width: 10, height: 10).offset(x: 5, y: 5)
-                    .gesture(DragGesture(minimumDistance: 1)
-                        .onChanged { grow = $0.translation.width / scale }
-                        .onEnded { _ in commit(live) })
-                    .help("拖動角落調整大小")
+            .overlay(alignment: .topLeading) {
+                if show && !picture {
+                    handle("arrow.up.and.down.and.arrow.left.and.right")
+                        .offset(x: -20, y: 0)
+                        .gesture(drag(live))
+                        .help("拖動移動文字框")
+                }
             }
-        }
-        .contentShape(Rectangle())
-        .onHover { hovering = $0 }
-        .offset(x: live.minX * scale, y: live.minY * scale)
-        .gesture(DragGesture(minimumDistance: 2)
+            .contentShape(Rectangle())
+            .onHover { hovering = $0 }
+            .offset(x: live.minX * scale, y: live.minY * scale)
+            .modifier(BodyDrag(enabled: picture && real, gesture: drag(live)))
+            .onTapGesture { if picture { model.selection = NSRange(location: block.start, length: block.length) } }
+            .contextMenu {
+                Button("回到自動版式") { model.placeObject(block, at: nil, document: document) }
+                    .disabled(!block.placed || !real)
+                Divider()
+                Button("移到上一頁") { model.moveObject(block, from: page, by: -1, document: document) }
+                    .disabled(!real || block.heading || page == 0)
+                Button("移到下一頁") { model.moveObject(block, from: page, by: 1, document: document) }
+                    .disabled(!real || block.heading || page + 1 >= model.slidePlan.pages.count)
+            }
+    }
+
+    private func handle(_ symbol: String) -> some View {
+        Image(systemName: symbol).font(.system(size: 8, weight: .bold)).foregroundStyle(green)
+            .frame(width: 14, height: 14).background(.white).overlay(Rectangle().stroke(green, lineWidth: 1))
+    }
+
+    private func drag(_ live: CGRect) -> some Gesture {
+        DragGesture(minimumDistance: 2)
             .onChanged { value in
-                guard model.canWrite else { return }
+                guard block.length > 0, model.canWrite else { return }
                 move = CGSize(width: value.translation.width / scale, height: value.translation.height / scale)
             }
-            .onEnded { _ in commit(live) })
-        .onTapGesture { model.selection = NSRange(location: block.start, length: block.length) }
-        .contextMenu {
-            Button("回到自動版式") { model.placeImage(block, at: nil, document: document) }
-                .disabled(!block.placed || !model.canWrite)
-        }
-        .accessibilityLabel(block.placed ? "自由擺放的圖片" : "圖片")
+            .onEnded { _ in
+                // Past an edge: change slide and keep the horizontal place.
+                if live.midY > 560, !block.heading, page + 1 < model.slidePlan.pages.count {
+                    model.moveObject(block, from: page, by: 1, document: document)
+                } else if live.midY < -20, !block.heading, page > 0 {
+                    model.moveObject(block, from: page, by: -1, document: document)
+                } else {
+                    commit(live)
+                }
+                move = .zero
+                grow = 0
+            }
     }
 
     private func commit(_ live: CGRect) {
-        model.placeImage(block, at: live, document: document)
+        model.placeObject(block, at: live, document: document)
         move = .zero
         grow = 0
     }
+}
 
-    /// The placed rectangle, or the picture fitted inside its automatic box.
-    private func rect(_ image: NSImage?) -> CGRect {
-        let box = CGRect(x: block.x, y: block.y, width: block.width, height: block.height)
-        guard !block.placed, let size = image?.size, size.width > 0, size.height > 0 else { return box }
-        let w = min(box.width, box.height * size.width / size.height), h = w * size.height / size.width
-        return CGRect(x: box.midX - w / 2, y: box.midY - h / 2, width: w, height: h)
+private struct BodyDrag<G: Gesture>: ViewModifier {
+    let enabled: Bool
+    let gesture: G
+    func body(content: Content) -> some View {
+        if enabled { content.gesture(gesture) } else { content }
     }
 }

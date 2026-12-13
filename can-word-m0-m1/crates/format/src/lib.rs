@@ -914,6 +914,12 @@ fn inline_spans<'a>(
                     || t.eq_ignore_ascii_case("</sub>")
                 {
                     style_stack.pop()?;
+                } else if t.starts_with("<!-- can:") && t.ends_with("-->") {
+                    // A slide position (see can-conversion::marker); Word layout ignores it.
+                    if let Some(Inline::Text(last, _)) = items.last_mut() {
+                        let kept = last.trim_end().len();
+                        last.truncate(kept);
+                    }
                 } else if let Some(parsed) = parse_span_style(t) {
                     style_stack.push(parsed);
                 } else {

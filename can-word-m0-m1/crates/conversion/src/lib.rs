@@ -27,18 +27,39 @@ pub fn image(line: &str) -> Option<Image<'_>> {
                 .split(',')
                 .map(|n| n.trim().parse().ok())
                 .collect::<Option<_>>()?;
-            let [x, y, w, h] = <[i64; 4]>::try_from(v).ok()?;
-            if !(1..=3840).contains(&w)
-                || !(1..=2160).contains(&h)
-                || x.abs() > 3840
-                || y.abs() > 2160
-            {
-                return None;
-            }
-            (path, Some([x, y, w, h]))
+            (path, Some(<[i64; 4]>::try_from(v).ok().filter(valid)?))
         }
     };
     (!path.is_empty() && !alt.contains(['[', ']'])).then_some(Image { alt, path, place })
+}
+
+/// Split a trailing free position ` <!-- can:x,y,w,h -->` from a text line. The comment is
+/// invisible in Markdown readers and Word; on the slide, h is a minimum height.
+pub fn marker(line: &str) -> (&str, Option<[i64; 4]>) {
+    let parsed = line.strip_suffix(" -->").and_then(|rest| {
+        let at = rest.rfind(" <!-- can:")?;
+        let v: Vec<i64> = rest[at + 10..]
+            .split(',')
+            .map(|n| n.trim().parse().ok())
+            .collect::<Option<_>>()?;
+        let place = <[i64; 4]>::try_from(v).ok().filter(valid)?;
+        Some((&line[..at], place))
+    });
+    match parsed {
+        Some((text, place)) => (text, Some(place)),
+        None => (line, None),
+    }
+}
+
+/// Write the trailing marker for a text line.
+pub fn marker_text(place: [i64; 4]) -> String {
+    let [x, y, w, h] = place;
+    format!(" <!-- can:{x},{y},{w},{h} -->")
+}
+
+fn valid(p: &[i64; 4]) -> bool {
+    let [x, y, w, h] = *p;
+    (1..=3840).contains(&w) && (1..=2160).contains(&h) && x.abs() <= 3840 && y.abs() <= 2160
 }
 
 /// Write an image line, with or without a free position.
@@ -69,7 +90,7 @@ pub struct Block<'a> {
     pub width: i64,
     pub height: i64,
     pub size: i64,
-    /// True when the user placed this image freely; text layout ignores it.
+    /// True when the user placed this object freely; the flow layout ignores it.
     pub placed: bool,
     #[serde(skip)]
     weight: i64,
@@ -82,6 +103,12 @@ fn layout(page: &mut [Block<'_>]) -> bool {
     let mut y = 44;
     for b in page {
         if b.placed {
+            if b.role != "image" {
+                // A placed text box grows downward when its text needs more room.
+                let width = (b.width - if b.role == "list" { 23 } else { 0 }).max(20) * 10;
+                let rows = ((b.weight * b.size + width - 1) / width).max(1);
+                b.height = b.height.max(rows * (b.size * 3 / 2) + 10);
+            }
             continue;
         }
         if b.role == "image" {
@@ -140,6 +167,7 @@ pub fn plan(md: &str) -> Plan<'_> {
             && (line == "---"
                 || role.starts_with('h')
                 || current.len() >= 20
+                // One picture per slide, placed or not, so moving one never reflows the others.
                 || (role == "image" && current.iter().any(|b| b.role == "image")))
         {
             pages.push(std::mem::take(&mut current));
@@ -151,12 +179,12 @@ pub fn plan(md: &str) -> Plan<'_> {
             warning = Some("超過 1500 頁，請拆分文稿".into());
             break;
         }
-        let text = &line[prefix..];
-        let place = if role == "image" {
-            image(line).and_then(|i| i.place)
+        let (body, place) = if role == "image" {
+            (line, image(line).and_then(|i| i.place))
         } else {
-            None
+            marker(line)
         };
+        let text = body.get(prefix..).unwrap_or_default();
         let weight = text
             .chars()
             .map(|c| match c {
@@ -257,6 +285,34 @@ mod tests {
         assert_eq!(p.pages[0][1].width, 856);
         let auto = plan("# T\n\n正文\n\n![x](assets/a.png)");
         assert_eq!(auto.pages[0][1].width, 404);
+    }
+    #[test]
+    fn placed_text_keeps_position_and_hides_the_marker() {
+        let src = format!(
+            "# 標題{}\n\n正文{}",
+            marker_text([500, 300, 400, 40]),
+            marker_text([60, 400, 200, 30])
+        );
+        let p = plan(&src);
+        let (title, body) = (&p.pages[0][0], &p.pages[0][1]);
+        assert_eq!((title.text, title.start, title.length), ("標題", 2, 2));
+        assert!(title.placed && body.placed);
+        assert_eq!(
+            (title.x, title.y, title.width, title.height),
+            (500, 300, 400, 70)
+        );
+        assert_eq!(
+            (body.text, body.x, body.y, body.width),
+            ("正文", 60, 400, 200)
+        );
+        assert_eq!(
+            marker("a <!-- can:1,2,3 -->"),
+            ("a <!-- can:1,2,3 -->", None)
+        );
+        assert_eq!(marker("a <!-- note -->").1, None);
+        // Placing a picture never pulls the next picture onto its slide.
+        let two = "# T\n\n![a](assets/a.png \"can:1,1,10,10\")\n\n![b](assets/b.png)";
+        assert_eq!(plan(two).pages.len(), 2);
     }
     #[test]
     fn reports_invalid_without_losing_text() {
