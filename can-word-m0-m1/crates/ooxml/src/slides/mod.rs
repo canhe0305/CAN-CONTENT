@@ -282,6 +282,9 @@ fn read_span(
         sub: baseline < 0,
         color,
         highlight,
+        // Sizes of an imported deck stay with its boxes.
+        size: None,
+        font: None,
         link,
     }
 }

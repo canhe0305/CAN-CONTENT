@@ -1,10 +1,12 @@
-# CAN CONTENT 0.3.27 · Claude 工程交接
+# CAN CONTENT 0.3.28 · Claude 工程交接
 
-2026-12-13 ｜ macOS arm64，build 30 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
+2026-12-13 ｜ macOS arm64，build 31 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
 
 **先確認工作目錄。** 這是 CAN-WORD 倉庫的獨立 Git worktree。正式開發入口是下方目錄。不要在相鄰的 CAN-WORD/main 或舊 M2 工作樹上改本版本。M3.1 是分支名，目前功能進度是 M3.5。從本機工作樹繼續，未推送到遠端。
 
 **交接瞬間。** 上次看到測試分支 draft-4bc68b24 有未儲存的兩頁文字與一張測試圖，切回原分支的操作未確認完成。使用者可能已繼續操作。開始前確認畫面，保留任何未儲存變更。原長文稿只讀開啟，測試未寫回。不要為了跑測試重啟使用者的 App 或直接操作其資料庫。以下第一組指令可在不改動草稿的情況下執行。
+
+**0.3.28 更新（2026-12-14）。** 依使用者回報補齊常用辦公功能。(1) **格式列兩行**，照 Word「常用」分組：第一行是樣式、字體、字號（A− 數字 A+）、粗斜底刪上下標、螢光（多色）、顏色（標準色＋沉穩色）、清除格式、插入（連結、表格、分頁、註腳、題注、目錄、尋找）；第二行是清單、縮排、首行縮排、對齊、行距、段距、預設字號。(2) **單段字號與字體**：`<span style="font-size:24pt">`、`<span style="font-family:Songti TC">`，螢光任意色用 `background-color`（黃色 `<mark>` 會被取代而非巢狀）。conversion::Span 新增 `size`、`font`；can-format 的 inline_marks 現在也帶 size_half_pt 與 font_family（之前漏了，Word 檢視看不到字號）。Word 檢視、投影片、DOCX、PPTX 四處一致。(3) **分頁** `::pagebreak`：頁面檢視裡該行填滿本頁、後文從下一頁開始（`.canPageBreak` 屬性＋排版委派），投影片也從這裡換頁。(4) **Word 頁面一直可見**：「頁面／連續」改成真的切換（`CANContentPaged`，兩者模式也能分頁），頁面依窗格寬度等比縮小（`PageScroll` 的 magnification，可捏合縮放），頁首顯示紙張、方向、邊界、頁碼選單，改了立刻看到。(5) **投影片**：拿掉「主題」（舊 `can:theme` 行保留但不再讀）；新增**形狀** `<!-- can:shape x,y,w,h,RRGGBB[,ellipse][,front] -->`，可改色、矩形/圓形、文字前/後、上移/下移一層；**背景**是一個 0,0,960,540 的底層形狀（每頁各自）。繪製順序：背景 → 文字後形狀 → 文字圖片 → 文字前形狀（`can_conversion::layer`，App 與 PPTX 同一套）。文字框的高度改用實際文字量測（不再估得太高）。新文字框與形狀放在沒有東西的位置（`freeSpot`），不會疊住原有文字。(6) **切換不卡**：開文稿、切分支、看歷史版本不再播放「版本 · 已寫入」掃光（只有儲存才播）；`busy` 超過 300 ms 才讓按鈕變灰（`slow`、`canEdit`），快速切換不再整個視窗閃一下。
 
 **0.3.27 更新（2026-12-13）。** 格式列修正，來自使用者回報：文字不清楚、「字1」看不懂、找不到文字顏色。(1) 文字顏色選單在 0.3.26 根本沒有畫出來：macOS 的選單按鈕只畫文字和圖片，0.3.26 的標籤是 SwiftUI 的 Circle 形狀。現在標籤是 NSImage 畫的「A 加一條彩色線」，旁邊寫「顏色」；選單裡每個顏色前面是畫好的色點圖片（`swatch`）。**選單（Menu）的標籤只能用 Text 或 Image。** (2) 縮寫改成完整的詞：註¹ → 註腳，題 → 題注，Tₓ → 清除格式，A4 → 版面 A4。(3) 格式列文字與圖示用全黑（之前是 0.8 透明度）。
 
@@ -70,7 +72,7 @@ cmp "$demo/new.pptx" "$demo/copy.pptx"
 cat "$demo/readback/document.md"
 ```
 
-無需 Office、模型、API 金鑰或 HUB。未修改的 PPTX 往返應位元組一致。需要開啟視窗時執行 `open "/Applications/CAN CONTENT.app"`。⌘N 新建、⌘O 匯入、⇧⌘I 插圖、⌘S 儲存版本、⌘E 匯出 PPTX。選「匯出」亦可取得 DOCX 或 Markdown 與附件。安裝包位於本機工程的 `target/current/CAN-CONTENT-0.3.27-macOS-arm64.zip`，不在 Git 內。
+無需 Office、模型、API 金鑰或 HUB。未修改的 PPTX 往返應位元組一致。需要開啟視窗時執行 `open "/Applications/CAN CONTENT.app"`。⌘N 新建、⌘O 匯入、⇧⌘I 插圖、⌘S 儲存版本、⌘E 匯出 PPTX。選「匯出」亦可取得 DOCX 或 Markdown 與附件。安裝包位於本機工程的 `target/current/CAN-CONTENT-0.3.28-macOS-arm64.zip`，不在 Git 內。
 
 ## 2. 使用者已定的方向
 

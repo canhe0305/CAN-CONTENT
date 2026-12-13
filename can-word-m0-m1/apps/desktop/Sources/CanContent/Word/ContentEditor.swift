@@ -17,8 +17,12 @@ struct ContentEditor: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scroll = NSScrollView()
+        let scroll = PageScroll()
         scroll.hasVerticalScroller = true
+        // Pages shrink to fit a narrow pane, as Word's page width; a pinch zooms too.
+        scroll.allowsMagnification = true
+        scroll.minMagnification = 0.3
+        scroll.maxMagnification = 3
         // TextKit 1, so pages can be laid out line by line.
         let view = DropEditor(usingTextLayoutManager: false)
         view.frame = NSRect(x:0,y:0,width:480,height:400)
@@ -168,6 +172,21 @@ struct ContentEditor: NSViewRepresentable {
 
 /// A4 at 130 %, so 16-point writing sits on the page as 12-point text does in Word at 100 %.
 /// The paper and margins follow the document's layout line (A4, 25 mm, as Word's export).
+/// The editor's scroll view: in the page view the pages are scaled to fit the pane's width, so
+/// the paper and margins always show; the continuous view is at full size.
+final class PageScroll: NSScrollView {
+    override func setFrameSize(_ size: NSSize) {
+        super.setFrameSize(size)
+        fitPage()
+    }
+
+    func fitPage() {
+        guard let view = documentView as? DropEditor else { return }
+        let fit: CGFloat = view.paged ? min(1, max(0.35, (frame.width - 16) / (A4.width + 56))) : 1
+        if abs(magnification - fit) > 0.004 { magnification = fit }
+    }
+}
+
 private enum A4 {
     static let scale: CGFloat = 1.3
     static let mm: CGFloat = 72 / 25.4
@@ -222,6 +241,8 @@ private enum A4 {
 private extension NSAttributedString.Key {
     /// Markdown syntax: laid out as nothing unless the caret is in its paragraph.
     static let canHide = NSAttributedString.Key("CANHide")
+    /// A `::pagebreak` line: the text after it starts on the next page.
+    static let canPageBreak = NSAttributedString.Key("CANPageBreak")
     /// A list's `-` or `*`, drawn as a bullet unless the caret is in its paragraph.
     static let canBullet = NSAttributedString.Key("CANBullet")
     /// Table syntax: hidden even with the caret in the table, which stays a grid while edited.
@@ -365,6 +386,7 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
             }
             layoutManager.invalidateLayout(forCharacterRange: NSRange(location: 0, length: textStorage?.length ?? 0), actualCharacterRange: nil)
             setNeedsDisplay(visibleRect, avoidAdditionalLayout: true)
+            (enclosingScrollView as? PageScroll)?.fitPage()
         }
     }
     /// Set while the page mode changes, so redraw requests do not lay out the whole text early.
@@ -412,6 +434,7 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
         layoutManager.invalidateLayout(forCharacterRange: NSRange(location: 0, length: textStorage?.length ?? 0), actualCharacterRange: nil)
         pages = 0
         needsDisplay = true
+        (enclosingScrollView as? PageScroll)?.fitPage()
     }
 
     private func placePages() {
@@ -426,15 +449,29 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
                                    in textContainer: NSTextContainer,
                                    forGlyphRange glyphRange: NSRange) -> Bool {
         guard isPaged else { return false }
+        var changed = false
         let y = rect.pointee.minY
         let top = (y / A4.pitch).rounded(.down) * A4.pitch
         let inGap = y - top >= A4.contentHeight
         let crosses = rect.pointee.maxY - top > A4.contentHeight && rect.pointee.height <= A4.contentHeight
-        guard inGap || crosses else { return false }
-        let shift = top + A4.pitch - y
-        rect.pointee.origin.y += shift
-        used.pointee.origin.y += shift
-        return true
+        if inGap || crosses {
+            let shift = top + A4.pitch - y
+            rect.pointee.origin.y += shift
+            used.pointee.origin.y += shift
+            changed = true
+        }
+        // A page break fills the rest of its page, so the next line starts the next one.
+        if let storage = layoutManager.textStorage, glyphRange.length > 0 {
+            let at = layoutManager.characterIndexForGlyph(at: glyphRange.location)
+            if at < storage.length, storage.attribute(.canPageBreak, at: at, effectiveRange: nil) != nil {
+                let end = (rect.pointee.minY / A4.pitch).rounded(.down) * A4.pitch + A4.contentHeight
+                if end > rect.pointee.maxY {
+                    rect.pointee.size.height = end - rect.pointee.minY
+                    changed = true
+                }
+            }
+        }
+        return changed
     }
 
     nonisolated func layoutManager(_ layoutManager: NSLayoutManager, didCompleteLayoutFor container: NSTextContainer?, atEnd: Bool) {
@@ -564,7 +601,12 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
             for b in page where b.end <= storage.length {
                 if b.role == "image", let path = b.imagePath { figures.append((NSRange(location: b.start, length: b.length), path)) }
                 guard inside(NSRange(location: b.source, length: b.end - b.source)) else { continue }
-                if b.only {
+                if b.shape != nil {
+                    // A shape on a slide: nothing to read in the paper, only its label in the margin.
+                    slideOnly.append((NSRange(location: b.source, length: b.end - b.source), "形狀"))
+                    storage.addAttributes([.foregroundColor: NSColor.tertiaryLabelColor, .font: NSFont.systemFont(ofSize: 2), .canHide: true],
+                                          range: NSRange(location: b.source, length: b.end - b.source))
+                } else if b.only {
                     // Only on the slides: the comment around it hidden, the words quiet, labelled.
                     slideOnly.append((NSRange(location: b.source, length: b.end - b.source), b.notes ? "提示" : "投影片"))
                     storage.addAttributes([.foregroundColor: NSColor.tertiaryLabelColor, .font: NSFont.systemFont(ofSize: 2), .canHide: true],
@@ -712,6 +754,11 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
                 storage.addAttributes([.baselineOffset: 4, .font: NSFont.systemFont(ofSize: 9)], range: NSRange(location: line.location + 2, length: max(0, label - 2)))
                 storage.addAttribute(.canHide, value: true, range: NSRange(location: line.location + label, length: 2))
             }
+            if value.trimmingCharacters(in: .whitespacesAndNewlines) == "::pagebreak" {
+                // A page break: a quiet mark here, a new page in the page view and in Word.
+                storage.addAttributes([.font: NSFont.monospacedSystemFont(ofSize: 10, weight: .medium),
+                                       .foregroundColor: signalNS.withAlphaComponent(0.8), .canPageBreak: true], range: line)
+            }
             if value.hasPrefix("<!-- can:style ") || value.hasPrefix("<!-- can:theme ") || value.trimmingCharacters(in: .whitespacesAndNewlines) == "<!-- can:page -->" {
                 // Settings and slide breaks: hidden, and the line itself nearly closed.
                 storage.addAttributes([.foregroundColor: NSColor.tertiaryLabelColor, .font: NSFont.systemFont(ofSize: 2)], range: line)
@@ -738,6 +785,9 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
             covered.insert(integersIn: mark.at..<(mark.at + mark.len))
             let m = mark.style
             var font = (storage.attribute(.font, at: span.location, effectiveRange: nil) as? NSFont) ?? NSFont.systemFont(ofSize: size ?? 16)
+            // Words in their own point size, as on paper (a point is 4/3 of a screen point here).
+            if let pt = m.size { font = fonts.convert(font, toSize: CGFloat(pt) * 4 / 3) }
+            if let family = m.font, let own = typeface(family, size: font.pointSize, bold: fonts.traits(of: font).contains(.boldFontMask)) { font = own }
             if m.bold { font = fonts.convert(font, toHaveTrait: .boldFontMask) }
             if m.italic { font = fonts.convert(font, toHaveTrait: .italicFontMask) }
             if m.sup || m.sub { font = fonts.convert(font, toSize: font.pointSize * 0.7) }

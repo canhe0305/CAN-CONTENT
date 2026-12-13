@@ -21,6 +21,59 @@ pub const NOTES: &str = " <!-- can:notes -->";
 pub const ONLY: &str = "<!-- can:only ";
 /// A presenter's note only on the slide: `<!-- can:note text -->`.
 pub const NOTE: &str = "<!-- can:note ";
+/// A coloured shape only on the slide: `<!-- can:shape x,y,w,h,RRGGBB[,ellipse][,front] -->`.
+/// Shapes lie under the text unless `front`; of two shapes, the later line lies on top. One that
+/// covers the whole slide (0,0,960,540) under the text is the slide's background.
+pub const SHAPE: &str = "<!-- can:shape ";
+
+/// A shape's fill (0xRRGGBB), outline (rectangle or ellipse) and layer.
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shape {
+    pub fill: u32,
+    pub ellipse: bool,
+    pub front: bool,
+}
+
+/// A shape line: its rectangle on the slide and its look.
+pub fn shape_line(line: &str) -> Option<([i64; 4], Shape)> {
+    let spec = line
+        .trim_end_matches(['\r', '\n'])
+        .strip_prefix(SHAPE)?
+        .strip_suffix(" -->")?;
+    let mut parts = spec.split(',');
+    let mut rect = [0i64; 4];
+    for v in &mut rect {
+        *v = parts.next()?.trim().parse().ok()?;
+    }
+    let hex = parts.next()?;
+    if !valid(&rect) || hex.len() != 6 {
+        return None;
+    }
+    let mut shape = Shape {
+        fill: u32::from_str_radix(hex, 16).ok()?,
+        ellipse: false,
+        front: false,
+    };
+    for flag in parts {
+        match flag {
+            "ellipse" => shape.ellipse = true,
+            "front" => shape.front = true,
+            _ => return None,
+        }
+    }
+    Some((rect, shape))
+}
+
+/// Drawing order on a slide: the background, shapes under the text, the text and pictures,
+/// shapes over them. Equal layers keep the order of their lines.
+pub fn layer(b: &Block<'_>) -> u8 {
+    match b.shape {
+        Some(s) if s.front => 3,
+        Some(_) if (b.x, b.y, b.width, b.height) == (0, 0, 960, 540) => 0,
+        Some(_) => 1,
+        None => 2,
+    }
+}
 /// A long paragraph shows one sentence on its slide; the whole paragraph goes to the speaker
 /// notes. A trailing ` <!-- can:point=K -->` picks the sentence (from 0), ` <!-- can:point=full -->`
 /// shows the whole paragraph, ` <!-- can:point:text -->` shows the writer's own words.
@@ -416,6 +469,12 @@ pub struct Span {
     /// Background, 0xRRGGBB; `<mark>` is yellow.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub highlight: Option<u32>,
+    /// Its own point size, `<span style="font-size:24pt">`: in Word as on the slide.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<u16>,
+    /// Its own typeface, `<span style="font-family:Songti TC">`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
 }
@@ -442,6 +501,8 @@ impl Span {
             self.sub,
             self.color,
             self.highlight,
+            self.size,
+            &self.font,
             &self.link,
         ) == (
             other.bold,
@@ -452,6 +513,8 @@ impl Span {
             other.sub,
             other.color,
             other.highlight,
+            other.size,
+            &other.font,
             &other.link,
         )
     }
@@ -485,6 +548,8 @@ pub fn from_inlines(items: &[Inline]) -> Vec<Span> {
                         sub: m.subscript,
                         color: m.color_rgb,
                         highlight: m.background_rgb,
+                        size: m.size_half_pt.map(|h| h.div_ceil(2)),
+                        font: m.font_family.clone(),
                         link: link.map(str::to_owned),
                     },
                 ),
@@ -604,6 +669,12 @@ fn write_run(s: &Span, escape: bool) -> String {
     if let Some(c) = s.color {
         t = format!("<span style=\"color:#{c:06X}\">{t}</span>");
     }
+    if let Some(pt) = s.size {
+        t = format!("<span style=\"font-size:{pt}pt\">{t}</span>");
+    }
+    if let Some(face) = &s.font {
+        t = format!("<span style=\"font-family:{face}\">{t}</span>");
+    }
     match s.highlight {
         Some(can_format::HIGHLIGHT) => t = format!("<mark>{t}</mark>"),
         Some(c) => t = format!("<span style=\"background-color:#{c:06X}\">{t}</span>"),
@@ -660,6 +731,8 @@ pub fn marks(text: &str) -> Vec<Mark> {
                 sub: m.subscript,
                 color: m.color_rgb,
                 highlight: m.background_rgb,
+                size: m.size_half_pt.map(|h| h.div_ceil(2)),
+                font: m.font_family.clone(),
                 link,
             },
         })
@@ -725,6 +798,9 @@ pub struct Block<'a> {
     /// The whole paragraph when condensed: it goes to the speaker notes.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub full: Vec<Span>,
+    /// A coloured shape only on the slide (role "shape"); its line is its text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shape: Option<Shape>,
     #[serde(skip)]
     weight: i64,
     #[serde(skip)]
@@ -779,7 +855,13 @@ impl Block<'_> {
 
     /// Weight and line breaks of the text, for its height.
     fn measure(&mut self) {
-        self.weight = self.spans.iter().map(|s| weigh(&s.text)).sum();
+        // Words in a larger size take more room.
+        let base = self.size.max(1);
+        self.weight = self
+            .spans
+            .iter()
+            .map(|s| weigh(&s.text) * s.size.map_or(base, i64::from) / base)
+            .sum();
         self.breaks = self
             .spans
             .iter()
@@ -847,7 +929,7 @@ fn layout(page: &mut [Block<'_>]) -> bool {
             continue;
         }
         if b.placed {
-            if b.role != "image" {
+            if b.role != "image" && b.role != "shape" {
                 // A placed text box fits its text, as in Keynote: it grows and shrinks with it.
                 let rows = rows(b.weight, b.size, b.width - indent(b.role)) + b.breaks;
                 b.height = (rows * (b.size * 3 / 2) + 10).min(540 - b.y.clamp(0, 539));
@@ -1082,6 +1164,7 @@ impl<'a> Builder<'a> {
             align,
             point: None,
             full: Vec::new(),
+            shape: None,
             weight: 0,
             breaks: 0,
         };
@@ -1105,6 +1188,20 @@ impl<'a> Builder<'a> {
     /// A text box or a presenter's note that exists only on the slide.
     fn slide_only(&mut self, from: usize, end: usize) {
         let md = self.ix.md;
+        if let Some((rect, shape)) = shape_line(&md[from..end]) {
+            // The whole line is the object: moving or recolouring it rewrites the line.
+            let mut b = self.block(from, 0, end, "image");
+            b.role = "shape";
+            b.text = &md[from..end];
+            b.start = b.source;
+            b.length = b.text.encode_utf16().count();
+            b.only = true;
+            b.placed = true;
+            b.shape = Some(shape);
+            (b.x, b.y, b.width, b.height) = inside(rect).into();
+            self.pager.push(b);
+            return;
+        }
         let Some((place, a, z)) = slide_line(&md[from..end]) else {
             return;
         };
@@ -1306,7 +1403,10 @@ pub fn plan(md: &str) -> Plan<'_> {
         .ix
         .lines(0..md.len())
         .into_iter()
-        .filter(|&(from, end)| md[from..end].trim() == PAGE || slide_line(&md[from..end]).is_some())
+        .filter(|&(from, end)| {
+            let line = &md[from..end];
+            line.trim() == PAGE || slide_line(line).is_some() || shape_line(line).is_some()
+        })
         .collect::<Vec<_>>()
         .into_iter()
         .peekable();
@@ -1377,7 +1477,7 @@ pub fn plan(md: &str) -> Plan<'_> {
                 if line.trim().is_empty() || style(line).is_some() {
                     continue;
                 }
-                if slide_line(line).is_some() {
+                if slide_line(line).is_some() || shape_line(line).is_some() {
                     builder.slide_only(from, end);
                 } else if line == "---" || line.trim() == PAGE {
                     builder.pager.flush();
@@ -1404,7 +1504,9 @@ pub fn plan(md: &str) -> Plan<'_> {
         pages: pager.pages,
         warning: pager.warning,
         sizes,
-        theme: md.lines().filter_map(theme).next_back().unwrap_or_default(),
+        // The slides take their colours from the text and from shapes; an old theme line is kept
+        // in the draft but no longer read.
+        theme: Theme::default(),
     }
 }
 
@@ -1550,22 +1652,56 @@ mod tests {
     }
     #[test]
     fn theme_line() {
-        let p = plan(
-            "# 題\n\n<!-- can:theme bg=101820 ink=F2F2F2 title=E8C547 head=serif font=hei -->\n",
-        );
+        let line = "<!-- can:theme bg=101820 ink=F2F2F2 title=E8C547 head=serif font=hei -->";
+        // The slides no longer read it (colours come from the text and from shapes); old drafts keep it hidden.
+        let md = format!("# 題\n\n{line}\n");
+        let p = plan(&md);
         assert_eq!(p.pages.iter().flatten().count(), 1);
+        assert_eq!(p.theme, Theme::default());
         assert_eq!(
-            p.theme,
-            Theme {
+            theme(line),
+            Some(Theme {
                 bg: 0x101820,
                 ink: 0xF2F2F2,
                 title: 0xE8C547,
                 head: "serif",
                 font: "hei"
-            }
+            })
         );
-        assert_eq!(plan("# 題\n").theme, Theme::default());
         assert!(theme("<!-- can:theme bg=12 -->").is_none());
+    }
+    #[test]
+    fn shapes_lie_in_layers() {
+        let md = "# 題\n\n文字\n\n<!-- can:shape 600,100,200,120,FF3D8F,ellipse -->\n\n<!-- can:shape 0,0,960,540,FAE040 -->\n\n<!-- can:shape 10,10,50,50,5473FA,front -->\n\n<!-- can:shape 1,2,3 -->\n";
+        let p = plan(md);
+        assert_eq!(p.pages.len(), 1);
+        let page = &p.pages[0];
+        let shapes: Vec<_> = page.iter().filter(|b| b.role == "shape").collect();
+        assert_eq!(shapes.len(), 3, "a malformed shape line is not a shape");
+        let oval = shapes[0];
+        assert_eq!(
+            (oval.x, oval.y, oval.width, oval.height),
+            (600, 100, 200, 120)
+        );
+        assert_eq!(
+            oval.shape,
+            Some(Shape {
+                fill: 0xFF3D8F,
+                ellipse: true,
+                front: false
+            })
+        );
+        assert!(oval.only && oval.placed && oval.start == oval.source);
+        assert_eq!(
+            oval.text,
+            "<!-- can:shape 600,100,200,120,FF3D8F,ellipse -->"
+        );
+        assert_eq!(oval.length, oval.text.encode_utf16().count());
+        assert_eq!(page.iter().map(layer).collect::<Vec<_>>(), [2, 2, 1, 0, 3]);
+        // The text keeps its flow place; a shape does not push it.
+        assert_eq!(page[1].y, plan("# 題\n\n文字\n").pages[0][1].y);
+        assert!(shape_line("<!-- can:shape 0,0,960,540,GGGGGG -->").is_none());
+        assert!(shape_line("<!-- can:shape 0,0,960,540,FFFFFF,round -->").is_none());
     }
     #[test]
     fn slide_alignment_and_markup() {
@@ -1816,6 +1952,8 @@ mod tests {
         for src in [
             "文 ~~刪~~ <u>底</u> x<sup>2</sup> [連結](https://a.b) **粗** ***斜***",
             "<span style=\"color:#A24930\">紅</span> 2 * 3",
+            "<span style=\"font-family:Songti TC\">宋</span>體",
+            "大<span style=\"font-size:28pt\">字</span><span style=\"font-size:12pt\"><span style=\"color:#A24930\">小紅</span></span>",
             "a  \nb",
         ] {
             assert_eq!(markup(&spans(src)), src);

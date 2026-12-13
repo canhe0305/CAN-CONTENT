@@ -381,15 +381,17 @@ fn condensed_paragraphs_and_slide_only_text() {
 }
 
 #[test]
-fn slide_theme_colours_and_fonts() {
+fn slide_shapes_in_layers() {
     let tmp = tempdir().unwrap();
     let root = tmp.path();
+    // A text box first, then a shape under the text, the slide's background, and a shape on top;
+    // an old theme line is no longer read.
     fs::write(
         root.join("talk.md"),
-        "# 題目\n\n內文 <!-- can:align=center -->\n\n<!-- can:theme bg=101820 ink=F2F2F2 title=E8C547 head=serif font=hei -->\n",
+        "# 題目\n\n內文 <!-- can:align=center -->\n\n<span style=\"font-size:32pt\">大</span><span style=\"font-family:Songti TC\">宋</span>\n\n<!-- can:shape 600,100,200,120,FF3D8F,ellipse -->\n\n<!-- can:shape 0,0,960,540,FAE040 -->\n\n<!-- can:shape 10,10,50,50,5473FA,front -->\n\n<!-- can:theme bg=101820 ink=F2F2F2 title=E8C547 head=serif font=hei -->\n",
     )
     .unwrap();
-    run(root, "talk.md", "talk.pptx", true);
+    assert_eq!(run(root, "talk.md", "talk.pptx", true)["slides"], 1);
     let file = fs::File::open(root.join("talk.pptx")).unwrap();
     let mut zip = zip::ZipArchive::new(file).unwrap();
     let mut read = |name: &str| {
@@ -397,23 +399,41 @@ fn slide_theme_colours_and_fonts() {
         std::io::Read::read_to_string(&mut zip.by_name(name).unwrap(), &mut s).unwrap();
         s
     };
-    assert!(read("ppt/slideMasters/slideMaster1.xml").contains(r#"<a:srgbClr val="101820"/>"#));
+    assert!(!read("ppt/slideMasters/slideMaster1.xml").contains("101820"));
     let slide = read("ppt/slides/slide1.xml");
-    assert!(
-        slide.contains(r#"<a:srgbClr val="E8C547"/>"#)
-            && slide.contains(r#"<a:ea typeface="Songti TC"/>"#)
+    assert!(!slide.contains("E8C547") && !slide.contains("F2F2F2"));
+    let at = |needle: &str| {
+        slide
+            .find(needle)
+            .unwrap_or_else(|| panic!("{needle} missing"))
+    };
+    // Background, then the shape under the text, then the text, then the shape over it.
+    let (bg, under, text, over) = (
+        at(r#"<a:srgbClr val="FAE040"/>"#),
+        at(r#"<a:srgbClr val="FF3D8F"/>"#),
+        at("內文"),
+        at(r#"<a:srgbClr val="5473FA"/>"#),
     );
+    assert!(bg < under && under < text && text < over, "{slide}");
+    assert!(slide.contains(r#"<a:prstGeom prst="ellipse">"#));
     assert!(
-        slide.contains(r#"<a:srgbClr val="F2F2F2"/>"#)
-            && slide.contains(r#"<a:ea typeface="Heiti TC"/>"#)
+        slide.contains(r#"sz="3200""#)
+            && slide.contains(r#"<a:latin typeface="Songti TC"/><a:ea typeface="Songti TC"/>"#)
     );
+    assert!(slide.contains(r#"<a:ext cx="12192000" cy="6858000"/>"#));
     // Centred on the slide only.
     assert!(slide.contains(r#"<a:pPr algn="ctr"><a:buNone/></a:pPr><a:r>"#));
-    // The paper has no theme.
+    // The paper has no shapes.
     let r = Command::new(env!("CARGO_BIN_EXE_canword"))
         .current_dir(root)
         .args(["new", "talk.md", "--out", "paper.docx"])
         .output()
         .unwrap();
     assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stdout));
+    let file = fs::File::open(root.join("paper.docx")).unwrap();
+    let mut zip = zip::ZipArchive::new(file).unwrap();
+    let mut doc = String::new();
+    std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut doc)
+        .unwrap();
+    assert!(!doc.contains("can:shape") && !doc.contains("FAE040"));
 }

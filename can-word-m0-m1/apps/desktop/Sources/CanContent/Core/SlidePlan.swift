@@ -9,8 +9,12 @@ struct SlideSpan: Codable, Equatable {
     var color: Int? = nil
     /// Background 0xRRGGBB; `<mark>` is yellow.
     var highlight: Int? = nil
+    /// Its own point size, in Word as on the slide; nil for the size of its paragraph.
+    var size: Int? = nil
+    /// Its own typeface (a family name).
+    var font: String? = nil
     var link: String? = nil
-    private enum CodingKeys: String, CodingKey { case text, bold, italic, strike, underline, sup, sub, color, highlight, link }
+    private enum CodingKeys: String, CodingKey { case text, bold, italic, strike, underline, sup, sub, color, highlight, size, font, link }
     init(text: String) { self.text = text }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -23,6 +27,8 @@ struct SlideSpan: Codable, Equatable {
         sub = try c.decodeIfPresent(Bool.self, forKey: .sub) ?? false
         color = try c.decodeIfPresent(Int.self, forKey: .color)
         highlight = try c.decodeIfPresent(Int.self, forKey: .highlight)
+        size = try c.decodeIfPresent(Int.self, forKey: .size)
+        font = try c.decodeIfPresent(String.self, forKey: .font)
         link = try c.decodeIfPresent(String.self, forKey: .link)
     }
     func encode(to encoder: Encoder) throws {
@@ -31,6 +37,7 @@ struct SlideSpan: Codable, Equatable {
         try c.encode(bold, forKey: .bold); try c.encode(italic, forKey: .italic); try c.encode(strike, forKey: .strike)
         try c.encode(underline, forKey: .underline); try c.encode(sup, forKey: .sup); try c.encode(sub, forKey: .sub)
         try c.encodeIfPresent(color, forKey: .color); try c.encodeIfPresent(highlight, forKey: .highlight)
+        try c.encodeIfPresent(size, forKey: .size); try c.encodeIfPresent(font, forKey: .font)
         try c.encodeIfPresent(link, forKey: .link)
     }
 
@@ -39,6 +46,8 @@ struct SlideSpan: Codable, Equatable {
         var k = [bold ? "b" : "", italic ? "i" : "", underline ? "u" : "", strike ? "s" : "", sup ? "^" : "", sub ? "_" : ""].joined()
         if let color { k += ";c=\(color)" }
         if let highlight { k += ";h=\(highlight)" }
+        if let size { k += ";z=\(size)" }
+        if let font { k += ";f=\(font)" }
         if let link { k += ";l=\(link)" }
         return k
     }
@@ -51,6 +60,8 @@ struct SlideSpan: Codable, Equatable {
         for p in parts.dropFirst() {
             if p.hasPrefix("c=") { color = Int(p.dropFirst(2)) }
             if p.hasPrefix("h=") { highlight = Int(p.dropFirst(2)) }
+            if p.hasPrefix("z=") { size = Int(p.dropFirst(2)) }
+            if p.hasPrefix("f=") { font = String(p.dropFirst(2)) }
             if p.hasPrefix("l=") { link = String(p.dropFirst(2)) }
         }
     }
@@ -96,6 +107,22 @@ struct SlidePicture: Decodable, Equatable {
     let alt, path: String
 }
 
+/// A coloured shape only on the slide (can_conversion::Shape).
+struct SlideShape: Decodable, Equatable {
+    var fill = 0xFFFFFF
+    var ellipse = false
+    /// Over the text rather than under it.
+    var front = false
+    private enum CodingKeys: String, CodingKey { case fill, ellipse, front }
+    init(fill: Int, ellipse: Bool = false, front: Bool = false) { (self.fill, self.ellipse, self.front) = (fill, ellipse, front) }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        fill = try c.decodeIfPresent(Int.self, forKey: .fill) ?? 0xFFFFFF
+        ellipse = try c.decodeIfPresent(Bool.self, forKey: .ellipse) ?? false
+        front = try c.decodeIfPresent(Bool.self, forKey: .front) ?? false
+    }
+}
+
 /// How a long paragraph is condensed on its slide (can_conversion::Point).
 struct SlidePoint: Decodable, Equatable {
     var index = 0, count = 0
@@ -139,14 +166,20 @@ struct SlideBlock: Decodable, Identifiable {
     /// A long paragraph shown as one sentence (or the writer's words); `full` is the whole of it.
     var point: SlidePoint? = nil
     var full: [SlideSpan] = []
+    var shape: SlideShape? = nil
     var id: Int { line }
+    /// A shape that covers the whole slide under the text: the slide's background.
+    var background: Bool { shape.map { !$0.front } == true && x == 0 && y == 0 && width == 960 && height == 540 }
+    /// Drawing order (can_conversion::layer): background, shapes under the text, text and
+    /// pictures, shapes over them.
+    var layer: Int { shape.map { $0.front ? 3 : background ? 0 : 1 } ?? 2 }
     /// Shown condensed on the slide.
     var condensed: Bool { point.map { !$0.off } ?? false }
     /// The slide shows its own words for this Word text.
     var rewritten: Bool { point?.own == true }
     /// Text whose slide words can differ from Word.
     var slideText: Bool { length > 0 && !only && !notes && !fixed && role != "image" && role != "table" }
-    private enum CodingKeys: String, CodingKey { case line, source, start, length, role, text, x, y, width, height, size, placed, number, level, spans, cells, marks, fixed, notes, picture, only, point, full, align }
+    private enum CodingKeys: String, CodingKey { case line, source, start, length, role, text, x, y, width, height, size, placed, number, level, spans, cells, marks, fixed, notes, picture, only, point, full, align, shape }
     init(line: Int, source: Int, start: Int, length: Int, role: String, text: String,
          x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat, size: CGFloat, placed: Bool = false) {
         (self.line, self.source, self.start, self.length, self.role, self.text) = (line, source, start, length, role, text)
@@ -173,6 +206,7 @@ struct SlideBlock: Decodable, Identifiable {
         align = try c.decodeIfPresent(String.self, forKey: .align)
         point = try c.decodeIfPresent(SlidePoint.self, forKey: .point)
         full = try c.decodeIfPresent([SlideSpan].self, forKey: .full) ?? []
+        shape = try c.decodeIfPresent(SlideShape.self, forKey: .shape)
     }
     var end: Int { start + length }
     /// h1 and h2 open slides; Word headings 3–6 sit inside one.
@@ -315,6 +349,12 @@ extension DemoWorkspace {
                 let line = DraftImages.line(alt: parts.alt, path: parts.path, place: place)
                 guard line != field.text else { continue }
                 source.replaceCharacters(in: NSRange(location: field.start, length: field.length), with: line)
+            } else if let shape = field.shape {
+                // A shape is its line: written again with the new rectangle.
+                guard let place else { continue }
+                let line = Self.shapeLine(place, shape)
+                guard line != field.text else { continue }
+                source.replaceCharacters(in: NSRange(location: field.start, length: field.length), with: line)
             } else if field.only {
                 // A slide-only box keeps its position inside its own comment; it is always placed.
                 guard let place, field.start > field.source else { continue }
@@ -347,6 +387,121 @@ extension DemoWorkspace {
     func resetSlide(_ page: Int, document expected: UUID) {
         guard slidePlan.pages.indices.contains(page) else { return }
         placeObjects(slidePlan.pages[page].filter { $0.placed && !$0.fixed && !$0.only }.map { ($0, nil) }, document: expected)
+    }
+
+    // MARK: Shapes and the slide's background
+
+    static let shapePrefix = "<!-- can:shape "
+
+    /// The line of a shape (can_conversion::shape_line).
+    static func shapeLine(_ r: [Int], _ s: SlideShape) -> String {
+        shapePrefix + "\(r[0]),\(r[1]),\(r[2]),\(r[3]),\(String(format: "%06X", s.fill & 0xFFFFFF))"
+            + (s.ellipse ? ",ellipse" : "") + (s.front ? ",front" : "") + " -->"
+    }
+
+    /// A free place on a slide for a new object of this size, from the top: where nothing is; else
+    /// where no words are (over a picture or a shape); else stepped down from the last new one.
+    /// Shapes also keep clear of other shapes. A new object never hides words.
+    func freeSpot(page: Int, size: CGSize, shape: Bool = false) -> CGRect {
+        let objects = slidePlan.pages.indices.contains(page) ? slidePlan.pages[page].filter { !$0.notes && !$0.background } : []
+        let w = min(size.width, 856), h = min(size.height, 452)
+        func find(_ keep: (SlideBlock) -> Bool) -> CGRect? {
+            let taken = objects.filter(keep).map { fittedRect($0).insetBy(dx: -6, dy: -6) }
+            for y in stride(from: CGFloat(44), through: 496 - h, by: 12) {
+                for x in [52, (960 - w) / 2, 908 - w] {
+                    let r = CGRect(x: x, y: y, width: w, height: h)
+                    if !taken.contains(where: { $0.intersects(r) }) { return r }
+                }
+            }
+            return nil
+        }
+        if let r = find({ shape || $0.shape == nil }) { return r }
+        if let r = find({ $0.shape == nil ? $0.role != "image" && $0.role != "table" : shape }) { return r }
+        let count = CGFloat(objects.filter { $0.only && (shape == ($0.shape != nil)) }.count)
+        let rows = max(1, floor((540 - 44 - h) / (h + 8)) + 1)
+        let row = count.truncatingRemainder(dividingBy: rows), column = floor(count / rows).truncatingRemainder(dividingBy: 4)
+        return CGRect(x: min(52 + column * 40, 960 - w), y: min(44 + row * (h + 8), 540 - h), width: w, height: h)
+    }
+
+    /// A new shape on a slide, picked, under the text.
+    func addShape(page: Int, ellipse: Bool, fill: Int = 0xFAE040, document expected: UUID) {
+        let r = freeSpot(page: page, size: CGSize(width: 240, height: ellipse ? 240 : 150), shape: true)
+        let line = Self.shapeLine([Int(r.minX), Int(r.minY), Int(r.width), Int(r.height)], SlideShape(fill: fill, ellipse: ellipse))
+        guard let end = insertSlideLine(line, page: page, document: expected) else { return }
+        let start = end - line.utf16.count
+        if let box = slidePlan.pages.joined().first(where: { $0.shape != nil && $0.source == start }) {
+            let page = slidePlan.pages.firstIndex { $0.contains { $0.line == box.line } } ?? page
+            pick(page: page, line: box.line, extend: false)
+        }
+        message = ellipse ? "已新增圓形 · 只在投影片" : "已新增矩形 · 只在投影片"
+    }
+
+    /// Change shapes: colour, outline or layer.
+    func setShapes(_ blocks: [SlideBlock], document expected: UUID, _ change: (inout SlideShape) -> Void) {
+        guard canWrite, expected == document else { return }
+        let source = NSMutableString(string: draft)
+        var changed = false
+        for b in blocks.sorted(by: { $0.start > $1.start }) {
+            guard var shape = b.shape, NSMaxRange(NSRange(location: b.start, length: b.length)) <= source.length,
+                  source.substring(with: NSRange(location: b.start, length: b.length)) == b.text else { continue }
+            change(&shape)
+            let line = Self.shapeLine([Int(b.x), Int(b.y), Int(b.width), Int(b.height)], shape)
+            guard line != b.text else { continue }
+            source.replaceCharacters(in: NSRange(location: b.start, length: b.length), with: line)
+            changed = true
+        }
+        guard changed else { return }
+        draft = source as String
+        message = "已更改形狀 · ⌘Z 復原"
+    }
+
+    /// The slide's background colour: a shape over the whole slide, under everything; nil removes it.
+    func setBackground(page: Int, fill: Int?, document expected: UUID) {
+        guard canWrite, expected == document, slidePlan.pages.indices.contains(page) else { return }
+        if let bg = slidePlan.pages[page].first(where: \.background) {
+            if let fill {
+                setShapes([bg], document: expected) { $0.fill = fill }
+            } else {
+                let source = NSMutableString(string: draft)
+                var cut = (source as NSString).lineRange(for: NSRange(location: bg.source, length: bg.length))
+                if NSMaxRange(cut) < source.length {
+                    let next = source.lineRange(for: NSRange(location: NSMaxRange(cut), length: 0))
+                    if source.substring(with: next).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { cut.length += next.length }
+                }
+                source.replaceCharacters(in: cut, with: "")
+                draft = source as String
+                selection = NSRange(location: min(selection.location, draft.utf16.count), length: 0)
+            }
+        } else if let fill {
+            insertSlideLine(Self.shapeLine([0, 0, 960, 540], SlideShape(fill: fill)), page: page, document: expected)
+        }
+        message = fill == nil ? "已移除這頁的背景" : "已設定這頁的背景色 · 只在投影片"
+    }
+
+    /// Move a shape one layer up or down among the shapes of its layer on its slide, by trading
+    /// lines with its neighbour (a later line lies on top).
+    func shiftLayer(_ b: SlideBlock, by delta: Int, page: Int, document expected: UUID) {
+        guard canWrite, expected == document, let shape = b.shape, slidePlan.pages.indices.contains(page) else { return }
+        let peers = slidePlan.pages[page].filter { $0.shape?.front == shape.front && !$0.background }
+        guard let i = peers.firstIndex(where: { $0.line == b.line }), peers.indices.contains(i + delta) else { return }
+        let other = peers[i + delta]
+        let (first, second) = b.start < other.start ? (b, other) : (other, b)
+        let source = NSMutableString(string: draft)
+        guard NSMaxRange(NSRange(location: second.start, length: second.length)) <= source.length else { return }
+        source.replaceCharacters(in: NSRange(location: second.start, length: second.length), with: first.text)
+        source.replaceCharacters(in: NSRange(location: first.start, length: first.length), with: second.text)
+        draft = source as String
+        // The shape is now on its neighbour's line.
+        pick(page: page, line: other.line, extend: false)
+        message = delta > 0 ? "已上移一層" : "已下移一層"
+    }
+
+    /// Whether a shape can go one layer up or down.
+    func canShiftLayer(_ b: SlideBlock, by delta: Int, page: Int) -> Bool {
+        guard let shape = b.shape, slidePlan.pages.indices.contains(page) else { return false }
+        let peers = slidePlan.pages[page].filter { $0.shape?.front == shape.front && !$0.background }
+        guard let i = peers.firstIndex(where: { $0.line == b.line }) else { return false }
+        return peers.indices.contains(i + delta)
     }
 
     // MARK: Condensing, slide-only text and presenter's notes
@@ -480,7 +635,7 @@ extension DemoWorkspace {
         }
         guard !(responder is NSTextView), !fanning, let (page, first) = liveObject(),
               selection.location >= first.source, selection.location <= first.end else { return nil }
-        let blocks = (pickedBlocks.count > 1 ? pickedBlocks : [first]).filter { $0.slideText || ($0.only && !$0.notes) }
+        let blocks = (pickedBlocks.count > 1 ? pickedBlocks : [first]).filter { $0.slideText || ($0.only && !$0.notes && $0.shape == nil) }
         return blocks.isEmpty ? nil : (page, blocks)
     }
 
@@ -558,7 +713,8 @@ extension DemoWorkspace {
     /// A new text box only on this slide (not in the paper), in the middle; returns its line.
     @discardableResult
     func addTextBox(page: Int, text: String = "新文字", at rect: CGRect? = nil, edit: Bool = true, document expected: UUID) -> Int? {
-        let r = rect ?? CGRect(x: 280, y: 230, width: 400, height: 60)
+        // Where nothing else is, so a new box never hides words already on the slide.
+        let r = rect ?? freeSpot(page: page, size: CGSize(width: 400, height: 60))
         let line = Self.onlyPrefix + "\(Int(r.minX)),\(Int(r.minY)),\(Int(r.width)),\(Int(r.height)) \(Self.commentSafe(text)) -->"
         guard let end = insertSlideLine(line, page: page, document: expected) else { return nil }
         let start = end - line.utf16.count
@@ -581,10 +737,8 @@ extension DemoWorkspace {
     func noteToSlide(_ text: String, page: Int, document expected: UUID) {
         let plain = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !plain.isEmpty else { return }
-        let count = slidePlan.pages.indices.contains(page) ? slidePlan.pages[page].filter(\.only).count : 0
-        let y = CGFloat(300 + (count % 4) * 50)
         addTextBox(page: page, text: plain.count > 120 ? String(plain.prefix(120)) + "…" : plain,
-                   at: CGRect(x: 120, y: y, width: 720, height: 44), edit: false, document: expected)
+                   at: freeSpot(page: page, size: CGSize(width: 720, height: 44)), edit: false, document: expected)
     }
 
     /// The objects picked on one slide, in the current plan.

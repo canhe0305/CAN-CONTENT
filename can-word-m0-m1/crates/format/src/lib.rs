@@ -235,7 +235,8 @@ impl<'a> Document<'a> {
             if ((raw.starts_with("<!-- can:style ")
                 || raw.starts_with("<!-- can:only ")
                 || raw.starts_with("<!-- can:theme ")
-                || raw.starts_with("<!-- can:note "))
+                || raw.starts_with("<!-- can:note ")
+                || raw.starts_with("<!-- can:shape "))
                 && raw.ends_with("-->"))
                 || layout_spec(raw).is_some()
                 || raw.trim() == "<!-- can:page -->"
@@ -797,6 +798,12 @@ pub fn inline_marks(text: &str) -> Option<Vec<MarkedText>> {
                     }
                     if s.background_rgb.is_some() {
                         marks.background_rgb = s.background_rgb;
+                    }
+                    if s.size_half_pt.is_some() {
+                        marks.size_half_pt = s.size_half_pt;
+                    }
+                    if s.font_family.is_some() {
+                        marks.font_family = s.font_family.clone();
                     }
                 }
                 out.push((range, marks, links.last().cloned()));

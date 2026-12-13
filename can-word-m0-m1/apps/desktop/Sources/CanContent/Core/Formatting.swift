@@ -115,24 +115,127 @@ extension DemoWorkspace {
 
     /// Colour a range of Markdown (nil removes it); returns the text and the range of the words.
     static func colouring(_ text: String, _ range: NSRange, _ hex: String?) -> (String, NSRange) {
+        styling(text, range, property: "color", pattern: "#[0-9A-Fa-f]{6}", value: hex.map { "#" + $0 })
+    }
+
+    /// Give a range of Markdown its own point size (nil: the paragraph's size again).
+    static func sizing(_ text: String, _ range: NSRange, _ points: Int?) -> (String, NSRange) {
+        styling(text, range, property: "font-size", pattern: #"[0-9]+(\.[0-9]+)?pt"#, value: points.map { "\($0)pt" })
+    }
+
+    /// One `<span style="property:value">` around a range: an old one inside or just around the
+    /// selection is replaced, not nested; a nil value takes it off.
+    static func styling(_ text: String, _ range: NSRange, property: String, pattern: String, value: String?) -> (String, NSRange) {
         var target = range
         let source = text as NSString
         let close = "</span>"
-        let open = #"<span style="color:#[0-9A-Fa-f]{6}">"#
+        let open = #"<span style=""# + property + ":" + pattern + #"">"#
         var inner = source.substring(with: target)
         if inner.hasSuffix(close), let head = inner.range(of: "^" + open, options: .regularExpression) {
-            // Coloured inside the selection: take the old colour off.
+            // Styled inside the selection: take the old value off.
             inner = String(inner[head.upperBound...].dropLast(close.count))
         } else if let head = source.substring(to: target.location).range(of: open + "$", options: .regularExpression),
                   NSMaxRange(target) + close.utf16.count <= source.length,
                   source.substring(with: NSRange(location: NSMaxRange(target), length: close.utf16.count)) == close {
-            // Coloured just around the selection.
+            // Styled just around the selection.
             let o = source.substring(to: target.location)[head].utf16.count
             target = NSRange(location: target.location - o, length: target.length + o + close.utf16.count)
         }
-        let start = hex.map { "<span style=\"color:#\($0)\">" } ?? ""
-        let coloured = hex == nil ? inner : start + inner + close
-        return (source.replacingCharacters(in: target, with: coloured), NSRange(location: target.location + start.utf16.count, length: inner.utf16.count))
+        let start = value.map { "<span style=\"\(property):\($0)\">" } ?? ""
+        let styled = value == nil ? inner : start + inner + close
+        return (source.replacingCharacters(in: target, with: styled), NSRange(location: target.location + start.utf16.count, length: inner.utf16.count))
+    }
+
+    /// The selected words in a typeface of their own (nil: the default one), in Word and on a slide.
+    func setFont(_ family: String?) {
+        guard canWrite else { return }
+        if slideFormat(.font(family), { Self.styling($0, $1, property: "font-family", pattern: #"[^"<>]+"#, value: family) }) { return }
+        if fanOut({ setFont(family) }) { return }
+        formatEpoch += 1
+        guard let target = target() else { return }
+        let (text, picked) = Self.styling(draft, target, property: "font-family", pattern: #"[^"<>]+"#, value: family)
+        draft = text
+        selection = picked
+    }
+
+    /// Highlight the selected words in a colour (nil removes it); the yellow `<mark>` is replaced,
+    /// so the words carry one highlight.
+    func setHighlight(_ hex: String?) {
+        guard canWrite else { return }
+        if slideFormat(.highlight(hex.flatMap { Int($0, radix: 16) }), { Self.highlighting($0, $1, hex) }) { return }
+        if fanOut({ setHighlight(hex) }) { return }
+        formatEpoch += 1
+        guard let target = target() else { return }
+        let (text, picked) = Self.highlighting(draft, target, hex)
+        draft = text
+        selection = picked
+    }
+
+    static func highlighting(_ text: String, _ range: NSRange, _ hex: String?) -> (String, NSRange) {
+        var (text, range) = (text, range)
+        let source = text as NSString
+        let inner = source.substring(with: range)
+        let around = range.location >= 6 && NSMaxRange(range) + 7 <= source.length
+            && source.substring(with: NSRange(location: range.location - 6, length: 6)) == "<mark>"
+            && source.substring(with: NSRange(location: NSMaxRange(range), length: 7)) == "</mark>"
+        if (inner.hasPrefix("<mark>") && inner.hasSuffix("</mark>")) || around {
+            (text, range) = wrapping(text, range, "<mark>", "</mark>")
+        }
+        return styling(text, range, property: "background-color", pattern: "#[0-9A-Fa-f]{6}", value: hex.map { "#" + $0 })
+    }
+
+    /// A page break after the paragraph at the caret: Word starts a new page there, and the slides a
+    /// new slide.
+    func insertPageBreak() {
+        guard canWrite, NSMaxRange(selection) <= draft.utf16.count else { return }
+        let source = draft as NSString
+        let line = source.lineRange(for: NSRange(location: NSMaxRange(selection), length: 0))
+        var at = NSMaxRange(line)
+        while at > line.location, let c = Unicode.Scalar(source.character(at: at - 1)), c == "\n" || c == "\r" { at -= 1 }
+        let insert = (at == 0 ? "" : "\n\n") + "::pagebreak\n\n"
+        draft = source.replacingCharacters(in: NSRange(location: at, length: 0), with: insert)
+        selection = NSRange(location: at + insert.utf16.count, length: 0)
+        message = "已插入分頁 · 投影片也從這裡換頁"
+    }
+
+    /// Sizes offered for words, in points, as in Word and Keynote.
+    static let fontSizes = [9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 48, 60, 72, 96]
+
+    /// The selected words in their own size (nil: their paragraph's size), in Word and on a slide.
+    func setFontSize(_ points: Int?) {
+        guard canWrite else { return }
+        if slideFormat(.size(points), { Self.sizing($0, $1, points) }) { return }
+        if fanOut({ setFontSize(points) }) { return }
+        formatEpoch += 1
+        guard let target = target() else { return }
+        let (text, picked) = Self.sizing(draft, target, points)
+        draft = text
+        selection = picked
+    }
+
+    /// One size larger or smaller than the selected words, from the sizes offered.
+    func stepFontSize(_ delta: Int) {
+        let now = pickedFontSize
+        let next = delta > 0 ? Self.fontSizes.first { $0 > now } : Self.fontSizes.last { $0 < now }
+        if let next { setFontSize(next) }
+    }
+
+    /// The size of the selected words, in points: their own, or their paragraph's (on a slide, the
+    /// slide's size for it; in Word, the paper's).
+    var pickedFontSize: Int {
+        if let editor = (NSApp as NSApplication?)?.keyWindow?.firstResponder as? SlideTextView {
+            return editor.pickedSize ?? Int((editor.size / max(0.01, editor.scale)).rounded())
+        }
+        let at = selection.location
+        guard let block = slidePlan.pages.joined().first(where: { $0.role != "image" && $0.length > 0 && $0.source <= at && at <= $0.end })
+        else { return 12 }
+        if let own = block.marks.first(where: { block.start + $0.at <= at && at <= block.start + $0.at + $0.len && $0.style.size != nil })?.style.size {
+            return own
+        }
+        if let own = block.spans.compactMap(\.size).first, slideTargets != nil { return own }
+        if slideTargets != nil { return Int(block.size) }
+        // The paper's sizes (DOCX headings 17, 16, 15 pt; text 12 pt).
+        switch block.role { case "h1": return 17; case "h2": return 16; case "h3": return 15; default: return 12 }
     }
 
     /// Toggle an ordered list item, continuing the number of the item above.
@@ -188,24 +291,6 @@ extension DemoWorkspace {
         guard text != source as String else { return }
         draft = text
         selection = NSRange(location: min(selection.location, draft.utf16.count), length: 0)
-    }
-
-    /// The slides' colours and fonts. Kept on a line of its own at the end of the draft; removed
-    /// when the look is back to the plain one. The paper does not use it.
-    func setTheme(_ theme: SlideTheme) {
-        guard canWrite else { return }
-        var lines = draft.components(separatedBy: "\n")
-        lines.removeAll { $0.trimmingCharacters(in: .whitespaces).hasPrefix("<!-- can:theme ") }
-        var text = lines.joined(separator: "\n")
-        while text.hasSuffix("\n\n") { text.removeLast() }
-        if theme != .plain {
-            if !text.isEmpty && !text.hasSuffix("\n") { text += "\n" }
-            text += (text.isEmpty ? "" : "\n") + theme.line + "\n"
-        }
-        guard text != draft else { return }
-        let caret = selection
-        draft = text
-        selection = NSRange(location: min(caret.location, draft.utf16.count), length: 0)
     }
 
     /// A footnote at the caret, numbered after the last one; its text goes at the end of the

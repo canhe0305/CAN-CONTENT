@@ -268,6 +268,7 @@ fn runs_xml(
     let mut out = String::new();
     for span in spans {
         let b = u8::from(bold_all || span.bold);
+        let sz = span.size.map_or(sz, |pt| i64::from(pt) * 100);
         let mut attrs = format!(r#"lang="zh-TW" sz="{sz}" b="{b}""#);
         if span.italic {
             attrs.push_str(r#" i="1""#);
@@ -286,6 +287,12 @@ fn runs_xml(
         let ink = if bold_all { look.title } else { look.ink };
         let color = format!("{:06X}", span.color.unwrap_or(ink));
         let (latin, ea) = if bold_all { look.head } else { look.text };
+        // Words in a typeface of their own keep it for both scripts.
+        let own = span.font.as_deref().map(escape).transpose()?;
+        let (latin, ea) = match own.as_deref() {
+            Some(f) => (f, f),
+            None => (latin, ea),
+        };
         let mut hlink = String::new();
         if let Some(target) = span.link.as_deref().and_then(link) {
             links.push(("hyperlink", target));
@@ -413,8 +420,23 @@ pub fn generate(md: &str, read: impl Fn(&Path) -> Result<Vec<u8>>) -> Result<Vec
             ),
             ("slide", format!("../slides/slide{num}.xml")),
         ];
-        for (i, block) in lines.iter().enumerate() {
+        // Drawn in layers: the background, shapes under the text, the text, shapes over it.
+        let mut layered: Vec<_> = lines.iter().collect();
+        layered.sort_by_key(|b| can_conversion::layer(b));
+        for (i, block) in layered.into_iter().enumerate() {
             let id = i + 2;
+            if let Some(shape) = block.shape {
+                let prst = if shape.ellipse { "ellipse" } else { "rect" };
+                shapes.push_str(&format!(
+                    r#"<p:sp><p:nvSpPr><p:cNvPr id="{id}" name="CAN:shape"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="{}" y="{}"/><a:ext cx="{}" cy="{}"/></a:xfrm><a:prstGeom prst="{prst}"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="{:06X}"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>"#,
+                    block.x * 12700,
+                    block.y * 12700,
+                    block.width * 12700,
+                    block.height * 12700,
+                    shape.fill & 0xFF_FFFF
+                ));
+                continue;
+            }
             if block.notes {
                 notes.push(runs_xml(&block.spans, 12, false, &plain, &mut note_links)?);
                 continue;
@@ -540,7 +562,12 @@ pub fn generate(md: &str, read: impl Fn(&Path) -> Result<Vec<u8>>) -> Result<Vec
     let raw = zip_parts(&parts)?;
     let projection = inspect(&raw)?;
     if projection.slides != pages.len()
-        || projection.objects.len() != pages.iter().flatten().filter(|b| !b.notes).count()
+        || projection.objects.len()
+            != pages
+                .iter()
+                .flatten()
+                .filter(|b| !b.notes && b.shape.is_none())
+                .count()
     {
         return fail("slide verification failed");
     }

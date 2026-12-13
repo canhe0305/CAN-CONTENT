@@ -1,4 +1,4 @@
-# CAN CONTENT 0.3.27
+# CAN CONTENT 0.3.28
 
 本分支在一个窗口中同步编辑左侧 Word 与右侧 Slides。转换规则由独立 Rust 模块 can-conversion 维护。表格与 XLSX 暂缓。
 

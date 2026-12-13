@@ -401,14 +401,62 @@ struct SlidesSmoke {
         try check(model.slideWords(model.slidePlan.notes(0)[0]) == "提示 ","a space in a prompt stays")
         step { model.editPaper(typed, value: "論文改了。", document: model.document) }
         try check(model.draft.contains("論文改了。 <!-- can:point~") && model.slidePlan.pages[0][1].point?.stale == true,"notes edit the paper")
-        // The slides' theme: its own line, read back by the plan, gone when plain again.
+        // An old theme line is no longer read: the slides take colours from the text and shapes.
+        step { model.draft = "# 題\n\n文\n\n<!-- can:theme bg=173B31 ink=EEF3EF title=F3D27A head=serif font=sans -->\n" }
+        try check(model.slidePlan.look == .plain && model.slidePlan.pages.joined().count == 2,"old theme ignored")
+        // Shapes: added where nothing is, recoloured, layered, moved; a background per slide.
         step { model.draft = "# 題\n\n文\n" }
-        var theme = SlideTheme.presets[3].theme
-        theme.head = "serif"
-        step { model.setTheme(theme) }
-        try check(model.slidePlan.look == theme && model.draft.hasSuffix(theme.line + "\n") && model.slidePlan.pages.joined().count == 2,"slide theme")
-        step { model.setTheme(.plain) }
-        try check(model.draft == "# 題\n\n文\n" && model.slidePlan.look == .plain,"plain theme removes the line")
+        step { model.addShape(page: 0, ellipse: false, document: model.document) }
+        var shapes = model.slidePlan.pages[0].filter { $0.shape != nil }
+        try check(shapes.count == 1 && model.pickedObject?.line == shapes[0].line && shapes[0].layer == 1,"shape added and picked")
+        try check(!model.slidePlan.pages[0].filter { $0.shape == nil }.contains { model.fittedRect($0).intersects(model.fittedRect(shapes[0])) },"new shape off the text")
+        step { model.setShapes(shapes, document: model.document) { $0.fill = 0x5473FA; $0.ellipse = true } }
+        step { model.addShape(page: 0, ellipse: false, fill: 0xFF3D8F, document: model.document) }
+        shapes = model.slidePlan.pages[0].filter { $0.shape != nil }
+        try check(shapes.count == 2 && shapes[0].shape == SlideShape(fill: 0x5473FA, ellipse: true) && model.draft.contains(",5473FA,ellipse -->"),"shape recoloured")
+        let top = shapes[1]
+        try check(model.canShiftLayer(top, by: -1, page: 0) && !model.canShiftLayer(top, by: 1, page: 0),"layer bounds")
+        step { model.shiftLayer(top, by: -1, page: 0, document: model.document) }
+        shapes = model.slidePlan.pages[0].filter { $0.shape != nil }
+        try check(shapes[0].shape?.fill == 0xFF3D8F && model.pickedObject?.line == shapes[0].line,"shape moved one layer down")
+        step { model.setShapes([shapes[0]], document: model.document) { $0.front = true } }
+        try check(model.slidePlan.pages[0].first { $0.shape?.fill == 0xFF3D8F }?.layer == 3,"shape over the text")
+        let oval = model.slidePlan.pages[0].first { $0.shape?.fill == 0x5473FA }!
+        step { model.placeObjects([(oval, CGRect(x: 30, y: 300, width: 120, height: 80))], document: model.document) }
+        try check(model.draft.contains("<!-- can:shape 30,300,120,80,5473FA,ellipse -->"),"shape moved and resized")
+        step { model.setBackground(page: 0, fill: 0xFAE040, document: model.document) }
+        try check(model.slidePlan.pages[0].contains { $0.background && $0.shape?.fill == 0xFAE040 && $0.layer == 0 },"slide background")
+        step { model.setBackground(page: 0, fill: 0x121214, document: model.document) }
+        try check(model.slidePlan.pages[0].filter(\.background).count == 1 && model.draft.contains("0,0,960,540,121214"),"background recoloured")
+        step { model.setBackground(page: 0, fill: nil, document: model.document) }
+        try check(!model.slidePlan.pages[0].contains(where: \.background) && model.slidePlan.pages[0].filter { $0.shape != nil }.count == 2,"background removed")
+        // Text boxes land where nothing is.
+        step { model.draft = "# 題\n\n文\n" }
+        for _ in 0..<3 { step { model.addTextBox(page: 0, edit: false, document: model.document) } }
+        let boxes = model.slidePlan.pages[0].map { model.fittedRect($0) }
+        try check(boxes.count == 5 && !boxes.enumerated().contains { i, a in boxes.enumerated().contains { j, b in i < j && a.intersects(b) } },"new boxes never overlap")
+        // Words in their own size, in Word and on the slide.
+        step { model.draft = "# 題\n\n大字與小字\n"; model.selection = NSRange(location: 5, length: 2) }
+        step { model.setFontSize(28) }
+        try check(model.draft.contains(#"<span style="font-size:28pt">大字</span>"#) && model.slidePlan.pages[0][1].spans.first?.size == 28,"own font size")
+        try check(model.pickedFontSize == 28 && model.slidePlan.pages[0][1].marks.contains { $0.style.size == 28 },"size of the selection")
+        step { model.stepFontSize(1) }
+        try check(model.draft.contains(#"<span style="font-size:32pt">大字</span>"#) && !model.draft.contains("28pt"),"one size larger replaces it")
+        step { model.setFontSize(nil) }
+        try check(model.draft == "# 題\n\n大字與小字\n","paragraph size again")
+        // A typeface and a highlight of their own; the yellow mark is replaced, not nested.
+        step { model.selection = NSRange(location: 5, length: 2); model.setFont("Songti TC") }
+        try check(model.draft.contains(#"<span style="font-family:Songti TC">大字</span>"#) && model.slidePlan.pages[0][1].spans.first?.font == "Songti TC","own typeface")
+        step { model.setFont(nil) }
+        step { model.selection = NSRange(location: 7, length: 1); model.toggleWrap("<mark>", "</mark>") }
+        step { model.setHighlight("8CC7FF") }
+        try check(model.draft.contains(#"<span style="background-color:#8CC7FF">與</span>"#) && !model.draft.contains("<mark>")
+                  && model.slidePlan.pages[0][1].spans.contains { $0.highlight == 0x8CC7FF },"highlight colour replaces the mark")
+        step { model.setHighlight(nil) }
+        try check(model.draft == "# 題\n\n大字與小字\n","highlight removed")
+        // A page break: Word starts a new page, the slides a new slide.
+        step { model.selection = NSRange(location: 6, length: 0); model.insertPageBreak(); model.draft += "後文\n" }
+        try check(model.draft.contains("大字與小字\n\n::pagebreak\n\n") && model.slidePlan.pages.count == 2,"page break")
         // Alignment on the slide only: the paper's text and its own alignment stay.
         step { model.draft = "# 題\n\n文字\n\n<!-- can:only 500,100,300,60 框 -->\n" }
         let alignBoxes = model.slidePlan.pages[0].filter { $0.text == "文字" || $0.text == "框" }

@@ -99,6 +99,12 @@ final class DemoWorkspace {
     var searchResult: SearchResult?
     var externalHit: SearchHit?
     var busy = false
+    /// Busy for longer than a moment: only then do the controls grey out and a spinner show, so
+    /// a quick switch does not flicker the whole window.
+    var slow = false
+    /// Saves made, so the window can mark each one.
+    var saves = 0
+    @ObservationIgnored private var busyRun = 0
     var media = DraftImages()
     var documentNames: [String:String] = [:]
     var titleKey: String { "content.labels." + engine.workspace.path }
@@ -125,6 +131,8 @@ final class DemoWorkspace {
         return !snapshot.text.utf8.elementsEqual(draft.utf8)
     }
     var canWrite: Bool { isHead && !busy }
+    /// Whether editing controls look available (they still check `canWrite` when used).
+    var canEdit: Bool { isHead && !slow }
     var canSave: Bool { canWrite && dirty }
     var canPin: Bool { snapshot != nil && !dirty && !busy && selection.length > 0 }
     var title: String {
@@ -267,6 +275,7 @@ final class DemoWorkspace {
             _ = await perform({ try Cantent.mirror(engine, revision: id, text: text, package: package) })
         }
         message = "已儲存新版本"
+        saves += 1
         return true
     }
 
@@ -660,7 +669,13 @@ final class DemoWorkspace {
     func perform<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async -> T? {
         guard !busy else { return nil }
         busy = true
-        defer { busy = false }
+        busyRun &+= 1
+        let run = busyRun
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            if let self, self.busy, self.busyRun == run { self.slow = true }
+        }
+        defer { busy = false; slow = false }
         do {
             return try await Task.detached(priority: .userInitiated, operation: work).value
         } catch {

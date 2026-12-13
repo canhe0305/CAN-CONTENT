@@ -3,7 +3,6 @@ import SwiftUI
 
 struct SlidesPane: View {
     @Bindable var model: DemoWorkspace
-    @State private var theming = false
 
     var body: some View {
         let count = max(1, model.slides.pages.count)
@@ -15,20 +14,36 @@ struct SlidesPane: View {
                 FormTag("SLIDES", pink)
                 Text(String(format: "%02d / %02d", model.activeSlide + 1, count)).font(mono(10.5)).foregroundStyle(muted)
                 Spacer()
-                Button("主題") { theming.toggle() }
-                    .buttonStyle(ChromeButton(on: theming)).disabled(!model.canWrite)
-                    .help("投影片的背景顏色、文字顏色與字體（論文不受影響）")
-                    .popover(isPresented: $theming, arrowEdge: .bottom) { ThemePanel(model: model) }
+                let noSlides = !model.canEdit || model.slides.pages.isEmpty
+                Menu {
+                    ForEach(shapeColours, id: \.1) { name, rgb in
+                        Button { model.setBackground(page: model.activeSlide, fill: rgb, document: model.document) } label: {
+                            Label { Text(name) } icon: { Image(nsImage: swatch(String(format: "%06X", rgb))) }
+                        }
+                    }
+                    Divider()
+                    Button("移除背景") { model.setBackground(page: model.activeSlide, fill: nil, document: model.document) }
+                        .disabled(!(model.slides.pages.indices.contains(model.activeSlide)
+                                    && model.slides.pages[model.activeSlide].contains(where: \.background)))
+                } label: { Text("背景").font(.system(size: 12, weight: .medium)) }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tint(ink).disabled(noSlides)
+                .help("這一頁的背景色（只在投影片，論文不受影響）")
+                Menu {
+                    Button("矩形") { model.addShape(page: model.activeSlide, ellipse: false, document: model.document) }
+                    Button("圓形") { model.addShape(page: model.activeSlide, ellipse: true, document: model.document) }
+                } label: { Text("形狀").font(.system(size: 12, weight: .medium)) }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tint(ink).disabled(noSlides)
+                .help("在這一頁加入色塊，可改顏色與圖層（只在投影片）")
                 Button("文字框") {
                     model.addTextBox(page: model.activeSlide, document: model.document)
-                }.buttonStyle(ChromeButton()).disabled(!model.canWrite || model.slides.pages.isEmpty)
+                }.buttonStyle(ChromeButton()).disabled(!model.canEdit || model.slides.pages.isEmpty)
                     .help("在目前這頁新增一個只在投影片上的文字框（不進論文）")
                 Button("圖片") { chooseImages() }
-                    .buttonStyle(ChromeButton()).disabled(!model.canWrite)
+                    .buttonStyle(ChromeButton()).disabled(!model.canEdit)
                     .help("在目前這頁加入圖片")
                 Rectangle().fill(rule).frame(width: 1, height: 14)
                 Button("+ 投影片") { model.appendSlide() }
-                    .buttonStyle(ChromeButton()).disabled(!model.canWrite)
+                    .buttonStyle(ChromeButton()).disabled(!model.canEdit)
                     .help("在最後新增一張投影片")
             }.padding(.leading, 16).padding(.trailing, 10).frame(height: 32).background(paper)
             rule.frame(height: 1)
@@ -229,7 +244,7 @@ private struct SlideCard: View {
             }
             if noteEditing != block.line {
                 Button { noteEditing = block.line } label: { Image(systemName: "pencil") }
-                    .buttonStyle(.borderless).foregroundStyle(muted).disabled(!model.canWrite)
+                    .buttonStyle(.borderless).foregroundStyle(muted).disabled(!model.canEdit)
                     .help(block.only ? "編輯提示" : "編輯這段（改的是論文原文）")
             }
             Menu { menu() } label: { Image(systemName: "ellipsis") }
@@ -250,18 +265,31 @@ private struct SlideCard: View {
         b.only ? DemoWorkspace.commentText(b.text) : b.text
     }
 
-    /// Where each object is drawn, in slide points.
+    /// Where each object is drawn, in slide points. Text is as tall as its words, measured here,
+    /// so its box fits it.
     private func rect(_ b: SlideBlock) -> CGRect {
         if b.role == "image" { return fitted(b, b.imagePath.flatMap { model.media.image($0) }?.size) }
-        return CGRect(x: b.x, y: b.y, width: b.width, height: b.height)
+        var r = CGRect(x: b.x, y: b.y, width: b.width, height: b.height)
+        if b.shape == nil, b.role != "table", b.length > 0 {
+            let indent: CGFloat = b.role == "list" ? b.size + 4 : b.role == "number" ? b.size * 1.6 + 4 : 0
+            let words = richSlideText(b.runs, size: b.size, heading: b.bold, look: model.slides.look)
+                .boundingRect(with: CGSize(width: max(20, b.width - indent), height: .greatestFiniteMagnitude),
+                              options: [.usesLineFragmentOrigin, .usesFontLeading])
+            r.size.height = min(max(ceil(words.height) + 8, b.size * 1.3), max(20, 540 - r.minY))
+        }
+        return r
     }
 
     private var slide: some View {
         let blocks = model.slides.fields(page)
         let rects = Dictionary(blocks.map { ($0.line, rect($0)) }, uniquingKeysWith: { a, _ in a })
+        // Drawn in layers; the background is the slide itself, not an object to pick.
+        let backdrop = blocks.last(where: \.background)?.shape?.fill
+        let layered = blocks.enumerated().filter { !$0.element.background }
+            .sorted { ($0.element.layer, $0.offset) < ($1.element.layer, $1.offset) }.map(\.element)
         // When the plan brings the moved objects to their new place, the live offset ends.
         let placement = blocks.map { "\($0.line):\(Int($0.x)),\(Int($0.y)),\(Int($0.width))" }.joined(separator: ";")
-        return Color(nsColor: slideColor(model.slides.look.bg)).aspectRatio(16.0 / 9.0, contentMode: .fit)
+        return Color(nsColor: slideColor(backdrop ?? model.slides.look.bg)).aspectRatio(16.0 / 9.0, contentMode: .fit)
             .contentShape(Rectangle())
             .gesture(marqueeGesture(blocks, rects))
             .simultaneousGesture(SpatialTapGesture(count: 2).onEnded { tap in
@@ -276,19 +304,22 @@ private struct SlideCard: View {
                     let scale = proxy.size.width / 960
                     let _ = measure(proxy.size.width)
                     ZStack(alignment: .topLeading) {
-                        ForEach(blocks) { field in
+                        ForEach(layered) { field in
                             let picture = field.role == "image"
                             let base = rects[field.line] ?? .zero
                             let shift = moving.contains(field.line) ? offset : nil
                             FreeObject(model: model, block: field, page: page, document: document, scale: scale,
                                        base: shift.map { base.offsetBy(dx: $0.width, dy: $0.height) } ?? base,
-                                       picture: picture, picked: picked.contains(field.line), alone: picked.count == 1,
+                                       picture: picture, shape: field.shape != nil, picked: picked.contains(field.line), alone: picked.count == 1,
                                        moving: shift != nil, editing: $editing,
                                        press: { extend in press(field, extend: extend) },
                                        release: { moved, extend in release(field, moved: moved, extend: extend) },
                                        move: { t in moveBy(t, blocks: blocks, rects: rects) },
                                        finish: { finishMove(blocks: blocks, rects: rects) }) { _ in
-                                if picture {
+                                if let shape = field.shape {
+                                    let fill = Color(nsColor: slideColor(shape.fill))
+                                    if shape.ellipse { Ellipse().fill(fill) } else { Rectangle().fill(fill) }
+                                } else if picture {
                                     if let image = field.imagePath.flatMap({ model.media.image($0) }) {
                                         Image(nsImage: image).resizable().interpolation(.medium)
                                     } else {
@@ -491,90 +522,25 @@ private struct SlideCard: View {
                 ), axis: .vertical)
                 .textFieldStyle(.plain)
                 .focused($focused, equals: b.line)
-                .disabled(!model.canWrite)
+                .disabled(!model.canEdit)
                 .accessibilityLabel("第 \(page + 1) 頁，\(b.heading ? "標題" : "正文")")
             } else if editing == b.line {
                 // Return starts a new line; Esc or a click elsewhere ends the edit. Only the slide changes.
                 // Formatted as on the slide: the format bar changes the selected words; Return starts a
                 // new line; Esc or a click elsewhere ends the edit. Only the slide changes.
-                SlideEditor(spans: b.runs, size: size, heading: b.bold, look: look, align: b.align, save: { value in
+                SlideEditor(spans: b.runs, size: size, heading: b.bold, look: look, align: b.align, scale: scale, save: { value in
                     model.editSlide(model.slides.fields(page).first(where: { $0.line == b.line }) ?? b, value: value, page: page, document: document)
                 }, done: { if editing == b.line { editing = nil } })
                 .accessibilityLabel("第 \(page + 1) 頁，\(b.heading ? "標題" : "正文")，只改投影片")
             } else {
                 // Shown as the slide formats it; double-click to edit.
-                RichLabel(spans: b.runs, size: size, heading: b.bold, look: look, align: b.align).allowsHitTesting(false)
+                RichLabel(spans: b.runs, size: size, heading: b.bold, look: look, align: b.align, scale: scale).allowsHitTesting(false)
             }
         }
         .font(font)
         .foregroundStyle(Color(nsColor: slideColor(b.bold ? look.title : look.ink)))
         .padding(.vertical, 3 * scale)
         .background(editing == b.line ? green.opacity(0.06) : Color.clear)
-    }
-}
-
-/// The slides' look: a ready-made one, or background, text and title colours and two fonts.
-private struct ThemePanel: View {
-    @Bindable var model: DemoWorkspace
-
-    var body: some View {
-        let look = model.slides.look
-        VStack(alignment: .leading, spacing: 14) {
-            Text("投影片主題").font(.headline)
-            LazyVGrid(columns: Array(repeating: GridItem(.fixed(78), spacing: 10), count: 3), spacing: 10) {
-                ForEach(SlideTheme.presets, id: \.name) { preset in
-                    let t = SlideTheme(bg: preset.theme.bg, ink: preset.theme.ink, title: preset.theme.title, head: look.head, font: look.font)
-                    Button { model.setTheme(t) } label: {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("標題").font(.system(size: 12, weight: .bold)).foregroundStyle(Color(nsColor: slideColor(t.title)))
-                            Text("內文文字").font(.system(size: 9)).foregroundStyle(Color(nsColor: slideColor(t.ink)))
-                        }
-                        .padding(8).frame(width: 78, height: 46, alignment: .topLeading)
-                        .background(Color(nsColor: slideColor(t.bg)))
-                        .overlay(RoundedRectangle(cornerRadius: 4).stroke(look.bg == t.bg && look.ink == t.ink && look.title == t.title ? green : rule,
-                                                                         lineWidth: look.bg == t.bg && look.ink == t.ink && look.title == t.title ? 2 : 1))
-                        .clipShape(RoundedRectangle(cornerRadius: 4))
-                    }.buttonStyle(.plain).help(preset.name)
-                }
-            }
-            Divider()
-            colour("背景", \.bg)
-            colour("標題文字", \.title)
-            colour("內文文字", \.ink)
-            Divider()
-            fontPicker("標題字體", \.head)
-            fontPicker("內文字體", \.font)
-            HStack {
-                Text("匯出 PPTX 時一併套用；Word 論文不受影響").font(.system(size: 10)).foregroundStyle(muted)
-                Spacer()
-                Button("還原預設") { model.setTheme(.plain) }.controlSize(.small).disabled(look == .plain)
-            }
-        }
-        .padding(16).frame(width: 300)
-    }
-
-    private func colour(_ title: String, _ key: WritableKeyPath<SlideTheme, Int>) -> some View {
-        ColorPicker(title, selection: Binding(
-            get: { Color(nsColor: slideColor(model.slides.look[keyPath: key])) },
-            set: { c in
-                var t = model.slides.look
-                t[keyPath: key] = slideRGB(NSColor(c))
-                model.setTheme(t)
-            }), supportsOpacity: false)
-    }
-
-    private func fontPicker(_ title: String, _ key: WritableKeyPath<SlideTheme, String>) -> some View {
-        Picker(title, selection: Binding(
-            get: { model.slides.look[keyPath: key] },
-            set: { v in
-                var t = model.slides.look
-                t[keyPath: key] = v
-                model.setTheme(t)
-            })) {
-            ForEach(SlideTheme.fonts, id: \.key) { f in
-                Text(f.name).font(Font(slideFont(f.key, size: 13, bold: false))).tag(f.key)
-            }
-        }
     }
 }
 
@@ -588,7 +554,10 @@ private struct ObjectBar: View {
 
     var body: some View {
         HStack(spacing: 2) {
-            if blocks.count == 1, let b = blocks.first {
+            let shapes = blocks.filter { $0.shape != nil }
+            if !shapes.isEmpty && shapes.count == blocks.count {
+                shapeControls(shapes)
+            } else if blocks.count == 1, let b = blocks.first {
                 if b.role != "image" && b.role != "table" && !b.fixed {
                     item("編輯", "pencil") { edit(b.line) }
                 }
@@ -623,7 +592,7 @@ private struct ObjectBar: View {
             } else {
                 tag("已選 \(blocks.count) 個")
             }
-            let texts = blocks.filter { $0.role != "image" && $0.role != "table" && !$0.fixed && $0.length > 0 }
+            let texts = blocks.filter { $0.role != "image" && $0.role != "table" && !$0.fixed && $0.length > 0 && $0.shape == nil }
             if !texts.isEmpty {
                 divider
                 // Alignment on the slide only; the paper keeps its own.
@@ -645,6 +614,36 @@ private struct ObjectBar: View {
     }
 
     private var divider: some View { Rectangle().fill(rule).frame(width: 1, height: 16).padding(.horizontal, 2) }
+
+    /// Colour, outline and layer of the picked shapes.
+    @ViewBuilder private func shapeControls(_ shapes: [SlideBlock]) -> some View {
+        let first = shapes[0].shape ?? SlideShape(fill: 0xFFFFFF)
+        Menu {
+            ForEach(shapeColours, id: \.1) { name, rgb in
+                Button { model.setShapes(shapes, document: document) { $0.fill = rgb } } label: {
+                    Label { Text(name) } icon: { Image(nsImage: swatch(String(format: "%06X", rgb))) }
+                }
+            }
+        } label: {
+            Label { Text("顏色") } icon: { Image(nsImage: swatch(String(format: "%06X", first.fill))) }.labelStyle(.titleAndIcon)
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tint(ink).padding(.horizontal, 6).help("形狀的顏色")
+        divider
+        segment("矩形", on: !first.ellipse) { model.setShapes(shapes, document: document) { $0.ellipse = false } }
+        segment("圓形", on: first.ellipse) { model.setShapes(shapes, document: document) { $0.ellipse = true } }
+        divider
+        // Layers: under the text or over it, then up and down among the shapes.
+        segment("文字後", on: !first.front) { model.setShapes(shapes, document: document) { $0.front = false } }
+            .help("放在文字和圖片後面")
+        segment("文字前", on: first.front) { model.setShapes(shapes, document: document) { $0.front = true } }
+            .help("蓋在文字和圖片上面")
+        if shapes.count == 1, let b = shapes.first {
+            item("上移一層", "square.2.layers.3d.top.filled") { model.shiftLayer(b, by: 1, page: page, document: document) }
+                .disabled(!model.canShiftLayer(b, by: 1, page: page))
+            item("下移一層", "square.2.layers.3d.bottom.filled") { model.shiftLayer(b, by: -1, page: page, document: document) }
+                .disabled(!model.canShiftLayer(b, by: -1, page: page))
+        }
+    }
 
     private func item(_ title: String, _ icon: String, action: @escaping () -> Void) -> some View {
         Button(action: action) { Label(title, systemImage: icon).labelStyle(.titleOnly) }
@@ -694,6 +693,13 @@ private struct SentenceRow: View {
     }
 }
 
+/// Colours for shapes and backgrounds: the app's print colours, then quiet ones.
+let shapeColours: [(String, Int)] = [
+    ("粉紅", 0xFF3D8F), ("橘", 0xFF6B2B), ("黃", 0xFAE040), ("萊姆", 0xDBF547), ("綠", 0x2EB36B),
+    ("天藍", 0x8CC7FF), ("藍", 0x5473FA), ("墨黑", 0x121214), ("深灰", 0x5F5F5C), ("淺灰", 0xD5D5D1),
+    ("米白", 0xF4F3F0), ("白", 0xFFFFFF),
+]
+
 /// The picture fitted inside its automatic box, or its placed rectangle.
 private func fitted(_ block: SlideBlock, _ size: CGSize?) -> CGRect {
     let box = CGRect(x: block.x, y: block.y, width: block.width, height: block.height)
@@ -714,6 +720,8 @@ private struct FreeObject<Content: View>: View {
     let scale: CGFloat
     let base: CGRect
     let picture: Bool
+    /// A coloured shape: resized freely from its corners.
+    let shape: Bool
     let picked: Bool
     /// The only object picked: it shows resize handles.
     let alone: Bool
@@ -736,7 +744,7 @@ private struct FreeObject<Content: View>: View {
 
     /// The corners (pictures) or sides (text) that resize, as unit positions on the box.
     private var handles: [UnitPoint] {
-        picture ? [.topLeading, .topTrailing, .bottomLeading, .bottomTrailing] : [.leading, .trailing]
+        picture || shape ? [.topLeading, .topTrailing, .bottomLeading, .bottomTrailing] : [.leading, .trailing]
     }
 
     var body: some View {
@@ -779,7 +787,7 @@ private struct FreeObject<Content: View>: View {
             .onContinuousHover(coordinateSpace: .named("slide")) { phase in
                 guard real && alone && isPicked && !moving else { return }
                 if case .active(let at) = phase, handle(at: at) != nil {
-                    (picture ? NSCursor.crosshair : NSCursor.resizeLeftRight).set()
+                    (picture || shape ? NSCursor.crosshair : NSCursor.resizeLeftRight).set()
                 } else if case .active = phase {
                     NSCursor.arrow.set()
                 }
@@ -787,15 +795,23 @@ private struct FreeObject<Content: View>: View {
             .offset(x: rect.minX * scale, y: rect.minY * scale)
             .modifier(BodyDrag(enabled: !isEditing, gesture: pressAndMove(real: real)))
             .simultaneousGesture(TapGesture(count: 2).onEnded {
-                guard model.canWrite, !picture, !block.fixed else { return }
+                guard model.canWrite, !picture, !shape, !block.fixed else { return }
                 editing = block.line
             })
             .onChange(of: base) { _, _ in live = nil }
             .contextMenu {
                 if block.fixed {
                     Button("在 Word 中編輯") { model.selection = NSRange(location: block.start, length: block.length) }
+                } else if shape {
+                    Button("上移一層") { model.shiftLayer(block, by: 1, page: page, document: document) }
+                        .disabled(!model.canShiftLayer(block, by: 1, page: page))
+                    Button("下移一層") { model.shiftLayer(block, by: -1, page: page, document: document) }
+                        .disabled(!model.canShiftLayer(block, by: -1, page: page))
+                    Button(block.shape?.front == true ? "放到文字後面" : "蓋到文字上面") {
+                        model.setShapes([block], document: document) { $0.front.toggle() }
+                    }
                 } else if !picture {
-                    Button("編輯文字") { editing = block.line }.disabled(!model.canWrite)
+                    Button("編輯文字") { editing = block.line }.disabled(!model.canEdit)
                     if block.rewritten {
                         Button("還原成 Word 原文") { model.setPoint(block, .auto, document: document) }
                         Button("寫回 Word") { model.writeBack(block, document: document) }
@@ -816,14 +832,14 @@ private struct FreeObject<Content: View>: View {
                 }
                 Button("複製") { if !picked { press(false) }; model.copyObject() }
                 Button("剪下") { if !picked { press(false) }; model.cutObject() }
-                    .disabled(!model.canWrite || (block.fixed && !picture && block.role != "table"))
+                    .disabled(!model.canEdit || (block.fixed && !picture && block.role != "table"))
                 Button("刪除") { if !picked { press(false) }; model.deleteObject() }
-                    .disabled(!model.canWrite || (block.fixed && !picture && block.role != "table"))
+                    .disabled(!model.canEdit || (block.fixed && !picture && block.role != "table"))
                 Divider()
                 Button("回到自動版式") { model.placeObject(block, at: nil, document: document) }
-                    .disabled(!block.placed || !real)
+                    .disabled(!block.placed || !real || block.only)
                 Button("整頁回到自動版式") { model.resetSlide(page, document: document) }
-                    .disabled(!model.canWrite)
+                    .disabled(!model.canEdit)
                 Divider()
                 Button("移到上一頁") { model.moveObject(block, from: page, by: -1, document: document) }
                     .disabled(!real || block.heading || page == 0)
@@ -843,7 +859,7 @@ private struct FreeObject<Content: View>: View {
         handles.first { h in
             let x = (base.minX + h.x * base.width) * scale, y = (base.minY + h.y * base.height) * scale
             // Text resizes from anywhere along its side.
-            let dy = picture ? abs(p.y - y) : (p.y >= base.minY * scale - 4 && p.y <= base.maxY * scale + 4 ? 0 : 99)
+            let dy = picture || shape ? abs(p.y - y) : (p.y >= base.minY * scale - 4 && p.y <= base.maxY * scale + 4 ? 0 : 99)
             return abs(p.x - x) <= 12 && dy <= 12
         }
     }
@@ -900,7 +916,11 @@ private struct FreeObject<Content: View>: View {
         // Room on the slide in that direction.
         let roomX = sx < 0 ? anchor.x : 960 - anchor.x, roomY = sy < 0 ? anchor.y : 540 - anchor.y
         var w = base.width, height = base.height
-        if picture {
+        if shape {
+            // Any proportions, as dragged; never smaller than a fingertip.
+            w = min(max(12, out.x), roomX)
+            height = min(max(12, out.y), roomY)
+        } else if picture {
             let W = max(1, base.width), H = max(1, base.height)
             var t = (out.x * W + out.y * H) / (W * W + H * H)
             t = min(max(t, 16 / min(W, H)), roomX / W, roomY / H)
@@ -910,7 +930,7 @@ private struct FreeObject<Content: View>: View {
             w = min(max(40, out.x), roomX)
         }
         let x = sx < 0 ? anchor.x - w : anchor.x
-        let y = picture ? (sy < 0 ? anchor.y - height : anchor.y) : base.minY
+        let y = picture || shape ? (sy < 0 ? anchor.y - height : anchor.y) : base.minY
         live = CGRect(x: x, y: y, width: w, height: height)
     }
 

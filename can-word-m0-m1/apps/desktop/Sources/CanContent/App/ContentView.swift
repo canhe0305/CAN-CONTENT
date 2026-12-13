@@ -28,8 +28,8 @@ struct ContentView: View {
     /// The Word side's share of the 兩者 view.
     @AppStorage("CANContentSplit") private var split = 0.48
     @State private var splitStart: Double?
-    /// Pages in Word, a column in 兩者; Slides leaves the hidden editor as it was.
-    @State private var editorPaged = true
+    /// Pages (the paper as set, scaled to the pane) or one continuous column, as the writer picks.
+    @AppStorage("CANContentPaged") private var editorPaged = true
     @State private var heldWidth: CGFloat = 0
     @State private var showDetails = false
     /// A form or a version just appeared: when, and what to call it.
@@ -86,17 +86,15 @@ struct ContentView: View {
         .ignoresSafeArea(.container, edges: .top)
         .frame(minWidth: 940, minHeight: 620)
         .task(id:model.document) { await model.loadThumbnails() }
-        .onAppear { if layout != .slides { editorPaged = layout == .word } }
         .onChange(of: layout) { _, next in
-            if next != .slides { editorPaged = next == .word }
             // Keys go to the slides, not the hidden editor.
             if next == .slides, let window = NSApp.keyWindow, window.firstResponder is NSTextView { window.makeFirstResponder(nil) }
             let count = model.slides.pages.count
             show(next == .word ? "→ WORD · \(model.draft.count) 字" : next == .slides ? "→ SLIDES · \(count) 張" : "→ WORD + SLIDES")
         }
-        .onChange(of: model.snapshot?.revision.id) { before, after in
-            guard let after, before != nil, before != after else { return }
-            show("版本 \(after.prefix(8)) · 已寫入")
+        // Only a save writes a version; opening another paper, branch or version is not marked.
+        .onChange(of: model.saves) { _, _ in
+            if let id = model.snapshot?.revision.id { show("版本 \(id.prefix(8)) · 已寫入") }
         }
         .sheet(item: $naming) { action in
             NamingSheet(action: action) { name in
@@ -173,10 +171,10 @@ struct ContentView: View {
                     Button("在 Finder 中顯示") { model.showInFinder() }
                 }
             } label: { Text("開啟").font(mono(11.5, .medium)) } primaryAction: { Task { await model.chooseImport() } }
-                .menuStyle(.borderlessButton).fixedSize().disabled(model.busy).padding(.horizontal, 6)
+                .menuStyle(.borderlessButton).fixedSize().disabled(model.slow).padding(.horizontal, 6)
                 .help("開啟 .cantent 文件，或匯入 Word、PowerPoint、Markdown；箭頭看最近的文件")
             Button("新增") { Task { await model.newDocument() } }
-                .buttonStyle(ChromeButton()).help("新增空白文稿（⌘N）").disabled(model.busy)
+                .buttonStyle(ChromeButton()).help("新增空白文稿（⌘N）").disabled(model.slow)
             tick
             FormSwitch(layout: $layout)
             Spacer(minLength: 12)
@@ -188,13 +186,13 @@ struct ContentView: View {
                 if !model.isHead && model.snapshot != nil {
                     Text("歷史版本 · 唯讀").font(mono(10.5)).foregroundStyle(signal)
                     Button("回到最新") { Task { await model.switchBranch(model.branch) } }
-                        .buttonStyle(ChromeButton()).disabled(model.busy)
+                        .buttonStyle(ChromeButton()).disabled(model.slow)
                 }
             }
             .layoutPriority(-1)
             Spacer(minLength: 12)
             Button("圖片") { model.chooseImages() }
-                .buttonStyle(ChromeButton()).disabled(!model.canWrite)
+                .buttonStyle(ChromeButton()).disabled(!model.canEdit)
             Menu {
                 Button("PowerPoint（.pptx）…") { Task {await model.exportCurrent("pptx")} }
                 Button("Markdown 與素材…") { Task {await model.exportCurrent("md")} }
@@ -203,7 +201,7 @@ struct ContentView: View {
                 Button("以基本版式重建 PPTX…") { Task {await model.exportCurrent("pptx",rebuild:true)} }
             } label: { Text("匯出").font(mono(11.5, .medium)) }
                 .menuStyle(.borderlessButton).fixedSize().padding(.horizontal, 6)
-                .disabled(model.busy || model.snapshot == nil)
+                .disabled(model.slow || model.snapshot == nil)
             Menu {
                 Button("開啟工作空間…") { Task { await model.chooseWorkspace() } }
                 Button("重新讀取分支") { Task { await model.switchBranch(model.branch) } }
@@ -218,7 +216,7 @@ struct ContentView: View {
                 Button("重建搜尋索引") { Task { await model.rebuildSearch() } }
             } label: { Text("···").font(mono(12, .bold)) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().padding(.horizontal, 6)
-                .disabled(model.busy).help("工作空間、備份與搜尋索引")
+                .disabled(model.slow).help("工作空間、備份與搜尋索引")
             Button("版本") { showDocuments = false; showDetails.toggle() }
                 .buttonStyle(ChromeButton(on: showDetails)).help("版本、引用、搜尋與來源")
             Button(model.dirty ? "● 儲存版本" : "儲存版本") { Task { await model.save() } }
@@ -248,7 +246,7 @@ struct ContentView: View {
                 }
                 .buttonStyle(.plain)
                 .background(paper, in: RoundedRectangle(cornerRadius: 5))
-                .disabled(model.snapshot == nil || model.busy)
+                .disabled(model.snapshot == nil || model.slow)
                 .accessibilityLabel("建立分支")
                 .help("從目前顯示的版本建立分支")
             }
@@ -276,7 +274,7 @@ struct ContentView: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .disabled(model.busy)
+                        .disabled(model.slow)
                         .accessibilityAddTraits(active ? [.isSelected] : [])
                     }
                 }
@@ -307,8 +305,16 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 FormTag("WORD", blue)
-                Text(paged ? "頁面 · \((model.layoutSetting("paper") ?? "a4").uppercased())" : "連續稿面")
-                    .font(mono(10.5)).foregroundStyle(muted)
+                // How the paper is shown: as its pages, or as one column to write in.
+                HStack(spacing: 2) {
+                    Button("頁面") { editorPaged = true }.buttonStyle(ChromeButton(on: paged))
+                        .help("依紙張與邊界分頁顯示，和匯出的 Word 一樣")
+                    Button("連續") { editorPaged = false }.buttonStyle(ChromeButton(on: !paged))
+                        .help("不分頁，一欄寫到底（版面只在匯出時套用）")
+                }
+                if paged {
+                    PageMenus(model: model).foregroundStyle(ink).tint(ink).disabled(!model.canEdit)
+                }
                 Spacer()
                 reuseMenu
             }.padding(.horizontal, 16).frame(height: 32).background(paper)
@@ -390,7 +396,7 @@ struct ContentView: View {
                 Spacer()
                 Button("命名") { naming = .checkpoint }
                     .buttonStyle(WorkbenchButton())
-                    .disabled(model.snapshot == nil || model.dirty || model.busy)
+                    .disabled(model.snapshot == nil || model.dirty || model.slow)
                     .accessibilityLabel("命名目前版本")
             }
             ScrollView {
@@ -438,7 +444,7 @@ struct ContentView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(model.busy)
+        .disabled(model.slow)
         .accessibilityAddTraits(active ? [.isSelected] : [])
     }
 
@@ -476,7 +482,7 @@ struct ContentView: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .disabled(model.busy)
+                        .disabled(model.slow)
                     }
                     if let quote = model.quote {
                         quoteCard(quote)
@@ -499,14 +505,14 @@ struct ContentView: View {
                                 Button("移除", systemImage: "minus.circle") { Task { await model.removeEmbed(embed.slot) } }
                                     .labelStyle(.iconOnly)
                                     .buttonStyle(.borderless)
-                                    .disabled(!model.isHead || model.dirty || model.busy)
+                                    .disabled(!model.isHead || model.dirty || model.slow)
                             }
                         }
                         Button("查看含引用的文字") { preview = true }
                             .buttonStyle(WorkbenchButton())
                         Button("跟隨來源並建立新版本") { Task { await model.refreshEmbeds() } }
                             .buttonStyle(WorkbenchButton())
-                            .disabled(!model.isHead || model.dirty || model.busy)
+                            .disabled(!model.isHead || model.dirty || model.slow)
                     }
                 }
             }
@@ -534,12 +540,12 @@ struct ContentView: View {
             HStack {
                 Button("插入引用") { Task { await model.insertQuote() } }
                     .buttonStyle(WorkbenchButton())
-                    .disabled(quote.status != "resolved" || !model.isHead || model.dirty || model.busy)
+                    .disabled(quote.status != "resolved" || !model.isHead || model.dirty || model.slow)
                     .help("在目前游標位置插入唯讀引用")
                 Button("重新解析", systemImage: "arrow.clockwise") { Task { await model.selectQuote(quote.name) } }
                     .labelStyle(.iconOnly)
                     .buttonStyle(WorkbenchButton())
-                    .disabled(model.busy)
+                    .disabled(model.slow)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -566,7 +572,7 @@ struct ContentView: View {
                 Button("搜尋", systemImage: "magnifyingglass") { Task { await model.search(searchText) } }
                     .labelStyle(.iconOnly)
                     .buttonStyle(WorkbenchButton())
-                    .disabled(model.busy || searchText.isEmpty)
+                    .disabled(model.slow || searchText.isEmpty)
             }
             if let report = model.searchResult {
                 ScrollView {
@@ -594,7 +600,7 @@ struct ContentView: View {
                                 .background(paper, in: RoundedRectangle(cornerRadius: 6))
                             }
                             .buttonStyle(.plain)
-                            .disabled(model.busy || (hit.source != nil && !hit.selectable))
+                            .disabled(model.slow || (hit.source != nil && !hit.selectable))
                             .help(hit.source != nil ? "以這段文字建立外部引用" : "跳到來源版本與範圍")
                         }
                         if report.truncated {
@@ -626,7 +632,7 @@ struct ContentView: View {
                         sectionTitle("外部文字來源")
                         Spacer()
                         Button("追蹤外部檔案", systemImage: "plus") { Task { await model.trackFile() } }
-                            .labelStyle(.iconOnly).buttonStyle(WorkbenchButton()).disabled(model.busy)
+                            .labelStyle(.iconOnly).buttonStyle(WorkbenchButton()).disabled(model.slow)
                     }
                     ForEach(model.sources.filter { $0.kind == "external" }) { source in
                         VStack(alignment: .leading, spacing: 6) {
@@ -634,7 +640,7 @@ struct ContentView: View {
                             Text(source.path ?? "等待指定本機檔案")
                                 .font(.caption).foregroundStyle(muted).lineLimit(2)
                             Button("重新指定…") { Task { await model.trackFile(replacing: source.id) } }
-                                .buttonStyle(WorkbenchButton()).disabled(model.busy)
+                                .buttonStyle(WorkbenchButton()).disabled(model.slow)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(8)
@@ -742,7 +748,7 @@ private struct StatusBar: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            if model.busy {
+            if model.slow {
                 ProgressView().controlSize(.mini)
                 Text("處理中")
             } else {
