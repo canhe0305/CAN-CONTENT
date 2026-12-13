@@ -72,6 +72,7 @@ pub(crate) fn parse(
     Some((|| {
         let kind = match (fence, directive) {
             (2, "pagebreak") => Kind::PageBreak,
+            (2, "toc") => Kind::Toc,
             (2, value) if value.starts_with("opaque[") && value.ends_with(']') => {
                 Kind::Opaque(value[7..value.len() - 1].to_owned())
             }

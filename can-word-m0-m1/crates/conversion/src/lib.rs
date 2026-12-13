@@ -213,6 +213,14 @@ pub fn from_inlines(items: &[Inline]) -> Vec<Span> {
                 ),
                 Inline::Link { url, content, .. } => walk(content, Some(url), out),
                 Inline::Image(_) => {}
+                // A footnote reference shows its label raised; the note itself stays in Word.
+                Inline::Footnote(label) => push_span(
+                    out,
+                    Span {
+                        sup: true,
+                        ..Span::plain(label)
+                    },
+                ),
             }
         }
     }
@@ -805,6 +813,19 @@ impl<'a> Builder<'a> {
         true
     }
 
+    /// A quotation: one object per line, without its `>`.
+    fn quote(&mut self, range: std::ops::Range<usize>) {
+        for (from, end) in self.ix.lines(range) {
+            let text = &self.ix.md[from..end];
+            let prefix = text.len() - text.trim_start_matches(['>', ' ']).len();
+            if text[prefix..].trim().is_empty() {
+                continue;
+            }
+            let b = self.block(from, prefix, end, "quote");
+            self.pager.push(b);
+        }
+    }
+
     fn table(&mut self, range: std::ops::Range<usize>, table: &can_format::Table) {
         let end = range.start + self.ix.md[range.clone()].trim_end().len();
         let mut b = self.block(range.start, 0, end, "table");
@@ -886,6 +907,9 @@ pub fn plan(md: &str) -> Plan<'_> {
                         }
                     }
                     Kind::Table(table) => builder.table(range, table),
+                    Kind::Quote(_) => builder.quote(range),
+                    // Footnotes and the table of contents belong to the Word document.
+                    Kind::FootnoteDef(..) | Kind::Toc => {}
                     Kind::Opaque(_) => {}
                     // `---` separates slides; Word has no rule, and the hidden break replaces it.
                     Kind::Unsupported(_) if matches!(raw, "---" | "***" | "___") => {

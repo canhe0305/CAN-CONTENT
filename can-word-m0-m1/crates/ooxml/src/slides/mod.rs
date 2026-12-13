@@ -671,6 +671,7 @@ fn project(p: &Package) -> Result<Projection> {
                     ("CAN:h1", _) | (_, Some("ctrTitle")) => "# ".into(),
                     ("CAN:h2", _) | (_, Some("title")) => "## ".into(),
                     ("CAN:list", _) => "- ".into(),
+                    ("CAN:quote", _) => "> ".into(),
                     ("CAN:number", _) => format!("{}. ", start.unwrap_or(1)),
                     _ => String::new(),
                 };
@@ -678,7 +679,7 @@ fn project(p: &Package) -> Result<Projection> {
                 let slot = match base {
                     "CAN:h1" => Some(0),
                     "CAN:h2" => Some(1),
-                    "CAN:body" | "CAN:list" | "CAN:number" => Some(2),
+                    "CAN:body" | "CAN:list" | "CAN:number" | "CAN:quote" => Some(2),
                     _ => None,
                 };
                 if let Some(size) = slot.and_then(|_| {

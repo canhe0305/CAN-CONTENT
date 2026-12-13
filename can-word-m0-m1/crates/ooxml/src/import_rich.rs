@@ -730,7 +730,6 @@ impl Package {
                 }
             }
             if !fn_lines.is_empty() {
-                blocks.push("---".to_owned());
                 blocks.extend(fn_lines);
             }
         }

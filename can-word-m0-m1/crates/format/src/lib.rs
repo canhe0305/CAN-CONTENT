@@ -71,12 +71,20 @@ pub enum Inline {
         content: Vec<Inline>,
     },
     Image(Image),
+    /// `[^label]`: a footnote, numbered in order of first reference.
+    Footnote(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
     Paragraph(Vec<Inline>),
     Heading(u8, Vec<Inline>),
+    /// `> …`: a block quotation; its paragraphs are joined by line breaks.
+    Quote(Vec<Inline>),
+    /// `[^label]: …`: the text of a footnote. Placed at the reference, not here.
+    FootnoteDef(String, Vec<Inline>),
+    /// `::toc`: a table of contents of headings 1–3.
+    Toc,
     PageBreak,
     Float(Image),
     Table(Table),
@@ -687,6 +695,14 @@ pub fn inline_marks(text: &str) -> Option<Vec<MarkedText>> {
             Event::End(TagEnd::Link) => {
                 links.pop();
             }
+            // `[^label]`: the label shows as a superscript; the brackets are syntax.
+            Event::FootnoteReference(label) if range.len() == label.len() + 3 => {
+                let marks = Marks {
+                    superscript: true,
+                    ..Marks::default()
+                };
+                out.push((range.start + 2..range.end - 1, marks, None));
+            }
             _ => {}
         }
     }
@@ -775,6 +791,12 @@ fn project(events: &[Event<'_>], raw: &str) -> Kind {
                 items,
             })
             .unwrap_or_else(unsupported),
+        Tag::BlockQuote(None) => paragraphs(inner)
+            .map(Kind::Quote)
+            .unwrap_or_else(unsupported),
+        Tag::FootnoteDefinition(label) => paragraphs(inner)
+            .map(|content| Kind::FootnoteDef(label.to_string(), content))
+            .unwrap_or_else(unsupported),
         _ => unsupported(),
     }
 }
@@ -842,6 +864,24 @@ fn list(events: &[Event<'_>]) -> Option<Vec<Vec<Inline>>> {
         items.push(inlines(inner)?);
     }
     Some(items)
+}
+
+/// One or more plain paragraphs, joined by line breaks.
+fn paragraphs(events: &[Event<'_>]) -> Option<Vec<Inline>> {
+    let mut out = Vec::new();
+    let mut rest = events;
+    while !rest.is_empty() {
+        if !matches!(rest.first(), Some(Event::Start(Tag::Paragraph))) {
+            return None;
+        }
+        let end = rest.iter().position(|e| *e == Event::End(TagEnd::Paragraph))?;
+        if !out.is_empty() {
+            out.push(Inline::Break);
+        }
+        out.extend(inlines(&rest[1..end])?);
+        rest = &rest[end + 1..];
+    }
+    (!out.is_empty()).then_some(out)
 }
 
 fn inlines(events: &[Event<'_>]) -> Option<Vec<Inline>> {
@@ -1010,6 +1050,9 @@ fn inline_spans<'a>(
             }
             Event::SoftBreak => items.push(Inline::Text(" ".into(), marks)),
             Event::HardBreak => items.push(Inline::Break),
+            Event::FootnoteReference(label) if until.is_none() => {
+                items.push(Inline::Footnote(label.to_string()))
+            }
             Event::Start(Tag::Strong) => state[0] += 1,
             Event::End(TagEnd::Strong) => state[0] -= 1,
             Event::Start(Tag::Emphasis) => state[1] += 1,

@@ -43,6 +43,7 @@ struct ContentEditor: NSViewRepresentable {
         view.textContainerInset = NSSize(width: 30, height: 22)
         view.registerForDraggedTypes(view.registeredDraggedTypes + [.fileURL])
         view.setAccessibilityLabel("正文編輯器")
+        view.prepare()
         view.paged = paged
         return scroll
     }
@@ -123,7 +124,9 @@ struct ContentEditor: NSViewRepresentable {
         }
 
         func textViewDidChangeSelection(_ notification: Notification) {
-            guard !updating, let view = notification.object as? NSTextView, !view.hasMarkedText() else { return }
+            guard let view = notification.object as? DropEditor, !view.hasMarkedText() else { return }
+            view.reveal(view.selectedRange())
+            guard !updating else { return }
             parent.model.selectionFromSlides = false
             parent.selection = view.selectedRange()
         }
@@ -143,10 +146,98 @@ private enum A4 {
     static let pitch = height + gap
 }
 
+private extension NSAttributedString.Key {
+    /// Markdown syntax: laid out as nothing unless the caret is in its paragraph.
+    static let canHide = NSAttributedString.Key("CANHide")
+    /// A list's `-` or `*`, drawn as a bullet unless the caret is in its paragraph.
+    static let canBullet = NSAttributedString.Key("CANBullet")
+}
+
 /// Format the original characters so references, undo and native input keep UTF-16 positions.
+/// The Word view reads like Word: syntax is hidden, and shown again only in the paragraph
+/// with the caret, where it can be edited (the text itself never changes).
 private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
     weak var workspace: DemoWorkspace?
     private var pages = 1
+    nonisolated(unsafe) private var isPaged = false
+    /// The paragraph with the caret, whose syntax is shown.
+    nonisolated(unsafe) private var revealed = NSRange(location: NSNotFound, length: 0)
+
+    func prepare() {
+        layoutManager?.allowsNonContiguousLayout = false
+        layoutManager?.delegate = self
+    }
+
+    /// Show the syntax of the paragraph (up to the blank lines around it) holding the selection.
+    func reveal(_ selection: NSRange) {
+        let text = string as NSString
+        guard NSMaxRange(selection) <= text.length else { return }
+        func blank(_ r: NSRange) -> Bool { text.substring(with: r).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        var range = text.paragraphRange(for: selection)
+        while range.location > 0 {
+            let previous = text.paragraphRange(for: NSRange(location: range.location - 1, length: 0))
+            if blank(previous) { break }
+            range = NSUnionRange(range, previous)
+        }
+        while NSMaxRange(range) < text.length {
+            let next = text.paragraphRange(for: NSRange(location: NSMaxRange(range), length: 0))
+            if blank(next) { break }
+            range = NSUnionRange(range, next)
+        }
+        guard range != revealed else { return }
+        let old = revealed
+        revealed = range
+        relayout(old)
+        relayout(range)
+    }
+
+    private func relayout(_ range: NSRange) {
+        guard range.location != NSNotFound, let layoutManager, let length = textStorage?.length else { return }
+        let r = NSIntersectionRange(range, NSRange(location: 0, length: length))
+        guard r.length > 0 else { return }
+        layoutManager.invalidateGlyphs(forCharacterRange: r, changeInLength: 0, actualCharacterRange: nil)
+        layoutManager.invalidateLayout(forCharacterRange: r, actualCharacterRange: nil)
+    }
+
+    nonisolated func layoutManager(_ layoutManager: NSLayoutManager,
+                                   shouldGenerateGlyphs glyphs: UnsafePointer<CGGlyph>,
+                                   properties: UnsafePointer<NSLayoutManager.GlyphProperty>,
+                                   characterIndexes: UnsafePointer<Int>,
+                                   font: NSFont,
+                                   forGlyphRange range: NSRange) -> Int {
+        guard let storage = layoutManager.textStorage, range.length > 0 else { return 0 }
+        let shown = revealed
+        var props = Array(UnsafeBufferPointer(start: properties, count: range.length))
+        var codes = Array(UnsafeBufferPointer(start: glyphs, count: range.length))
+        var changed = false
+        var bullet: CGGlyph?
+        var run = NSRange(location: NSNotFound, length: 0)
+        var hide = false, dot = false
+        for i in 0..<range.length {
+            let c = characterIndexes[i]
+            guard c < storage.length, !(shown.location != NSNotFound && NSLocationInRange(c, shown)) else { continue }
+            if !NSLocationInRange(c, run) {
+                let attributes = storage.attributes(at: c, effectiveRange: &run)
+                hide = attributes[.canHide] != nil
+                dot = attributes[.canBullet] != nil
+            }
+            if hide {
+                props[i] = .null
+                changed = true
+            } else if dot {
+                if bullet == nil {
+                    var unit: UniChar = 0x2022
+                    var glyph: CGGlyph = 0
+                    CTFontGetGlyphsForCharacters(font as CTFont, &unit, &glyph, 1)
+                    bullet = glyph
+                }
+                if let bullet, bullet != 0 { codes[i] = bullet; changed = true }
+            }
+        }
+        guard changed else { return 0 }
+        layoutManager.setGlyphs(codes, properties: props, characterIndexes: characterIndexes, font: font, forGlyphRange: range)
+        return range.length
+    }
 
     /// Pages: one text container with a gap between page bodies. A line that would cross the
     /// bottom margin moves to the top of the next page, so one editor keeps selection, input
@@ -154,8 +245,7 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
     var paged = false {
         didSet {
             guard paged != oldValue, let layoutManager, let textContainer else { return }
-            layoutManager.allowsNonContiguousLayout = false
-            layoutManager.delegate = paged ? self : nil
+            isPaged = paged
             if paged {
                 textContainer.widthTracksTextView = false
                 textContainer.lineFragmentPadding = 0
@@ -188,6 +278,7 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
                                    baselineOffset: UnsafeMutablePointer<CGFloat>,
                                    in textContainer: NSTextContainer,
                                    forGlyphRange glyphRange: NSRange) -> Bool {
+        guard isPaged else { return false }
         let y = rect.pointee.minY
         let top = (y / A4.pitch).rounded(.down) * A4.pitch
         let inGap = y - top >= A4.contentHeight
@@ -283,14 +374,22 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
                     var end = NSMaxRange((storage.string as NSString).lineRange(for: NSRange(location: b.end, length: 0)))
                     while end > b.end, let c = Unicode.Scalar((storage.string as NSString).character(at: end - 1)),
                           c == "\n" || c == "\r" { end -= 1 }
-                    storage.addAttributes([.foregroundColor: NSColor.tertiaryLabelColor, .font: NSFont.systemFont(ofSize: 9)],
+                    storage.addAttributes([.foregroundColor: NSColor.tertiaryLabelColor, .font: NSFont.systemFont(ofSize: 9), .canHide: true],
                                           range: NSRange(location: b.end, length: end - b.end))
                 }
                 if b.bold || b.role == "list" || b.role == "number" {
                     let prefix = b.start - b.source
                     let marker = NSRange(location: b.start - prefix, length: prefix)
-                    storage.addAttributes([.foregroundColor: NSColor.secondaryLabelColor,
-                                           .font: NSFont.systemFont(ofSize: 12)], range: marker)
+                    // List markers read as part of the text, at its size; `#` recedes until hidden.
+                    storage.addAttributes(b.bold ? [.foregroundColor: NSColor.secondaryLabelColor, .font: NSFont.systemFont(ofSize: 12)]
+                                                 : [.foregroundColor: NSColor.labelColor, .font: NSFont.systemFont(ofSize: bodySize)], range: marker)
+                    // Headings show no `#`; a list shows a bullet; numbers stay as written.
+                    if b.bold {
+                        storage.addAttribute(.canHide, value: true, range: marker)
+                    } else if b.role == "list", let dash = (storage.string as NSString).substring(with: marker).firstIndex(where: { $0 == "-" || $0 == "*" || $0 == "+" }) {
+                        let at = marker.location + (storage.string as NSString).substring(with: marker)[..<dash].utf16.count
+                        storage.addAttributes([.canBullet: true, .foregroundColor: NSColor.labelColor], range: NSRange(location: at, length: 1))
+                    }
                     if b.bold && b.length > 0 {
                         let size = b.role == "h1" ? style[0] * 0.7 : b.role == "h2" ? style[1] * 0.72 : (style[1] + style[2]) * 0.38
                         storage.addAttribute(.font, value: NSFont.systemFont(ofSize: size, weight: .semibold),
@@ -300,7 +399,7 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
                     let span = NSRange(location: b.start, length: b.length)
                     let style = NSMutableParagraphStyle()
                     style.paragraphSpacing = 154
-                    storage.addAttributes([.font: NSFont.systemFont(ofSize: 10),
+                    storage.addAttributes([.font: NSFont.systemFont(ofSize: 10), .canHide: true,
                                            .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: style], range: span)
                 }
                 // After the heading font, so formatting inside a heading keeps its size.
@@ -315,7 +414,10 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
             let line = text.lineRange(for: NSRange(location: at, length: 0))
             let value = text.substring(with: line)
             if value.hasPrefix("<!-- can:style ") || value.trimmingCharacters(in: .whitespacesAndNewlines) == "<!-- can:page -->" {
-                storage.addAttributes([.foregroundColor: NSColor.tertiaryLabelColor, .font: NSFont.systemFont(ofSize: 9)], range: line)
+                // Settings and slide breaks: hidden, and the line itself nearly closed.
+                storage.addAttributes([.foregroundColor: NSColor.tertiaryLabelColor, .font: NSFont.systemFont(ofSize: 2)], range: line)
+                let body = value.trimmingCharacters(in: .newlines).utf16.count
+                storage.addAttribute(.canHide, value: true, range: NSRange(location: line.location, length: body))
             }
             at = NSMaxRange(line)
         }
@@ -365,7 +467,7 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
             if NSMaxRange(span) <= storage.length {
                 let long = j - i > 3
                 storage.addAttributes([.foregroundColor: long ? NSColor.quaternaryLabelColor : NSColor.tertiaryLabelColor,
-                                       .font: NSFont.systemFont(ofSize: long ? 8 : 9)], range: span)
+                                       .font: NSFont.systemFont(ofSize: long ? 8 : 9), .canHide: true], range: span)
             }
             i = j
         }

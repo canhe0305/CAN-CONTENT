@@ -96,7 +96,10 @@ fn render(document: &Document<'_>) -> String {
     let mut parts: Vec<String> = Vec::new();
     for block in &document.blocks {
         let text = match &block.kind {
-            Kind::Paragraph(items) | Kind::Heading(_, items) => inline_text(items),
+            Kind::Paragraph(items)
+            | Kind::Heading(_, items)
+            | Kind::Quote(items)
+            | Kind::FootnoteDef(_, items) => inline_text(items),
             Kind::List { items, .. } => items
                 .iter()
                 .map(|item| inline_text(item))
@@ -114,7 +117,7 @@ fn render(document: &Document<'_>) -> String {
                 })
                 .collect::<Vec<_>>()
                 .join("\n"),
-            Kind::PageBreak | Kind::Float(_) | Kind::Opaque(_) | Kind::Unsupported(_) => {
+            Kind::Toc | Kind::PageBreak | Kind::Float(_) | Kind::Opaque(_) | Kind::Unsupported(_) => {
                 String::new()
             }
         };
@@ -136,7 +139,7 @@ fn inline_text(items: &[Inline]) -> String {
             Inline::Text(text, _) => out.push_str(text),
             Inline::Break => out.push('\n'),
             Inline::Link { content, .. } => out.push_str(&inline_text(content)),
-            Inline::Image(_) => {}
+            Inline::Image(_) | Inline::Footnote(_) => {}
         }
     }
     out

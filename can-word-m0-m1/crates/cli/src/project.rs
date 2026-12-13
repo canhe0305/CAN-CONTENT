@@ -360,6 +360,11 @@ pub fn view(project: &Path) -> Result<Value> {
                     .map(|items| preview_inlines(items).0)
                     .collect::<Vec<_>>());
             }
+            Kind::Quote(items) | Kind::FootnoteDef(_, items) => {
+                row["kind"] = json!(if matches!(block.kind, Kind::Quote(_)) { "quote" } else { "footnote" });
+                row["text"] = json!(preview_inlines(items).0);
+            }
+            Kind::Toc => row["kind"] = json!("toc"),
             Kind::Opaque(_) | Kind::Unsupported(_) => row["kind"] = json!("opaque"),
         }
         blocks.push(row);
@@ -382,6 +387,7 @@ fn preview_inlines(items: &[Inline]) -> (String, Vec<Value>) {
                 images.extend(nested);
             }
             Inline::Image(image) => images.push(preview_image(image)),
+            Inline::Footnote(_) => {}
         }
     }
     (text, images)

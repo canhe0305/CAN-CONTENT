@@ -29,6 +29,17 @@ pub(crate) fn generate_with_template(
 ) -> Result<Vec<u8>> {
     let template_pkg = template_docx.and_then(|raw| Package::read(raw).ok());
     let mut writer = Writer::new(&read_asset, document.metadata.page.text_width());
+    for block in &document.blocks {
+        match &block.kind {
+            Kind::FootnoteDef(label, content) => {
+                writer.notes.insert(label.clone(), content.clone());
+            }
+            Kind::Heading(level, content) if *level <= 3 => {
+                writer.contents.push((*level, flat_text(content)));
+            }
+            _ => {}
+        }
+    }
     let attached = anchors(&document.blocks)?;
     let mut main = format!("{DECL}<w:document xmlns:w=\"{W}\" xmlns:r=\"{R}\" xmlns:wp=\"{WP}\" xmlns:a=\"{A}\" xmlns:pic=\"{PIC}\"><w:body>");
     for (index, block) in document.blocks.iter().enumerate() {
@@ -199,6 +210,12 @@ struct Writer<'a> {
     pictures: usize,
     numbering: Vec<Option<u64>>,
     media: BTreeMap<String, (usize, i64, i64)>,
+    /// Footnote texts by label, and the labels in the order they are first referenced.
+    notes: BTreeMap<String, Vec<Inline>>,
+    note_order: Vec<String>,
+    /// Headings 1–3 for the table of contents, and whether the document has one.
+    contents: Vec<(u8, String)>,
+    has_toc: bool,
 }
 
 impl<'a> Writer<'a> {
@@ -212,6 +229,10 @@ impl<'a> Writer<'a> {
             pictures: 0,
             numbering: Vec::new(),
             media: BTreeMap::new(),
+            notes: BTreeMap::new(),
+            note_order: Vec::new(),
+            contents: Vec::new(),
+            has_toc: false,
         };
         writer
             .relationship("styles", "styles.xml", false)
@@ -263,6 +284,41 @@ impl<'a> Writer<'a> {
                 r#"<Override PartName="/word/numbering.xml" ContentType="{BASE}numbering+xml"/>"#
             )?;
         }
+        if !self.note_order.is_empty() {
+            let mut xml = format!(
+                "{DECL}<w:footnotes xmlns:w=\"{W}\" xmlns:r=\"{R}\"><w:footnote w:type=\"separator\" w:id=\"-1\"><w:p><w:r><w:separator/></w:r></w:p></w:footnote><w:footnote w:type=\"continuationSeparator\" w:id=\"0\"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>"
+            );
+            let order = std::mem::take(&mut self.note_order);
+            for (index, label) in order.iter().enumerate() {
+                let content = plain_links(&self.notes[label]);
+                write!(
+                    xml,
+                    r#"<w:footnote w:id="{}"><w:p><w:pPr><w:pStyle w:val="FootnoteText"/></w:pPr><w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr><w:footnoteRef/></w:r><w:r><w:t xml:space="preserve"> </w:t></w:r>"#,
+                    index + 1
+                )?;
+                self.inlines(&mut xml, &content)?;
+                xml.push_str("</w:p></w:footnote>");
+            }
+            xml.push_str("</w:footnotes>");
+            self.relationship("footnotes", "footnotes.xml", false)?;
+            self.parts.insert("word/footnotes.xml".into(), xml.into_bytes());
+            write!(
+                overrides,
+                r#"<Override PartName="/word/footnotes.xml" ContentType="{BASE}footnotes+xml"/>"#
+            )?;
+        }
+        // Word fills in page numbers for the table of contents when it opens the document.
+        if self.has_toc && !self.parts.contains_key("word/settings.xml") {
+            self.relationship("settings", "settings.xml", false)?;
+            self.parts.insert(
+                "word/settings.xml".into(),
+                format!(r#"{DECL}<w:settings xmlns:w="{W}"><w:updateFields w:val="true"/></w:settings>"#).into_bytes(),
+            );
+            write!(
+                overrides,
+                r#"<Override PartName="/word/settings.xml" ContentType="{BASE}settings+xml"/>"#
+            )?;
+        }
         let png = if self.media.is_empty() {
             ""
         } else {
@@ -298,6 +354,39 @@ impl<'a> Writer<'a> {
                     self.image(output, image, true)?;
                 }
                 output.push_str("</w:p>");
+            }
+            Kind::Quote(items) => {
+                output.push_str(r#"<w:p><w:pPr><w:pStyle w:val="Quote"/></w:pPr>"#);
+                self.inlines(output, items)?;
+                output.push_str("</w:p>");
+            }
+            // Written with its reference, into the footnotes part.
+            Kind::FootnoteDef(..) => {}
+            Kind::Toc => {
+                self.has_toc = true;
+                output.push_str(r#"<w:p><w:pPr><w:pStyle w:val="TOCHeading"/></w:pPr><w:r><w:t>目錄</w:t></w:r></w:p>"#);
+                const BEGIN: &str = r#"<w:r><w:fldChar w:fldCharType="begin" w:dirty="true"/></w:r><w:r><w:instrText xml:space="preserve"> TOC \o "1-3" \h \z \u </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>"#;
+                const END: &str = r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#;
+                // The entries are written out, so the contents read right before Word updates them.
+                let entries = if self.contents.is_empty() {
+                    vec![(1, "（更新目錄後顯示標題）".to_owned())]
+                } else {
+                    self.contents.clone()
+                };
+                let last = entries.len() - 1;
+                for (index, (level, text)) in entries.iter().enumerate() {
+                    write!(output, r#"<w:p><w:pPr><w:pStyle w:val="TOC{level}"/></w:pPr>"#)?;
+                    if index == 0 {
+                        output.push_str(BEGIN);
+                    }
+                    output.push_str(r#"<w:r><w:t xml:space="preserve">"#);
+                    push_xml(output, text)?;
+                    output.push_str("</w:t></w:r>");
+                    if index == last {
+                        output.push_str(END);
+                    }
+                    output.push_str("</w:p>");
+                }
             }
             Kind::PageBreak => output.push_str(r#"<w:p><w:r><w:br w:type="page"/></w:r></w:p>"#),
             Kind::Table(table) => self.table(output, table)?,
@@ -419,6 +508,22 @@ impl<'a> Writer<'a> {
                     output.push_str("</w:hyperlink>");
                 }
                 Inline::Image(image) => self.image(output, image, false)?,
+                Inline::Footnote(label) => {
+                    if !self.notes.contains_key(label) {
+                        return fail(&format!("footnote [^{label}] has no text; add a line [^{label}]: …"));
+                    }
+                    let id = match self.note_order.iter().position(|l| l == label) {
+                        Some(at) => at + 1,
+                        None => {
+                            self.note_order.push(label.clone());
+                            self.note_order.len()
+                        }
+                    };
+                    write!(
+                        output,
+                        r#"<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr><w:footnoteReference w:id="{id}"/></w:r>"#
+                    )?;
+                }
             }
         }
         Ok(())
@@ -779,8 +884,45 @@ fn styles(metadata: &Metadata) -> Result<String> {
         }
         xml.push_str("</w:rPr></w:style>");
     }
+    // Quotations, footnotes and the table of contents, as Word names them.
+    xml.push_str(concat!(
+        r#"<w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:basedOn w:val="Normal"/><w:qFormat/><w:pPr><w:ind w:left="720" w:right="720"/></w:pPr><w:rPr><w:i/><w:color w:val="595959"/></w:rPr></w:style>"#,
+        r#"<w:style w:type="paragraph" w:styleId="FootnoteText"><w:name w:val="footnote text"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="0"/></w:pPr><w:rPr><w:sz w:val="18"/><w:szCs w:val="18"/></w:rPr></w:style>"#,
+        r#"<w:style w:type="character" w:styleId="FootnoteReference"><w:name w:val="footnote reference"/><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style>"#,
+        r#"<w:style w:type="paragraph" w:styleId="TOCHeading"><w:name w:val="TOC Heading"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:spacing w:before="240" w:after="120"/></w:pPr><w:rPr><w:b/><w:sz w:val="32"/><w:szCs w:val="32"/></w:rPr></w:style>"#,
+        r#"<w:style w:type="paragraph" w:styleId="TOC1"><w:name w:val="toc 1"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:spacing w:after="100"/></w:pPr></w:style>"#,
+        r#"<w:style w:type="paragraph" w:styleId="TOC2"><w:name w:val="toc 2"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:spacing w:after="100"/><w:ind w:left="220"/></w:pPr></w:style>"#,
+        r#"<w:style w:type="paragraph" w:styleId="TOC3"><w:name w:val="toc 3"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:spacing w:after="100"/><w:ind w:left="440"/></w:pPr></w:style>"#,
+    ));
     xml.push_str("</w:styles>");
     Ok(xml)
+}
+
+/// The words of inline content, for table of contents entries.
+fn flat_text(items: &[Inline]) -> String {
+    let mut out = String::new();
+    for item in items {
+        match item {
+            Inline::Text(text, _) => out.push_str(text),
+            Inline::Link { content, .. } => out.push_str(&flat_text(content)),
+            Inline::Break => out.push(' '),
+            Inline::Image(_) | Inline::Footnote(_) => {}
+        }
+    }
+    out
+}
+
+/// Footnotes live in their own part, without the document's relationships: links keep only their text.
+fn plain_links(items: &[Inline]) -> Vec<Inline> {
+    let mut out = Vec::new();
+    for item in items {
+        match item {
+            Inline::Link { content, .. } => out.extend(plain_links(content)),
+            Inline::Footnote(_) => {}
+            other => out.push(other.clone()),
+        }
+    }
+    out
 }
 
 fn numbering(lists: &[Option<u64>]) -> Result<String> {

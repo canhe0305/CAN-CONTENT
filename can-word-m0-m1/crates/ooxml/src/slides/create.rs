@@ -369,6 +369,7 @@ pub fn generate(md: &str, read: impl Fn(&Path) -> Result<Vec<u8>>) -> Result<Vec
                     r#"<a:pPr marL="431800" indent="-431800"><a:buFont typeface="+mj-lt"/><a:buAutoNum type="arabicPeriod" startAt="{}"/></a:pPr>"#,
                     block.number
                 ),
+                "quote" => r#"<a:pPr marL="457200"><a:buNone/></a:pPr>"#.into(),
                 _ => "<a:pPr><a:buNone/></a:pPr>".into(),
             };
             let sz = size * 100;

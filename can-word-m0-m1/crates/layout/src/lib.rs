@@ -190,6 +190,13 @@ fn measure_block(kind: &Kind, avail_w: f32) -> (&'static str, f32, usize, f32) {
             let rows = table.rows.len().max(1);
             ("table", rows as f32 * 24.0 + 8.0, rows, 8.0)
         }
+        Kind::Quote(inlines) => {
+            let lines = estimate_lines(inlines, 12.0, (avail_w - 36.0).max(80.0));
+            ("quote", lines as f32 * 12.0 * 1.42, lines, 6.0)
+        }
+        // Footnote text sits at the foot of the page, not in the flow.
+        Kind::FootnoteDef(..) => ("footnote", 0.0, 0, 0.0),
+        Kind::Toc => ("toc", 24.0, 1, 6.0),
         Kind::PageBreak => ("pageBreak", 0.0, 0, 0.0),
         Kind::Float(_) => ("float", 0.0, 0, 0.0),
         Kind::Opaque(_) => ("opaque", 24.0, 1, 6.0),
@@ -228,6 +235,7 @@ fn estimate_lines(inlines: &[Inline], font_pt: f32, avail_w: f32) -> usize {
             }
             Inline::Break => hard_breaks += 1,
             Inline::Image(_) => width += avail_w,
+            Inline::Footnote(_) => width += font_pt * 0.6,
         }
     }
     let wrapped = (width / avail_w.max(40.0)).ceil() as usize;
