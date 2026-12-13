@@ -280,9 +280,11 @@ private extension Int {
 extension DemoWorkspace {
     var activeSlide: Int { slidePlan.page(at: selection.location) }
 
-    func editSlide(_ field: SlideBlock, value: String, page: Int, document expected: UUID) {
-        // Word text: the words on the slide change, the paper does not.
+    func editSlide(_ field: SlideBlock, value: String, plain: String? = nil, page: Int, document expected: UUID) {
+        // Word text: the words on the slide change, the paper does not. A change of format only (the
+        // same words) has already gone to the paper.
         if field.slideText {
+            if let plain, !ownFormat, Self.paperWords(field), plain == field.runs.map(\.text).joined() { return }
             guard value != slideWords(field) else { return }
             setPoint(field, value == field.text ? .auto : .own(value), document: expected)
             return
@@ -979,23 +981,79 @@ extension DemoWorkspace {
 
     var canEditObject: Bool { canWrite && liveObject() != nil }
 
-    /// Format words on a slide rather than in the paper: the selection of the box being edited, or
-    /// the whole of the boxes picked on a slide while Word does not have the caret. False when the
-    /// command is for the paper.
-    func slideFormat(_ style: SlideStyle, _ change: (String, NSRange) -> (String, NSRange)) -> Bool {
-        guard canWrite, let (page, blocks) = slideTargets else { return false }
+    /// Format words on a slide: the selection of the box being edited, or the whole of the boxes
+    /// picked on a slide while Word does not have the caret. One rule, the format bar's: a box that
+    /// shows the paper's words is formatted in the paper (Word and the slide change together); only
+    /// a box with words of its own (rewritten, condensed, or only on the slide) keeps the format
+    /// itself. `word` is the same command for the paper. False when the command is for the paper.
+    func slideFormat(_ style: SlideStyle, word: () -> Void, _ change: (String, NSRange) -> (String, NSRange)) -> Bool {
+        guard canWrite, !paperFormat, let (page, blocks) = slideTargets else { return false }
         // In the box being edited: the selected words, as they are shown.
         if let editor = (NSApp as NSApplication?)?.keyWindow?.firstResponder as? SlideTextView {
+            let picked = editor.selectedRange()
+            var inPaper = false
+            if picked.length > 0, let live = blocks.first, Self.paperWords(live),
+               let range = Self.sourceRange(live, picked, plain: editor.string) {
+                onPaper(range, word)
+                inPaper = true
+            }
+            // Shown at once in the box; saved to the slide only when the paper could not take it.
+            ownFormat = picked.length > 0 && !inPaper
             editor.apply(style)
+            ownFormat = false
             return true
         }
         for b in blocks.sorted(by: { $0.start > $1.start }) {
             guard let live = slidePlan.pages[page].first(where: { $0.line == b.line }) else { continue }
+            if Self.paperWords(live) {
+                onPaper(NSRange(location: live.start, length: live.length), word)
+                continue
+            }
             let words = slideWords(live)
             let (text, _) = change(words, NSRange(location: 0, length: (words as NSString).length))
             editSlide(live, value: text, page: page, document: document)
         }
         return true
+    }
+
+    /// Run a paper format command on a range of the paper, as if Word had that selection.
+    private func onPaper(_ range: NSRange, _ word: () -> Void) {
+        let (wasFanning, wasPaper) = (fanning, paperFormat)
+        (fanning, paperFormat) = (true, true)
+        defer { (fanning, paperFormat) = (wasFanning, wasPaper) }
+        let keep = selection
+        selection = range
+        word()
+        // The caret stays where the writer had it in Word, moved by what the command added.
+        let grown = draft.utf16.count
+        selection = NSMaxRange(keep) <= grown ? keep : NSRange(location: grown, length: 0)
+    }
+
+    /// Whether a text box shows the paper's own words (not rewritten, condensed, or slide-only).
+    static func paperWords(_ b: SlideBlock) -> Bool { b.slideText && !b.condensed && !b.rewritten }
+
+    /// The paper range of words picked in a box that shows the paper's words: `picked` counts in the
+    /// box's plain text, the marks say where each formatted piece sits in the Markdown. Nil when the
+    /// pieces do not spell the box's text.
+    static func sourceRange(_ b: SlideBlock, _ picked: NSRange, plain: String) -> NSRange? {
+        let source = b.text as NSString
+        let marks = b.marks.sorted { $0.at < $1.at }
+        if marks.isEmpty {
+            guard source as String == plain, NSMaxRange(picked) <= source.length else { return nil }
+            return NSRange(location: b.start + picked.location, length: picked.length)
+        }
+        guard marks.allSatisfy({ $0.at + $0.len <= source.length }),
+              marks.map({ source.substring(with: NSRange(location: $0.at, length: $0.len)) }).joined() == plain else { return nil }
+        func at(_ p: Int, end: Bool) -> Int {
+            var run = 0
+            for m in marks {
+                if p < run + m.len || (end && p == run + m.len) { return m.at + p - run }
+                run += m.len
+            }
+            return marks.last.map { $0.at + $0.len } ?? 0
+        }
+        let low = at(picked.location, end: false), high = at(NSMaxRange(picked), end: true)
+        return high > low ? NSRange(location: b.start + low, length: high - low) : nil
     }
 
     func copyObject() {

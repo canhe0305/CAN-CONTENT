@@ -250,6 +250,20 @@ final class SlideTextView: NSTextView {
 
     // Pasted text takes the look of the box, not of where it came from.
     override func paste(_ sender: Any?) { pasteAsPlainText(sender) }
+
+    // Formatting comes from the format bar alone: the system font and colour panels would change
+    // only how the box looks while editing, and nothing would be saved.
+    override func changeColor(_ sender: Any?) {}
+    override func changeFont(_ sender: Any?) {}
+    override func changeAttributes(_ sender: Any?) {}
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard let menu = super.menu(for: event) else { return nil }
+        let panels: Set<Selector> = [#selector(NSFontManager.orderFrontFontPanel(_:)), #selector(NSApplication.orderFrontColorPanel(_:))]
+        for item in menu.items.reversed() {
+            if let sub = item.submenu, sub.items.contains(where: { $0.action.map(panels.contains) == true }) { menu.removeItem(item) }
+        }
+        return menu
+    }
 }
 
 /// SwiftUI host of SlideTextView.
@@ -260,7 +274,8 @@ struct SlideEditor: NSViewRepresentable {
     let look: SlideTheme
     let align: String?
     var scale: CGFloat = 1
-    let save: (String) -> Void
+    /// The box's text as Markdown, and as plain words.
+    let save: (String, String) -> Void
     let done: () -> Void
 
     final class Coordinator: NSObject, NSTextViewDelegate {
@@ -268,7 +283,7 @@ struct SlideEditor: NSViewRepresentable {
         init(_ parent: SlideEditor) { self.parent = parent }
         func textDidChange(_ note: Notification) {
             guard let view = note.object as? SlideTextView else { return }
-            parent.save(SlideSpan.markup(view.runs))
+            parent.save(SlideSpan.markup(view.runs), view.string)
         }
         func textDidEndEditing(_ note: Notification) { parent.done() }
         func textView(_ view: NSTextView, doCommandBy selector: Selector) -> Bool {
@@ -289,6 +304,7 @@ struct SlideEditor: NSViewRepresentable {
     func makeNSView(context: Context) -> SlideTextView {
         let view = SlideTextView()
         view.isRichText = true
+        view.usesFontPanel = false
         view.importsGraphics = false
         view.allowsUndo = true
         view.drawsBackground = false

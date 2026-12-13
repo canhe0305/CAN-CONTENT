@@ -83,6 +83,10 @@ final class DemoWorkspace {
     /// The slide box being edited (its slide and line), for formatting its words.
     @ObservationIgnored var slideEditing: (page: Int, line: Int)? = nil
     @ObservationIgnored var fanning = false
+    /// A format command running on the paper for a slide box (so it does not turn back to the slide).
+    @ObservationIgnored var paperFormat = false
+    /// A format change in a slide box that stays the slide's own (its words could not be found in the paper).
+    @ObservationIgnored var ownFormat = false
     /// The clipboard for slide objects; tests use a private one.
     @ObservationIgnored var pasteboard = NSPasteboard.general
     /// Set when a slide changed the selection, so the slide list does not scroll under the pointer.

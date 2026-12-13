@@ -528,8 +528,8 @@ private struct SlideCard: View {
                 // Return starts a new line; Esc or a click elsewhere ends the edit. Only the slide changes.
                 // Formatted as on the slide: the format bar changes the selected words; Return starts a
                 // new line; Esc or a click elsewhere ends the edit. Only the slide changes.
-                SlideEditor(spans: b.runs, size: size, heading: b.bold, look: look, align: b.align, scale: scale, save: { value in
-                    model.editSlide(model.slides.fields(page).first(where: { $0.line == b.line }) ?? b, value: value, page: page, document: document)
+                SlideEditor(spans: b.runs, size: size, heading: b.bold, look: look, align: b.align, scale: scale, save: { value, plain in
+                    model.editSlide(model.slides.fields(page).first(where: { $0.line == b.line }) ?? b, value: value, plain: plain, page: page, document: document)
                 }, done: { if editing == b.line { editing = nil } })
                 .accessibilityLabel("第 \(page + 1) 頁，\(b.heading ? "標題" : "正文")，只改投影片")
             } else {

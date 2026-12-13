@@ -28,8 +28,8 @@ extension DemoWorkspace {
     /// already wrapped, inside or just outside the selection.
     func toggleWrap(_ open: String, _ close: String) {
         guard canWrite else { return }
-        // On a slide: the slide's words change, not the paper.
-        if let style = SlideStyle(open), slideFormat(style, { Self.wrapping($0, $1, open, close) }) { return }
+        // On a slide: the words where they are kept (the paper's, or the slide's own).
+        if let style = SlideStyle(open), slideFormat(style, word: { toggleWrap(open, close) }, { Self.wrapping($0, $1, open, close) }) { return }
         if fanOut({ toggleWrap(open, close) }) { return }
         // A slide text field that is being edited shows raw Markdown; end editing so the result shows.
         formatEpoch += 1
@@ -63,7 +63,7 @@ extension DemoWorkspace {
 
     /// Superscript and subscript exclude each other: switching replaces the other one.
     func toggleScript(_ tag: String) {
-        if slideFormat(tag == "sup" ? .sup : .sub, { Self.wrapping($0, $1, "<\(tag)>", "</\(tag)>") }) { return }
+        if slideFormat(tag == "sup" ? .sup : .sub, word: { toggleScript(tag) }, { Self.wrapping($0, $1, "<\(tag)>", "</\(tag)>") }) { return }
         if fanOut({ toggleScript(tag) }) { return }
         let other = tag == "sup" ? "sub" : "sup"
         if let target = target() {
@@ -104,7 +104,7 @@ extension DemoWorkspace {
     /// Colour the selection (nil removes it); a coloured selection is recoloured, not nested.
     func setColor(_ hex: String?) {
         guard canWrite else { return }
-        if slideFormat(.color(hex.flatMap { Int($0, radix: 16) }), { Self.colouring($0, $1, hex) }) { return }
+        if slideFormat(.color(hex.flatMap { Int($0, radix: 16) }), word: { setColor(hex) }, { Self.colouring($0, $1, hex) }) { return }
         if fanOut({ setColor(hex) }) { return }
         formatEpoch += 1
         guard let target = target() else { return }
@@ -149,7 +149,7 @@ extension DemoWorkspace {
     /// The selected words in a typeface of their own (nil: the default one), in Word and on a slide.
     func setFont(_ family: String?) {
         guard canWrite else { return }
-        if slideFormat(.font(family), { Self.styling($0, $1, property: "font-family", pattern: #"[^"<>]+"#, value: family) }) { return }
+        if slideFormat(.font(family), word: { setFont(family) }, { Self.styling($0, $1, property: "font-family", pattern: #"[^"<>]+"#, value: family) }) { return }
         if fanOut({ setFont(family) }) { return }
         formatEpoch += 1
         guard let target = target() else { return }
@@ -162,7 +162,7 @@ extension DemoWorkspace {
     /// so the words carry one highlight.
     func setHighlight(_ hex: String?) {
         guard canWrite else { return }
-        if slideFormat(.highlight(hex.flatMap { Int($0, radix: 16) }), { Self.highlighting($0, $1, hex) }) { return }
+        if slideFormat(.highlight(hex.flatMap { Int($0, radix: 16) }), word: { setHighlight(hex) }, { Self.highlighting($0, $1, hex) }) { return }
         if fanOut({ setHighlight(hex) }) { return }
         formatEpoch += 1
         guard let target = target() else { return }
@@ -204,7 +204,7 @@ extension DemoWorkspace {
     /// The selected words in their own size (nil: their paragraph's size), in Word and on a slide.
     func setFontSize(_ points: Int?) {
         guard canWrite else { return }
-        if slideFormat(.size(points), { Self.sizing($0, $1, points) }) { return }
+        if slideFormat(.size(points), word: { setFontSize(points) }, { Self.sizing($0, $1, points) }) { return }
         if fanOut({ setFontSize(points) }) { return }
         formatEpoch += 1
         guard let target = target() else { return }

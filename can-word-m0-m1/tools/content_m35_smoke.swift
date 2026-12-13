@@ -340,10 +340,10 @@ struct SlidesSmoke {
         let pair = model.slidePlan.pages[0].filter { $0.text == "乙" || $0.text == "丙" }.map(\.line)
         model.pick(page: 0, lines: pair)
         step { model.toggleInline("**") }
-        // Formatting picked boxes changes the slide's words only.
+        // Formatting picked boxes that show the paper's words formats them in the paper (one rule).
         let boldBoxes = model.slidePlan.pages[0].filter { pair.contains($0.line) }
-        try check(boldBoxes.allSatisfy { $0.rewritten && $0.runs.allSatisfy(\.bold) } && model.draft.contains("\n乙 <!-- can:point~")
-                  && model.draft.contains("\n丙 <!-- can:point~") && !model.draft.contains("**甲**"),"bold every picked object, on the slide only")
+        try check(boldBoxes.allSatisfy { !$0.rewritten && $0.runs.allSatisfy(\.bold) } && model.draft.contains("\n**乙**")
+                  && model.draft.contains("\n**丙**") && !model.draft.contains("**甲**") && !model.draft.contains("can:point"),"bold every picked object, in Word and on the slide")
         step { model.nudge(dx: 10, dy: 0) }
         let nudged = model.slidePlan.pages[0].filter { pair.contains($0.line) }
         try check(nudged.count == 2 && nudged.allSatisfy { $0.placed && $0.x == 62 },"nudge picked objects")
@@ -454,6 +454,27 @@ struct SlidesSmoke {
                   && model.slidePlan.pages[0][1].spans.contains { $0.highlight == 0x8CC7FF },"highlight colour replaces the mark")
         step { model.setHighlight(nil) }
         try check(model.draft == "# 題\n\n大字與小字\n","highlight removed")
+        // One rule for format: a box that shows the paper's words is formatted in the paper.
+        step { model.draft = "# 題\n\n**大**字與小字\n" }
+        var fbox = model.slidePlan.pages[0][1]
+        model.pick(page: 0, lines: [fbox.line])
+        step { model.setColor("A24930") }
+        try check(model.draft.contains(#"<span style="color:#A24930">"#) && !model.draft.contains("can:point")
+                  && model.slidePlan.pages[0][1].runs.allSatisfy { $0.color == 0xA24930 } && !model.slidePlan.pages[0][1].rewritten,"slide colour goes to Word")
+        step { model.setColor(nil) }
+        try check(model.draft == "# 題\n\n**大**字與小字\n","and comes off in Word")
+        fbox = model.slidePlan.pages[0][1]
+        let some = DemoWorkspace.sourceRange(fbox, NSRange(location: 0, length: 2), plain: "大字與小字")
+        try check(some.map { (model.draft as NSString).substring(with: $0) } == "大**字","picked words found in the Markdown")
+        model.editSlide(fbox, value: "<span style=\"color:#A24930\">大字與小字</span>", plain: "大字與小字", page: 0, document: model.document)
+        try check(model.draft == "# 題\n\n**大**字與小字\n","a format-only save from the box does not split the slide off")
+        // Words of the slide's own keep their format on the slide.
+        step { model.setPoint(fbox, .own("自己的話"), document: model.document) }
+        model.pick(page: 0, lines: [model.slidePlan.pages[0][1].line])
+        step { model.setColor("466890") }
+        try check(model.draft.hasPrefix("# 題\n\n**大**字與小字") && model.slidePlan.pages[0][1].runs.contains { $0.color == 0x466890 },"own words keep the format on the slide")
+        model.pick(page: 0, lines: [])
+        step { model.draft = "# 題\n\n大字與小字\n" }
         // A page break: Word starts a new page, the slides a new slide.
         step { model.selection = NSRange(location: 6, length: 0); model.insertPageBreak(); model.draft += "後文\n" }
         try check(model.draft.contains("大字與小字\n\n::pagebreak\n\n") && model.slidePlan.pages.count == 2,"page break")
