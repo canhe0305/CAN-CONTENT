@@ -6,7 +6,7 @@
 
 **交接瞬間。** 上次看到測試分支 draft-4bc68b24 有未儲存的兩頁文字與一張測試圖，切回原分支的操作未確認完成。使用者可能已繼續操作。開始前確認畫面，保留任何未儲存變更。原長文稿只讀開啟，測試未寫回。不要為了跑測試重啟使用者的 App 或直接操作其資料庫。以下第一組指令可在不改動草稿的情況下執行。
 
-**0.3.6 更新（2026-12-13）。** 右側 Slides 的圖片可以自由拖動、縮放，像畫布一樣。位置記在圖片標題 `"can:x,y,w,h"`，以 960 × 540 點為單位。解析由 can_conversion::image 和 image_line 負責，Swift 端的對應是 DraftImages.parts。已擺放的圖片不影響文字版位。既有 PPTX 只改寫該圖片的 a:off／a:ext。CAN 新建的圖片命名為 CAN:image（自動）或 CAN:placed（已擺放），其他來源的圖片匯入時會帶出原本的位置。DOCX 匯出會略過 `can:` 標題。使用者已確定：Word 是寫論文用，不需要畫布功能。自由移動只放在 Slides。
+**0.3.6 更新（2026-12-13）。** 右側 Slides 的圖片可以自由拖動、縮放，像畫布一樣。位置記在圖片標題 `"can:x,y,w,h"`，以 960 × 540 點為單位。解析由 can_conversion::image 和 image_line 負責，Swift 端的對應是 DraftImages.parts。已擺放的圖片不影響文字版位。既有 PPTX 只改寫該圖片的 a:off／a:ext。CAN 新建的圖片命名為 CAN:image（自動）或 CAN:placed（已擺放），其他來源的圖片匯入時會帶出原本的位置。DOCX 匯出會略過 `can:` 標題。工具列提供 Word｜兩者｜Slides 三種檢視（⌘1／⌘2／⌘3，ContentView.swift 的 PaneLayout，以 AppStorage 記住）。切換只改變顯示內容，不轉換草稿。0.3.6 已安裝並驗證，0.3.5 已刪除。使用者已確定：Word 是寫論文用，不需要畫布功能。自由移動只放在 Slides。
 
 ## 1. 一分鐘確認本機版本與轉換
 

@@ -27,7 +27,9 @@ struct SlidesPane: View {
                             SlideCard(model: model, page: page, document: model.document)
                                 .id(page)
                         }
-                    }.padding(20)
+                    }
+                    // Wide windows (Slides only) keep slides at a comfortable size, centred.
+                    .frame(maxWidth: 1040).padding(20).frame(maxWidth: .infinity)
                 }
                 .onChange(of: model.activeSlide) { _, next in reader.scrollTo(next, anchor: .top) }
                 .onChange(of: model.document) { _, _ in reader.scrollTo(model.activeSlide, anchor: .top) }

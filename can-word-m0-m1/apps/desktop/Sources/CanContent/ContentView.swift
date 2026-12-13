@@ -17,8 +17,15 @@ private enum InspectorTab: String, CaseIterable {
     case sources = "來源"
 }
 
+/// One draft, three views. Switching only changes what is shown; the draft is never converted.
+enum PaneLayout: String, CaseIterable {
+    case word = "Word", both = "兩者", slides = "Slides"
+    var key: KeyEquivalent { switch self { case .word: "1"; case .both: "2"; case .slides: "3" } }
+}
+
 struct ContentView: View {
     @Bindable var model: DemoWorkspace
+    @AppStorage("CANContentPaneLayout") private var layout = PaneLayout.both
     @State private var tab = InspectorTab.history
     @State private var naming: NamingAction?
     @State private var searchText = ""
@@ -32,9 +39,17 @@ struct ContentView: View {
             divider
             HStack(spacing: 0) {
                 if showDocuments { sidebar; rule.frame(width: 1) }
-                HSplitView {
-                    writingPane.frame(minWidth: 312, idealWidth: 560, maxWidth: .infinity)
-                    SlidesPane(model: model).frame(minWidth: 326, idealWidth: 590, maxWidth: .infinity)
+                switch layout {
+                case .word:
+                    // A readable measure for long-form writing, centred in the window.
+                    writingPane.frame(maxWidth: 880).frame(maxWidth: .infinity).background(paper)
+                case .slides:
+                    SlidesPane(model: model).frame(maxWidth: .infinity)
+                case .both:
+                    HSplitView {
+                        writingPane.frame(minWidth: 312, idealWidth: 560, maxWidth: .infinity)
+                        SlidesPane(model: model).frame(minWidth: 326, idealWidth: 590, maxWidth: .infinity)
+                    }
                 }
                 if showDetails { rule.frame(width: 1); inspectorPane }
             }
@@ -90,6 +105,17 @@ struct ContentView: View {
                 .buttonStyle(.plain).help("新增空白文稿（⌘N）").disabled(model.busy)
             Button("開啟",systemImage:"folder") {Task {await model.chooseImport()}}
                 .buttonStyle(WorkbenchButton()).disabled(model.busy)
+            Picker("檢視", selection: $layout) {
+                ForEach(PaneLayout.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented).labelsHidden().fixedSize()
+            .help("Word（⌘1）· 兩者（⌘2）· Slides（⌘3）")
+            .background {
+                // Hidden buttons give the views their keyboard shortcuts.
+                ForEach(PaneLayout.allCases, id: \.self) { item in
+                    Button(item.rawValue) { layout = item }.keyboardShortcut(item.key, modifiers: .command).hidden()
+                }
+            }
             Spacer()
             Text(model.title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
             if !model.isHead && model.snapshot != nil {
