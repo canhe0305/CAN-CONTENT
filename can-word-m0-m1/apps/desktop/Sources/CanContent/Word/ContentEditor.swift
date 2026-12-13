@@ -29,6 +29,8 @@ struct ContentEditor: NSViewRepresentable {
         view.textContainer?.widthTracksTextView = true
         scroll.documentView = view
         view.workspace = model
+        // A jump made before this editor existed is not replayed.
+        context.coordinator.jumped = model.outlineJump?.count ?? 0
         scroll.borderType = .noBorder
         scroll.drawsBackground = false
         scroll.autohidesScrollers = true
@@ -42,7 +44,10 @@ struct ContentEditor: NSViewRepresentable {
         view.isAutomaticQuoteSubstitutionEnabled = false
         view.isAutomaticDashSubstitutionEnabled = false
         view.isAutomaticTextReplacementEnabled = false
-        view.textContainerInset = NSSize(width: 30, height: 22)
+        // No line padding in either view: changing it would make the layout manager regenerate
+        // every glyph of the document on each switch between Word and 兩者.
+        view.textContainer?.lineFragmentPadding = 0
+        view.textContainerInset = NSSize(width: 35, height: 22)
         view.registerForDraggedTypes(view.registeredDraggedTypes + [.fileURL])
         view.setAccessibilityLabel("正文編輯器")
         view.prepare()
@@ -229,7 +234,8 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
     nonisolated(unsafe) private var revealed = NSRange(location: NSNotFound, length: 0)
 
     func prepare() {
-        layoutManager?.allowsNonContiguousLayout = false
+        // Pages need every line placed in order; the 兩者 column lays out only what is shown.
+        layoutManager?.allowsNonContiguousLayout = !isPaged
         layoutManager?.delegate = self
     }
 
@@ -331,21 +337,34 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
     var paged = false {
         didSet {
             guard paged != oldValue, let layoutManager, let textContainer else { return }
+            // Keep the line at the top of the view where it is, as the layout changes under it.
+            // SwiftUI resizes the view after this, so put the line back once the new width is laid out.
+            if let anchor = topCharacter() {
+                DispatchQueue.main.async { [weak self] in self?.scrollToTop(anchor, margin: 0) }
+            }
+            // Lay the document out once, at the new width, not on every step of the change.
+            switching = true
+            defer { switching = false }
             isPaged = paged
+            layoutManager.allowsNonContiguousLayout = !paged
             if paged {
                 textContainer.widthTracksTextView = false
-                textContainer.lineFragmentPadding = 0
                 textContainer.containerSize = NSSize(width: A4.contentWidth, height: .greatestFiniteMagnitude)
                 placePages()
             } else {
-                textContainer.lineFragmentPadding = 5
                 textContainer.widthTracksTextView = true
-                textContainerInset = NSSize(width: 30, height: 22)
+                textContainerInset = NSSize(width: 35, height: 22)
                 minSize = .zero
             }
             layoutManager.invalidateLayout(forCharacterRange: NSRange(location: 0, length: textStorage?.length ?? 0), actualCharacterRange: nil)
-            needsDisplay = true
+            setNeedsDisplay(visibleRect, avoidAdditionalLayout: true)
         }
+    }
+    /// Set while the page mode changes, so redraw requests do not lay out the whole text early.
+    private var switching = false
+
+    override func setNeedsDisplay(_ rect: NSRect, avoidAdditionalLayout flag: Bool) {
+        super.setNeedsDisplay(rect, avoidAdditionalLayout: flag || switching)
     }
 
     override func setFrameSize(_ size: NSSize) {
@@ -353,13 +372,24 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
         if paged { placePages() }
     }
 
+    /// The first character shown at the top of the view.
+    func topCharacter() -> Int? {
+        guard let layoutManager, let textContainer, let length = textStorage?.length, length > 0,
+              enclosingScrollView != nil else { return nil }
+        let origin = textContainerOrigin
+        let point = NSPoint(x: visibleRect.minX + 4 - origin.x, y: visibleRect.minY + 4 - origin.y)
+        let glyph = layoutManager.glyphIndex(for: point, in: textContainer)
+        let line = (string as NSString).lineRange(for: NSRange(location: min(layoutManager.characterIndexForGlyph(at: glyph), length - 1), length: 0))
+        return visibleRect.minY < 8 ? nil : line.location
+    }
+
     /// Scroll so the line at `location` sits near the top of the view.
-    func scrollToTop(_ location: Int) {
+    func scrollToTop(_ location: Int, margin: CGFloat = 24) {
         guard let layoutManager, let textContainer, let scroll = enclosingScrollView, location <= (textStorage?.length ?? 0) else { return }
         let glyph = layoutManager.glyphIndexForCharacter(at: min(location, max(0, (textStorage?.length ?? 1) - 1)))
         layoutManager.ensureLayout(forGlyphRange: NSRange(location: 0, length: glyph + 1))
         let line = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
-        let y = max(0, line.minY + textContainerOrigin.y - 24)
+        let y = max(0, line.minY + textContainerOrigin.y - margin)
         let limit = max(0, frame.height - scroll.contentView.bounds.height)
         scroll.contentView.scroll(to: NSPoint(x: scroll.contentView.bounds.minX, y: min(y, limit)))
         scroll.reflectScrolledClipView(scroll.contentView)

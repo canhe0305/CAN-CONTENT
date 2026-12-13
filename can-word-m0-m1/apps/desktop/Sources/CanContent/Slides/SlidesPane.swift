@@ -96,6 +96,8 @@ private struct SlideCard: View {
                             }
                         }
                     }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    // Drags are measured on the slide, not on the object that moves under the pointer.
+                    .coordinateSpace(name: "slide")
                 }
             }
             .clipped()
@@ -170,9 +172,9 @@ private func fitted(_ block: SlideBlock, _ size: CGSize?) -> CGRect {
 }
 
 /// Any object on a slide behaves like a Keynote object: click to select, drag anywhere on it to
-/// move, drag the handle to resize (pictures keep their aspect ratio, text changes width),
-/// double-click text to edit. Releasing beyond the top or bottom edge moves the object to the
-/// previous or next slide. The Markdown changes only when a gesture ends.
+/// move, drag a handle to resize (pictures from any corner, keeping their proportions; text from
+/// either side, changing its width), double-click text to edit. Releasing beyond the top or bottom
+/// edge moves the object to the previous or next slide. The Markdown changes only when a gesture ends.
 private struct FreeObject<Content: View>: View {
     @Bindable var model: DemoWorkspace
     let block: SlideBlock
@@ -184,41 +186,49 @@ private struct FreeObject<Content: View>: View {
     @Binding var selected: Int?
     @Binding var editing: Int?
     @ViewBuilder let content: (CGSize) -> Content
-    @State private var move = CGSize.zero
-    @State private var grow: CGFloat = 0
+    /// The rectangle while a move or resize is under way, in slide points.
+    @State private var live: CGRect?
     @State private var hovering = false
 
+    /// The corners (pictures) or sides (text) that resize, as unit positions on the box.
+    private var handles: [UnitPoint] {
+        picture ? [.topLeading, .topTrailing, .bottomLeading, .bottomTrailing] : [.leading, .trailing]
+    }
+
     var body: some View {
-        let width = max(picture ? 16 : 40, base.width + grow)
-        let height = picture ? base.height * width / max(1, base.width) : base.height
-        let live = CGRect(x: base.minX + move.width, y: base.minY + move.height, width: width, height: height)
+        let rect = live ?? base
         // Tables and Word image directives are shown here but changed in Word.
         let real = block.length > 0 && model.canWrite && !block.fixed
         let isEditing = editing == block.line
         let isSelected = selected == block.line && !isEditing
-        let dragging = move != .zero || grow != 0
-        content(live.size)
-            .frame(width: live.width * scale, height: live.height * scale, alignment: .topLeading)
+        let dragging = live != nil
+        content(rect.size)
+            .frame(width: rect.width * scale, height: rect.height * scale, alignment: .topLeading)
             .overlay {
                 Rectangle()
                     .stroke(green.opacity(isSelected || dragging ? 1 : 0.35), lineWidth: isSelected || dragging ? 1.5 : 1)
                     .opacity(real && (isSelected || dragging || (hovering && !isEditing)) ? 1 : 0)
                     .allowsHitTesting(false)
             }
-            .overlay(alignment: picture ? .bottomTrailing : .trailing) {
+            .overlay {
                 if real && (isSelected || dragging) {
-                    handle()
-                        .offset(x: 5, y: picture ? 5 : 0)
-                        .gesture(DragGesture(minimumDistance: 1)
-                            .onChanged { grow = $0.translation.width / scale }
-                            .onEnded { _ in commit(live) })
-                        .help(picture ? "拖動調整大小" : "拖動調整寬度")
+                    GeometryReader { box in
+                        ForEach(handles.indices, id: \.self) { k in
+                            let h = handles[k]
+                            handle()
+                                .position(x: h.x * box.size.width, y: h.y * box.size.height)
+                                .gesture(resize(h))
+                                .onHover { inside in
+                                    if inside { (picture ? NSCursor.crosshair : NSCursor.resizeLeftRight).push() } else { NSCursor.pop() }
+                                }
+                        }
+                    }
                 }
             }
             .contentShape(Rectangle())
             .onHover { hovering = $0 }
-            .offset(x: live.minX * scale, y: live.minY * scale)
-            .modifier(BodyDrag(enabled: real && !isEditing, gesture: drag(live)))
+            .offset(x: rect.minX * scale, y: rect.minY * scale)
+            .modifier(BodyDrag(enabled: real && !isEditing, gesture: drag()))
             .onTapGesture(count: 2) {
                 guard model.canWrite, !picture, !block.fixed else { return }
                 selected = block.line
@@ -232,6 +242,7 @@ private struct FreeObject<Content: View>: View {
                     model.selection = NSRange(location: block.start, length: block.length)
                 }
             }
+            .onChange(of: base) { _, _ in live = nil }
             .contextMenu {
                 if block.fixed {
                     Button("在 Word 中編輯") { model.selection = NSRange(location: block.start, length: block.length) }
@@ -255,34 +266,66 @@ private struct FreeObject<Content: View>: View {
     }
 
     private func handle() -> some View {
-        Rectangle().fill(.white).frame(width: 10, height: 10).overlay(Rectangle().stroke(green, lineWidth: 1.5))
+        // A small square to see, a larger area to grab.
+        Rectangle().fill(.white).frame(width: 9, height: 9).overlay(Rectangle().stroke(green, lineWidth: 1.5))
+            .frame(width: 18, height: 18).contentShape(Rectangle())
     }
 
-    private func drag(_ live: CGRect) -> some Gesture {
-        DragGesture(minimumDistance: 3)
+    private func drag() -> some Gesture {
+        DragGesture(minimumDistance: 2, coordinateSpace: .named("slide"))
             .onChanged { value in
                 guard block.length > 0, model.canWrite else { return }
                 selected = block.line
-                move = CGSize(width: value.translation.width / scale, height: value.translation.height / scale)
+                let dx = value.translation.width / scale, dy = value.translation.height / scale
+                // Sideways it stays on the slide; up or down it may go past an edge to change slide.
+                let x = min(max(0, base.minX + dx), 960 - base.width)
+                live = CGRect(x: x, y: base.minY + dy, width: base.width, height: base.height)
             }
             .onEnded { _ in
-                // Past an edge: change slide and keep the horizontal place.
-                if live.midY > 560, !block.heading, page + 1 < model.slides.pages.count {
+                guard let rect = live else { return }
+                if rect.midY > 560, !block.heading, page + 1 < model.slides.pages.count {
                     model.moveObject(block, from: page, by: 1, document: document)
-                } else if live.midY < -20, !block.heading, page > 0 {
+                    live = nil
+                } else if rect.midY < -20, !block.heading, page > 0 {
                     model.moveObject(block, from: page, by: -1, document: document)
+                    live = nil
                 } else {
-                    commit(live)
+                    commit(rect)
                 }
-                move = .zero
-                grow = 0
             }
     }
 
-    private func commit(_ live: CGRect) {
-        model.placeObject(block, at: live, document: document)
-        move = .zero
-        grow = 0
+    /// Resize from a corner or side: the opposite one stays put.
+    private func resize(_ h: UnitPoint) -> some Gesture {
+        DragGesture(minimumDistance: 1, coordinateSpace: .named("slide"))
+            .onChanged { value in
+                selected = block.line
+                let dx = value.translation.width / scale, dy = value.translation.height / scale
+                let sx: CGFloat = h.x < 0.5 ? -1 : 1, sy: CGFloat = h.y < 0.5 ? -1 : 1
+                var w = base.width, height = base.height
+                if picture {
+                    // Follow whichever way the pointer went further, keeping the proportions.
+                    let ratio = base.width / max(1, base.height)
+                    let byWidth = base.width + sx * dx, byHeight = (base.height + sy * dy) * ratio
+                    w = abs(byWidth - base.width) >= abs(byHeight - base.width) ? byWidth : byHeight
+                    // At least 16 points; no larger than the slide.
+                    w = min(max(16, w), 960, 540 * ratio)
+                    height = w / ratio
+                } else {
+                    w = min(max(40, base.width + sx * dx), 960)
+                }
+                // The opposite corner or side is the anchor.
+                let x = sx < 0 ? base.maxX - w : base.minX
+                let y = picture ? (sy < 0 ? base.maxY - height : base.minY) : base.minY
+                live = CGRect(x: min(max(0, x), 960 - w), y: picture ? min(max(0, y), 540 - height) : y, width: w, height: height)
+            }
+            .onEnded { _ in if let rect = live { commit(rect) } }
+    }
+
+    private func commit(_ rect: CGRect) {
+        model.placeObject(block, at: rect, document: document)
+        // The new place arrives with the plan; until then the object stays where it was dropped.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { live = nil }
     }
 }
 

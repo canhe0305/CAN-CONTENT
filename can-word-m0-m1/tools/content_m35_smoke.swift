@@ -296,6 +296,12 @@ struct SlidesSmoke {
         step { model.changeLevel(items[2], by: -1) }
         try check(model.draft.contains("\n## 小節\n"),"promote a heading")
         try check(DemoWorkspace.wordCount(of: "# 論文 **重點**\n\nHello world，[連結](https://a.b)\n\n<!-- can:layout numbers=on -->") == 8,"word count")
-        print("OK · dual editing, Unicode, CRLF, list, stale document, multi-image flow, free image and text placement, moving between slides, bold, italic, numbering, style sizes, several pictures per slide, automatic rebuild, save, reopen, DOCX, PPTX readback, new slide, Word marks, headings 3–6, tables, page breaks, multi-line paragraphs, strikethrough, underline, scripts, colour, links, Word view marks, undo across views, object copy, paste and delete, footnotes, quotes, contents, captions, tables, paragraph and page settings, highlight, clear formatting, outline")
+        // A paragraph over two lines moves as one box; its marker goes after the last line.
+        step { model.draft = "# 段落\n\n第一行文字\n第二行文字\n\n下一段\n" }
+        let lines = model.slidePlan.pages[0].first(where:{ $0.text.hasPrefix("第一行") })!
+        step { model.placeObject(lines,at:CGRect(x:80,y:300,width:500,height:80),document:model.document) }
+        try check(model.draft == "# 段落\n\n第一行文字\n第二行文字 <!-- can:80,300,500,80 -->\n\n下一段\n","place multi-line paragraph")
+        try check(model.slidePlan.pages[0].contains(where:{ $0.placed && $0.x == 80 && $0.text.hasPrefix("第一行") }),"multi-line paragraph is placed")
+        print("OK · dual editing, Unicode, CRLF, list, stale document, multi-image flow, free image and text placement, moving between slides, bold, italic, numbering, style sizes, several pictures per slide, automatic rebuild, save, reopen, DOCX, PPTX readback, new slide, Word marks, headings 3–6, tables, page breaks, multi-line paragraphs, strikethrough, underline, scripts, colour, links, Word view marks, undo across views, object copy, paste and delete, footnotes, quotes, contents, captions, tables, paragraph and page settings, highlight, clear formatting, outline, multi-line box placement")
     }
 }

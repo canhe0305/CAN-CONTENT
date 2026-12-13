@@ -31,6 +31,12 @@ struct ContentView: View {
     @State private var preview = false
     @State private var showDocuments = false
     @AppStorage("CANContentOutline") private var showOutline = true
+    /// The Word side's share of the 兩者 view.
+    @AppStorage("CANContentSplit") private var split = 0.48
+    @State private var splitStart: Double?
+    /// Pages in Word, a column in 兩者; Slides leaves the hidden editor as it was.
+    @State private var editorPaged = true
+    @State private var heldWidth: CGFloat = 0
     @State private var showDetails = false
 
     var body: some View {
@@ -42,16 +48,32 @@ struct ContentView: View {
             HStack(spacing: 0) {
                 if showDocuments { sidebar; rule.frame(width: 1) }
                 if showOutline && layout != .slides { OutlinePane(model: model); rule.frame(width: 1) }
-                switch layout {
-                case .word:
-                    // The standalone Word view: A4 pages on the desk, as in CAN WORD.
-                    writingPane(paged: true).frame(maxWidth: .infinity)
-                case .slides:
-                    SlidesPane(model: model).frame(maxWidth: .infinity)
-                case .both:
-                    HSplitView {
-                        writingPane(paged: false).frame(minWidth: 312, idealWidth: 560, maxWidth: .infinity)
-                        SlidesPane(model: model).frame(minWidth: 326, idealWidth: 590, maxWidth: .infinity)
+                // One Word editor for every view, so switching never rebuilds or re-lays out the
+                // document: Word shows it as pages, 兩者 beside the slides, Slides covers it.
+                GeometryReader { proxy in
+                    let total = proxy.size.width
+                    // Behind Slides the editor keeps the width it had, so it is not laid out again.
+                    let column = min(max(312, total * split), total - 326)
+                    let left = layout == .slides ? (heldWidth > 0 ? heldWidth : total) : layout == .both ? column : total
+                    let right = layout == .slides ? total : max(0, total - left - 1)
+                    ZStack(alignment: .topLeading) {
+                        Color.clear.onAppear { if layout != .slides { heldWidth = left } }
+                            .onChange(of: left) { _, width in if layout != .slides { heldWidth = width } }
+                        HStack(spacing: 0) {
+                            writingPane(paged: editorPaged).frame(width: left)
+                                // Under the slides: kept, but neither drawn nor clickable.
+                                .opacity(layout == .slides ? 0 : 1)
+                                .allowsHitTesting(layout != .slides)
+                                .accessibilityHidden(layout == .slides)
+                            if layout == .both { splitter(total: total) }
+                        }
+                        // One slides view too, kept while Word is shown, so 兩者 and Slides open at once.
+                        SlidesPane(model: model)
+                            .frame(width: right, height: proxy.size.height)
+                            .offset(x: total - right)
+                            .opacity(layout == .word ? 0 : 1)
+                            .allowsHitTesting(layout != .word)
+                            .accessibilityHidden(layout == .word)
                     }
                 }
                 if showDetails { rule.frame(width: 1); inspectorPane }
@@ -63,6 +85,12 @@ struct ContentView: View {
         .foregroundStyle(ink)
         .frame(minWidth: 940, minHeight: 620)
         .task(id:model.document) { await model.loadThumbnails() }
+        .onAppear { if layout != .slides { editorPaged = layout == .word } }
+        .onChange(of: layout) { _, next in
+            if next != .slides { editorPaged = next == .word }
+            // Keys go to the slides, not the hidden editor.
+            if next == .slides, let window = NSApp.keyWindow, window.firstResponder is NSTextView { window.makeFirstResponder(nil) }
+        }
         .sheet(item: $naming) { action in
             NamingSheet(action: action) { name in
                 naming = nil
@@ -212,6 +240,20 @@ struct ContentView: View {
         .padding(.vertical, 22)
         .frame(width: 198)
         .background(rail)
+    }
+
+    /// The divider between Word and Slides: drag to share the width.
+    private func splitter(total: CGFloat) -> some View {
+        rule.frame(width: 1)
+            .overlay { Color.clear.frame(width: 9).contentShape(Rectangle()) }
+            .onHover { inside in if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
+            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                .onChanged { value in
+                    let start = splitStart ?? split
+                    if splitStart == nil { splitStart = split }
+                    split = min(0.8, max(0.2, start + value.translation.width / max(1, total)))
+                }
+                .onEnded { _ in splitStart = nil })
     }
 
     private func writingPane(paged: Bool) -> some View {
@@ -654,17 +696,15 @@ private struct NamingSheet: View {
 }
 
 /// The continuous editor sits on one white sheet; the paged editor draws its own A4 pages.
+/// The 兩者 view's sheet of paper. One structure either way, so turning it on or off keeps the
+/// editor inside (a branch here would rebuild it).
 private struct Sheet: ViewModifier {
     let enabled: Bool
     func body(content: Content) -> some View {
-        if enabled {
-            content
-                .background(Color.white)
-                .overlay(Rectangle().stroke(rule, lineWidth: 0.6).allowsHitTesting(false))
-                .shadow(color: .black.opacity(0.045), radius: 4, y: 2)
-                .padding(20)
-        } else {
-            content
-        }
+        content
+            .background(enabled ? Color.white : Color.clear)
+            .overlay(Rectangle().stroke(rule, lineWidth: enabled ? 0.6 : 0).allowsHitTesting(false))
+            .shadow(color: .black.opacity(enabled ? 0.045 : 0), radius: 4, y: 2)
+            .padding(enabled ? 20 : 0)
     }
 }

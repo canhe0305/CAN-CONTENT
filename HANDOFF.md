@@ -1,10 +1,12 @@
-# CAN CONTENT 0.3.16 · Claude 工程交接
+# CAN CONTENT 0.3.17 · Claude 工程交接
 
-2026-12-13 ｜ macOS arm64，build 19 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
+2026-12-13 ｜ macOS arm64，build 20 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
 
 **先確認工作目錄。** 這是 CAN-WORD 倉庫的獨立 Git worktree。正式開發入口是下方目錄。不要在相鄰的 CAN-WORD/main 或舊 M2 工作樹上改本版本。M3.1 是分支名，目前功能進度是 M3.5。從本機工作樹繼續，未推送到遠端。
 
 **交接瞬間。** 上次看到測試分支 draft-4bc68b24 有未儲存的兩頁文字與一張測試圖，切回原分支的操作未確認完成。使用者可能已繼續操作。開始前確認畫面，保留任何未儲存變更。原長文稿只讀開啟，測試未寫回。不要為了跑測試重啟使用者的 App 或直接操作其資料庫。以下第一組指令可在不改動草稿的情況下執行。
+
+**0.3.17 更新（2026-12-13）。** 「兩者」的投影片操作與切換檢視。(1) 卡住的原因：在投影片上拖動跨多行的段落時，SlidePlan.placeObject 用段落第一行的行尾當標記位置，算出負長度範圍並拋出 NSRangeException；AppKit 吞掉例外後狀態半途而廢，接下來的切換就卡住再跳。現在以段落最後一行為準（tools/content_m35_smoke.swift 新增「multi-line box placement」）。(2) 切換檢視：ContentView 只保留一個 Word 編輯器和一個 SlidesPane，用 GeometryReader 擺放與 opacity 隱藏，不再每次重建；Slides 檢視下編輯器維持原寬度與排版模式（editorPaged、heldWidth）。DropEditor.paged 切換時暫停同步重繪排版（switching + setNeedsDisplay avoidAdditionalLayout），只在新寬度排一次；「兩者」欄位用 allowsNonContiguousLayout，Word 頁面仍連續排版；行內邊距固定為 0，改用 inset。切換時頂端那一行保持不動（topCharacter → scrollToTop）。離屏量測 13k 字論文：Slides 33–49 ms、兩者約 85 ms、Word 約 90 ms（原本 50–250 ms 並重建編輯器）。兩欄中間的分隔線可拖動，比例存在 CANContentSplit。(3) 物件操作（Slides/SlidesPane.swift FreeObject）：拖動改在投影片座標空間 "slide" 量測，不再隨物件移動而抖；放開後物件留在放下位置直到新版式到來。圖片四角都能縮放並鎖定比例，文字框左右兩側調寬度，把手可點範圍 18 pt。新建的編輯器不會重播舊的大綱跳轉。
 
 **0.3.16 更新（2026-12-13）。** 大綱側欄（Word/OutlinePane.swift、Core/Outline.swift）：Word 與「兩者」檢視左側列出標題 1–3，點一下跳到該標題並捲到頂端（DemoWorkspace.outlineJump → DropEditor.scrollToTop），游標所在章節高亮；右鍵上移／下移整節（含子標題，文末的 style／layout 設定行不動）、升一級／降一級；底部顯示字數（中日韓字元加其他文字的詞）。大綱只在投影片追上打字後（slides 350 ms 防抖）重算並快取（quietDraft、outlineCache），13k 字約 2 ms，不影響打字。工具列按鈕或 ⌥⌘O 顯示／隱藏，狀態記在 CANContentOutline。
 
@@ -36,7 +38,7 @@ cmp "$demo/new.pptx" "$demo/copy.pptx"
 cat "$demo/readback/document.md"
 ```
 
-無需 Office、模型、API 金鑰或 HUB。未修改的 PPTX 往返應位元組一致。需要開啟視窗時執行 `open "/Applications/CAN CONTENT.app"`。⌘N 新建、⌘O 匯入、⇧⌘I 插圖、⌘S 儲存版本、⌘E 匯出 PPTX。選「匯出」亦可取得 DOCX 或 Markdown 與附件。安裝包位於本機工程的 `target/current/CAN-CONTENT-0.3.16-macOS-arm64.zip`，不在 Git 內。
+無需 Office、模型、API 金鑰或 HUB。未修改的 PPTX 往返應位元組一致。需要開啟視窗時執行 `open "/Applications/CAN CONTENT.app"`。⌘N 新建、⌘O 匯入、⇧⌘I 插圖、⌘S 儲存版本、⌘E 匯出 PPTX。選「匯出」亦可取得 DOCX 或 Markdown 與附件。安裝包位於本機工程的 `target/current/CAN-CONTENT-0.3.17-macOS-arm64.zip`，不在 Git 內。
 
 ## 2. 使用者已定的方向
 

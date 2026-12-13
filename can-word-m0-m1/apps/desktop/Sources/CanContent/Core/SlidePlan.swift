@@ -188,11 +188,13 @@ extension DemoWorkspace {
             draft.replaceSubrange(range, with: line)
             selection = NSRange(location: field.start, length: line.utf16.count)
         } else {
-            // The marker sits between the text and the end of its line.
+            // The marker sits between the text and the end of its last line (a paragraph may run
+            // over several lines).
             let source = draft as NSString
-            var end = NSMaxRange(source.lineRange(for: NSRange(location: field.start, length: 0)))
+            var end = NSMaxRange(source.lineRange(for: NSRange(location: min(field.end, source.length), length: 0)))
             while end > field.end, let c = Unicode.Scalar(source.character(at: end - 1)), c == "\n" || c == "\r" { end -= 1 }
             let marker = place.map { " <!-- can:\($0[0]),\($0[1]),\($0[2]),\($0[3]) -->" } ?? ""
+            guard end >= field.end else { return }
             let span = NSRange(location: field.end, length: end - field.end)
             guard source.substring(with: span) != marker else { return }
             draft = source.replacingCharacters(in: span, with: marker)
