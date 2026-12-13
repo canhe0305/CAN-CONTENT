@@ -100,6 +100,7 @@ fn render(document: &Document<'_>) -> String {
             | Kind::Heading(_, items)
             | Kind::Quote(items)
             | Kind::FootnoteDef(_, items) => inline_text(items),
+            Kind::Caption(label, items) => format!("{label} {}", inline_text(items)),
             Kind::List { items, .. } => items
                 .iter()
                 .map(|item| inline_text(item))

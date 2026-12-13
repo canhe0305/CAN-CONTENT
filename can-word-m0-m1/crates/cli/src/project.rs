@@ -365,6 +365,11 @@ pub fn view(project: &Path) -> Result<Value> {
                 row["text"] = json!(preview_inlines(items).0);
             }
             Kind::Toc => row["kind"] = json!("toc"),
+            Kind::Caption(label, items) => {
+                row["kind"] = json!("caption");
+                row["label"] = json!(label);
+                row["text"] = json!(preview_inlines(items).0);
+            }
             Kind::Opaque(_) | Kind::Unsupported(_) => row["kind"] = json!("opaque"),
         }
         blocks.push(row);

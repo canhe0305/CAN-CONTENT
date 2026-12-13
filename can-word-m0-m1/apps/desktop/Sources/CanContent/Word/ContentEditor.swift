@@ -125,6 +125,18 @@ struct ContentEditor: NSViewRepresentable {
             }
         }
 
+        /// Tab and ⇧Tab move between table cells, as in Word.
+        func textView(_ view: NSTextView, doCommandBy selector: Selector) -> Bool {
+            let forward = selector == #selector(NSResponder.insertTab(_:))
+            guard forward || selector == #selector(NSResponder.insertBacktab(_:)), !view.hasMarkedText() else { return false }
+            let model = parent.model
+            guard model.draft.utf8.elementsEqual(view.string.utf8) else { return false }
+            model.selection = view.selectedRange()
+            guard model.moveCell(forward: forward) else { return false }
+            if model.draft.utf8.elementsEqual(view.string.utf8) { view.setSelectedRange(model.selection) }
+            return true
+        }
+
         func textViewDidChangeSelection(_ notification: Notification) {
             guard let view = notification.object as? DropEditor, !view.hasMarkedText() else { return }
             view.reveal(view.selectedRange())
@@ -153,6 +165,10 @@ private extension NSAttributedString.Key {
     static let canHide = NSAttributedString.Key("CANHide")
     /// A list's `-` or `*`, drawn as a bullet unless the caret is in its paragraph.
     static let canBullet = NSAttributedString.Key("CANBullet")
+    /// Table syntax: hidden even with the caret in the table, which stays a grid while edited.
+    static let canGrid = NSAttributedString.Key("CANGrid")
+    /// A border between two cells: laid out as a tab to the next column.
+    static let canCell = NSAttributedString.Key("CANCell")
 }
 
 /// Format the original characters so references, undo and native input keep UTF-16 positions.
@@ -202,6 +218,14 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
     }
 
     nonisolated func layoutManager(_ layoutManager: NSLayoutManager,
+                                   shouldUse action: NSLayoutManager.ControlCharacterAction,
+                                   forControlCharacterAt index: Int) -> NSLayoutManager.ControlCharacterAction {
+        guard let storage = layoutManager.textStorage, index < storage.length,
+              storage.attribute(.canCell, at: index, effectiveRange: nil) != nil else { return action }
+        return .horizontalTab
+    }
+
+    nonisolated func layoutManager(_ layoutManager: NSLayoutManager,
                                    shouldGenerateGlyphs glyphs: UnsafePointer<CGGlyph>,
                                    properties: UnsafePointer<NSLayoutManager.GlyphProperty>,
                                    characterIndexes: UnsafePointer<Int>,
@@ -214,15 +238,28 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
         var changed = false
         var bullet: CGGlyph?
         var run = NSRange(location: NSNotFound, length: 0)
-        var hide = false, dot = false
+        var hide = false, dot = false, grid = false, border = false
         for i in 0..<range.length {
             let c = characterIndexes[i]
-            guard c < storage.length, !(shown.location != NSNotFound && NSLocationInRange(c, shown)) else { continue }
+            guard c < storage.length else { continue }
             if !NSLocationInRange(c, run) {
                 let attributes = storage.attributes(at: c, effectiveRange: &run)
                 hide = attributes[.canHide] != nil
                 dot = attributes[.canBullet] != nil
+                grid = attributes[.canGrid] != nil
+                border = attributes[.canCell] != nil
             }
+            if border {
+                props[i] = .controlCharacter
+                changed = true
+                continue
+            }
+            if grid {
+                props[i] = .null
+                changed = true
+                continue
+            }
+            guard !(shown.location != NSNotFound && NSLocationInRange(c, shown)) else { continue }
             if hide {
                 props[i] = .null
                 changed = true
@@ -329,6 +366,17 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
     var figures: [(NSRange, String)] = []
     private var quotes: [NSRange] = []
     private var contents: [(NSRange, [(level: Int, text: String)])] = []
+    /// Each table's rows (the border row second) and its column edges, for the grid.
+    private var tables: [(rows: [NSRange], edges: [CGFloat])] = []
+    /// Where each caption's number goes (the colon after its label), the number, and its font.
+    private var captions: [(Int, String, NSFont)] = []
+
+    /// The label of a caption line: `圖：`, `表：`, `Figure:` or `Table:` at its start.
+    static func captionLabel(_ line: String) -> String? {
+        ["圖", "表", "Figure", "Table"].first { label in
+            line.hasPrefix(label + "：") || line.hasPrefix(label + ":")
+        }
+    }
 
     /// Replace the differing middle of the text, keeping the rest of the layout.
     func replace(with text: String) {
@@ -428,10 +476,43 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
         }
         // The style line is settings, not prose.
         // Quotations and contents outside the restyled range still need drawing.
+        // Captions are numbered from the start of the document, per label, as Word's SEQ field does.
         var scan = 0
+        var counts: [String: Int] = [:]
+        captions.removeAll(keepingCapacity: true)
+        tables.removeAll(keepingCapacity: true)
         while scan < text.length {
             let line = text.lineRange(for: NSRange(location: scan, length: 0))
-            if text.substring(with: line).trimmingCharacters(in: .whitespacesAndNewlines) == "::toc" { contents.append((line, headings)) }
+            let value = text.substring(with: line)
+            if value.hasPrefix("|"), NSMaxRange(line) < text.length,
+               DemoWorkspace.isDelimiterRow(text.substring(with: text.lineRange(for: NSRange(location: NSMaxRange(line), length: 0)))) {
+                var rows = [line]
+                while NSMaxRange(rows.last!) < text.length {
+                    let next = text.lineRange(for: NSRange(location: NSMaxRange(rows.last!), length: 0))
+                    guard text.substring(with: next).hasPrefix("|") else { break }
+                    rows.append(next)
+                }
+                layoutTable(rows, in: storage, size: bodySize)
+                scan = NSMaxRange(rows.last!)
+                continue
+            }
+            if value.trimmingCharacters(in: .whitespacesAndNewlines) == "::toc" { contents.append((line, headings)) }
+            if let label = Self.captionLabel(value), line.location == 0 || text.substring(with: NSRange(location: max(0, line.location - 2), length: min(2, line.location))).hasSuffix("\n\n") {
+                counts[label, default: 0] += 1
+                let number = "\(counts[label]!)"
+                let size = max(11, bodySize * 0.86)
+                let font = NSFont.systemFont(ofSize: size)
+                let centred = NSMutableParagraphStyle()
+                centred.alignment = .center
+                centred.lineSpacing = 4
+                centred.paragraphSpacingBefore = 2
+                let body = NSRange(location: line.location, length: value.trimmingCharacters(in: .newlines).utf16.count)
+                storage.addAttributes([.font: font, .paragraphStyle: centred, .foregroundColor: NSColor.secondaryLabelColor], range: body)
+                // Room after the label for its number, which draw() writes there.
+                let last = NSRange(location: line.location + label.utf16.count - 1, length: 1)
+                storage.addAttribute(.kern, value: (" \(number) " as NSString).size(withAttributes: [.font: font]).width, range: last)
+                captions.append((NSMaxRange(last), number, font))
+            }
             scan = NSMaxRange(line)
         }
         var at = limit.location
@@ -595,6 +676,35 @@ private extension DropEditor {
             let bar = NSRect(x: origin.x + 10, y: origin.y + box.minY + 2, width: 3, height: max(10, box.height - 9))
             if bar.intersects(dirty) { bar.fill() }
         }
+        let pad = textContainer.lineFragmentPadding
+        NSColor(srgbRed: 0.15, green: 0.17, blue: 0.16, alpha: 0.35).setStroke()
+        for table in tables where NSMaxRange(table.rows.last!) <= length {
+            let rows = table.rows.enumerated().filter { $0.offset != 1 }.map(\.element)
+            let boxes = rows.map { row -> NSRect in
+                // A border between cells is laid out on the row's own line; the hidden outer one is not.
+                let pipes = DemoWorkspace.pipes((string as NSString).substring(with: row))
+                let glyph = layoutManager.glyphIndexForCharacter(at: row.location + (pipes.count > 2 ? pipes[1] : row.length / 2))
+                return layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+            }
+            guard let top = boxes.first?.minY, let bottom = boxes.last?.maxY else { continue }
+            let left = origin.x + pad, frame = NSRect(x: left, y: origin.y + top, width: table.edges.last!, height: bottom - top)
+            guard frame.intersects(dirty) else { continue }
+            NSColor(srgbRed: 0.21, green: 0.36, blue: 0.29, alpha: 0.07).setFill()
+            NSRect(x: left, y: origin.y + boxes[0].minY, width: table.edges.last!, height: boxes[0].height).fill()
+            let path = NSBezierPath()
+            path.lineWidth = 0.8
+            for box in boxes { path.move(to: NSPoint(x: left, y: origin.y + box.minY)); path.line(to: NSPoint(x: left + table.edges.last!, y: origin.y + box.minY)) }
+            path.move(to: NSPoint(x: left, y: origin.y + bottom)); path.line(to: NSPoint(x: left + table.edges.last!, y: origin.y + bottom))
+            for x in table.edges { path.move(to: NSPoint(x: left + x, y: origin.y + top)); path.line(to: NSPoint(x: left + x, y: origin.y + bottom)) }
+            path.stroke()
+        }
+        for (colon, number, font) in captions where colon < length {
+            let glyph = layoutManager.glyphIndexForCharacter(at: colon)
+            let box = layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: textContainer)
+            let label = NSAttributedString(string: number, attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor])
+            let at = NSPoint(x: origin.x + box.minX - label.size().width - font.pointSize * 0.25, y: origin.y + box.minY)
+            if NSRect(origin: at, size: label.size()).intersects(dirty) { label.draw(at: at) }
+        }
         for (line, entries) in contents where NSMaxRange(line) <= length {
             let glyphs = layoutManager.glyphRange(forCharacterRange: line, actualCharacterRange: nil)
             let box = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
@@ -615,5 +725,87 @@ private extension DropEditor {
                 y += 24
             }
         }
+    }
+}
+
+private extension DropEditor {
+    /// A Markdown table as a grid: borders become tabs to fitted columns, padding and the
+    /// outer borders disappear, and the row under the header nearly closes.
+    func layoutTable(_ rows: [NSRange], in storage: NSTextStorage, size: CGFloat) {
+        let text = storage.string as NSString
+        let regular = NSFont.systemFont(ofSize: size)
+        let header = NSFont.systemFont(ofSize: size, weight: .semibold)
+        let inset: CGFloat = 10
+        var cells: [[(NSRange, NSRange)]] = []   // per row: (content, padded inner) in document offsets
+        var widths: [CGFloat] = []
+        for (index, row) in rows.enumerated() {
+            let line = text.substring(with: row)
+            let pipes = DemoWorkspace.pipes(line)
+            var rowCells: [(NSRange, NSRange)] = []
+            if pipes.count >= 2 {
+                for k in 0..<(pipes.count - 1) {
+                    let inner = NSRange(location: row.location + pipes[k] + 1, length: pipes[k + 1] - pipes[k] - 1)
+                    let raw = text.substring(with: inner)
+                    let lead = raw.prefix(while: { $0 == " " }).utf16.count
+                    let trimmed = raw.trimmingCharacters(in: .whitespaces)
+                    let content = NSRange(location: inner.location + lead, length: trimmed.utf16.count)
+                    rowCells.append((content, inner))
+                    guard index != 1 else { continue }
+                    let width = (trimmed as NSString).size(withAttributes: [.font: index == 0 ? header : regular]).width + inset * 2
+                    if widths.count <= k { widths.append(56) }
+                    widths[k] = max(widths[k], width)
+                }
+            }
+            cells.append(rowCells)
+        }
+        let room = max(200, (textContainer?.size.width ?? 600) - 2 * (textContainer?.lineFragmentPadding ?? 5))
+        let total = widths.reduce(0, +)
+        if total > room { widths = widths.map { $0 * room / total } }
+        var edges: [CGFloat] = [0]
+        for w in widths { edges.append(edges.last! + w) }
+        let style = NSMutableParagraphStyle()
+        style.tabStops = edges.dropFirst().dropLast().map { NSTextTab(textAlignment: .left, location: $0 + inset) }
+        style.defaultTabInterval = 0
+        style.firstLineHeadIndent = inset
+        style.headIndent = inset
+        // Rows a little taller than the text, which sits in the middle (TextKit adds the room above).
+        let line = regular.ascender - regular.descender + regular.leading
+        style.minimumLineHeight = ceil(line + 12)
+        style.maximumLineHeight = ceil(line + 12)
+        let closed = NSMutableParagraphStyle()
+        closed.maximumLineHeight = 2
+        for (index, row) in rows.enumerated() {
+            let body = NSRange(location: row.location, length: text.substring(with: row).trimmingCharacters(in: .newlines).utf16.count)
+            if index == 1 {
+                storage.addAttributes([.font: NSFont.systemFont(ofSize: 2), .paragraphStyle: closed, .canGrid: true], range: body)
+                continue
+            }
+            storage.addAttributes([.font: index == 0 ? header : regular, .paragraphStyle: style, .baselineOffset: 6], range: body)
+            let pipes = DemoWorkspace.pipes(text.substring(with: row))
+            for (k, pipe) in pipes.enumerated() {
+                let at = NSRange(location: row.location + pipe, length: 1)
+                // Borders inside the row become tabs; the outer ones, and anything after the last, vanish.
+                if k == 0 || k == pipes.count - 1 {
+                    storage.addAttribute(.canGrid, value: true, range: at)
+                } else {
+                    storage.addAttribute(.canCell, value: true, range: at)
+                }
+            }
+            if let last = pipes.last, row.location + last + 1 < NSMaxRange(body) {
+                storage.addAttribute(.canGrid, value: true, range: NSRange(location: row.location + last + 1, length: NSMaxRange(body) - row.location - last - 1))
+            }
+            if let first = pipes.first, first > 0 {
+                storage.addAttribute(.canGrid, value: true, range: NSRange(location: row.location, length: first))
+            }
+            for (content, inner) in cells[index] {
+                if content.location > inner.location {
+                    storage.addAttribute(.canGrid, value: true, range: NSRange(location: inner.location, length: content.location - inner.location))
+                }
+                if NSMaxRange(inner) > NSMaxRange(content), content.length > 0 {
+                    storage.addAttribute(.canGrid, value: true, range: NSRange(location: NSMaxRange(content), length: NSMaxRange(inner) - NSMaxRange(content)))
+                }
+            }
+        }
+        tables.append((rows, edges))
     }
 }

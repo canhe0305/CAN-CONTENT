@@ -450,6 +450,7 @@ enum ParagraphRole {
     Normal,
     Heading(u8),
     Quote,
+    Caption,
 }
 
 #[derive(Clone)]
@@ -615,6 +616,8 @@ impl StyleSheet {
                 ParagraphRole::Heading(lvl)
             } else if is_quote_label(&top.name) || style_id.is_some_and(is_quote_label) {
                 ParagraphRole::Quote
+            } else if is_caption_label(&top.name) || style_id.is_some_and(is_caption_label) {
+                ParagraphRole::Caption
             } else {
                 ParagraphRole::Normal
             }
@@ -1240,6 +1243,27 @@ fn heading_level_from_label(raw: &str) -> Option<u8> {
     None
 }
 
+fn is_caption_label(raw: &str) -> bool {
+    raw.trim().eq_ignore_ascii_case("caption") || raw.contains("題注") || raw.contains("题注")
+}
+
+/// `圖 3：說明` (Word's numbered caption) as CAN writes it, `圖：說明`; None if it has no label.
+fn caption_markdown(text: &str) -> Option<String> {
+    let (label, after) = [("圖", "："), ("图", "："), ("表", "："), ("Figure", ": "), ("Table", ": ")]
+        .into_iter()
+        .find(|(label, _)| text.starts_with(label))?;
+    let rest = text[label.len()..].trim_start();
+    let rest = rest.trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | '-' | '–'));
+    let rest = rest.trim_start();
+    let rest = rest
+        .strip_prefix('：')
+        .or_else(|| rest.strip_prefix(':'))
+        .unwrap_or(rest)
+        .trim_start();
+    let label = if label == "图" { "圖" } else { label };
+    Some(format!("{label}{after}{rest}"))
+}
+
 fn is_quote_label(raw: &str) -> bool {
     let lower = raw.trim().to_ascii_lowercase();
     lower.contains("quote") || raw.contains("引用")
@@ -1364,7 +1388,7 @@ fn extract_paragraph(
 
     let (mut resolved_ppr, mut base_rpr, mut role) = sheet.resolve_chain(style_id);
     // A quotation's look (indent, italic, grey) belongs to the role, which `>` already says.
-    if matches!(role, ParagraphRole::Quote) {
+    if matches!(role, ParagraphRole::Quote | ParagraphRole::Caption) {
         let (ppr, rpr, _) = sheet.resolve_chain(None);
         resolved_ppr = ppr;
         base_rpr = rpr;
@@ -1586,6 +1610,10 @@ fn extract_paragraph(
             ParagraphRole::Quote => {
                 list_counters.clear();
                 let _ = write!(line, "> {trimmed}");
+            }
+            ParagraphRole::Caption => {
+                list_counters.clear();
+                line.push_str(&caption_markdown(trimmed).unwrap_or_else(|| trimmed.to_owned()));
             }
             ParagraphRole::Normal => {
                 if let Some(nid) = list_num_id {

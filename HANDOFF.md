@@ -1,10 +1,12 @@
-# CAN CONTENT 0.3.13 · Claude 工程交接
+# CAN CONTENT 0.3.14 · Claude 工程交接
 
-2026-12-13 ｜ macOS arm64，build 16 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
+2026-12-13 ｜ macOS arm64，build 17 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
 
 **先確認工作目錄。** 這是 CAN-WORD 倉庫的獨立 Git worktree。正式開發入口是下方目錄。不要在相鄰的 CAN-WORD/main 或舊 M2 工作樹上改本版本。M3.1 是分支名，目前功能進度是 M3.5。從本機工作樹繼續，未推送到遠端。
 
 **交接瞬間。** 上次看到測試分支 draft-4bc68b24 有未儲存的兩頁文字與一張測試圖，切回原分支的操作未確認完成。使用者可能已繼續操作。開始前確認畫面，保留任何未儲存變更。原長文稿只讀開啟，測試未寫回。不要為了跑測試重啟使用者的 App 或直接操作其資料庫。以下第一組指令可在不改動草稿的情況下執行。
+
+**0.3.14 更新（2026-12-13）。** 題注：獨立一段以 `圖：`、`表：`、`Figure:`、`Table:` 開頭（can_format Kind::Caption），Word 檢視置中小字並顯示編號，DOCX 寫成 Caption 樣式加 SEQ 欄位，匯入時把「圖 3：」讀回「圖：」。表格：Word 檢視把 Markdown 表格畫成格線（DropEditor.layoutTable：內部 `|` 以 canCell 當 tab，外框、留白與分隔列以 canGrid 隱藏，游標在表格內也保持格線），Tab／⇧Tab 換格，最後一格 Tab 新增一列；列、欄的新增與刪除在 Core/Tables.swift。格式列「題注」「表格」選單，⌥⌘T 插入表格。
 
 **0.3.13 更新（2026-12-13）。** Word 檢視像 Word 一樣只顯示排版結果，Markdown 符號只在游標所在段落出現（DropEditor 的 canHide／canBullet 與 reveal）。論文功能：註腳 `[^1]` 加一行 `[^1]: 內容`（格式列或 ⌥⌘F 插入，自動編號，內容放文末），引用區塊 `> `（⌥⌘Q），目錄 `::toc`（Word 檢視預覽各級標題），標題 3（⌥⌘3），以及尋找與取代（⌘F、⌥⌘R）。DOCX 匯出為真正的 Word 註腳（word/footnotes.xml）、Quote 樣式和 TOC 欄位（settings 設定 updateFields，Word 開啟時補頁碼）；匯入時讀回 `[^n]`、`> ` 和 `::toc`。Slides 顯示引用區塊與上標註腳編號，註腳內容和目錄只留在 Word。
 
@@ -30,7 +32,7 @@ cmp "$demo/new.pptx" "$demo/copy.pptx"
 cat "$demo/readback/document.md"
 ```
 
-無需 Office、模型、API 金鑰或 HUB。未修改的 PPTX 往返應位元組一致。需要開啟視窗時執行 `open "/Applications/CAN CONTENT.app"`。⌘N 新建、⌘O 匯入、⇧⌘I 插圖、⌘S 儲存版本、⌘E 匯出 PPTX。選「匯出」亦可取得 DOCX 或 Markdown 與附件。安裝包位於本機工程的 `target/current/CAN-CONTENT-0.3.13-macOS-arm64.zip`，不在 Git 內。
+無需 Office、模型、API 金鑰或 HUB。未修改的 PPTX 往返應位元組一致。需要開啟視窗時執行 `open "/Applications/CAN CONTENT.app"`。⌘N 新建、⌘O 匯入、⇧⌘I 插圖、⌘S 儲存版本、⌘E 匯出 PPTX。選「匯出」亦可取得 DOCX 或 Markdown 與附件。安裝包位於本機工程的 `target/current/CAN-CONTENT-0.3.14-macOS-arm64.zip`，不在 Git 內。
 
 ## 2. 使用者已定的方向
 

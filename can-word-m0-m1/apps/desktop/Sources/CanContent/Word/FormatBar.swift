@@ -34,6 +34,21 @@ struct FormatBar: View {
                 rule.frame(width: 1, height: 18)
                 Button { model.insertFootnote() } label: { Image(systemName: "note.text.badge.plus") }.help("插入註腳（⌥⌘F）")
                 Button { model.insertContents() } label: { Image(systemName: "list.bullet.indent") }.help("插入目錄")
+                Menu {
+                    Button("圖題（圖 1：…）") { model.insertCaption("圖") }
+                    Button("表題（表 1：…）") { model.insertCaption("表") }
+                } label: { Image(systemName: "text.below.photo") }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("插入題注 · 自動編號")
+                Menu {
+                    Button("插入表格") { model.insertTable() }
+                    Divider()
+                    Button("在下方新增列") { model.addTableRow() }
+                    Button("在右側新增欄") { model.addTableColumn() }
+                    Divider()
+                    Button("刪除列") { model.deleteTableRow() }
+                    Button("刪除欄") { model.deleteTableColumn() }
+                } label: { Image(systemName: "tablecells") }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("表格 · Tab 移到下一格")
                 rule.frame(width: 1, height: 18)
                 size("標題", 0)
                 size("小標", 1)

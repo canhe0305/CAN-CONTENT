@@ -224,6 +224,34 @@ struct SlidesSmoke {
         model.selection = NSRange(location: 5, length: 0)
         step { model.insertContents() }
         try check(model.draft.hasPrefix("# 甲\n\n::toc\n\n> 乙") && model.slidePlan.warning == nil,"table of contents")
-        print("OK · dual editing, Unicode, CRLF, list, stale document, multi-image flow, free image and text placement, moving between slides, bold, italic, numbering, style sizes, several pictures per slide, automatic rebuild, save, reopen, DOCX, PPTX readback, new slide, Word marks, headings 3–6, tables, page breaks, multi-line paragraphs, strikethrough, underline, scripts, colour, links, Word view marks, undo across views, object copy, paste and delete, footnotes, quotes, contents")
+        // Captions and tables.
+        step { model.draft = "# 甲\n\n乙" }
+        model.selection = NSRange(location: 6, length: 0)
+        step { model.insertCaption("圖") }
+        try check(model.draft == "# 甲\n\n乙\n\n圖：" && model.selection.location == model.draft.utf16.count,"figure caption")
+        step { model.insertTable() }
+        try check(model.draft.hasSuffix("圖：\n\n| 欄 1 | 欄 2 | 欄 3 |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |\n")
+                  && (model.draft as NSString).substring(with: model.selection) == "欄 1","insert table")
+        try check(model.slidePlan.warning == nil,"table reads as a table")
+        try check(model.moveCell(forward: true) && (model.draft as NSString).substring(with: model.selection) == "欄 2","tab to next cell")
+        _ = model.moveCell(forward: true); _ = model.moveCell(forward: true)
+        try check(model.table(at: model.selection.location)?.row == 2 && model.selection.length == 0,"tab skips the border row")
+        step { model.addTableColumn() }
+        try check(model.draft.contains("| 欄 1 | 欄 |") || model.draft.contains("| 欄 1 | 欄 2 | 欄 3 |"),"column added")
+        let columns = DemoWorkspace.pipes((model.draft as NSString).substring(with: model.table(at: model.selection.location)!.rows[1])).count - 1
+        try check(columns == 4 && model.draft.contains("| --- | --- | --- | --- |"),"column in every row")
+        step { model.deleteTableColumn() }
+        try check(model.draft.contains("| 欄 1 | 欄 2 | 欄 3 |\n| --- | --- | --- |\n"),"column deleted")
+        let before = model.table(at: model.selection.location)!.rows.count
+        step { model.addTableRow() }
+        try check(model.table(at: model.selection.location)!.rows.count == before + 1,"row added")
+        step { model.deleteTableRow() }
+        try check(model.table(at: model.selection.location)!.rows.count == before,"row deleted")
+        // Tab in the last cell adds a row.
+        let t = model.table(at: model.selection.location)!
+        model.selection = model.cell(t.rows, t.rows.count - 1, 2)!
+        step { _ = model.moveCell(forward: true) }
+        try check(model.table(at: model.selection.location)!.rows.count == before + 1,"tab adds a row")
+        print("OK · dual editing, Unicode, CRLF, list, stale document, multi-image flow, free image and text placement, moving between slides, bold, italic, numbering, style sizes, several pictures per slide, automatic rebuild, save, reopen, DOCX, PPTX readback, new slide, Word marks, headings 3–6, tables, page breaks, multi-line paragraphs, strikethrough, underline, scripts, colour, links, Word view marks, undo across views, object copy, paste and delete, footnotes, quotes, contents, captions, tables")
     }
 }

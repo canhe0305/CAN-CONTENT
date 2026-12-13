@@ -416,7 +416,7 @@ fn footnotes_quotes_and_contents_export_and_come_back() {
     let source = temp.path().join("thesis.md");
     fs::write(
         &source,
-        "# 論文\n\n::toc\n\n## 第一章\n\n正文有註[^1]，再一個[^b]。\n\n> 引用的一段話\n\n### 小節\n\n[^1]: 第一個註腳。\n\n[^b]: 第二個註腳，有 **粗體**。\n",
+        "# 論文\n\n::toc\n\n## 第一章\n\n正文有註[^1]，再一個[^b]。\n\n> 引用的一段話\n\n圖：研究流程\n\n表：樣本**資料**\n\n圖：第二張\n\n### 小節\n\n[^1]: 第一個註腳。\n\n[^b]: 第二個註腳，有 **粗體**。\n",
     )
     .unwrap();
     let docx = temp.path().join("thesis.docx");
@@ -429,6 +429,9 @@ fn footnotes_quotes_and_contents_export_and_come_back() {
     assert!(main.contains(r#"<w:pStyle w:val="Quote"/>"#));
     assert!(main.contains(r#"TOC \o "1-3""#));
     assert!(main.contains("第一章") && !main.contains("第一個註腳"));
+    assert_eq!(main.matches(r#"<w:pStyle w:val="Caption"/>"#).count(), 3);
+    assert!(main.contains(r#"SEQ 圖 \* ARABIC </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>2</w:t>"#));
+    assert!(main.contains(r#"SEQ 表 \* ARABIC </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t>"#));
     let notes = std::str::from_utf8(&parts["word/footnotes.xml"]).unwrap();
     assert!(notes.contains("第一個註腳") && notes.contains("<w:b/>"));
     assert!(std::str::from_utf8(&parts["word/settings.xml"]).unwrap().contains("updateFields"));
@@ -438,6 +441,8 @@ fn footnotes_quotes_and_contents_export_and_come_back() {
     assert!(md.contains("\n> 引用的一段話"), "{md}");
     assert!(md.contains("::toc") && !md.contains("目錄"), "{md}");
     assert!(md.contains("正文有註[^1]，再一個[^2]。"), "{md}");
+    assert!(md.contains("\n圖：研究流程\n") && md.contains("\n圖：第二張\n"), "{md}");
+    assert!(md.contains("\n表：樣本**資料**\n"), "{md}");
     assert!(md.contains("[^1]: 第一個註腳"), "{md}");
     assert!(!md.contains("\n---\n"), "{md}");
 }

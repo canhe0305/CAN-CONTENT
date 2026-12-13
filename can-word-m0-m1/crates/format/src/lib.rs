@@ -85,6 +85,8 @@ pub enum Kind {
     FootnoteDef(String, Vec<Inline>),
     /// `::toc`: a table of contents of headings 1–3.
     Toc,
+    /// `圖：…`, `表：…`, `Figure: …` or `Table: …`: a caption, numbered per label.
+    Caption(String, Vec<Inline>),
     PageBreak,
     Float(Image),
     Table(Table),
@@ -827,7 +829,7 @@ fn project(events: &[Event<'_>], raw: &str) -> Kind {
     }
     match tag {
         Tag::Paragraph => inlines(inner)
-            .map(Kind::Paragraph)
+            .map(|items| caption(&items).unwrap_or(Kind::Paragraph(items)))
             .unwrap_or_else(unsupported),
         Tag::Heading { level, .. } => inlines(inner)
             .map(|content| Kind::Heading(*level as u8, content))
@@ -917,6 +919,31 @@ fn list(events: &[Event<'_>]) -> Option<Vec<Vec<Inline>>> {
 }
 
 /// One or more plain paragraphs, joined by line breaks.
+/// The labels a caption may start with, and what follows each.
+pub const CAPTION_LABELS: [(&str, &str); 4] =
+    [("圖", "："), ("表", "："), ("Figure", ": "), ("Table", ": ")];
+
+/// A paragraph that starts with a caption label in plain text, as a caption.
+fn caption(items: &[Inline]) -> Option<Kind> {
+    let Some(Inline::Text(first, marks)) = items.first() else {
+        return None;
+    };
+    if *marks != Marks::default() {
+        return None;
+    }
+    let (label, rest) = CAPTION_LABELS.iter().find_map(|(label, _)| {
+        let rest = first.strip_prefix(label)?;
+        let rest = rest.strip_prefix('：').or_else(|| rest.strip_prefix(':'))?;
+        Some((*label, rest.trim_start()))
+    })?;
+    let mut content = Vec::with_capacity(items.len());
+    if !rest.is_empty() {
+        content.push(Inline::Text(rest.to_owned(), Marks::default()));
+    }
+    content.extend_from_slice(&items[1..]);
+    Some(Kind::Caption(label.to_owned(), content))
+}
+
 fn paragraphs(events: &[Event<'_>]) -> Option<Vec<Inline>> {
     let mut out = Vec::new();
     let mut rest = events;

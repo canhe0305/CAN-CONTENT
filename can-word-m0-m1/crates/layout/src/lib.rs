@@ -197,6 +197,10 @@ fn measure_block(kind: &Kind, avail_w: f32) -> (&'static str, f32, usize, f32) {
         // Footnote text sits at the foot of the page, not in the flow.
         Kind::FootnoteDef(..) => ("footnote", 0.0, 0, 0.0),
         Kind::Toc => ("toc", 24.0, 1, 6.0),
+        Kind::Caption(_, inlines) => {
+            let lines = estimate_lines(inlines, 10.0, avail_w);
+            ("caption", lines as f32 * 10.0 * 1.42, lines, 6.0)
+        }
         Kind::PageBreak => ("pageBreak", 0.0, 0, 0.0),
         Kind::Float(_) => ("float", 0.0, 0, 0.0),
         Kind::Opaque(_) => ("opaque", 24.0, 1, 6.0),

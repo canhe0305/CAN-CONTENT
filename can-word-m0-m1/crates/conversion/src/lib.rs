@@ -908,6 +908,8 @@ pub fn plan(md: &str) -> Plan<'_> {
                     }
                     Kind::Table(table) => builder.table(range, table),
                     Kind::Quote(_) => builder.quote(range),
+                    // Shown as written; Word numbers it.
+                    Kind::Caption(..) => builder.paragraph(range, false),
                     // Footnotes and the table of contents belong to the Word document.
                     Kind::FootnoteDef(..) | Kind::Toc => {}
                     Kind::Opaque(_) => {}

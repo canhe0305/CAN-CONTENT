@@ -53,6 +53,13 @@ final class ContentDesktopDelegate: NSObject, NSApplicationDelegate, NSMenuItemV
     @objc private func quoteBlock(){model?.formatParagraph("> ")}
     @objc private func footnote(){model?.insertFootnote()}
     @objc private func contents(){model?.insertContents()}
+    @objc private func figureCaption(){model?.insertCaption("圖")}
+    @objc private func tableCaption(){model?.insertCaption("表")}
+    @objc private func newTable(){model?.insertTable()}
+    @objc private func tableRow(){model?.addTableRow()}
+    @objc private func tableColumn(){model?.addTableColumn()}
+    @objc private func dropTableRow(){model?.deleteTableRow()}
+    @objc private func dropTableColumn(){model?.deleteTableColumn()}
     @objc private func bullets(){model?.formatParagraph("- ")}
     @objc private func numbers(){model?.toggleNumbered()}
     @objc private func bold(){model?.toggleInline("**")}
@@ -164,9 +171,12 @@ final class ContentDesktopDelegate: NSObject, NSApplicationDelegate, NSMenuItemV
             ("三級標題",#selector(heading3),"3",[.command,.option]),("引用區塊",#selector(quoteBlock),"q",[.command,.option]),
             ("項目符號",#selector(bullets),"8",[.command,.shift]),("編號清單",#selector(numbers),"7",[.command,.shift]),
             ("放大正文",#selector(bigger),"+",[.command]),("縮小正文",#selector(smaller),"-",[.command]),
-            ("插入註腳",#selector(footnote),"f",[.command,.option]),("插入目錄",#selector(contents),"",[])]
+            ("插入註腳",#selector(footnote),"f",[.command,.option]),("插入目錄",#selector(contents),"",[]),
+            ("插入圖題",#selector(figureCaption),"",[]),("插入表題",#selector(tableCaption),"",[]),
+            ("插入表格",#selector(newTable),"t",[.command,.option]),("表格：新增列",#selector(tableRow),"",[]),("表格：新增欄",#selector(tableColumn),"",[]),
+            ("表格：刪除列",#selector(dropTableRow),"",[]),("表格：刪除欄",#selector(dropTableColumn),"",[])]
         for (i,(title,selector,key,mods)) in formats.enumerated() {
-            if i == 2 || i == 7 || i == 13 || i == 15 { format.addItem(.separator()) }
+            if i == 2 || i == 7 || i == 13 || i == 15 || i == 19 { format.addItem(.separator()) }
             let item=format.addItem(withTitle:title,action:selector,keyEquivalent:key)
             item.keyEquivalentModifierMask=mods
             item.target=self

@@ -206,4 +206,27 @@ extension DemoWorkspace {
         formatEpoch += 1
         message = "已插入目錄 · 匯出 Word 時自動更新頁碼"
     }
+
+    /// A caption paragraph (`圖：` or `表：`) after the caret's paragraph, numbered in Word.
+    func insertCaption(_ label: String) {
+        guard canWrite, selection.location <= draft.utf16.count else { return }
+        let source = draft as NSString
+        // After the whole block (a table or picture spans lines up to the blank line).
+        var end = source.lineRange(for: NSRange(location: selection.location, length: 0))
+        while NSMaxRange(end) < source.length {
+            let next = source.lineRange(for: NSRange(location: NSMaxRange(end), length: 0))
+            if source.substring(with: next).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { break }
+            end = NSUnionRange(end, next)
+        }
+        let at = NSMaxRange(end)
+        let before = source.substring(to: at)
+        let lead = before.isEmpty ? "" : before.hasSuffix("\n\n") ? "" : before.hasSuffix("\n") ? "\n" : "\n\n"
+        let insert = lead + label + "："
+        let rest = source.substring(from: at)
+        let tail = rest.isEmpty ? "" : rest.hasPrefix("\n") ? "\n" : "\n\n"
+        draft = source.replacingCharacters(in: NSRange(location: at, length: 0), with: insert + tail)
+        selection = NSRange(location: at + insert.utf16.count, length: 0)
+        formatEpoch += 1
+        message = label == "表" ? "已插入表題 · 匯出 Word 時自動編號" : "已插入圖題 · 匯出 Word 時自動編號"
+    }
 }

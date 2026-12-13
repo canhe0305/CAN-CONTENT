@@ -216,6 +216,8 @@ struct Writer<'a> {
     /// Headings 1–3 for the table of contents, and whether the document has one.
     contents: Vec<(u8, String)>,
     has_toc: bool,
+    /// Captions so far, per label, so each is numbered as Word's SEQ field will number it.
+    captions: BTreeMap<String, usize>,
 }
 
 impl<'a> Writer<'a> {
@@ -233,6 +235,7 @@ impl<'a> Writer<'a> {
             note_order: Vec::new(),
             contents: Vec::new(),
             has_toc: false,
+            captions: BTreeMap::new(),
         };
         writer
             .relationship("styles", "styles.xml", false)
@@ -357,6 +360,24 @@ impl<'a> Writer<'a> {
             }
             Kind::Quote(items) => {
                 output.push_str(r#"<w:p><w:pPr><w:pStyle w:val="Quote"/></w:pPr>"#);
+                self.inlines(output, items)?;
+                output.push_str("</w:p>");
+            }
+            Kind::Caption(label, items) => {
+                let n = self.captions.entry(label.clone()).or_insert(0);
+                *n += 1;
+                let n = *n;
+                let after = can_format::CAPTION_LABELS
+                    .iter()
+                    .find(|(l, _)| l == label)
+                    .map_or(": ", |(_, after)| *after);
+                // `圖 1：…`, the number a SEQ field Word renumbers when figures move.
+                output.push_str(r#"<w:p><w:pPr><w:pStyle w:val="Caption"/></w:pPr><w:r><w:t xml:space="preserve">"#);
+                push_xml(output, label)?;
+                write!(
+                    output,
+                    r#" </w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> SEQ {label} \* ARABIC </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>{n}</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r><w:r><w:t xml:space="preserve">{after}</w:t></w:r>"#
+                )?;
                 self.inlines(output, items)?;
                 output.push_str("</w:p>");
             }
@@ -892,6 +913,7 @@ fn styles(metadata: &Metadata) -> Result<String> {
         r#"<w:style w:type="paragraph" w:styleId="TOCHeading"><w:name w:val="TOC Heading"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:spacing w:before="240" w:after="120"/></w:pPr><w:rPr><w:b/><w:sz w:val="32"/><w:szCs w:val="32"/></w:rPr></w:style>"#,
         r#"<w:style w:type="paragraph" w:styleId="TOC1"><w:name w:val="toc 1"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:spacing w:after="100"/></w:pPr></w:style>"#,
         r#"<w:style w:type="paragraph" w:styleId="TOC2"><w:name w:val="toc 2"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:spacing w:after="100"/><w:ind w:left="220"/></w:pPr></w:style>"#,
+        r#"<w:style w:type="paragraph" w:styleId="Caption"><w:name w:val="caption"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:before="60" w:after="200"/><w:jc w:val="center"/></w:pPr><w:rPr><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr></w:style>"#,
         r#"<w:style w:type="paragraph" w:styleId="TOC3"><w:name w:val="toc 3"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:spacing w:after="100"/><w:ind w:left="440"/></w:pPr></w:style>"#,
     ));
     xml.push_str("</w:styles>");
