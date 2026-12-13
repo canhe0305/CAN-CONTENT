@@ -148,16 +148,56 @@ struct ContentEditor: NSViewRepresentable {
 }
 
 /// A4 at 130 %, so 16-point writing sits on the page as 12-point text does in Word at 100 %.
+/// The paper and margins follow the document's layout line (A4, 25 mm, as Word's export).
 private enum A4 {
     static let scale: CGFloat = 1.3
-    static let width: CGFloat = 595.28 * scale
-    static let height: CGFloat = 841.89 * scale
-    static let margin: CGFloat = 72 * scale
+    static let mm: CGFloat = 72 / 25.4
+    /// Points at 100 %: the sheet, and the margins top, right, bottom, left.
+    nonisolated(unsafe) static var paper = CGSize(width: 210 * mm, height: 297 * mm)
+    nonisolated(unsafe) static var margins: [CGFloat] = Array(repeating: 25 * mm, count: 4)
+    nonisolated(unsafe) static var numbers = false
+    static var width: CGFloat { paper.width * scale }
+    static var height: CGFloat { paper.height * scale }
+    static var marginTop: CGFloat { margins[0] * scale }
+    static var marginRight: CGFloat { margins[1] * scale }
+    static var marginBottom: CGFloat { margins[2] * scale }
+    static var marginLeft: CGFloat { margins[3] * scale }
     static let gap: CGFloat = 28
     static let top: CGFloat = 28
-    static let contentWidth = width - margin * 2
-    static let contentHeight = height - margin * 2
-    static let pitch = height + gap
+    static var contentWidth: CGFloat { width - marginLeft - marginRight }
+    static var contentHeight: CGFloat { height - marginTop - marginBottom }
+    static var pitch: CGFloat { height + gap }
+
+    /// Paper, margins and page numbers from a layout line's settings (as can-format reads them).
+    static func read(_ pairs: [(String, String)]) -> (CGSize, [CGFloat], Bool) {
+        var size = CGSize(width: 210 * mm, height: 297 * mm)
+        var margins: [CGFloat] = Array(repeating: 25 * mm, count: 4)
+        var landscape = false, numbers = false
+        for (key, value) in pairs {
+            switch key {
+            case "paper":
+                switch value.lowercased() {
+                case "a5": size = CGSize(width: 148 * mm, height: 210 * mm)
+                case "b5": size = CGSize(width: 176 * mm, height: 250 * mm)
+                case "letter": size = CGSize(width: 215.9 * mm, height: 279.4 * mm)
+                default: size = CGSize(width: 210 * mm, height: 297 * mm)
+                }
+            case "orient": landscape = value == "landscape"
+            case "margin":
+                let v = value.split(separator: ",").compactMap { Double($0) }.filter { (0...80).contains($0) }.map { CGFloat($0) * mm }
+                switch v.count {
+                case 1: margins = Array(repeating: v[0], count: 4)
+                case 2: margins = [v[0], v[1], v[0], v[1]]
+                case 4: margins = v
+                default: break
+                }
+            case "numbers": numbers = ["on", "true", "1"].contains(value)
+            default: break
+            }
+        }
+        if landscape { size = CGSize(width: size.height, height: size.width) }
+        return (size, margins, numbers)
+    }
 }
 
 private extension NSAttributedString.Key {
@@ -306,8 +346,20 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
         if paged { placePages() }
     }
 
+    /// Take a new paper size or margins: the page body changes width and the pages are redrawn.
+    func usePaper(_ setting: (CGSize, [CGFloat], Bool)) {
+        guard setting.0 != A4.paper || setting.1 != A4.margins || setting.2 != A4.numbers else { return }
+        (A4.paper, A4.margins, A4.numbers) = setting
+        guard paged, let layoutManager, let textContainer else { return }
+        textContainer.containerSize = NSSize(width: A4.contentWidth, height: .greatestFiniteMagnitude)
+        placePages()
+        layoutManager.invalidateLayout(forCharacterRange: NSRange(location: 0, length: textStorage?.length ?? 0), actualCharacterRange: nil)
+        pages = 0
+        needsDisplay = true
+    }
+
     private func placePages() {
-        let inset = NSSize(width: max(A4.margin + 12, (bounds.width - A4.width) / 2 + A4.margin), height: A4.top + A4.margin)
+        let inset = NSSize(width: max(A4.marginLeft + 12, (bounds.width - A4.width) / 2 + A4.marginLeft), height: A4.top + A4.marginTop)
         if textContainerInset != inset { textContainerInset = inset }
     }
 
@@ -344,7 +396,7 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
 
     override func drawBackground(in rect: NSRect) {
         guard paged else { return super.drawBackground(in: rect) }
-        let left = textContainerInset.width - A4.margin
+        let left = textContainerInset.width - A4.marginLeft
         let number: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: NSColor.tertiaryLabelColor]
         for k in 0..<pages {
             let sheet = NSRect(x: left, y: A4.top + CGFloat(k) * A4.pitch, width: A4.width, height: A4.height)
@@ -358,8 +410,9 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
             NSColor.white.setFill()
             sheet.fill()
             NSGraphicsContext.restoreGraphicsState()
+            guard A4.numbers else { continue }
             let label = NSAttributedString(string: "\(k + 1)", attributes: number)
-            label.draw(at: NSPoint(x: sheet.midX - label.size().width / 2, y: sheet.maxY - A4.margin / 2 - 6))
+            label.draw(at: NSPoint(x: sheet.midX - label.size().width / 2, y: sheet.maxY - A4.marginBottom / 2 - 6))
         }
     }
 
@@ -481,9 +534,29 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
         var counts: [String: Int] = [:]
         captions.removeAll(keepingCapacity: true)
         tables.removeAll(keepingCapacity: true)
+        var paper: [(String, String)] = []
         while scan < text.length {
             let line = text.lineRange(for: NSRange(location: scan, length: 0))
             let value = text.substring(with: line)
+            if let pairs = DemoWorkspace.settings(value, prefix: DemoWorkspace.layoutPrefix, separator: " ") {
+                paper = pairs
+                hideSettings(line, in: storage)
+                scan = NSMaxRange(line)
+                continue
+            }
+            if let pairs = DemoWorkspace.settings(value, prefix: DemoWorkspace.paragraphPrefix, separator: ";") {
+                hideSettings(line, in: storage)
+                // The paragraph under the line, up to the next blank line.
+                var next = NSMaxRange(line)
+                while next < text.length {
+                    let target = text.lineRange(for: NSRange(location: next, length: 0))
+                    if text.substring(with: target).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { break }
+                    applyParagraph(pairs, to: target, in: storage)
+                    next = NSMaxRange(target)
+                }
+                scan = NSMaxRange(line)
+                continue
+            }
             if value.hasPrefix("|"), NSMaxRange(line) < text.length,
                DemoWorkspace.isDelimiterRow(text.substring(with: text.lineRange(for: NSRange(location: NSMaxRange(line), length: 0)))) {
                 var rows = [line]
@@ -546,6 +619,7 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
             at = NSMaxRange(line)
         }
         storage.endEditing()
+        usePaper(A4.read(paper))
         typingAttributes = attributes
         // Only what is on screen: marking the whole view would lay out the whole document.
         setNeedsDisplay(visibleRect)
@@ -577,6 +651,10 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
                                                        blue: CGFloat(rgb & 255) / 255, alpha: 1)
             }
             if m.link != nil { attributes[.foregroundColor] = NSColor(srgbRed: 0.09, green: 0.28, blue: 0.57, alpha: 1) }
+            if let rgb = m.highlight {
+                attributes[.backgroundColor] = NSColor(srgbRed: CGFloat((rgb >> 16) & 255) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
+                                                       blue: CGFloat(rgb & 255) / 255, alpha: rgb == 0xFFFF00 ? 0.55 : 1)
+            }
             storage.addAttributes(attributes, range: span)
         }
         // The Markdown around the text stays (it is the document) but small and faint; long
@@ -807,5 +885,44 @@ private extension DropEditor {
             }
         }
         tables.append((rows, edges))
+    }
+}
+
+private extension DropEditor {
+    /// A settings line: kept in the text, laid out as almost nothing.
+    func hideSettings(_ line: NSRange, in storage: NSTextStorage) {
+        let closed = NSMutableParagraphStyle()
+        closed.maximumLineHeight = 2
+        storage.addAttributes([.font: NSFont.systemFont(ofSize: 2), .foregroundColor: NSColor.tertiaryLabelColor,
+                               .paragraphStyle: closed, .canHide: true], range: line)
+    }
+
+    /// Alignment, spacing and indents from a paragraph's settings line, in Word's units
+    /// (twips, 240 to a line) at the page's scale.
+    func applyParagraph(_ pairs: [(String, String)], to line: NSRange, in storage: NSTextStorage) {
+        guard line.length > 0 else { return }
+        let base = (storage.attribute(.paragraphStyle, at: line.location, effectiveRange: nil) as? NSParagraphStyle) ?? .default
+        let style = base.mutableCopy() as! NSMutableParagraphStyle
+        let points = { (twips: String) -> CGFloat? in Double(twips).map { CGFloat($0) / 20 * A4.scale } }
+        var left: CGFloat = 0, first: CGFloat = 0
+        for (key, value) in pairs {
+            switch key {
+            case "align":
+                style.alignment = ["center": .center, "right": .right, "both": .justified, "justify": .justified][value] ?? .left
+            case "line": if let v = Double(value) { style.lineHeightMultiple = CGFloat(v) / 240 }
+            case "before": if let v = points(value) { style.paragraphSpacingBefore = v }
+            case "after": if let v = points(value) { style.paragraphSpacing = v }
+            case "left": left = points(value) ?? 0
+            case "first": first = points(value) ?? 0
+            case "hanging": first = -(points(value) ?? 0)
+            case "right": style.tailIndent = -(points(value) ?? 0)
+            default: break
+            }
+        }
+        if left != 0 || first != 0 {
+            style.headIndent = left
+            style.firstLineHeadIndent = max(0, left + first)
+        }
+        storage.addAttribute(.paragraphStyle, value: style, range: line)
     }
 }

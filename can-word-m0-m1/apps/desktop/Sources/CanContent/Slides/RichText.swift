@@ -43,6 +43,10 @@ func richSlideText(_ spans: [SlideSpan], size: CGFloat, heading: Bool) -> NSAttr
         }
         if span.link != nil { color = slideLink }
         var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
+        if let rgb = span.highlight {
+            attributes[.backgroundColor] = NSColor(srgbRed: CGFloat((rgb >> 16) & 255) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
+                                                   blue: CGFloat(rgb & 255) / 255, alpha: rgb == 0xFFFF00 ? 0.55 : 1)
+        }
         // Chinese fonts have no italic face; slant the glyphs instead.
         if span.italic { attributes[.obliqueness] = 0.2 }
         if span.underline || span.link != nil { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }

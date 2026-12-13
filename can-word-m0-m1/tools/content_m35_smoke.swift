@@ -252,6 +252,34 @@ struct SlidesSmoke {
         model.selection = model.cell(t.rows, t.rows.count - 1, 2)!
         step { _ = model.moveCell(forward: true) }
         try check(model.table(at: model.selection.location)!.rows.count == before + 1,"tab adds a row")
-        print("OK · dual editing, Unicode, CRLF, list, stale document, multi-image flow, free image and text placement, moving between slides, bold, italic, numbering, style sizes, several pictures per slide, automatic rebuild, save, reopen, DOCX, PPTX readback, new slide, Word marks, headings 3–6, tables, page breaks, multi-line paragraphs, strikethrough, underline, scripts, colour, links, Word view marks, undo across views, object copy, paste and delete, footnotes, quotes, contents, captions, tables")
+        // Paragraph and page settings, highlight, clear formatting.
+        step { model.draft = "# 甲\n\n第一段\n\n第二段" }
+        model.selection = NSRange(location: 7, length: 0)
+        step { model.align("center") }
+        try check(model.draft == "# 甲\n\n<!-- can:p align=center -->\n第一段\n\n第二段","centre a paragraph")
+        model.selection = NSRange(location: (model.draft as NSString).range(of: "第一段").location + 1, length: 0)
+        step { model.lineSpacing(1.5) }
+        try check(model.draft.contains("<!-- can:p align=center;line=360 -->\n第一段"),"line spacing joins the settings")
+        step { model.align("left") }
+        step { model.lineSpacing(1) }
+        try check(model.draft == "# 甲\n\n第一段\n\n第二段","settings go when back to defaults")
+        model.selection = NSRange(location: 5, length: 8)
+        step { model.toggleFirstLineIndent() }
+        try check(model.draft.components(separatedBy: "<!-- can:p first=480 -->").count == 3,"indent every selected paragraph")
+        try check(model.slidePlan.warning == nil && model.slidePlan.pages[0].count == 3,"settings stay out of the slides")
+        step { model.setLayout("paper", "b5") }
+        step { model.setLayout("numbers", "on") }
+        try check(model.draft.hasSuffix("\n\n<!-- can:layout paper=b5 numbers=on -->\n") && model.layoutSetting("paper") == "b5","page settings line")
+        step { model.setLayout("paper", nil) }
+        step { model.setLayout("numbers", nil) }
+        try check(!model.draft.contains("can:layout"),"page settings line goes")
+        step { model.draft = "# 甲\n\n**粗** *斜* <u>底</u> <mark>亮</mark> <span style=\"color:#A24930\">紅</span> [連](https://a.b)" }
+        model.selection = NSRange(location: 8, length: 0)
+        step { model.clearFormatting() }
+        try check(model.draft == "# 甲\n\n粗 斜 底 亮 紅 [連](https://a.b)","clear formatting keeps links")
+        model.selection = NSRange(location: 5, length: 1)
+        step { model.toggleWrap("<mark>", "</mark>") }
+        try check(model.draft.hasPrefix("# 甲\n\n<mark>粗</mark>") && model.slidePlan.pages[0][1].runs.contains { $0.highlight == 0xFFFF00 },"highlight")
+        print("OK · dual editing, Unicode, CRLF, list, stale document, multi-image flow, free image and text placement, moving between slides, bold, italic, numbering, style sizes, several pictures per slide, automatic rebuild, save, reopen, DOCX, PPTX readback, new slide, Word marks, headings 3–6, tables, page breaks, multi-line paragraphs, strikethrough, underline, scripts, colour, links, Word view marks, undo across views, object copy, paste and delete, footnotes, quotes, contents, captions, tables, paragraph and page settings, highlight, clear formatting")
     }
 }

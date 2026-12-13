@@ -56,6 +56,21 @@ final class ContentDesktopDelegate: NSObject, NSApplicationDelegate, NSMenuItemV
     @objc private func figureCaption(){model?.insertCaption("圖")}
     @objc private func tableCaption(){model?.insertCaption("表")}
     @objc private func newTable(){model?.insertTable()}
+
+    /// A menu item that runs a command on the workspace.
+    private final class Command: NSObject {
+        let run: (DemoWorkspace) -> Void
+        init(_ run: @escaping (DemoWorkspace) -> Void) { self.run = run }
+    }
+    @objc private func command(_ item: NSMenuItem) {
+        if let model, let command = item.representedObject as? Command { command.run(model) }
+    }
+    private func action(_ menu: NSMenu, _ title: String, _ key: String = "", _ mods: NSEvent.ModifierFlags = [], _ run: @escaping (DemoWorkspace) -> Void) {
+        let item = menu.addItem(withTitle: title, action: #selector(command(_:)), keyEquivalent: key)
+        item.keyEquivalentModifierMask = mods
+        item.representedObject = Command(run)
+        item.target = self
+    }
     @objc private func tableRow(){model?.addTableRow()}
     @objc private func tableColumn(){model?.addTableColumn()}
     @objc private func dropTableRow(){model?.deleteTableRow()}
@@ -181,6 +196,40 @@ final class ContentDesktopDelegate: NSObject, NSApplicationDelegate, NSMenuItemV
             item.keyEquivalentModifierMask=mods
             item.target=self
         }
+        // Highlight, clear formatting, and Word's paragraph and page settings.
+        format.addItem(.separator())
+        action(format, "螢光標記", "h", [.command,.shift]) { $0.toggleWrap("<mark>", "</mark>") }
+        action(format, "清除格式", "0", [.command,.control]) { $0.clearFormatting() }
+        format.addItem(.separator())
+        let paragraph=NSMenu(title:"段落")
+        for (t,v,k) in [("靠左","left","{"),("置中","center","|"),("靠右","right","}"),("左右對齊","both","")] {
+            action(paragraph, t, k, [.command]) { $0.align(v) }
+        }
+        paragraph.addItem(.separator())
+        for v in [1.0, 1.15, 1.5, 2.0] { action(paragraph, "行距 \(v == 1 ? "1.0" : String(v))") { $0.lineSpacing(v) } }
+        paragraph.addItem(.separator())
+        for pt in [0, 6, 12] { action(paragraph, "段前 \(pt) pt") { $0.paragraphSpace(before: true, pt) } }
+        for pt in [0, 6, 12] { action(paragraph, "段後 \(pt) pt") { $0.paragraphSpace(before: false, pt) } }
+        paragraph.addItem(.separator())
+        action(paragraph, "首行縮排兩字") { $0.toggleFirstLineIndent() }
+        action(paragraph, "增加縮排", "]", [.command]) { $0.indent(by: 1) }
+        action(paragraph, "減少縮排", "[", [.command]) { $0.indent(by: -1) }
+        format.addItem(withTitle:"段落",action:nil,keyEquivalent:"").submenu=paragraph
+        let page=NSMenu(title:"版面")
+        for (t,v) in [("A4","a4"),("A5","a5"),("B5","b5"),("Letter","letter")] {
+            action(page, "紙張 \(t)") { $0.setLayout("paper", v == "a4" ? nil : v) }
+        }
+        page.addItem(.separator())
+        action(page, "直向") { $0.setLayout("orient", nil) }
+        action(page, "橫向") { $0.setLayout("orient", "landscape") }
+        page.addItem(.separator())
+        for (t,v) in [("邊界 標準（2.5 cm）",nil),("邊界 窄（1.27 cm）","12.7"),("邊界 寬（3 cm）","30"),("邊界 論文（上下 2.5、左右 3 cm）","25,30")] as [(String,String?)] {
+            action(page, t) { $0.setLayout("margin", v) }
+        }
+        page.addItem(.separator())
+        action(page, "頁碼：開") { $0.setLayout("numbers", "on") }
+        action(page, "頁碼：關") { $0.setLayout("numbers", nil) }
+        format.addItem(withTitle:"版面",action:nil,keyEquivalent:"").submenu=page
         // Find and replace: the editor's own find bar (⌘F, ⌥⌘R, ⌘G, ⇧⌘G).
         edit.addItem(.separator())
         for (t,tag,k,mods) in [("尋找…",1,"f",NSEvent.ModifierFlags.command),("尋找並取代…",12,"r",[.command,.option]),

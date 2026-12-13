@@ -7,8 +7,10 @@ struct SlideSpan: Decodable, Equatable {
     var bold = false, italic = false, strike = false, underline = false, sup = false, sub = false
     /// 0xRRGGBB.
     var color: Int? = nil
+    /// Background 0xRRGGBB; `<mark>` is yellow.
+    var highlight: Int? = nil
     var link: String? = nil
-    private enum CodingKeys: String, CodingKey { case text, bold, italic, strike, underline, sup, sub, color, link }
+    private enum CodingKeys: String, CodingKey { case text, bold, italic, strike, underline, sup, sub, color, highlight, link }
     init(text: String) { self.text = text }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -20,6 +22,7 @@ struct SlideSpan: Decodable, Equatable {
         sup = try c.decodeIfPresent(Bool.self, forKey: .sup) ?? false
         sub = try c.decodeIfPresent(Bool.self, forKey: .sub) ?? false
         color = try c.decodeIfPresent(Int.self, forKey: .color)
+        highlight = try c.decodeIfPresent(Int.self, forKey: .highlight)
         link = try c.decodeIfPresent(String.self, forKey: .link)
     }
 }

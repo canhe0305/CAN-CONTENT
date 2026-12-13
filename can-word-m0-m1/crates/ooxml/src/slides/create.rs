@@ -204,8 +204,11 @@ fn runs_xml(
             links.push(("hyperlink", target));
             hlink = format!(r#"<a:hlinkClick r:id="rId{}"/>"#, links.len());
         }
+        let mark = span.highlight.map_or(String::new(), |c| {
+            format!(r#"<a:highlight><a:srgbClr val="{c:06X}"/></a:highlight>"#)
+        });
         let props = format!(
-            r#"<a:rPr {attrs}><a:solidFill><a:srgbClr val="{color}"/></a:solidFill><a:latin typeface="Arial"/><a:ea typeface="PingFang SC"/>{hlink}</a:rPr>"#
+            r#"<a:rPr {attrs}><a:solidFill><a:srgbClr val="{color}"/></a:solidFill>{mark}<a:latin typeface="Arial"/><a:ea typeface="PingFang SC"/>{hlink}</a:rPr>"#
         );
         for (k, piece) in span.text.split('\n').enumerate() {
             if k > 0 {

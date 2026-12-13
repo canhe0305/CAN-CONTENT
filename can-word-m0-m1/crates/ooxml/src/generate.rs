@@ -137,6 +137,25 @@ pub(crate) fn generate_with_template(
         }
     }
 
+    // Page numbers, centred at the foot of the page, unless a template brings its own footer.
+    if document.metadata.page_numbers && !sect_refs.contains("footerReference") {
+        let rid = writer.relationship("footer", "footer1.xml", false)?;
+        writer.parts.insert(
+            "word/footer1.xml".into(),
+            format!(
+                r#"{DECL}<w:ftr xmlns:w="{W}" xmlns:r="{R}"><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p></w:ftr>"#
+            )
+            .into_bytes(),
+        );
+        write!(
+            template_overrides,
+            r#"<Override PartName="/word/footer1.xml" ContentType="{BASE}footer+xml"/>"#
+        )?;
+        write!(
+            sect_refs,
+            r#"<w:footerReference w:type="default" r:id="rId{rid}"/>"#
+        )?;
+    }
     write!(
         main,
         r#"<w:sectPr>{sect_refs}<w:pgSz w:w="{}" w:h="{}"{} /><w:pgMar w:top="{}" w:right="{}" w:bottom="{}" w:left="{}" w:header="720" w:footer="720" w:gutter="0"/>"#,
@@ -472,10 +491,13 @@ impl<'a> Writer<'a> {
                         if let Some(sz) = marks.size_half_pt {
                             write!(output, r#"<w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/>"#)?;
                         }
+                        if marks.background_rgb == Some(can_format::HIGHLIGHT) {
+                            output.push_str(r#"<w:highlight w:val="yellow"/>"#);
+                        }
                         if marks.underline {
                             output.push_str(r#"<w:u w:val="single"/>"#);
                         }
-                        if let Some(bg) = marks.background_rgb {
+                        if let Some(bg) = marks.background_rgb.filter(|&c| c != can_format::HIGHLIGHT) {
                             write!(
                                 output,
                                 r#"<w:shd w:val="clear" w:color="auto" w:fill="{bg:06X}"/>"#

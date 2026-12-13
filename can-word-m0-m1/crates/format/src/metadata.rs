@@ -10,6 +10,8 @@ use yaml_rust2::{
 pub struct Metadata {
     pub page: Page,
     pub styles: BTreeMap<String, Style>,
+    /// Page numbers at the foot of each page (`numbers=on` in the layout line).
+    pub page_numbers: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -124,7 +126,11 @@ fn read_yaml(source: &str) -> Result<Option<Metadata>, Error> {
         .map(styles)
         .transpose()?
         .unwrap_or_default();
-    Ok(Some(Metadata { page, styles }))
+    Ok(Some(Metadata {
+        page,
+        styles,
+        page_numbers: false,
+    }))
 }
 
 fn field<'a>(map: &'a Hash, key: &str) -> Option<&'a Yaml> {

@@ -135,6 +135,9 @@ pub struct Span {
     /// 0xRRGGBB.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<u32>,
+    /// Background, 0xRRGGBB; `<mark>` is yellow.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub highlight: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
 }
@@ -160,6 +163,7 @@ impl Span {
             self.sup,
             self.sub,
             self.color,
+            self.highlight,
             &self.link,
         ) == (
             other.bold,
@@ -169,6 +173,7 @@ impl Span {
             other.sup,
             other.sub,
             other.color,
+            other.highlight,
             &other.link,
         )
     }
@@ -201,6 +206,7 @@ pub fn from_inlines(items: &[Inline]) -> Vec<Span> {
                         sup: m.superscript,
                         sub: m.subscript,
                         color: m.color_rgb,
+                        highlight: m.background_rgb,
                         link: link.map(str::to_owned),
                     },
                 ),
@@ -320,6 +326,11 @@ fn write_run(s: &Span, escape: bool) -> String {
     if let Some(c) = s.color {
         t = format!("<span style=\"color:#{c:06X}\">{t}</span>");
     }
+    match s.highlight {
+        Some(can_format::HIGHLIGHT) => t = format!("<mark>{t}</mark>"),
+        Some(c) => t = format!("<span style=\"background-color:#{c:06X}\">{t}</span>"),
+        None => {}
+    }
     if s.strike {
         t = format!("~~{t}~~");
     }
@@ -370,6 +381,7 @@ pub fn marks(text: &str) -> Vec<Mark> {
                 sup: m.superscript,
                 sub: m.subscript,
                 color: m.color_rgb,
+                highlight: m.background_rgb,
                 link,
             },
         })

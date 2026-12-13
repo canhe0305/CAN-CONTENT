@@ -121,7 +121,13 @@ fn add_link(
 /// Set a run property element's colour (when given) and its link: the template's fill is
 /// replaced only by a new colour, while its link always goes, so one link does not spread to
 /// every run.
-fn with_children(props: &str, prefix: &str, color: Option<u32>, link: Option<&str>) -> String {
+fn with_children(
+    props: &str,
+    prefix: &str,
+    color: Option<u32>,
+    highlight: Option<u32>,
+    link: Option<&str>,
+) -> String {
     let open = format!("<{prefix}:rPr");
     let close = format!("</{prefix}:rPr>");
     let mut xml = props.to_string();
@@ -181,6 +187,27 @@ fn with_children(props: &str, prefix: &str, color: Option<u32>, link: Option<&st
             ),
         );
     }
+    // Highlight: after the fill and effects, before the fonts.
+    remove(&mut xml, "highlight");
+    if let Some(c) = highlight {
+        let at = [
+            "uLnTx", "uLn", "uFillTx", "uFill", "latin", "ea", "cs", "sym", "hlinkClick",
+            "hlinkMouseOver", "rtl", "extLst",
+        ]
+        .iter()
+        .filter_map(|t| {
+            let tag = format!("<{prefix}:{t}");
+            xml.match_indices(&tag)
+                .find(|(i, _)| matches!(xml.as_bytes().get(i + tag.len()), Some(b' ' | b'/' | b'>')))
+                .map(|(i, _)| i)
+        })
+        .min()
+        .unwrap_or_else(|| xml.rfind(&close).unwrap_or(xml.len()));
+        xml.insert_str(
+            at,
+            &format!(r#"<{prefix}:highlight><{prefix}:srgbClr val="{c:06X}"/></{prefix}:highlight>"#),
+        );
+    }
     remove(&mut xml, "hlinkClick");
     if let Some(rid) = link {
         let at = ["hlinkMouseOver", "rtl", "extLst"]
@@ -212,6 +239,12 @@ fn read_span(
         .and_then(|c| c.attribute("val"))
         .filter(|v| v.len() == 6)
         .and_then(|v| u32::from_str_radix(v, 16).ok());
+    let highlight = props
+        .and_then(|n| child(n, A, "highlight"))
+        .and_then(|f| child(f, A, "srgbClr"))
+        .and_then(|c| c.attribute("val"))
+        .filter(|v| v.len() == 6)
+        .and_then(|v| u32::from_str_radix(v, 16).ok());
     let link = props
         .and_then(|n| child(n, A, "hlinkClick"))
         .and_then(|h| h.attribute((R, "id")))
@@ -234,6 +267,7 @@ fn read_span(
         sup: baseline > 0,
         sub: baseline < 0,
         color,
+        highlight,
         link,
     }
 }
@@ -905,6 +939,7 @@ pub fn patch(raw: &[u8], md: &str) -> Result<Vec<u8>> {
                         &with_attrs(template, prefix, &set),
                         prefix,
                         span.color,
+                        span.highlight,
                         rid.as_deref(),
                     );
                     out.push_str(&format!(
@@ -1092,6 +1127,14 @@ mod tests {
         // Taking them out again also works in place.
         let back = patch(&edited, &md).unwrap();
         assert_eq!(inspect(&back).unwrap().markdown, md);
+        // A highlight goes in place, before the fonts, and reads back as `<mark>`.
+        let marked = md.replace("Hello world", "Hello <mark>bright</mark> world");
+        let edited = patch(&raw, &marked).unwrap();
+        assert_eq!(inspect(&edited).unwrap().markdown, marked);
+        let xml = String::from_utf8(Package::read_as(&edited, PPTX).unwrap().parts[PART].clone()).unwrap();
+        assert!(xml.contains(r#"<a:highlight><a:srgbClr val="FFFF00"/></a:highlight><a:latin"#), "{xml}");
+        let fresh = generate(&marked, |_| unreachable!()).unwrap();
+        assert_eq!(inspect(&fresh).unwrap().markdown, marked);
     }
     #[test]
     fn foreign_text_reads_without_its_base_colour() {

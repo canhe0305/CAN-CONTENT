@@ -206,7 +206,10 @@ impl<'a> Document<'a> {
         if source.contains('\0') {
             return Err(Error::new("NUL is forbidden in Markdown"));
         }
-        let (metadata, offset) = metadata::parse(source)?;
+        let (mut metadata, offset) = metadata::parse(source)?;
+        if let Some(spec) = source[offset..].lines().filter_map(layout_spec).next_back() {
+            apply_layout(&mut metadata, spec);
+        }
         let mut document = Self {
             source,
             body_start: offset,
@@ -229,6 +232,7 @@ impl<'a> Document<'a> {
             }
             // The slide style line (see can-conversion::style) has no Word meaning.
             if (raw.starts_with("<!-- can:style ") && raw.ends_with("-->"))
+                || layout_spec(raw).is_some()
                 || raw.trim() == "<!-- can:page -->"
             {
                 continue;
@@ -368,6 +372,69 @@ impl<'a> Document<'a> {
     pub fn source(&self) -> &'a str {
         self.source
     }
+}
+
+/// The settings of a page layout line, `<!-- can:layout paper=a4 margin=25 numbers=on -->`.
+fn layout_spec(line: &str) -> Option<&str> {
+    line.trim()
+        .strip_prefix("<!-- can:layout ")?
+        .strip_suffix("-->")
+        .map(str::trim)
+}
+
+/// Paper (a4, a5, b5, letter), orientation, margins in millimetres (one value, or top,right,
+/// bottom,left) and page numbers. Values that make no sense are ignored.
+fn apply_layout(metadata: &mut Metadata, spec: &str) {
+    const MM: f64 = 36000.0;
+    let mut landscape = metadata.page.landscape;
+    let (mut width, mut height) = if landscape {
+        (metadata.page.height, metadata.page.width)
+    } else {
+        (metadata.page.width, metadata.page.height)
+    };
+    for pair in spec.split_whitespace() {
+        let Some((key, value)) = pair.split_once('=') else {
+            continue;
+        };
+        match key {
+            "paper" => {
+                let size = match value.to_ascii_lowercase().as_str() {
+                    "a4" => Some((210.0, 297.0)),
+                    "a5" => Some((148.0, 210.0)),
+                    "b5" => Some((176.0, 250.0)),
+                    "letter" => Some((215.9, 279.4)),
+                    _ => None,
+                };
+                if let Some((w, h)) = size {
+                    width = (w * MM) as i64;
+                    height = (h * MM) as i64;
+                }
+            }
+            "orient" => landscape = value == "landscape",
+            "margin" => {
+                let values: Vec<f64> = value
+                    .split(',')
+                    .filter_map(|v| v.parse().ok())
+                    .filter(|v| (0.0..=80.0).contains(v))
+                    .collect();
+                let m = match values.as_slice() {
+                    [all] => [*all; 4],
+                    [v, h] => [*v, *h, *v, *h],
+                    [t, r, b, l] => [*t, *r, *b, *l],
+                    _ => continue,
+                };
+                metadata.page.margin = m.map(|v| (v * MM) as i64);
+            }
+            "numbers" => metadata.page_numbers = matches!(value, "on" | "true" | "1"),
+            _ => {}
+        }
+    }
+    metadata.page.landscape = landscape;
+    (metadata.page.width, metadata.page.height) = if landscape {
+        (height.max(width), height.min(width))
+    } else {
+        (width.min(height), width.max(height))
+    };
 }
 
 fn parse_block_style(spec: &str) -> Option<BlockStyle> {
@@ -723,12 +790,15 @@ pub fn inline_marks(text: &str) -> Option<Vec<MarkedText>> {
                     if s.color_rgb.is_some() {
                         marks.color_rgb = s.color_rgb;
                     }
+                    if s.background_rgb.is_some() {
+                        marks.background_rgb = s.background_rgb;
+                    }
                 }
                 out.push((range, marks, links.last().cloned()));
             }
             Event::InlineHtml(html) => {
                 let t = html.trim();
-                if ["</span>", "</u>", "</sup>", "</sub>"]
+                if ["</span>", "</u>", "</sup>", "</sub>", "</mark>"]
                     .iter()
                     .any(|c| t.eq_ignore_ascii_case(c))
                 {
@@ -986,11 +1056,21 @@ fn parse_hex_rgb(val: &str) -> Option<u32> {
     }
 }
 
+/// The colour of `<mark>`, Word's yellow highlight.
+pub const HIGHLIGHT: u32 = 0xFFFF00;
+
 fn parse_span_style(html: &str) -> Option<InlineStyle> {
     let trimmed = html.trim();
     if trimmed.eq_ignore_ascii_case("<u>") {
         return Some(InlineStyle {
             underline: true,
+            ..Default::default()
+        });
+    }
+    // `<mark>`: highlighted, Word's yellow highlighter.
+    if trimmed.eq_ignore_ascii_case("<mark>") {
+        return Some(InlineStyle {
+            background_rgb: Some(HIGHLIGHT),
             ..Default::default()
         });
     }
@@ -1111,6 +1191,7 @@ fn inline_spans<'a>(
                     || t.eq_ignore_ascii_case("</u>")
                     || t.eq_ignore_ascii_case("</sup>")
                     || t.eq_ignore_ascii_case("</sub>")
+                    || t.eq_ignore_ascii_case("</mark>")
                 {
                     style_stack.pop()?;
                 } else if t.starts_with("<!-- can:") && t.ends_with("-->") {

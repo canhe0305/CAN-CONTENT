@@ -6,6 +6,13 @@ struct FormatBar: View {
     @Bindable var model: DemoWorkspace
 
     var body: some View {
+        // Scrolls sideways when the window is narrower than every command.
+        ScrollView(.horizontal, showsIndicators: false) { commands }
+            .font(.system(size: 13))
+            .frame(height: 34).background(paper)
+    }
+
+    private var commands: some View {
         HStack(spacing: 14) {
             Group {
                 Button("H1") { model.formatParagraph("# ") }.help("主標題（⌥⌘1）· 開始新投影片")
@@ -23,6 +30,8 @@ struct FormatBar: View {
                 Button { model.toggleScript("sup") } label: { Image(systemName: "textformat.superscript") }.help("上標（⌃⌘=）")
                 Button { model.toggleScript("sub") } label: { Image(systemName: "textformat.subscript") }.help("下標（⌃⌘-）")
                 Button { model.toggleLink() } label: { Image(systemName: "link") }.help("連結（⌘K）· 再按一次取消")
+                Button { model.toggleWrap("<mark>", "</mark>") } label: { Image(systemName: "highlighter") }.help("螢光標記（⇧⌘H）")
+                Button { model.clearFormatting() } label: { Image(systemName: "eraser") }.help("清除格式（⌃⌘0）")
                 Menu {
                     ForEach(textColors, id: \.1) { name, hex in
                         Button { model.setColor(hex) } label: { Label(name, systemImage: "circle.fill") }
@@ -31,6 +40,40 @@ struct FormatBar: View {
                     Button("移除顏色") { model.setColor(nil) }
                 } label: { Image(systemName: "paintpalette") }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("文字顏色")
+                rule.frame(width: 1, height: 18)
+                Button { model.align("left") } label: { Image(systemName: "text.alignleft") }.help("靠左（⌘{）")
+                Button { model.align("center") } label: { Image(systemName: "text.aligncenter") }.help("置中（⌘|）")
+                Button { model.align("right") } label: { Image(systemName: "text.alignright") }.help("靠右（⌘}）")
+                Button { model.align("both") } label: { Image(systemName: "text.justify") }.help("左右對齊")
+                Menu {
+                    ForEach([1.0, 1.15, 1.5, 2.0], id: \.self) { v in Button("行距 \(v == 1 ? "1.0" : String(v))") { model.lineSpacing(v) } }
+                    Divider()
+                    ForEach([0, 6, 12], id: \.self) { pt in Button("段前 \(pt) pt") { model.paragraphSpace(before: true, pt) } }
+                    ForEach([0, 6, 12], id: \.self) { pt in Button("段後 \(pt) pt") { model.paragraphSpace(before: false, pt) } }
+                    Divider()
+                    Button("首行縮排兩字") { model.toggleFirstLineIndent() }
+                    Button("增加縮排（⌘]）") { model.indent(by: 1) }
+                    Button("減少縮排（⌘[）") { model.indent(by: -1) }
+                } label: { Image(systemName: "arrow.up.and.down.text.horizontal") }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("行距、段落間距與縮排")
+                Menu {
+                    ForEach([("A4", "a4"), ("A5", "a5"), ("B5", "b5"), ("Letter", "letter")], id: \.1) { t, v in
+                        Button("紙張 \(t)") { model.setLayout("paper", v == "a4" ? nil : v) }
+                    }
+                    Divider()
+                    Button("直向") { model.setLayout("orient", nil) }
+                    Button("橫向") { model.setLayout("orient", "landscape") }
+                    Divider()
+                    Button("邊界 標準（2.5 cm）") { model.setLayout("margin", nil) }
+                    Button("邊界 窄（1.27 cm）") { model.setLayout("margin", "12.7") }
+                    Button("邊界 寬（3 cm）") { model.setLayout("margin", "30") }
+                    Button("邊界 論文（上下 2.5、左右 3 cm）") { model.setLayout("margin", "25,30") }
+                    Divider()
+                    Button(model.layoutSetting("numbers") == nil ? "加上頁碼" : "移除頁碼") {
+                        model.setLayout("numbers", model.layoutSetting("numbers") == nil ? "on" : nil)
+                    }
+                } label: { Image(systemName: "doc.text") }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("版面：紙張、方向、邊界、頁碼")
                 rule.frame(width: 1, height: 18)
                 Button { model.insertFootnote() } label: { Image(systemName: "note.text.badge.plus") }.help("插入註腳（⌥⌘F）")
                 Button { model.insertContents() } label: { Image(systemName: "list.bullet.indent") }.help("插入目錄")
@@ -55,10 +98,8 @@ struct FormatBar: View {
                 size("正文", 2)
             }
             .buttonStyle(.plain).disabled(!model.canWrite)
-            Spacer()
         }
-        .font(.system(size: 13))
-        .padding(.horizontal, 22).frame(height: 34).background(paper)
+        .padding(.horizontal, 22).frame(height: 34)
     }
 
     private func size(_ label: String, _ slot: Int) -> some View {
