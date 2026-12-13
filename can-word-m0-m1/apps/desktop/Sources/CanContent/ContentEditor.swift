@@ -1,20 +1,25 @@
 import AppKit
 import SwiftUI
 
-/// NSTextView owns selection, IME composition and undo. The draft only changes on text edits.
+/// NSTextView owns selection and IME composition. Undo belongs to the workspace, so the format
+/// bar, slide edits and typing share one history in every view.
 struct ContentEditor: NSViewRepresentable {
     @Binding var text: String
     @Binding var selection: NSRange
     let document: UUID
     let editable: Bool
     let model: DemoWorkspace
+    /// The standalone Word view lays the text out on A4 pages, as CAN WORD does.
+    var paged = false
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
-        let view = DropEditor(frame: NSRect(x:0,y:0,width:480,height:400))
+        // TextKit 1, so pages can be laid out line by line.
+        let view = DropEditor(usingTextLayoutManager: false)
+        view.frame = NSRect(x:0,y:0,width:480,height:400)
         view.isVerticallyResizable = true
         view.isHorizontallyResizable = false
         view.minSize = .zero
@@ -31,13 +36,14 @@ struct ContentEditor: NSViewRepresentable {
         view.delegate = context.coordinator
         view.drawsBackground = false
         view.isRichText = false
-        view.allowsUndo = true
+        view.allowsUndo = false
         view.isAutomaticQuoteSubstitutionEnabled = false
         view.isAutomaticDashSubstitutionEnabled = false
         view.isAutomaticTextReplacementEnabled = false
         view.textContainerInset = NSSize(width: 30, height: 22)
         view.registerForDraggedTypes(view.registeredDraggedTypes + [.fileURL])
         view.setAccessibilityLabel("正文編輯器")
+        view.paged = paged
         return scroll
     }
 
@@ -46,13 +52,14 @@ struct ContentEditor: NSViewRepresentable {
         let coordinator = context.coordinator
         coordinator.parent = self
         view.isEditable = editable
+        if view.paged != paged { view.paged = paged }
         let changedPage = coordinator.document != document
         // Updating a SwiftUI binding must not reset an active IME composition.
         if !changedPage && view.hasMarkedText() { return }
         let contentChanged = changedPage || !view.string.utf8.elementsEqual(text.utf8)
         if !contentChanged {
             _ = model.media.projection
-            if !view.figures.isEmpty { view.needsDisplay = true }
+            if !view.figures.isEmpty { view.setNeedsDisplay(view.visibleRect) }
             if view.selectedRange() != selection && NSMaxRange(selection) <= text.utf16.count {
                 coordinator.updating = true
                 view.setSelectedRange(selection)
@@ -65,15 +72,13 @@ struct ContentEditor: NSViewRepresentable {
         defer { coordinator.updating = false }
         if changedPage {
             coordinator.document = document
-            view.undoManager?.removeAllActions()
+            view.string = text
             scroll.contentView.scroll(to: .zero)
             scroll.reflectScrolledClipView(scroll.contentView)
+        } else {
+            // Replace only what changed, so the rest keeps its layout and the view does not jump.
+            view.replace(with: text)
         }
-        if !changedPage {
-            view.breakUndoCoalescing()
-            view.undoManager?.removeAllActions(withTarget: view)
-        }
-        view.string = text
         view.style(model.slidePlan)
         view.insertionPointColor = NSColor(srgbRed: 0.21, green: 0.36, blue: 0.29, alpha: 1)
         if NSMaxRange(selection) <= text.utf16.count {
@@ -86,33 +91,176 @@ struct ContentEditor: NSViewRepresentable {
         var parent: ContentEditor
         var document: UUID?
         var updating = false
+        /// The lines a keystroke touched, restyled at once; the whole text follows after a pause.
+        private var touched: NSRange?
+        private var restyle: Task<Void, Never>?
 
         init(_ parent: ContentEditor) { self.parent = parent }
 
+        func textView(_ view: NSTextView, shouldChangeTextIn range: NSRange, replacementString text: String?) -> Bool {
+            let after = NSRange(location: range.location, length: (text ?? "").utf16.count)
+            touched = touched.map { NSUnionRange($0, after) } ?? after
+            return true
+        }
+
         func textDidChange(_ notification: Notification) {
-            guard !updating, let view = notification.object as? NSTextView, !view.hasMarkedText() else { return }
+            guard !updating, let view = notification.object as? DropEditor, !view.hasMarkedText() else { return }
             updating = true
             defer { updating = false }
+            let model = parent.model
+            model.typing = true
             parent.text = view.string
-            (view as? DropEditor)?.style(parent.model.slidePlan)
+            model.typing = false
+            view.style(model.slidePlan, near: touched)
+            touched = nil
             parent.selection = view.selectedRange()
+            restyle?.cancel()
+            restyle = Task { [weak view] in
+                try? await Task.sleep(for: .milliseconds(400))
+                guard !Task.isCancelled, let view, !view.hasMarkedText() else { return }
+                view.style(model.slidePlan)
+            }
         }
 
         func textViewDidChangeSelection(_ notification: Notification) {
             guard !updating, let view = notification.object as? NSTextView, !view.hasMarkedText() else { return }
+            parent.model.selectionFromSlides = false
             parent.selection = view.selectedRange()
         }
     }
 }
 
+/// A4 at 130 %, so 16-point writing sits on the page as 12-point text does in Word at 100 %.
+private enum A4 {
+    static let scale: CGFloat = 1.3
+    static let width: CGFloat = 595.28 * scale
+    static let height: CGFloat = 841.89 * scale
+    static let margin: CGFloat = 72 * scale
+    static let gap: CGFloat = 28
+    static let top: CGFloat = 28
+    static let contentWidth = width - margin * 2
+    static let contentHeight = height - margin * 2
+    static let pitch = height + gap
+}
+
 /// Format the original characters so references, undo and native input keep UTF-16 positions.
-private final class DropEditor: NSTextView {
+private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
     weak var workspace: DemoWorkspace?
+    private var pages = 1
+
+    /// Pages: one text container with a gap between page bodies. A line that would cross the
+    /// bottom margin moves to the top of the next page, so one editor keeps selection, input
+    /// methods, undo and dragging across pages.
+    var paged = false {
+        didSet {
+            guard paged != oldValue, let layoutManager, let textContainer else { return }
+            layoutManager.allowsNonContiguousLayout = false
+            layoutManager.delegate = paged ? self : nil
+            if paged {
+                textContainer.widthTracksTextView = false
+                textContainer.lineFragmentPadding = 0
+                textContainer.containerSize = NSSize(width: A4.contentWidth, height: .greatestFiniteMagnitude)
+                placePages()
+            } else {
+                textContainer.lineFragmentPadding = 5
+                textContainer.widthTracksTextView = true
+                textContainerInset = NSSize(width: 30, height: 22)
+                minSize = .zero
+            }
+            layoutManager.invalidateLayout(forCharacterRange: NSRange(location: 0, length: textStorage?.length ?? 0), actualCharacterRange: nil)
+            needsDisplay = true
+        }
+    }
+
+    override func setFrameSize(_ size: NSSize) {
+        super.setFrameSize(size)
+        if paged { placePages() }
+    }
+
+    private func placePages() {
+        let inset = NSSize(width: max(A4.margin + 12, (bounds.width - A4.width) / 2 + A4.margin), height: A4.top + A4.margin)
+        if textContainerInset != inset { textContainerInset = inset }
+    }
+
+    nonisolated func layoutManager(_ layoutManager: NSLayoutManager,
+                                   shouldSetLineFragmentRect rect: UnsafeMutablePointer<NSRect>,
+                                   lineFragmentUsedRect used: UnsafeMutablePointer<NSRect>,
+                                   baselineOffset: UnsafeMutablePointer<CGFloat>,
+                                   in textContainer: NSTextContainer,
+                                   forGlyphRange glyphRange: NSRange) -> Bool {
+        let y = rect.pointee.minY
+        let top = (y / A4.pitch).rounded(.down) * A4.pitch
+        let inGap = y - top >= A4.contentHeight
+        let crosses = rect.pointee.maxY - top > A4.contentHeight && rect.pointee.height <= A4.contentHeight
+        guard inGap || crosses else { return false }
+        let shift = top + A4.pitch - y
+        rect.pointee.origin.y += shift
+        used.pointee.origin.y += shift
+        return true
+    }
+
+    nonisolated func layoutManager(_ layoutManager: NSLayoutManager, didCompleteLayoutFor container: NSTextContainer?, atEnd: Bool) {
+        guard atEnd, let container else { return }
+        let bottom = layoutManager.usedRect(for: container).maxY
+        MainActor.assumeIsolated {
+            let count = max(1, Int((bottom / A4.pitch).rounded(.up)))
+            guard paged, count != pages || minSize.height < A4.top + CGFloat(count) * A4.pitch else { return }
+            pages = count
+            minSize = NSSize(width: 0, height: A4.top + CGFloat(count) * A4.pitch)
+            if frame.height < minSize.height { setFrameSize(NSSize(width: frame.width, height: minSize.height)) }
+            setNeedsDisplay(visibleRect)
+        }
+    }
+
+    override func drawBackground(in rect: NSRect) {
+        guard paged else { return super.drawBackground(in: rect) }
+        let left = textContainerInset.width - A4.margin
+        let number: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: NSColor.tertiaryLabelColor]
+        for k in 0..<pages {
+            let sheet = NSRect(x: left, y: A4.top + CGFloat(k) * A4.pitch, width: A4.width, height: A4.height)
+            guard sheet.intersects(rect.insetBy(dx: -12, dy: -12)) else { continue }
+            NSGraphicsContext.saveGraphicsState()
+            let shadow = NSShadow()
+            shadow.shadowColor = NSColor.black.withAlphaComponent(0.09)
+            shadow.shadowBlurRadius = 6
+            shadow.shadowOffset = NSSize(width: 0, height: -2)
+            shadow.set()
+            NSColor.white.setFill()
+            sheet.fill()
+            NSGraphicsContext.restoreGraphicsState()
+            let label = NSAttributedString(string: "\(k + 1)", attributes: number)
+            label.draw(at: NSPoint(x: sheet.midX - label.size().width / 2, y: sheet.maxY - A4.margin / 2 - 6))
+        }
+    }
 
     var figures: [(NSRange, String)] = []
 
-    func style(_ plan: SlidePlan) {
+    /// Replace the differing middle of the text, keeping the rest of the layout.
+    func replace(with text: String) {
         guard let storage = textStorage else { return }
+        let old = Array(storage.string.utf16), new = Array(text.utf16)
+        let limit = min(old.count, new.count)
+        var head = 0
+        while head < limit, old[head] == new[head] { head += 1 }
+        var tail = 0
+        while tail < limit - head, old[old.count - 1 - tail] == new[new.count - 1 - tail] { tail += 1 }
+        let range = NSRange(location: head, length: old.count - head - tail)
+        let middle = String(utf16CodeUnits: Array(new[head..<(new.count - tail)]), count: new.count - head - tail)
+        storage.replaceCharacters(in: range, with: middle)
+    }
+
+    /// Style the whole text, or only the blocks around a just-typed range.
+    func style(_ plan: SlidePlan, near touched: NSRange? = nil) {
+        guard let storage = textStorage else { return }
+        let text = storage.string as NSString
+        var limit = NSRange(location: 0, length: storage.length)
+        if let touched, NSMaxRange(touched) <= storage.length {
+            limit = text.lineRange(for: touched)
+            for b in plan.pages.joined() where b.source <= NSMaxRange(limit) && NSMaxRange(text.lineRange(for: NSRange(location: min(b.end, text.length), length: 0))) >= limit.location {
+                limit = NSUnionRange(limit, text.lineRange(for: NSRange(location: b.source, length: max(0, min(b.end, text.length) - b.source))))
+            }
+        }
+        func inside(_ r: NSRange) -> Bool { NSIntersectionRange(r, limit).length > 0 || (r.length == 0 && NSLocationInRange(r.location, limit)) }
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = 7
         // Word sizes follow the shared style, scaled from slide points to a comfortable writing size.
@@ -125,9 +273,11 @@ private final class DropEditor: NSTextView {
         ]
         figures.removeAll(keepingCapacity: true)
         storage.beginEditing()
-        storage.setAttributes(attributes, range: NSRange(location: 0, length: storage.length))
+        storage.setAttributes(attributes, range: limit)
         for page in plan.pages {
             for b in page where b.end <= storage.length {
+                if b.role == "image", let path = b.imagePath { figures.append((NSRange(location: b.start, length: b.length), path)) }
+                guard inside(NSRange(location: b.source, length: b.end - b.source)) else { continue }
                 if b.placed && b.role != "image" {
                     // The slide position comment stays in the text but out of the way.
                     var end = NSMaxRange((storage.string as NSString).lineRange(for: NSRange(location: b.end, length: 0)))
@@ -146,13 +296,12 @@ private final class DropEditor: NSTextView {
                         storage.addAttribute(.font, value: NSFont.systemFont(ofSize: size, weight: .semibold),
                                              range: NSRange(location: b.start, length: b.length))
                     }
-                } else if b.role == "image", let path = b.imagePath {
+                } else if b.role == "image", b.imagePath != nil {
                     let span = NSRange(location: b.start, length: b.length)
                     let style = NSMutableParagraphStyle()
                     style.paragraphSpacing = 154
                     storage.addAttributes([.font: NSFont.systemFont(ofSize: 10),
                                            .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: style], range: span)
-                    figures.append((span,path))
                 }
                 // After the heading font, so formatting inside a heading keeps its size.
                 if !b.marks.isEmpty {
@@ -161,9 +310,8 @@ private final class DropEditor: NSTextView {
             }
         }
         // The style line is settings, not prose.
-        let text = storage.string as NSString
-        var at = 0
-        while at < text.length {
+        var at = limit.location
+        while at < NSMaxRange(limit) {
             let line = text.lineRange(for: NSRange(location: at, length: 0))
             let value = text.substring(with: line)
             if value.hasPrefix("<!-- can:style ") || value.trimmingCharacters(in: .whitespacesAndNewlines) == "<!-- can:page -->" {
@@ -173,7 +321,8 @@ private final class DropEditor: NSTextView {
         }
         storage.endEditing()
         typingAttributes = attributes
-        needsDisplay = true
+        // Only what is on screen: marking the whole view would lay out the whole document.
+        setNeedsDisplay(visibleRect)
     }
 
     /// Every Word mark on the Markdown it comes from, where the conversion module found it, so
@@ -258,7 +407,8 @@ private final class DropEditor: NSTextView {
         let board=NSPasteboard.general
         let urls=files(board)
         if !urls.isEmpty { _ = receive(urls,at:selectedRange().location);return }
-        if isEditable, let model=workspace, model.canWrite,
+        // Text copied from Word, Pages or a browser often carries a picture of itself; paste the text.
+        if isEditable, let model=workspace, model.canWrite, board.string(forType:.string) == nil,
            let data=board.data(forType:.png) ?? board.data(forType:.tiff) {
             do { insertTags([try model.media.stage(data,name:"剪貼簿")], at:selectedRange().location) }
             catch { model.error=error.localizedDescription }

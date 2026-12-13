@@ -45,7 +45,7 @@ struct FormatBar: View {
         HStack(spacing: 4) {
             Text(label).foregroundStyle(muted)
             Button { model.changeSize(slot, by: -1) } label: { Image(systemName: "minus") }.help("\(label)字號縮小")
-            Text("\(Int(model.slidePlan.style[slot]))").monospacedDigit().frame(minWidth: 20)
+            Text("\(Int(model.slides.style[slot]))").monospacedDigit().frame(minWidth: 20)
             Button { model.changeSize(slot, by: 1) } label: { Image(systemName: "plus") }.help("\(label)字號放大")
         }
     }

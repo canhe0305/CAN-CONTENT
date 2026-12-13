@@ -42,13 +42,13 @@ struct ContentView: View {
                 if showDocuments { sidebar; rule.frame(width: 1) }
                 switch layout {
                 case .word:
-                    // A readable measure for long-form writing, centred in the window.
-                    writingPane.frame(maxWidth: 880).frame(maxWidth: .infinity).background(paper)
+                    // The standalone Word view: A4 pages on the desk, as in CAN WORD.
+                    writingPane(paged: true).frame(maxWidth: .infinity)
                 case .slides:
                     SlidesPane(model: model).frame(maxWidth: .infinity)
                 case .both:
                     HSplitView {
-                        writingPane.frame(minWidth: 312, idealWidth: 560, maxWidth: .infinity)
+                        writingPane(paged: false).frame(minWidth: 312, idealWidth: 560, maxWidth: .infinity)
                         SlidesPane(model: model).frame(minWidth: 326, idealWidth: 590, maxWidth: .infinity)
                     }
                 }
@@ -210,7 +210,7 @@ struct ContentView: View {
         .background(rail)
     }
 
-    private var writingPane: some View {
+    private func writingPane(paged: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 14) {
                 Label("Word", systemImage: "doc.text").font(.system(size: 15, weight: .semibold))
@@ -225,19 +225,17 @@ struct ContentView: View {
                     selection: $model.selection,
                     document: model.document,
                     editable: model.canWrite,
-                    model: model
+                    model: model,
+                    paged: paged
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .overlay(alignment:.topLeading) {
+                .overlay(alignment: paged ? .top : .topLeading) {
                     if model.draft.isEmpty {
                         Text("輸入正文，或拖入圖片與文稿").font(.system(size:16)).foregroundStyle(muted)
-                            .padding(.leading,35).padding(.top,23).allowsHitTesting(false)
+                            .padding(.leading, paged ? 0 : 35).padding(.top, paged ? 130 : 23).allowsHitTesting(false)
                     }
                 }
-                .background(Color.white)
-                .overlay(Rectangle().stroke(rule, lineWidth: 0.6).allowsHitTesting(false))
-                .shadow(color: .black.opacity(0.045), radius: 4, y: 2)
-                .padding(20)
+                .modifier(Sheet(enabled: !paged))
             } else {
                 VStack(spacing: 12) {
                     if model.busy { ProgressView().controlSize(.small) }
@@ -648,5 +646,21 @@ private struct NamingSheet: View {
         .padding(25)
         .frame(width: 385)
         .onAppear { focused = true }
+    }
+}
+
+/// The continuous editor sits on one white sheet; the paged editor draws its own A4 pages.
+private struct Sheet: ViewModifier {
+    let enabled: Bool
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .background(Color.white)
+                .overlay(Rectangle().stroke(rule, lineWidth: 0.6).allowsHitTesting(false))
+                .shadow(color: .black.opacity(0.045), radius: 4, y: 2)
+                .padding(20)
+        } else {
+            content
+        }
     }
 }

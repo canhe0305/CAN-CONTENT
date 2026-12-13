@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 @main
 struct SlidesSmoke {
@@ -178,6 +178,35 @@ struct SlidesSmoke {
         let marked = model.slidePlan.pages[0][1]
         let bold = marked.marks.first(where:{ $0.style.bold })!
         try check((marked.text as NSString).substring(with: NSRange(location: bold.at, length: bold.len)) == "粗","marks for the Word view")
-        print("OK · dual editing, Unicode, CRLF, list, stale document, multi-image flow, free image and text placement, moving between slides, bold, italic, numbering, style sizes, several pictures per slide, automatic rebuild, save, reopen, DOCX, PPTX readback, new slide, Word marks, headings 3–6, tables, page breaks, multi-line paragraphs, strikethrough, underline, scripts, colour, links, Word view marks")
+        // One undo history for typing, formatting and slide objects; objects copy, paste and delete.
+        while model.undo.groupingLevel > 0 { model.undo.endUndoGrouping() }
+        model.undo.groupsByEvent = false
+        func step(_ change: () -> Void) { model.undo.beginUndoGrouping(); change(); model.undo.endUndoGrouping() }
+        step { model.draft = "# 甲\n\n乙\n\n丙" }
+        model.undo.removeAllActions()
+        step { model.selection = (model.draft as NSString).range(of: "乙"); model.toggleInline("**") }
+        try check(model.draft == "# 甲\n\n**乙**\n\n丙","format before undo")
+        model.undo.undo()
+        try check(model.draft == "# 甲\n\n乙\n\n丙","undo a format command")
+        model.undo.redo()
+        try check(model.draft == "# 甲\n\n**乙**\n\n丙","redo it")
+        model.undo.undo()
+        model.pasteboard = NSPasteboard(name: NSPasteboard.Name("can-smoke-" + UUID().uuidString))
+        func pick(_ text: String) {
+            let block = model.slidePlan.pages[0].first { $0.text == text }!
+            model.pickedObject = PickedObject(document: model.document, page: 0, line: block.line)
+        }
+        pick("乙"); model.copyObject()
+        try check(model.pasteboard.string(forType: .string) == "乙","copy an object")
+        step { model.deleteObject() }
+        try check(model.draft == "# 甲\n\n丙","delete an object")
+        model.undo.undo()
+        try check(model.draft == "# 甲\n\n乙\n\n丙","undo a delete")
+        pick("丙"); step { model.pasteObject() }
+        try check(model.draft == "# 甲\n\n乙\n\n丙\n\n乙" && model.pickedObject?.line == model.slidePlan.pages[0].last?.line,"paste after the selected object")
+        model.pasteboard.clearContents(); model.pasteboard.setString("移 <!-- can:100,100,200,50 -->", forType: .string)
+        step { model.pasteObject() }
+        try check(model.draft.hasSuffix("移 <!-- can:120,120,200,50 -->"),"a placed copy lands offset")
+        print("OK · dual editing, Unicode, CRLF, list, stale document, multi-image flow, free image and text placement, moving between slides, bold, italic, numbering, style sizes, several pictures per slide, automatic rebuild, save, reopen, DOCX, PPTX readback, new slide, Word marks, headings 3–6, tables, page breaks, multi-line paragraphs, strikethrough, underline, scripts, colour, links, Word view marks, undo across views, object copy, paste and delete")
     }
 }

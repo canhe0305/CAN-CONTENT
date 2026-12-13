@@ -5,7 +5,8 @@ struct SlidesPane: View {
     @Bindable var model: DemoWorkspace
 
     var body: some View {
-        let count = max(1, model.slidePlan.pages.count)
+        let count = max(1, model.slides.pages.count)
+        let active = model.activeSlide
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Label("Slides", systemImage: "rectangle.on.rectangle")
@@ -16,7 +17,7 @@ struct SlidesPane: View {
                     .buttonStyle(.plain).disabled(!model.canWrite)
             }.padding(.horizontal, 20).frame(height: 44).background(paper)
             rule.frame(height: 1)
-            if let warning = model.slidePlan.warning {
+            if let warning = model.slides.warning {
                 Label(warning, systemImage: "exclamationmark.triangle").font(.caption)
                     .foregroundStyle(.orange).padding(.top, 10)
             }
@@ -24,14 +25,18 @@ struct SlidesPane: View {
                 ScrollView {
                     LazyVStack(spacing: 22) {
                         ForEach(0..<count, id: \.self) { page in
-                            SlideCard(model: model, page: page, document: model.document)
+                            SlideCard(model: model, page: page, document: model.document, active: page == active)
                                 .id(page)
                         }
                     }
                     // Wide windows (Slides only) keep slides at a comfortable size, centred.
                     .frame(maxWidth: 1040).padding(20).frame(maxWidth: .infinity)
                 }
-                .onChange(of: model.activeSlide) { _, next in reader.scrollTo(next, anchor: .top) }
+                .onChange(of: model.activeSlide) { _, next in
+                    // Follow the Word caret, not a click on a slide that is already in view.
+                    if model.selectionFromSlides { model.selectionFromSlides = false; return }
+                    reader.scrollTo(next, anchor: .top)
+                }
                 .onChange(of: model.document) { _, _ in reader.scrollTo(model.activeSlide, anchor: .top) }
             }
         }.background(shell)
@@ -42,6 +47,8 @@ private struct SlideCard: View {
     @Bindable var model: DemoWorkspace
     let page: Int
     let document: UUID
+    /// Passed in rather than read here, so typing redraws one header, not every slide.
+    let active: Bool
     @State private var hovering = false
     @State private var width: CGFloat = 960
     /// Keynote-style: click selects, drag moves, double-click edits text.
@@ -54,8 +61,7 @@ private struct SlideCard: View {
     }
 
     var body: some View {
-        let blocks = model.slidePlan.fields(page)
-        let active = page == model.activeSlide
+        let blocks = model.slides.fields(page)
         Color.white.aspectRatio(16.0 / 9.0, contentMode: .fit)
             .contentShape(Rectangle())
             .onTapGesture { selected = nil; editing = nil; focused = nil }
@@ -108,6 +114,15 @@ private struct SlideCard: View {
                 return true
             } isTargeted: { hovering = $0 }
             .onExitCommand { editing = nil; focused = nil; selected = nil }
+            .onChange(of: selected) { _, line in
+                if let line { model.pickedObject = PickedObject(document: document, page: page, line: line) }
+                else if model.pickedObject?.page == page { model.pickedObject = nil }
+            }
+            .onChange(of: model.pickedObject) { _, picked in
+                // One selection across all slides.
+                if picked?.page != page || picked?.document != document { selected = nil }
+                else if let picked, selected != picked.line { selected = picked.line }
+            }
             .onChange(of: model.formatEpoch) { _, _ in editing = nil; focused = nil }
             .onChange(of: editing) { _, line in
                 // The text field appears first, then takes focus.
@@ -116,6 +131,7 @@ private struct SlideCard: View {
             .onChange(of: focused) { _, line in
                 guard let line else { editing = nil; return }
                 guard let block = blocks.first(where: { $0.line == line }), document == model.document else { return }
+                model.selectionFromSlides = true
                 model.selection = NSRange(location: block.end, length: 0)
             }
     }
@@ -127,7 +143,7 @@ private struct SlideCard: View {
             if b.role == "number" { Text("\(b.number).").monospacedDigit() }
             if editing == b.line || b.length == 0 {
                 TextField(b.bold ? "輸入標題" : "輸入正文", text: Binding(
-                    get: { model.slidePlan.fields(page).first(where: { $0.line == b.line })?.text ?? b.text },
+                    get: { model.slides.fields(page).first(where: { $0.line == b.line })?.text ?? b.text },
                     set: { model.editSlide(b, value: $0, page: page, document: document) }
                 ), axis: .vertical)
                 .textFieldStyle(.plain)
@@ -211,7 +227,10 @@ private struct FreeObject<Content: View>: View {
             .onTapGesture {
                 selected = block.line
                 if editing != block.line { editing = nil }
-                if picture || block.fixed { model.selection = NSRange(location: block.start, length: block.length) }
+                if picture || block.fixed {
+                    model.selectionFromSlides = true
+                    model.selection = NSRange(location: block.start, length: block.length)
+                }
             }
             .contextMenu {
                 if block.fixed {
@@ -219,13 +238,19 @@ private struct FreeObject<Content: View>: View {
                 } else if !picture {
                     Button("編輯文字") { selected = block.line; editing = block.line }.disabled(!model.canWrite)
                 }
+                Button("複製") { selected = block.line; model.pickedObject = PickedObject(document: document, page: page, line: block.line); model.copyObject() }
+                Button("剪下") { model.pickedObject = PickedObject(document: document, page: page, line: block.line); model.cutObject() }
+                    .disabled(!model.canWrite || (block.fixed && !picture && block.role != "table"))
+                Button("刪除") { model.pickedObject = PickedObject(document: document, page: page, line: block.line); model.deleteObject() }
+                    .disabled(!model.canWrite || (block.fixed && !picture && block.role != "table"))
+                Divider()
                 Button("回到自動版式") { model.placeObject(block, at: nil, document: document) }
                     .disabled(!block.placed || !real)
                 Divider()
                 Button("移到上一頁") { model.moveObject(block, from: page, by: -1, document: document) }
                     .disabled(!real || block.heading || page == 0)
                 Button("移到下一頁") { model.moveObject(block, from: page, by: 1, document: document) }
-                    .disabled(!real || block.heading || page + 1 >= model.slidePlan.pages.count)
+                    .disabled(!real || block.heading || page + 1 >= model.slides.pages.count)
             }
     }
 
@@ -242,7 +267,7 @@ private struct FreeObject<Content: View>: View {
             }
             .onEnded { _ in
                 // Past an edge: change slide and keep the horizontal place.
-                if live.midY > 560, !block.heading, page + 1 < model.slidePlan.pages.count {
+                if live.midY > 560, !block.heading, page + 1 < model.slides.pages.count {
                     model.moveObject(block, from: page, by: 1, document: document)
                 } else if live.midY < -20, !block.heading, page > 0 {
                     model.moveObject(block, from: page, by: -1, document: document)

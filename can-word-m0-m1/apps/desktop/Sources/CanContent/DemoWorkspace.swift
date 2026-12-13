@@ -58,10 +58,37 @@ final class DemoWorkspace {
     var snapshot: ContentSnapshot?
     var history: [Revision] = []
     var document = UUID()
-    private(set) var slidePlan = SlidePlan.read("")
+    /// Always matches the draft; editing code reads positions from it.
+    @ObservationIgnored private(set) var slidePlan = SlidePlan.read("")
+    /// What the views draw. Follows the draft at once, except while typing in Word, where it
+    /// waits for a pause so a long document does not redraw every slide on every key.
+    private(set) var slides = SlidePlan.read("")
     var draft = "" {
-        didSet { slidePlan = SlidePlan.read(draft) }
+        didSet {
+            guard !draft.utf8.elementsEqual(oldValue.utf8) else { return }
+            slidePlan = SlidePlan.read(draft)
+            showSlides(later: typing)
+            recordUndo(oldValue)
+        }
     }
+    /// One undo history for the whole draft, whichever view changed it: Word typing, the format
+    /// bar, slide objects. Typing within a short pause is one step, as in Pages.
+    @ObservationIgnored let undo: UndoManager = {
+        let undo = UndoManager()
+        undo.levelsOfUndo = 300
+        return undo
+    }()
+    /// The slide object selected in Slides, for copy, cut, paste and delete.
+    var pickedObject: PickedObject?
+    /// The clipboard for slide objects; tests use a private one.
+    @ObservationIgnored var pasteboard = NSPasteboard.general
+    /// Set when a slide changed the selection, so the slide list does not scroll under the pointer.
+    @ObservationIgnored var selectionFromSlides = false
+    /// Set by the Word editor around a keystroke.
+    @ObservationIgnored var typing = false
+    @ObservationIgnored private var restoring = false
+    @ObservationIgnored private var lastTyped = Date.distantPast
+    @ObservationIgnored private var pendingSlides: Task<Void, Never>?
     var selection = NSRange(location: 0, length: 0)
     var quote: Quote?
     var detail: RevisionDetail?
@@ -152,6 +179,7 @@ final class DemoWorkspace {
             history = []
             draft = ""
             selection = NSRange(location: 0, length: 0)
+            resetUndo()
         }
     }
 
@@ -640,6 +668,52 @@ final class DemoWorkspace {
         detail = page.detail
     }
 
+    private func showSlides(later: Bool) {
+        pendingSlides?.cancel()
+        guard later else { slides = slidePlan; return }
+        pendingSlides = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled, let self else { return }
+            self.slides = self.slidePlan
+        }
+    }
+
+    private func recordUndo(_ old: String) {
+        guard !restoring else { return }
+        let now = Date()
+        // Consecutive keys in Word coalesce; anything else is its own step.
+        if typing, now.timeIntervalSince(lastTyped) < 1.2, undo.canUndo, !undo.isUndoing, !undo.isRedoing {
+            lastTyped = now
+            return
+        }
+        lastTyped = typing ? now : .distantPast
+        let caret = selection
+        undo.registerUndo(withTarget: self) { model in
+            MainActor.assumeIsolated { model.restore(old, caret) }
+        }
+        undo.setActionName("編輯")
+    }
+
+    private func restore(_ text: String, _ caret: NSRange) {
+        let current = draft, at = selection
+        undo.registerUndo(withTarget: self) { model in
+            MainActor.assumeIsolated { model.restore(current, at) }
+        }
+        restoring = true
+        draft = text
+        restoring = false
+        lastTyped = .distantPast
+        selection = NSMaxRange(caret) <= draft.utf16.count ? caret : NSRange(location: draft.utf16.count, length: 0)
+        formatEpoch += 1
+    }
+
+    /// A newly shown document starts its own history.
+    private func resetUndo() {
+        undo.removeAllActions()
+        lastTyped = .distantPast
+        showSlides(later: false)
+    }
+
     private func open(_ snapshot: ContentSnapshot) {
         mode = .text
         form = nil
@@ -651,6 +725,7 @@ final class DemoWorkspace {
         document = UUID()
         draft = snapshot.text
         selection = NSRange(location: 0, length: 0)
+        resetUndo()
     }
 
     func prepareToClose() async -> Bool {

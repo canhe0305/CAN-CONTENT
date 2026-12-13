@@ -1,5 +1,5 @@
 import CCanEngine
-import Foundation
+import AppKit
 
 /// A run of slide text with the marks Word gives it (from can_conversion::Span).
 struct SlideSpan: Decodable, Equatable {
@@ -324,4 +324,98 @@ extension DemoWorkspace {
         draft = source.replacingCharacters(in: span, with: next)
         selection = NSRange(location: max(line.location,selection.location - span.length) + next.utf16.count, length: 0)
     }
+}
+
+/// Keynote-style editing of whole slide objects: copy, cut, paste and delete the one selected.
+extension DemoWorkspace {
+    /// The object's block in the current plan, if the selection still names it.
+    private func liveObject() -> (page: Int, block: SlideBlock)? {
+        guard let picked = pickedObject, picked.document == document,
+              slidePlan.pages.indices.contains(picked.page),
+              let block = slidePlan.pages[picked.page].first(where: { $0.line == picked.line }),
+              block.length > 0 else { return nil }
+        return (picked.page, block)
+    }
+
+    /// The whole paragraph (it may run over several lines), with its line breaks.
+    private func objectRange(_ block: SlideBlock) -> NSRange {
+        let source = draft as NSString
+        return source.lineRange(for: NSRange(location: block.source, length: max(0, min(block.end, source.length) - block.source)))
+    }
+
+    var canEditObject: Bool { canWrite && liveObject() != nil }
+
+    func copyObject() {
+        guard let (_, block) = liveObject() else { return }
+        let text = (draft as NSString).substring(with: objectRange(block)).trimmingCharacters(in: .newlines)
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+        message = "已複製物件"
+    }
+
+    func deleteObject() {
+        guard canWrite, let (_, block) = liveObject(), !block.fixed || block.role == "image" || block.role == "table" else { return }
+        let source = draft as NSString
+        var cut = objectRange(block)
+        // Take one neighbouring blank line so paragraphs stay separated by exactly one.
+        if NSMaxRange(cut) < source.length {
+            let next = source.lineRange(for: NSRange(location: NSMaxRange(cut), length: 0))
+            if source.substring(with: next).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { cut.length += next.length }
+        }
+        pickedObject = nil
+        draft = source.replacingCharacters(in: cut, with: "")
+        selection = NSRange(location: min(cut.location, draft.utf16.count), length: 0)
+        tidyPageMarkers()
+        formatEpoch += 1
+        message = "已刪除物件 · ⌘Z 復原"
+    }
+
+    func cutObject() {
+        copyObject()
+        deleteObject()
+    }
+
+    /// Paste text or pictures as new objects after the selected one, or at the end of the slide
+    /// in view. A placed copy lands a little below and to the right, as in Keynote.
+    func pasteObject() {
+        guard canWrite else { return }
+        let board = pasteboard
+        let page = liveObject()?.page ?? activeSlide
+        if let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
+            dropImages(urls, page: page, at: CGPoint(x: 480, y: 270))
+            return
+        }
+        guard var text = board.string(forType: .string)?.trimmingCharacters(in: .newlines), !text.isEmpty else { return }
+        if let regex = try? NSRegularExpression(pattern: "can:(\\d+),(\\d+),(\\d+),(\\d+)"),
+           let m = regex.firstMatch(in: text, range: NSRange(location: 0, length: text.utf16.count)) {
+            let n = (1...4).map { Int((text as NSString).substring(with: m.range(at: $0))) ?? 0 }
+            let x = min(n[0] + 20, max(0, 960 - n[2])), y = min(n[1] + 20, max(0, 540 - n[3]))
+            text = (text as NSString).replacingCharacters(in: m.range, with: "can:\(x),\(y),\(n[2]),\(n[3])")
+        }
+        let source = draft as NSString
+        let anchor = liveObject()?.block ?? (slidePlan.pages.indices.contains(page) ? slidePlan.pages[page].last : nil)
+        var at = source.length
+        if let anchor {
+            at = NSMaxRange(objectRange(anchor))
+            while at > 0, let c = Unicode.Scalar(source.character(at: at - 1)), c == "\n" || c == "\r" { at -= 1 }
+        }
+        let insert = (at == 0 ? "" : "\n\n") + text
+        draft = source.replacingCharacters(in: NSRange(location: at, length: 0), with: insert)
+        selection = NSRange(location: at + insert.utf16.count, length: 0)
+        let start = at + insert.utf16.count - text.utf16.count
+        pickedObject = nil
+        for (p, blocks) in slidePlan.pages.enumerated() {
+            if let block = blocks.first(where: { $0.source == start }) {
+                pickedObject = PickedObject(document: document, page: p, line: block.line)
+            }
+        }
+        formatEpoch += 1
+        message = "已貼上 · ⌘Z 復原"
+    }
+}
+
+struct PickedObject: Equatable {
+    let document: UUID
+    let page: Int
+    let line: Int
 }

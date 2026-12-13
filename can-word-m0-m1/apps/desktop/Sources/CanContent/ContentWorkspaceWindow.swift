@@ -27,6 +27,7 @@ public enum ContentWorkspaceWindow {
 
     public static var openPagedDocument: ((ManagedProjection) throws -> Void)?
 
+    static var window: NSWindow? { controller?.window }
     public static var isKey: Bool { controller?.window?.isKeyWindow == true }
     public static var hasDraft: Bool { controller?.model.dirty == true }
     public static var isBusy: Bool { controller?.model.busy == true }

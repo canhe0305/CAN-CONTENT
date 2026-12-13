@@ -2,7 +2,7 @@ import AppKit
 
 /// CAN CONTENT has one window owner. Finder, Dock and the menus all target this workspace.
 @MainActor
-final class ContentDesktopDelegate: NSObject, NSApplicationDelegate {
+final class ContentDesktopDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let register: @MainActor () -> Void
     private var reviewing = false
     private var model:DemoWorkspace? {ContentWorkspaceWindow.activeModel}
@@ -11,6 +11,7 @@ final class ContentDesktopDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.appearance = NSAppearance(named:.aqua)
         installMenu()
+        watchObjectKeys()
         if CommandLine.arguments.dropFirst() == ["--content-smoke"] {
             Task { await ContentWorkspaceWindow.runSmoke() }
             return
@@ -63,6 +64,65 @@ final class ContentDesktopDelegate: NSObject, NSApplicationDelegate {
         UserDefaults.standard.set(PaneLayout.allCases[item.tag].rawValue,forKey:"CANContentPaneLayout")
     }
 
+    // Edit commands: text being typed (Word, a slide text box, a dialog) keeps the standard
+    // behaviour; otherwise they act on the workspace: its one undo history and the selected slide object.
+    private var mainWindow:NSWindow? { ContentWorkspaceWindow.window }
+    private var typingTarget:Bool {
+        guard let key=NSApp.keyWindow else { return false }
+        if key !== mainWindow { return true }
+        return key.firstResponder is NSText
+    }
+    private func forward(_ action:String,_ sender:Any?){ NSApp.sendAction(NSSelectorFromString(action),to:nil,from:sender) }
+    @objc private func undoEdit(_ sender:Any?){
+        if typingTarget && (NSApp.keyWindow !== mainWindow) { forward("undo:",sender); return }
+        model?.undo.undo()
+    }
+    @objc private func redoEdit(_ sender:Any?){
+        if typingTarget && (NSApp.keyWindow !== mainWindow) { forward("redo:",sender); return }
+        model?.undo.redo()
+    }
+    @objc private func cutEdit(_ sender:Any?){ typingTarget ? forward("cut:",sender) : model?.cutObject() }
+    @objc private func copyEdit(_ sender:Any?){ typingTarget ? forward("copy:",sender) : model?.copyObject() }
+    @objc private func pasteEdit(_ sender:Any?){ typingTarget ? forward("paste:",sender) : model?.pasteObject() }
+    @objc private func deleteEdit(_ sender:Any?){ typingTarget ? forward("delete:",sender) : model?.deleteObject() }
+    @objc private func selectAllEdit(_ sender:Any?){ if typingTarget { forward("selectAll:",sender) } }
+
+    func validateMenuItem(_ item:NSMenuItem)->Bool{
+        guard let model else { return item.action != #selector(undoEdit(_:)) && item.action != #selector(redoEdit(_:)) }
+        let outside = typingTarget && NSApp.keyWindow !== mainWindow
+        switch item.action {
+        case #selector(undoEdit(_:)):
+            if outside { return NSApp.target(forAction:NSSelectorFromString("undo:"),to:nil,from:item) != nil }
+            item.title = "復原"
+            return model.undo.canUndo && model.canWrite
+        case #selector(redoEdit(_:)):
+            if outside { return NSApp.target(forAction:NSSelectorFromString("redo:"),to:nil,from:item) != nil }
+            return model.undo.canRedo && model.canWrite
+        case #selector(cutEdit(_:)),#selector(deleteEdit(_:)):
+            return typingTarget || model.canEditObject
+        case #selector(copyEdit(_:)):
+            return typingTarget || model.pickedObject != nil
+        case #selector(pasteEdit(_:)):
+            return typingTarget || model.canWrite
+        case #selector(selectAllEdit(_:)):
+            return typingTarget
+        default:
+            return true
+        }
+    }
+
+    /// Delete or Backspace removes the selected slide object when no text is being edited.
+    private func watchObjectKeys(){
+        NSEvent.addLocalMonitorForEvents(matching:.keyDown){ [weak self] event in
+            guard let self, event.keyCode == 51 || event.keyCode == 117,
+                  event.modifierFlags.intersection([.command,.option,.control,.shift]).isEmpty,
+                  !self.typingTarget, NSApp.keyWindow === self.mainWindow,
+                  let model=self.model, model.canEditObject else { return event }
+            model.deleteObject()
+            return nil
+        }
+    }
+
     private func installMenu(){
         let bar=NSMenu()
         func menu(_ title:String)->NSMenu{
@@ -82,8 +142,12 @@ final class ContentDesktopDelegate: NSObject, NSApplicationDelegate {
         file.addItem(.separator())
         file.addItem(withTitle:"關閉",action:#selector(NSWindow.performClose(_:)),keyEquivalent:"w")
         let edit=menu("編輯")
-        for (t,s,k) in [("復原","undo:","z"),("重做","redo:","Z"),("剪下","cut:","x"),("複製","copy:","c"),("貼上","paste:","v"),("全選","selectAll:","a")] {
-            edit.addItem(withTitle:t,action:NSSelectorFromString(s),keyEquivalent:k)
+        let edits:[(String,Selector,String)]=[("復原",#selector(undoEdit(_:)),"z"),("重做",#selector(redoEdit(_:)),"Z"),
+            ("剪下",#selector(cutEdit(_:)),"x"),("複製",#selector(copyEdit(_:)),"c"),("貼上",#selector(pasteEdit(_:)),"v"),
+            ("刪除",#selector(deleteEdit(_:)),""),("全選",#selector(selectAllEdit(_:)),"a")]
+        for (i,(t,s,k)) in edits.enumerated() {
+            if i == 2 { edit.addItem(.separator()) }
+            edit.addItem(withTitle:t,action:s,keyEquivalent:k).target=self
         }
         // Shortcuts follow Pages and Word: ⌘B ⌘I, ⇧⌘7 / ⇧⌘8 lists, ⌥⌘1 / ⌥⌘2 headings, ⌘+ / ⌘− text size.
         let format=menu("格式")
