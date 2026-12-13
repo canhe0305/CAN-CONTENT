@@ -280,6 +280,22 @@ struct SlidesSmoke {
         model.selection = NSRange(location: 5, length: 1)
         step { model.toggleWrap("<mark>", "</mark>") }
         try check(model.draft.hasPrefix("# 甲\n\n<mark>粗</mark>") && model.slidePlan.pages[0][1].runs.contains { $0.highlight == 0xFFFF00 },"highlight")
-        print("OK · dual editing, Unicode, CRLF, list, stale document, multi-image flow, free image and text placement, moving between slides, bold, italic, numbering, style sizes, several pictures per slide, automatic rebuild, save, reopen, DOCX, PPTX readback, new slide, Word marks, headings 3–6, tables, page breaks, multi-line paragraphs, strikethrough, underline, scripts, colour, links, Word view marks, undo across views, object copy, paste and delete, footnotes, quotes, contents, captions, tables, paragraph and page settings, highlight, clear formatting")
+        // Outline: headings, jumping, moving sections with their subheadings, levels, word count.
+        step { model.draft = "# 論文\n\n## 一 **緒論**\n\n文一\n\n### 小節\n\n文二\n\n## 二 方法\n\n文三\n\n<!-- can:layout numbers=on -->\n" }
+        var items = model.outline
+        try check(items.map(\.title) == ["論文", "一 緒論", "小節", "二 方法"] && items.map(\.level) == [1, 2, 3, 2],"outline headings")
+        model.jump(to: items[3])
+        try check(model.selection.location == items[3].location + 3 && model.outlineJump?.location == items[3].location,"jump to a heading")
+        try check(model.currentHeading(in: items) == items[3],"current heading")
+        step { model.moveSection(items[3], up: true) }
+        try check(model.draft == "# 論文\n\n## 二 方法\n\n文三\n\n## 一 **緒論**\n\n文一\n\n### 小節\n\n文二\n\n<!-- can:layout numbers=on -->\n","move a section up, the settings line stays last")
+        items = model.outline
+        step { model.moveSection(items[1], up: false) }
+        try check(model.draft == "# 論文\n\n## 一 **緒論**\n\n文一\n\n### 小節\n\n文二\n\n## 二 方法\n\n文三\n\n<!-- can:layout numbers=on -->\n","and back down")
+        items = model.outline
+        step { model.changeLevel(items[2], by: -1) }
+        try check(model.draft.contains("\n## 小節\n"),"promote a heading")
+        try check(DemoWorkspace.wordCount(of: "# 論文 **重點**\n\nHello world，[連結](https://a.b)\n\n<!-- can:layout numbers=on -->") == 8,"word count")
+        print("OK · dual editing, Unicode, CRLF, list, stale document, multi-image flow, free image and text placement, moving between slides, bold, italic, numbering, style sizes, several pictures per slide, automatic rebuild, save, reopen, DOCX, PPTX readback, new slide, Word marks, headings 3–6, tables, page breaks, multi-line paragraphs, strikethrough, underline, scripts, colour, links, Word view marks, undo across views, object copy, paste and delete, footnotes, quotes, contents, captions, tables, paragraph and page settings, highlight, clear formatting, outline")
     }
 }

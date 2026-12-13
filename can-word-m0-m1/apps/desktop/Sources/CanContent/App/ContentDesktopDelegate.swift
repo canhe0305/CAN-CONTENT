@@ -56,6 +56,10 @@ final class ContentDesktopDelegate: NSObject, NSApplicationDelegate, NSMenuItemV
     @objc private func figureCaption(){model?.insertCaption("圖")}
     @objc private func tableCaption(){model?.insertCaption("表")}
     @objc private func newTable(){model?.insertTable()}
+    @objc private func toggleOutline(){
+        let d=UserDefaults.standard
+        d.set(!(d.object(forKey:"CANContentOutline") as? Bool ?? true), forKey:"CANContentOutline")
+    }
 
     /// A menu item that runs a command on the workspace.
     private final class Command: NSObject {
@@ -244,6 +248,10 @@ final class ContentDesktopDelegate: NSObject, NSApplicationDelegate, NSMenuItemV
             item.tag=i
             item.target=self
         }
+        view.addItem(.separator())
+        let outline=view.addItem(withTitle:"顯示或隱藏大綱",action:#selector(toggleOutline),keyEquivalent:"o")
+        outline.keyEquivalentModifierMask=[.command,.option]
+        outline.target=self
         let windows=menu("視窗")
         windows.addItem(withTitle:"最小化",action:#selector(NSWindow.performMiniaturize(_:)),keyEquivalent:"m")
         windows.addItem(withTitle:"縮放",action:#selector(NSWindow.performZoom(_:)),keyEquivalent:"")

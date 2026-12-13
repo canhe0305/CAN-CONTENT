@@ -34,6 +34,14 @@ final class DemoWorkspace {
     var catalog = Catalog(branches: [], checkpoints: [], references: [])
     /// Bumped by formatting commands; slide text fields end editing when it changes.
     var formatEpoch = 0
+    /// The draft without registering a SwiftUI dependency: for views that refresh on `slides`
+    /// (after typing pauses) rather than on every keystroke.
+    var quietDraft: String { _draft }
+    /// The outline and word count of the last draft they were made for.
+    @ObservationIgnored var outlineCache: (draft: String, items: [OutlineItem], words: Int)?
+    /// A heading the outline asked the Word view to bring to the top: its offset, and a count so
+    /// asking for the same heading again still scrolls.
+    var outlineJump: (location: Int, count: Int)? = nil
     /// Pictures are committed with the asset layout of earlier versions; its items are kept as they are.
     private var assetVersion: Int?
     private var assetItems: [BoxPosition] = []

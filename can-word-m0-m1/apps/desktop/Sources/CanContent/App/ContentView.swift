@@ -30,6 +30,7 @@ struct ContentView: View {
     @State private var searchText = ""
     @State private var preview = false
     @State private var showDocuments = false
+    @AppStorage("CANContentOutline") private var showOutline = true
     @State private var showDetails = false
 
     var body: some View {
@@ -40,6 +41,7 @@ struct ContentView: View {
             divider
             HStack(spacing: 0) {
                 if showDocuments { sidebar; rule.frame(width: 1) }
+                if showOutline && layout != .slides { OutlinePane(model: model); rule.frame(width: 1) }
                 switch layout {
                 case .word:
                     // The standalone Word view: A4 pages on the desk, as in CAN WORD.
@@ -102,6 +104,8 @@ struct ContentView: View {
         HStack(spacing: 12) {
             Button { showDetails = false; showDocuments.toggle() } label: { Image(systemName:"sidebar.left") }
                 .help("文稿與分支").buttonStyle(.plain)
+            Button { showOutline.toggle() } label: { Image(systemName:"list.bullet.indent") }
+                .help("大綱（⌥⌘O）").buttonStyle(.plain).disabled(layout == .slides)
             Button { Task { await model.newDocument() } } label: {Image(systemName:"square.and.pencil")}
                 .buttonStyle(.plain).help("新增空白文稿（⌘N）").disabled(model.busy)
             Button("開啟",systemImage:"folder") {Task {await model.chooseImport()}}

@@ -60,6 +60,11 @@ struct ContentEditor: NSViewRepresentable {
         // Updating a SwiftUI binding must not reset an active IME composition.
         if !changedPage && view.hasMarkedText() { return }
         let contentChanged = changedPage || !view.string.utf8.elementsEqual(text.utf8)
+        if let jump = model.outlineJump, jump.count != coordinator.jumped, jump.location <= view.string.utf16.count, !contentChanged {
+            coordinator.jumped = jump.count
+            // After the selection below: bring the heading to the top, not just into view.
+            DispatchQueue.main.async { [weak view] in view?.scrollToTop(jump.location) }
+        }
         if !contentChanged {
             _ = model.media.projection
             if !view.figures.isEmpty { view.setNeedsDisplay(view.visibleRect) }
@@ -94,6 +99,8 @@ struct ContentEditor: NSViewRepresentable {
         var parent: ContentEditor
         var document: UUID?
         var updating = false
+        /// The last outline jump carried out.
+        var jumped = 0
         /// The lines a keystroke touched, restyled at once; the whole text follows after a pause.
         private var touched: NSRange?
         private var restyle: Task<Void, Never>?
@@ -344,6 +351,18 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
     override func setFrameSize(_ size: NSSize) {
         super.setFrameSize(size)
         if paged { placePages() }
+    }
+
+    /// Scroll so the line at `location` sits near the top of the view.
+    func scrollToTop(_ location: Int) {
+        guard let layoutManager, let textContainer, let scroll = enclosingScrollView, location <= (textStorage?.length ?? 0) else { return }
+        let glyph = layoutManager.glyphIndexForCharacter(at: min(location, max(0, (textStorage?.length ?? 1) - 1)))
+        layoutManager.ensureLayout(forGlyphRange: NSRange(location: 0, length: glyph + 1))
+        let line = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        let y = max(0, line.minY + textContainerOrigin.y - 24)
+        let limit = max(0, frame.height - scroll.contentView.bounds.height)
+        scroll.contentView.scroll(to: NSPoint(x: scroll.contentView.bounds.minX, y: min(y, limit)))
+        scroll.reflectScrolledClipView(scroll.contentView)
     }
 
     /// Take a new paper size or margins: the page body changes width and the pages are redrawn.

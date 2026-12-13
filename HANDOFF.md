@@ -1,10 +1,12 @@
-# CAN CONTENT 0.3.15 · Claude 工程交接
+# CAN CONTENT 0.3.16 · Claude 工程交接
 
-2026-12-13 ｜ macOS arm64，build 18 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
+2026-12-13 ｜ macOS arm64，build 19 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
 
 **先確認工作目錄。** 這是 CAN-WORD 倉庫的獨立 Git worktree。正式開發入口是下方目錄。不要在相鄰的 CAN-WORD/main 或舊 M2 工作樹上改本版本。M3.1 是分支名，目前功能進度是 M3.5。從本機工作樹繼續，未推送到遠端。
 
 **交接瞬間。** 上次看到測試分支 draft-4bc68b24 有未儲存的兩頁文字與一張測試圖，切回原分支的操作未確認完成。使用者可能已繼續操作。開始前確認畫面，保留任何未儲存變更。原長文稿只讀開啟，測試未寫回。不要為了跑測試重啟使用者的 App 或直接操作其資料庫。以下第一組指令可在不改動草稿的情況下執行。
+
+**0.3.16 更新（2026-12-13）。** 大綱側欄（Word/OutlinePane.swift、Core/Outline.swift）：Word 與「兩者」檢視左側列出標題 1–3，點一下跳到該標題並捲到頂端（DemoWorkspace.outlineJump → DropEditor.scrollToTop），游標所在章節高亮；右鍵上移／下移整節（含子標題，文末的 style／layout 設定行不動）、升一級／降一級；底部顯示字數（中日韓字元加其他文字的詞）。大綱只在投影片追上打字後（slides 350 ms 防抖）重算並快取（quietDraft、outlineCache），13k 字約 2 ms，不影響打字。工具列按鈕或 ⌥⌘O 顯示／隱藏，狀態記在 CANContentOutline。
 
 **0.3.15 更新（2026-12-13）。** 段落與版面：段落設定寫在段落上一行 `<!-- can:p align=center;line=360;before=240;after=120;first=480;left=720 -->`（can_format 原有 BlockStyle，DOCX 已支援）；版面寫在文末一行 `<!-- can:layout paper=a4|a5|b5|letter orient=landscape margin=25 或 上下,左右 或 上,右,下,左（mm） numbers=on -->`，can_format 讀入 Metadata.page 與 page_numbers，DOCX 依此寫 pgSz／pgMar 並加 footer1.xml 的 PAGE 欄位。Word 檢視隱藏這兩種行並套用：對齊、行距、段距、縮排；分頁模式的紙張、邊界、頁碼跟著版面行（ContentEditor 的 A4.read／usePaper）。螢光標記 `<mark>`（DOCX w:highlight yellow，PPTX a:highlight，Span.highlight）。清除格式保留連結與段首標記。指令在 Core/Layout.swift；格式選單「段落」「版面」子選單，⌘{ ⌘| ⌘} 對齊、⌘[ ⌘] 縮排、⇧⌘H 螢光、⌃⌘0 清除格式；格式列可橫向捲動。
 
@@ -34,7 +36,7 @@ cmp "$demo/new.pptx" "$demo/copy.pptx"
 cat "$demo/readback/document.md"
 ```
 
-無需 Office、模型、API 金鑰或 HUB。未修改的 PPTX 往返應位元組一致。需要開啟視窗時執行 `open "/Applications/CAN CONTENT.app"`。⌘N 新建、⌘O 匯入、⇧⌘I 插圖、⌘S 儲存版本、⌘E 匯出 PPTX。選「匯出」亦可取得 DOCX 或 Markdown 與附件。安裝包位於本機工程的 `target/current/CAN-CONTENT-0.3.15-macOS-arm64.zip`，不在 Git 內。
+無需 Office、模型、API 金鑰或 HUB。未修改的 PPTX 往返應位元組一致。需要開啟視窗時執行 `open "/Applications/CAN CONTENT.app"`。⌘N 新建、⌘O 匯入、⇧⌘I 插圖、⌘S 儲存版本、⌘E 匯出 PPTX。選「匯出」亦可取得 DOCX 或 Markdown 與附件。安裝包位於本機工程的 `target/current/CAN-CONTENT-0.3.16-macOS-arm64.zip`，不在 Git 內。
 
 ## 2. 使用者已定的方向
 
