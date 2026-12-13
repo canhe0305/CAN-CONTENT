@@ -635,6 +635,64 @@ pub fn inline_content(text: &str) -> Option<Vec<Inline>> {
     }
 }
 
+/// A piece of text in the source: its bytes, its marks and its link.
+pub type MarkedText = (Range<usize>, Marks, Option<String>);
+
+/// Where each piece of text sits in one paragraph of inline Markdown, with its marks and link,
+/// read as [`inline_content`] reads it. Bytes outside these ranges are Markdown syntax. None
+/// when the text is not one paragraph of supported inline content.
+pub fn inline_marks(text: &str) -> Option<Vec<MarkedText>> {
+    inline_content(text)?;
+    let mut out = Vec::new();
+    let mut state = [0usize; 3];
+    let mut styles: Vec<InlineStyle> = Vec::new();
+    let mut links: Vec<String> = Vec::new();
+    for (event, range) in markdown_parser(text).into_offset_iter() {
+        match event {
+            Event::Text(_) => {
+                let mut marks = Marks {
+                    bold: state[0] != 0,
+                    italic: state[1] != 0,
+                    strike: state[2] != 0,
+                    ..Marks::default()
+                };
+                for s in &styles {
+                    marks.underline |= s.underline;
+                    marks.superscript |= s.superscript;
+                    marks.subscript |= s.subscript;
+                    if s.color_rgb.is_some() {
+                        marks.color_rgb = s.color_rgb;
+                    }
+                }
+                out.push((range, marks, links.last().cloned()));
+            }
+            Event::InlineHtml(html) => {
+                let t = html.trim();
+                if ["</span>", "</u>", "</sup>", "</sub>"]
+                    .iter()
+                    .any(|c| t.eq_ignore_ascii_case(c))
+                {
+                    styles.pop();
+                } else if let Some(style) = parse_span_style(t) {
+                    styles.push(style);
+                }
+            }
+            Event::Start(Tag::Strong) => state[0] += 1,
+            Event::End(TagEnd::Strong) => state[0] = state[0].saturating_sub(1),
+            Event::Start(Tag::Emphasis) => state[1] += 1,
+            Event::End(TagEnd::Emphasis) => state[1] = state[1].saturating_sub(1),
+            Event::Start(Tag::Strikethrough) => state[2] += 1,
+            Event::End(TagEnd::Strikethrough) => state[2] = state[2].saturating_sub(1),
+            Event::Start(Tag::Link { dest_url, .. }) => links.push(dest_url.to_string()),
+            Event::End(TagEnd::Link) => {
+                links.pop();
+            }
+            _ => {}
+        }
+    }
+    Some(out)
+}
+
 fn markdown_parser(source: &str) -> Parser<'_> {
     let options = Options::ENABLE_TABLES
         | Options::ENABLE_TASKLISTS

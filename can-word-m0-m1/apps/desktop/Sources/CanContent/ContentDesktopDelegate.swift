@@ -52,6 +52,11 @@ final class ContentDesktopDelegate: NSObject, NSApplicationDelegate {
     @objc private func numbers(){model?.toggleNumbered()}
     @objc private func bold(){model?.toggleInline("**")}
     @objc private func italic(){model?.toggleInline("*")}
+    @objc private func underline(){model?.toggleWrap("<u>","</u>")}
+    @objc private func strike(){model?.toggleInline("~~")}
+    @objc private func superscript(){model?.toggleScript("sup")}
+    @objc private func subscript_(){model?.toggleScript("sub")}
+    @objc private func link(){model?.toggleLink()}
     @objc private func bigger(){model?.changeSize(2,by:1)}
     @objc private func smaller(){model?.changeSize(2,by:-1)}
     @objc private func showView(_ item:NSMenuItem){
@@ -84,11 +89,14 @@ final class ContentDesktopDelegate: NSObject, NSApplicationDelegate {
         let format=menu("格式")
         let formats:[(String,Selector,String,NSEvent.ModifierFlags)]=[
             ("粗體",#selector(bold),"b",[.command]),("斜體",#selector(italic),"i",[.command]),
+            ("底線",#selector(underline),"u",[.command]),("刪除線",#selector(strike),"x",[.command,.shift]),
+            ("上標",#selector(superscript),"=",[.command,.control]),("下標",#selector(subscript_),"-",[.command,.control]),
+            ("連結",#selector(link),"k",[.command]),
             ("主標題",#selector(heading1),"1",[.command,.option]),("小標題",#selector(heading2),"2",[.command,.option]),
             ("項目符號",#selector(bullets),"8",[.command,.shift]),("編號清單",#selector(numbers),"7",[.command,.shift]),
             ("放大正文",#selector(bigger),"+",[.command]),("縮小正文",#selector(smaller),"-",[.command])]
         for (i,(title,selector,key,mods)) in formats.enumerated() {
-            if i == 2 || i == 6 { format.addItem(.separator()) }
+            if i == 2 || i == 7 || i == 11 { format.addItem(.separator()) }
             let item=format.addItem(withTitle:title,action:selector,keyEquivalent:key)
             item.keyEquivalentModifierMask=mods
             item.target=self

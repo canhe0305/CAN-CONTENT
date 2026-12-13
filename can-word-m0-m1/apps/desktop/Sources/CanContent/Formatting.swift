@@ -1,8 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// Formatting shared by the Word and Slides views. Everything is plain Markdown, so both views,
-/// PPTX and DOCX agree: `**bold**`, `*italic*`, `1.` lists, and one style line for sizes.
+/// Formatting shared by the Word and Slides views. Everything is plain Markdown that CAN WORD
+/// reads, so both views, PPTX and DOCX agree: `**bold**`, `*italic*`, `~~strike~~`, `<u>`,
+/// `<sup>`, `<sub>`, colour spans, links, `1.` lists, and one style line for sizes.
 extension DemoWorkspace {
     /// The current paragraph as (line range without the newline, text range after any prefix and before any position marker).
     private func paragraph() -> (line: NSRange, text: NSRange)? {
@@ -16,36 +17,107 @@ extension DemoWorkspace {
         return nil
     }
 
+    /// The selection, or the whole current paragraph's text when nothing is selected.
+    private func target() -> NSRange? {
+        if selection.length > 0 { return NSMaxRange(selection) <= draft.utf16.count ? selection : nil }
+        guard let p = paragraph(), p.text.length > 0 else { return nil }
+        return p.text
+    }
+
     /// Wrap the selection, or the whole current paragraph when nothing is selected, in a marker; unwrap if already wrapped.
-    func toggleInline(_ marker: String) {
+    func toggleInline(_ marker: String) { toggleWrap(marker, marker) }
+
+    /// Wrap in an opening and closing mark (`~~…~~`, `<u>…</u>`); unwrap when the text is
+    /// already wrapped, inside or just outside the selection.
+    func toggleWrap(_ open: String, _ close: String) {
         guard canWrite else { return }
         // A slide text field that is being edited shows raw Markdown; end editing so the result shows.
         formatEpoch += 1
+        guard let target = target() else { return }
         let source = draft as NSString
-        var target = selection
-        if target.length == 0 {
-            guard let p = paragraph(), p.text.length > 0 else { return }
-            target = p.text
-        }
-        guard NSMaxRange(target) <= source.length else { return }
-        let m = marker.utf16.count
+        let (o, c) = (open.utf16.count, close.utf16.count)
         let inner = source.substring(with: target)
-        let wrappedInside = inner.hasPrefix(marker) && inner.hasSuffix(marker) && inner.utf16.count >= 2 * m
-            && !(marker == "*" && inner.hasPrefix("**") && !inner.hasPrefix("***"))
+        // `*` must not mistake `**bold**` for italic.
+        let single = open == "*" && close == "*"
+        let wrappedInside = inner.hasPrefix(open) && inner.hasSuffix(close) && inner.utf16.count >= o + c
+            && !(single && inner.hasPrefix("**") && !inner.hasPrefix("***"))
         if wrappedInside {
-            let plain = String(inner.dropFirst(marker.count).dropLast(marker.count))
+            let plain = String(inner.dropFirst(open.count).dropLast(close.count))
             draft = source.replacingCharacters(in: target, with: plain)
             selection = NSRange(location: target.location, length: plain.utf16.count)
-        } else if target.location >= m, NSMaxRange(target) + m <= source.length,
-                  source.substring(with: NSRange(location: target.location - m, length: m)) == marker,
-                  source.substring(with: NSRange(location: NSMaxRange(target), length: m)) == marker {
-            let outer = NSRange(location: target.location - m, length: target.length + 2 * m)
+        } else if target.location >= o, NSMaxRange(target) + c <= source.length,
+                  source.substring(with: NSRange(location: target.location - o, length: o)) == open,
+                  source.substring(with: NSRange(location: NSMaxRange(target), length: c)) == close {
+            let outer = NSRange(location: target.location - o, length: target.length + o + c)
             draft = source.replacingCharacters(in: outer, with: inner)
             selection = NSRange(location: outer.location, length: target.length)
         } else {
-            draft = source.replacingCharacters(in: target, with: marker + inner + marker)
-            selection = NSRange(location: target.location + m, length: target.length)
+            draft = source.replacingCharacters(in: target, with: open + inner + close)
+            selection = NSRange(location: target.location + o, length: target.length)
         }
+    }
+
+    /// Superscript and subscript exclude each other: switching replaces the other one.
+    func toggleScript(_ tag: String) {
+        let other = tag == "sup" ? "sub" : "sup"
+        if let target = target() {
+            let source = draft as NSString
+            let (open, close) = ("<\(other)>", "</\(other)>")
+            let inner = source.substring(with: target)
+            let inside = inner.hasPrefix(open) && inner.hasSuffix(close)
+            let around = target.location >= open.utf16.count && NSMaxRange(target) + close.utf16.count <= source.length
+                && source.substring(with: NSRange(location: target.location - open.utf16.count, length: open.utf16.count)) == open
+                && source.substring(with: NSRange(location: NSMaxRange(target), length: close.utf16.count)) == close
+            if inside || around { toggleWrap(open, close) }
+        }
+        toggleWrap("<\(tag)>", "</\(tag)>")
+    }
+
+    /// Make the selection a link, ready for the address: `[text](https://)` with the address
+    /// selected. A selected address links to itself. A selected link becomes plain text again.
+    func toggleLink() {
+        guard canWrite else { return }
+        formatEpoch += 1
+        guard let target = target() else { return }
+        let source = draft as NSString
+        let inner = source.substring(with: target)
+        if inner.hasPrefix("["), inner.hasSuffix(")"), let mid = inner.range(of: "](") {
+            let text = String(inner[inner.index(after: inner.startIndex)..<mid.lowerBound])
+            draft = source.replacingCharacters(in: target, with: text)
+            selection = NSRange(location: target.location, length: text.utf16.count)
+            return
+        }
+        let address = inner.hasPrefix("http://") || inner.hasPrefix("https://") || inner.hasPrefix("mailto:")
+        let url = address ? inner : "https://"
+        let link = "[\(inner)](\(url))"
+        draft = source.replacingCharacters(in: target, with: link)
+        selection = address ? NSRange(location: target.location, length: link.utf16.count)
+            : NSRange(location: target.location + inner.utf16.count + 3, length: url.utf16.count)
+    }
+
+    /// Colour the selection (nil removes it); a coloured selection is recoloured, not nested.
+    func setColor(_ hex: String?) {
+        guard canWrite else { return }
+        formatEpoch += 1
+        guard var target = target() else { return }
+        let source = draft as NSString
+        let close = "</span>"
+        let open = #"<span style="color:#[0-9A-Fa-f]{6}">"#
+        var inner = source.substring(with: target)
+        if inner.hasSuffix(close), let head = inner.range(of: "^" + open, options: .regularExpression) {
+            // Coloured inside the selection: take the old colour off.
+            inner = String(inner[head.upperBound...].dropLast(close.count))
+        } else if let head = source.substring(to: target.location).range(of: open + "$", options: .regularExpression),
+                  NSMaxRange(target) + close.utf16.count <= source.length,
+                  source.substring(with: NSRange(location: NSMaxRange(target), length: close.utf16.count)) == close {
+            // Coloured just around the selection.
+            let o = source.substring(to: target.location)[head].utf16.count
+            target = NSRange(location: target.location - o, length: target.length + o + close.utf16.count)
+        }
+        let start = hex.map { "<span style=\"color:#\($0)\">" } ?? ""
+        let text = hex == nil ? inner : start + inner + close
+        draft = source.replacingCharacters(in: target, with: text)
+        selection = NSRange(location: target.location + start.utf16.count, length: inner.utf16.count)
     }
 
     /// Toggle an ordered list item, continuing the number of the item above.

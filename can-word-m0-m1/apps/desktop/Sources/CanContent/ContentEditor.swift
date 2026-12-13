@@ -154,9 +154,9 @@ private final class DropEditor: NSTextView {
                                            .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: style], range: span)
                     figures.append((span,path))
                 }
-                // After the heading font, so emphasis inside a heading keeps its size.
-                if b.role != "image" && b.length > 0 && b.text.contains("*") {
-                    emphasize(storage, from: b.start, text: b.text, size: b.bold ? nil : bodySize)
+                // After the heading font, so formatting inside a heading keeps its size.
+                if !b.marks.isEmpty {
+                    format(storage, b, size: b.bold ? nil : bodySize)
                 }
             }
         }
@@ -176,38 +176,49 @@ private final class DropEditor: NSTextView {
         needsDisplay = true
     }
 
-    /// Bold and italic for `**…**` and `*…*`, with the markers dimmed. Unbalanced markers stay plain.
-    private func emphasize(_ storage: NSTextStorage, from start: Int, text: String, size: CGFloat?) {
-        let units = Array(text.utf16)
-        let star = UInt16(UInt8(ascii: "*"))
-        var spans: [(NSRange, Bool, Bool)] = [], marks: [NSRange] = []
-        var bold = false, italic = false, from = 0, i = 0
-        while i < units.count {
-            if units[i] == star {
-                if from < i { spans.append((NSRange(location: from, length: i - from), bold, italic)) }
-                let double = i + 1 < units.count && units[i + 1] == star
-                marks.append(NSRange(location: i, length: double ? 2 : 1))
-                if double { bold.toggle() } else { italic.toggle() }
-                i += double ? 2 : 1
-                from = i
-            } else { i += 1 }
-        }
-        guard !bold && !italic else { return }
+    /// Every Word mark on the Markdown it comes from, where the conversion module found it, so
+    /// the Word view, the slides and DOCX agree. The syntax around the text stays but recedes.
+    private func format(_ storage: NSTextStorage, _ block: SlideBlock, size: CGFloat?) {
         let fonts = NSFontManager.shared
-        for (range, b, it) in spans where b || it {
-            let span = NSRange(location: start + range.location, length: range.length)
-            guard NSMaxRange(span) <= storage.length else { continue }
+        var covered = IndexSet()
+        for mark in block.marks {
+            let span = NSRange(location: block.start + mark.at, length: mark.len)
+            guard mark.len > 0, NSMaxRange(span) <= storage.length else { continue }
+            covered.insert(integersIn: mark.at..<(mark.at + mark.len))
+            let m = mark.style
             var font = (storage.attribute(.font, at: span.location, effectiveRange: nil) as? NSFont) ?? NSFont.systemFont(ofSize: size ?? 16)
-            if b { font = fonts.convert(font, toHaveTrait: .boldFontMask) }
-            if it { font = fonts.convert(font, toHaveTrait: .italicFontMask) }
-            storage.addAttribute(.font, value: font, range: span)
+            if m.bold { font = fonts.convert(font, toHaveTrait: .boldFontMask) }
+            if m.italic { font = fonts.convert(font, toHaveTrait: .italicFontMask) }
+            if m.sup || m.sub { font = fonts.convert(font, toSize: font.pointSize * 0.7) }
+            var attributes: [NSAttributedString.Key: Any] = [.font: font]
             // Chinese fonts have no italic face; slant the glyphs instead.
-            if it { storage.addAttribute(.obliqueness, value: 0.2, range: span) }
+            if m.italic { attributes[.obliqueness] = 0.2 }
+            if m.strike { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
+            if m.underline || m.link != nil { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+            if m.sup { attributes[.baselineOffset] = font.pointSize * 0.5 }
+            if m.sub { attributes[.baselineOffset] = -font.pointSize * 0.2 }
+            if let rgb = m.color {
+                attributes[.foregroundColor] = NSColor(srgbRed: CGFloat((rgb >> 16) & 255) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
+                                                       blue: CGFloat(rgb & 255) / 255, alpha: 1)
+            }
+            if m.link != nil { attributes[.foregroundColor] = NSColor(srgbRed: 0.09, green: 0.28, blue: 0.57, alpha: 1) }
+            storage.addAttributes(attributes, range: span)
         }
-        // The markers stay in the text (Markdown) but recede: small and faint.
-        for m in marks where start + NSMaxRange(m) <= storage.length {
-            storage.addAttributes([.foregroundColor: NSColor.quaternaryLabelColor, .font: NSFont.systemFont(ofSize: 8)],
-                                  range: NSRange(location: start + m.location, length: m.length))
+        // The Markdown around the text stays (it is the document) but small and faint; long
+        // syntax such as colour tags and link addresses recedes further than `**` or `~~`.
+        let units = Array(block.text.utf16)
+        var i = 0
+        while i < units.count {
+            guard !covered.contains(i), units[i] != 10, units[i] != 13 else { i += 1; continue }
+            var j = i
+            while j < units.count, !covered.contains(j), units[j] != 10, units[j] != 13 { j += 1 }
+            let span = NSRange(location: block.start + i, length: j - i)
+            if NSMaxRange(span) <= storage.length {
+                let long = j - i > 3
+                storage.addAttributes([.foregroundColor: long ? NSColor.quaternaryLabelColor : NSColor.tertiaryLabelColor,
+                                       .font: NSFont.systemFont(ofSize: long ? 8 : 9)], range: span)
+            }
+            i = j
         }
     }
 

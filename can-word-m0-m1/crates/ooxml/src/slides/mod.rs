@@ -88,14 +88,118 @@ fn with_attrs(template: &str, prefix: &str, set: &[(&str, Option<&str>)]) -> Str
     format!("{head}{closing}{rest}")
 }
 
-/// A run's text with its marks. Colour is read only on CAN's own text, where it was written
-/// from the Markdown; links only to web and mail addresses.
+/// A relationship id for a new hyperlink from this slide, reusing one already added for the URL.
+fn add_link(
+    package: &Package,
+    links: &mut BTreeMap<String, Vec<(String, String)>>,
+    part: &str,
+    url: &str,
+) -> Result<String> {
+    let lower = url.to_ascii_lowercase();
+    if !["http://", "https://", "mailto:"]
+        .iter()
+        .any(|p| lower.starts_with(p))
+        || url.len() > 2048
+        || url.chars().any(char::is_control)
+    {
+        return fail("only web and mail links can be added in place");
+    }
+    let added = links.entry(part.to_string()).or_default();
+    if let Some((id, _)) = added.iter().find(|(_, u)| u == url) {
+        return Ok(id.clone());
+    }
+    let taken =
+        |id: &str| package.relationship(part, id).is_some() || added.iter().any(|(a, _)| a == id);
+    let id = (1..)
+        .map(|n| format!("rIdCAN{n}"))
+        .find(|id| !taken(id))
+        .unwrap_or_default();
+    added.push((id.clone(), url.to_string()));
+    Ok(id)
+}
+
+/// Set a run property element's colour (when given) and its link: the template's fill is
+/// replaced only by a new colour, while its link always goes, so one link does not spread to
+/// every run.
+fn with_children(props: &str, prefix: &str, color: Option<u32>, link: Option<&str>) -> String {
+    let open = format!("<{prefix}:rPr");
+    let close = format!("</{prefix}:rPr>");
+    let mut xml = props.to_string();
+    if !xml.starts_with(&open) {
+        return xml;
+    }
+    // Self-closing: open it so children can go in.
+    if xml.ends_with("/>") && !xml.contains(&close) {
+        xml.truncate(xml.len() - 2);
+        xml.push('>');
+        xml.push_str(&close);
+    }
+    let remove = |xml: &mut String, tag: &str| {
+        let start_tag = format!("<{prefix}:{tag}");
+        while let Some(at) = xml.find(&start_tag) {
+            let rest = &xml[at..];
+            let gt = rest.find('>').unwrap_or(rest.len());
+            let end = if rest[..gt].ends_with('/') {
+                at + gt + 1
+            } else {
+                let end_tag = format!("</{prefix}:{tag}>");
+                match rest.find(&end_tag) {
+                    Some(e) => at + e + end_tag.len(),
+                    None => return,
+                }
+            };
+            xml.replace_range(at..end, "");
+        }
+    };
+    if let Some(c) = color {
+        for tag in [
+            "noFill",
+            "solidFill",
+            "gradFill",
+            "blipFill",
+            "pattFill",
+            "grpFill",
+        ] {
+            remove(&mut xml, tag);
+        }
+        // After the outline, before everything else.
+        let head = xml.find('>').map_or(0, |i| i + 1);
+        let ln_end = format!("</{prefix}:ln>");
+        let ln_empty = format!("<{prefix}:ln ");
+        let after_ln = xml
+            .find(&ln_end)
+            .map(|i| i + ln_end.len())
+            .or_else(|| {
+                let i = xml.find(&ln_empty)?;
+                Some(i + xml[i..].find("/>")? + 2)
+            })
+            .unwrap_or(head);
+        xml.insert_str(
+            after_ln,
+            &format!(
+                r#"<{prefix}:solidFill><{prefix}:srgbClr val="{c:06X}"/></{prefix}:solidFill>"#
+            ),
+        );
+    }
+    remove(&mut xml, "hlinkClick");
+    if let Some(rid) = link {
+        let at = ["hlinkMouseOver", "rtl", "extLst"]
+            .iter()
+            .filter_map(|t| xml.find(&format!("<{prefix}:{t}")))
+            .min()
+            .unwrap_or_else(|| xml.rfind(&close).unwrap_or(xml.len()));
+        xml.insert_str(at, &format!(r#"<{prefix}:hlinkClick r:id="{rid}"/>"#));
+    }
+    xml
+}
+
+/// A run's text with its marks and its own colour; links only to web and mail addresses.
+/// [`plain_colour`] then drops the colour the whole box is written in.
 fn read_span(
     p: &Package,
     part: &str,
     props: Option<Node<'_, '_>>,
     text: &str,
-    own: bool,
 ) -> can_conversion::Span {
     let attr = |k: &str| props.and_then(|n| n.attribute(k));
     let on = |k: &str| attr(k).is_some_and(|v| v == "1" || v == "true");
@@ -103,11 +207,10 @@ fn read_span(
         .and_then(|v| v.parse::<i64>().ok())
         .unwrap_or(0);
     let color = props
-        .filter(|_| own)
         .and_then(|n| child(n, A, "solidFill"))
         .and_then(|f| child(f, A, "srgbClr"))
         .and_then(|c| c.attribute("val"))
-        .filter(|v| v.len() == 6 && !v.eq_ignore_ascii_case(create::INK))
+        .filter(|v| v.len() == 6)
         .and_then(|v| u32::from_str_radix(v, 16).ok());
     let link = props
         .and_then(|n| child(n, A, "hlinkClick"))
@@ -133,6 +236,31 @@ fn read_span(
         color,
         link,
     }
+}
+
+/// Text is written in one colour: CAN's ink in its own boxes, elsewhere the colour that covers
+/// most of the text. Only runs in another colour keep a colour mark.
+fn plain_colour(pieces: Vec<can_conversion::Span>, own: bool) -> Vec<can_conversion::Span> {
+    let base = if own {
+        u32::from_str_radix(create::INK, 16).ok()
+    } else {
+        let mut count = BTreeMap::<Option<u32>, usize>::new();
+        for piece in &pieces {
+            *count.entry(piece.color).or_default() += piece.text.chars().count();
+        }
+        count
+            .into_iter()
+            .max_by_key(|(_, n)| *n)
+            .and_then(|(c, _)| c)
+    };
+    let mut out = Vec::new();
+    for mut piece in pieces {
+        if piece.color == base {
+            piece.color = None;
+        }
+        can_conversion::push_span(&mut out, piece);
+    }
+    out
 }
 
 /// A table read as a Markdown table: the first row is the header, every row as wide as the grid.
@@ -163,10 +291,11 @@ fn read_table(p: &Package, part: &str, tbl: Node<'_, '_>, own: bool) -> Option<S
                 }
                 for t in para.descendants().filter(|n| n.has_tag_name((A, "t"))) {
                     let props = t.parent().and_then(|r| child(r, A, "rPr"));
-                    let span = read_span(p, part, props, t.text().unwrap_or_default(), own);
+                    let span = read_span(p, part, props, t.text().unwrap_or_default());
                     can_conversion::push_span(&mut spans, span);
                 }
             }
+            let spans = plain_colour(spans, own);
             let text = can_conversion::markup(&spans).replace('|', "\\|");
             cells.push(text.replace('\n', " ").trim().to_string());
         }
@@ -489,7 +618,7 @@ fn project(p: &Package) -> Result<Projection> {
                             let props = elem.parent().and_then(|r| child(r, A, "rPr"));
                             can_conversion::push_span(
                                 &mut pieces,
-                                read_span(p, part, props, value, own),
+                                read_span(p, part, props, value),
                             );
                             if let Some(run) = elem.parent().filter(|r| r.has_tag_name((A, "r"))) {
                                 let r = run.range();
@@ -562,6 +691,7 @@ fn project(p: &Package) -> Result<Projection> {
                     sizes[slot.unwrap_or(2)] = size / 100;
                 }
                 let heading = prefix.starts_with('#');
+                let mut pieces = plain_colour(pieces, own);
                 if heading {
                     for piece in &mut pieces {
                         piece.bold = false;
@@ -667,6 +797,8 @@ pub fn patch(raw: &[u8], md: &str) -> Result<Vec<u8>> {
         return fail("line structure changed; create a new presentation");
     }
     let mut edits = BTreeMap::<&str, Vec<(Range<usize>, String)>>::new();
+    // New hyperlinks per slide part: (relationship id, URL).
+    let mut links = BTreeMap::<String, Vec<(String, String)>>::new();
     for obj in &before.objects {
         let i = obj.line - 1;
         if old[i] == new[i] {
@@ -739,10 +871,19 @@ pub fn patch(raw: &[u8], md: &str) -> Result<Vec<u8>> {
                 let template = runs.template.clone().map_or("", |r| &xml[r]);
                 let mut out = String::new();
                 for span in can_conversion::spans(text) {
-                    // Colour and links need new elements and relationships: rebuild for those.
-                    if span.color.is_some() || span.link.is_some() || span.text.contains('\n') {
-                        return fail("colour, links or line breaks need a new presentation");
+                    // A line break changes the line structure: a new presentation.
+                    if span.text.contains('\n') {
+                        return fail("line breaks need a new presentation");
                     }
+                    let rid = match &span.link {
+                        Some(url) => {
+                            if !xml.contains("xmlns:r=") {
+                                return fail("slide has no relationship namespace for links");
+                            }
+                            Some(add_link(&package, &mut links, &obj.part, url)?)
+                        }
+                        None => None,
+                    };
                     let flag = |on: bool| Some(if on { "1" } else { "0" });
                     let mut set = vec![
                         ("i", flag(span.italic)),
@@ -759,7 +900,12 @@ pub fn patch(raw: &[u8], md: &str) -> Result<Vec<u8>> {
                     if !runs.heading {
                         set.push(("b", flag(span.bold)));
                     }
-                    let props = with_attrs(template, prefix, &set);
+                    let props = with_children(
+                        &with_attrs(template, prefix, &set),
+                        prefix,
+                        span.color,
+                        rid.as_deref(),
+                    );
                     out.push_str(&format!(
                         "<{prefix}:r>{props}<{prefix}:t>{}</{prefix}:t></{prefix}:r>",
                         escape(&span.text)?
@@ -772,6 +918,28 @@ pub fn patch(raw: &[u8], md: &str) -> Result<Vec<u8>> {
             }
             _ => return fail("complex text cannot be edited in place"),
         }
+    }
+    for (part, added) in &links {
+        let (dir, file) = part.rsplit_once('/').ok_or("invalid slide part")?;
+        let rels = format!("{dir}/_rels/{file}.rels");
+        let mut xml = match package.parts.get(&rels) {
+            Some(bytes) => String::from_utf8(bytes.clone()).map_err(|_| "invalid relationships")?,
+            None => r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>"#.into(),
+        };
+        let at = xml
+            .rfind("</Relationships>")
+            .ok_or("invalid relationships")?;
+        let entries: String = added
+            .iter()
+            .map(|(id, url)| {
+                Ok(format!(
+                    r#"<Relationship Id="{id}" Type="{R}/hyperlink" Target="{}" TargetMode="External"/>"#,
+                    escape(url)?
+                ))
+            })
+            .collect::<Result<_>>()?;
+        xml.insert_str(at, &entries);
+        package.parts.insert(rels, xml.into_bytes());
     }
     for (part, mut changes) in edits {
         changes.sort_by_key(|c| c.0.start);
@@ -904,6 +1072,47 @@ mod tests {
         assert_eq!(
             deck.parts[PART],
             Package::read_as(&edited, PPTX).unwrap().parts[PART]
+        );
+    }
+    #[test]
+    fn colour_and_links_are_added_in_place() {
+        let raw = generate("# First\n\n## Second\n\nHello world\n", |_| unreachable!()).unwrap();
+        let md = inspect(&raw).unwrap().markdown;
+        let changed = md.replace(
+            "Hello world",
+            "Hello <span style=\"color:#A24930\">red</span> [world](https://example.org/?a=1&b=2)",
+        );
+        let edited = patch(&raw, &changed).unwrap();
+        assert_eq!(inspect(&edited).unwrap().markdown, changed);
+        let p = Package::read_as(&edited, PPTX).unwrap();
+        let xml = String::from_utf8(p.parts[PART].clone()).unwrap();
+        assert_eq!(xml.matches("<a:hlinkClick").count(), 1);
+        assert!(xml.contains("A24930"));
+        // Taking them out again also works in place.
+        let back = patch(&edited, &md).unwrap();
+        assert_eq!(inspect(&back).unwrap().markdown, md);
+    }
+    #[test]
+    fn foreign_text_reads_without_its_base_colour() {
+        let mut p = sample();
+        // Only the body box becomes foreign and black; the heading stays CAN's.
+        let xml = String::from_utf8(p.parts.remove(PART).unwrap()).unwrap();
+        let at = xml.find("name=\"CAN:body\"").unwrap();
+        let (head, tail) = xml.split_at(at);
+        let tail = tail
+            .replace("name=\"CAN:body\"", "name=\"TextBox 3\"")
+            .replace(
+                r#"<a:srgbClr val="172927"/>"#,
+                r#"<a:srgbClr val="000000"/>"#,
+            );
+        p.parts
+            .insert(PART.into(), format!("{head}{tail}").into_bytes());
+        let raw = zip_parts(&p.parts).unwrap();
+        // Black throughout is the box's own colour, not a mark; the box keeps its frame.
+        let md = inspect(&raw).unwrap().markdown;
+        assert!(
+            md.contains("\nHello <!-- can:") && !md.contains("span"),
+            "{md}"
         );
     }
     #[test]

@@ -24,6 +24,20 @@ struct SlideSpan: Decodable, Equatable {
     }
 }
 
+/// Where formatted text sits in a block's Markdown (UTF-16 from the block's start), from
+/// can_conversion::Mark. Characters outside every mark are Markdown syntax.
+struct SlideMark: Decodable, Equatable {
+    let at, len: Int
+    let style: SlideSpan
+    private enum CodingKeys: String, CodingKey { case at, len }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        at = try c.decode(Int.self, forKey: .at)
+        len = try c.decode(Int.self, forKey: .len)
+        style = try SlideSpan(from: decoder)
+    }
+}
+
 struct SlidePicture: Decodable, Equatable {
     let alt, path: String
 }
@@ -42,11 +56,13 @@ struct SlideBlock: Decodable, Identifiable {
     var spans: [SlideSpan] = []
     /// Table cells as runs; the first row is the header.
     var cells: [[[SlideSpan]]] = []
+    /// Formatted text in the Markdown, for the Word view; empty for plain or literal text.
+    var marks: [SlideMark] = []
     /// Shown on the slide but changed only in Word (tables, Word image directives).
     var fixed: Bool = false
     var picture: SlidePicture? = nil
     var id: Int { line }
-    private enum CodingKeys: String, CodingKey { case line, source, start, length, role, text, x, y, width, height, size, placed, number, level, spans, cells, fixed, picture }
+    private enum CodingKeys: String, CodingKey { case line, source, start, length, role, text, x, y, width, height, size, placed, number, level, spans, cells, marks, fixed, picture }
     init(line: Int, source: Int, start: Int, length: Int, role: String, text: String,
          x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat, size: CGFloat, placed: Bool = false) {
         (self.line, self.source, self.start, self.length, self.role, self.text) = (line, source, start, length, role, text)
@@ -65,6 +81,7 @@ struct SlideBlock: Decodable, Identifiable {
         level = try c.decodeIfPresent(Int.self, forKey: .level) ?? 0
         spans = try c.decodeIfPresent([SlideSpan].self, forKey: .spans) ?? []
         cells = try c.decodeIfPresent([[[SlideSpan]]].self, forKey: .cells) ?? []
+        marks = try c.decodeIfPresent([SlideMark].self, forKey: .marks) ?? []
         fixed = try c.decodeIfPresent(Bool.self, forKey: .fixed) ?? false
         picture = try c.decodeIfPresent(SlidePicture.self, forKey: .picture)
     }

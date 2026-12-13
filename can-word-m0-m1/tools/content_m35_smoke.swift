@@ -152,6 +152,32 @@ struct SlidesSmoke {
         let two = model.slidePlan.pages[1].first(where:{ $0.text == "第一行\n第二行" })!
         model.moveObject(two,from:1,by:1,document:model.document)
         try check(model.slidePlan.pages.last!.contains(where:{ $0.text == "第一行\n第二行" }) && model.draft.hasSuffix("文\n\n第一行\n第二行"),"move a two-line paragraph")
-        print("OK · dual editing, Unicode, CRLF, list, stale document, multi-image flow, free image and text placement, moving between slides, bold, italic, numbering, style sizes, several pictures per slide, automatic rebuild, save, reopen, DOCX, PPTX readback, new slide, Word marks, headings 3–6, tables, page breaks, multi-line paragraphs")
+        // Formatting commands write Markdown CAN WORD reads; each toggles back off.
+        model.draft = "# 甲\n\n文字"
+        func select(_ word: String) { model.selection = (model.draft as NSString).range(of: word) }
+        select("文字"); model.toggleInline("~~")
+        try check(model.draft.hasSuffix("~~文字~~") && model.slidePlan.pages[0][1].runs.first?.strike == true,"strikethrough")
+        model.toggleInline("~~")
+        try check(model.draft.hasSuffix("\n文字"),"strikethrough off")
+        select("文字"); model.toggleWrap("<u>","</u>")
+        try check(model.slidePlan.pages[0][1].runs.first?.underline == true,"underline")
+        model.toggleWrap("<u>","</u>")
+        select("文字"); model.toggleScript("sup"); model.toggleScript("sub")
+        try check(model.draft.hasSuffix("<sub>文字</sub>") && model.slidePlan.pages[0][1].runs.first?.sub == true,"subscript replaces superscript")
+        model.toggleScript("sub")
+        select("文字"); model.setColor("A24930"); model.setColor("466890")
+        try check(model.draft.hasSuffix("<span style=\"color:#466890\">文字</span>") && model.slidePlan.pages[0][1].runs.first?.color == 0x466890,"recolour without nesting")
+        model.setColor(nil)
+        try check(model.draft.hasSuffix("\n文字"),"remove colour")
+        select("文字"); model.toggleLink()
+        try check(model.draft.hasSuffix("[文字](https://)") && (model.draft as NSString).substring(with: model.selection) == "https://","link ready for its address")
+        model.selection = (model.draft as NSString).range(of: "[文字](https://)"); model.toggleLink()
+        try check(model.draft.hasSuffix("\n文字"),"link off")
+        // The Word view gets where the marks sit, so it styles what Word and the slides show.
+        model.draft = "# 甲\n\n有 **粗** 字"
+        let marked = model.slidePlan.pages[0][1]
+        let bold = marked.marks.first(where:{ $0.style.bold })!
+        try check((marked.text as NSString).substring(with: NSRange(location: bold.at, length: bold.len)) == "粗","marks for the Word view")
+        print("OK · dual editing, Unicode, CRLF, list, stale document, multi-image flow, free image and text placement, moving between slides, bold, italic, numbering, style sizes, several pictures per slide, automatic rebuild, save, reopen, DOCX, PPTX readback, new slide, Word marks, headings 3–6, tables, page breaks, multi-line paragraphs, strikethrough, underline, scripts, colour, links, Word view marks")
     }
 }

@@ -16,6 +16,19 @@ struct FormatBar: View {
                 // Shortcuts live in the 格式 menu so they work in every view and text field.
                 Button { model.toggleInline("**") } label: { Image(systemName: "bold") }.help("粗體（⌘B）· 未選取時套用整段")
                 Button { model.toggleInline("*") } label: { Image(systemName: "italic") }.help("斜體（⌘I）· 未選取時套用整段")
+                Button { model.toggleWrap("<u>", "</u>") } label: { Image(systemName: "underline") }.help("底線（⌘U）")
+                Button { model.toggleInline("~~") } label: { Image(systemName: "strikethrough") }.help("刪除線（⇧⌘X）")
+                Button { model.toggleScript("sup") } label: { Image(systemName: "textformat.superscript") }.help("上標（⌃⌘=）")
+                Button { model.toggleScript("sub") } label: { Image(systemName: "textformat.subscript") }.help("下標（⌃⌘-）")
+                Button { model.toggleLink() } label: { Image(systemName: "link") }.help("連結（⌘K）· 再按一次取消")
+                Menu {
+                    ForEach(textColors, id: \.1) { name, hex in
+                        Button { model.setColor(hex) } label: { Label(name, systemImage: "circle.fill") }
+                    }
+                    Divider()
+                    Button("移除顏色") { model.setColor(nil) }
+                } label: { Image(systemName: "paintpalette") }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("文字顏色")
                 rule.frame(width: 1, height: 18)
                 size("標題", 0)
                 size("小標", 1)
@@ -37,3 +50,8 @@ struct FormatBar: View {
         }
     }
 }
+
+/// The deck theme's accents (create.rs theme), so coloured text matches the slides.
+let textColors: [(String, String)] = [
+    ("墨綠", "165044"), ("赭紅", "A24930"), ("藍", "466890"), ("紫", "624183"), ("橄欖", "6D7A3A"), ("土黃", "A77733")
+]

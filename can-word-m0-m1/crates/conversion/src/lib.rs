@@ -333,6 +333,41 @@ pub fn numbered(line: &str) -> Option<(u32, usize)> {
     Some((line[..digits].parse().ok()?, digits + 2))
 }
 
+/// Where formatted text sits in the source, in UTF-16 units from the block's start, so the Word
+/// view can style the Markdown it shows. Characters of the block outside every mark are syntax.
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct Mark {
+    pub at: usize,
+    pub len: usize,
+    #[serde(flatten)]
+    pub style: Span,
+}
+
+/// The marks of one paragraph of inline Markdown; empty when Word reads it as literal text.
+pub fn marks(text: &str) -> Vec<Mark> {
+    let Some(pieces) = can_format::inline_marks(text) else {
+        return Vec::new();
+    };
+    pieces
+        .into_iter()
+        .map(|(range, m, link)| Mark {
+            at: text[..range.start].encode_utf16().count(),
+            len: text[range].encode_utf16().count(),
+            style: Span {
+                text: String::new(),
+                bold: m.bold,
+                italic: m.italic,
+                strike: m.strike,
+                underline: m.underline,
+                sup: m.superscript,
+                sub: m.subscript,
+                color: m.color_rgb,
+                link,
+            },
+        })
+        .collect()
+}
+
 /// A picture: Markdown `![alt](path)` or a Word `::image[alt]{src=…}` directive.
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct Picture {
@@ -368,6 +403,10 @@ pub struct Block<'a> {
     /// Table cells as runs; the first row is the header.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub cells: Vec<Vec<Vec<Span>>>,
+    /// Where the formatted text sits in `text`, for styling the Markdown in the Word view.
+    /// Empty for plain text and for text Word reads literally.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub marks: Vec<Mark>,
     /// Shown on the slide but changed only in Word: tables and Word image directives.
     #[serde(skip_serializing_if = "no")]
     pub fixed: bool,
@@ -633,6 +672,7 @@ impl<'a> Builder<'a> {
             level: 0,
             spans: Vec::new(),
             cells: Vec::new(),
+            marks: Vec::new(),
             fixed: false,
             picture: None,
             weight: 0,
@@ -640,6 +680,10 @@ impl<'a> Builder<'a> {
         if role != "image" && role != "table" {
             b.spans = spans(text);
             b.weight = b.spans.iter().map(|s| weigh(&s.text)).sum();
+            // Plain text needs no marks: one unmarked span that is the text itself.
+            if b.spans != [Span::plain(text)] {
+                b.marks = marks(text);
+            }
         }
         if let Some(rect) = place {
             (b.x, b.y, b.width, b.height) = inside(rect).into();
@@ -702,6 +746,7 @@ impl<'a> Builder<'a> {
         let mut b = self.block(first.0, 0, last.1, "body");
         if literal {
             b.spans = vec![Span::plain(b.text)];
+            b.marks.clear();
         }
         if run.len() > 1 && !fits_alone(&b) {
             for &(from, end) in run {
@@ -1122,6 +1167,22 @@ mod tests {
             let text = String::from_utf16(&units[b.start..b.start + b.length]).unwrap();
             assert_eq!(text, b.text);
         }
+    }
+    #[test]
+    fn marks_locate_formatted_text_in_the_source() {
+        let src = "甲 **粗** [連](https://a.b) \\*";
+        let m = marks(src);
+        let units: Vec<u16> = src.encode_utf16().collect();
+        let at = |mark: &Mark| String::from_utf16(&units[mark.at..mark.at + mark.len]).unwrap();
+        let bold = m.iter().find(|x| x.style.bold).unwrap();
+        assert_eq!(at(bold), "粗");
+        let link = m.iter().find(|x| x.style.link.is_some()).unwrap();
+        assert_eq!(at(link), "連");
+        // The escape's backslash is syntax; the star is text.
+        assert_eq!(at(m.last().unwrap()), "*");
+        let p = plan("# T\n\n純文字\n\n有 ~~刪~~\n");
+        assert!(p.pages[0][1].marks.is_empty());
+        assert_eq!(p.pages[0][2].marks.len(), 2);
     }
     #[test]
     fn markup_inverts_spans() {
