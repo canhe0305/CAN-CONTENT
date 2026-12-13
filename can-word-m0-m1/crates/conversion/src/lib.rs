@@ -1240,9 +1240,18 @@ mod tests {
         assert_eq!(p.pages.len(), 2);
         assert_eq!(p.pages.iter().flatten().count(), 3);
         assert!(p.warning.is_none());
-        // Word cannot export a quote: shown as written, and the reason names the line.
+        // A quotation is a Word quote: its text, without `>`.
         let p = plan("# A\n\n> 引文\n");
-        assert_eq!(p.pages[0][1].text, "> 引文");
+        assert_eq!((p.pages[0][1].role, p.pages[0][1].text), ("quote", "引文"));
+        assert!(p.warning.is_none());
+        // Footnotes and contents stay in Word; the reference shows raised on the slide.
+        let p = plan("# A\n\n::toc\n\n正文[^1]\n\n[^1]: 註\n");
+        assert_eq!(p.pages[0].len(), 2);
+        assert!(p.pages[0][1].spans.iter().any(|s| s.sup && s.text == "1"));
+        assert!(p.warning.is_none());
+        // A list inside a quote Word cannot export: shown as written, and the reason names the line.
+        let p = plan("# A\n\n> - 引文\n");
+        assert_eq!(p.pages[0][1].text, "> - 引文");
         assert!(p.warning.unwrap().starts_with("第 3 行"));
         // Word cannot read it: still previewed, with the reason.
         let p = plan("<!-- can:id=x -->\n");

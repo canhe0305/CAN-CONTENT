@@ -245,7 +245,7 @@ fn invalid_sources_and_unsafe_assets_are_rejected() {
         "![](assets/../private.png)",
         "![](https://example.org/a.jpg)",
         "![](assets/missing.png)",
-        "> 引文",
+        "> - 引文",
         "~~~\n## fake\n~~~",
         "---\nkey: value\n---",
     ] {

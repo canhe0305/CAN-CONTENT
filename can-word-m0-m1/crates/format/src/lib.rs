@@ -632,15 +632,64 @@ pub fn inline_content(text: &str) -> Option<Vec<Inline>> {
     if extensions::has_inline_directive(text) {
         return None;
     }
-    let events: Vec<_> = markdown_parser(text).collect();
-    match (events.first(), events.last()) {
-        (Some(Event::Start(Tag::Paragraph)), Some(Event::End(TagEnd::Paragraph)))
-            if events.len() >= 2 =>
-        {
-            inlines(&events[1..events.len() - 1])
+    let source = with_notes(text);
+    let events: Vec<_> = paragraph_only(markdown_parser(&source).into_offset_iter(), text.len())?
+        .into_iter()
+        .map(|(event, _)| event)
+        .collect();
+    inlines(&events[1..events.len() - 1])
+}
+
+/// A paragraph read alone still knows its footnotes: Markdown links `[^label]` only to a
+/// defined note, so each label gets a placeholder definition after the text.
+fn with_notes(text: &str) -> String {
+    let mut out = text.to_owned();
+    let mut rest = text;
+    let mut seen = Vec::new();
+    while let Some(at) = rest.find("[^") {
+        rest = &rest[at + 2..];
+        let Some(end) = rest.find(']') else { break };
+        let label = &rest[..end];
+        if !label.is_empty() && !label.contains(char::is_whitespace) && !seen.contains(&label) {
+            seen.push(label);
         }
-        _ => None,
+        rest = &rest[end..];
     }
+    for label in seen {
+        out.push_str("\n\n[^");
+        out.push_str(label);
+        out.push_str("]: .");
+    }
+    out
+}
+
+/// The events of `text` if it is exactly one paragraph (placeholder notes after it ignored).
+fn paragraph_only<'a>(
+    events: pulldown_cmark::OffsetIter<'a>,
+    limit: usize,
+) -> Option<Vec<(Event<'a>, Range<usize>)>> {
+    let mut out = Vec::new();
+    let mut events = events;
+    let (first, range) = events.next()?;
+    if first != Event::Start(Tag::Paragraph) {
+        return None;
+    }
+    out.push((first, range));
+    for (event, range) in events.by_ref() {
+        let done = event == Event::End(TagEnd::Paragraph);
+        out.push((event, range));
+        if done {
+            break;
+        }
+    }
+    if out.len() < 2 || out.last()?.0 != Event::End(TagEnd::Paragraph) {
+        return None;
+    }
+    // Anything else in the text itself (a second block) is not one paragraph.
+    if events.any(|(_, range)| range.start < limit) {
+        return None;
+    }
+    Some(out)
 }
 
 /// A piece of text in the source: its bytes, its marks and its link.
@@ -655,7 +704,8 @@ pub fn inline_marks(text: &str) -> Option<Vec<MarkedText>> {
     let mut state = [0usize; 3];
     let mut styles: Vec<InlineStyle> = Vec::new();
     let mut links: Vec<String> = Vec::new();
-    for (event, range) in markdown_parser(text).into_offset_iter() {
+    let source = with_notes(text);
+    for (event, range) in paragraph_only(markdown_parser(&source).into_offset_iter(), text.len())? {
         match event {
             Event::Text(_) => {
                 let mut marks = Marks {

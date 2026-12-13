@@ -49,6 +49,10 @@ final class ContentDesktopDelegate: NSObject, NSApplicationDelegate, NSMenuItemV
     @objc private func images(){model?.chooseImages()}
     @objc private func heading1(){model?.formatParagraph("# ")}
     @objc private func heading2(){model?.formatParagraph("## ")}
+    @objc private func heading3(){model?.formatParagraph("### ")}
+    @objc private func quoteBlock(){model?.formatParagraph("> ")}
+    @objc private func footnote(){model?.insertFootnote()}
+    @objc private func contents(){model?.insertContents()}
     @objc private func bullets(){model?.formatParagraph("- ")}
     @objc private func numbers(){model?.toggleNumbered()}
     @objc private func bold(){model?.toggleInline("**")}
@@ -157,13 +161,23 @@ final class ContentDesktopDelegate: NSObject, NSApplicationDelegate, NSMenuItemV
             ("上標",#selector(superscript),"=",[.command,.control]),("下標",#selector(subscript_),"-",[.command,.control]),
             ("連結",#selector(link),"k",[.command]),
             ("主標題",#selector(heading1),"1",[.command,.option]),("小標題",#selector(heading2),"2",[.command,.option]),
+            ("三級標題",#selector(heading3),"3",[.command,.option]),("引用區塊",#selector(quoteBlock),"q",[.command,.option]),
             ("項目符號",#selector(bullets),"8",[.command,.shift]),("編號清單",#selector(numbers),"7",[.command,.shift]),
-            ("放大正文",#selector(bigger),"+",[.command]),("縮小正文",#selector(smaller),"-",[.command])]
+            ("放大正文",#selector(bigger),"+",[.command]),("縮小正文",#selector(smaller),"-",[.command]),
+            ("插入註腳",#selector(footnote),"f",[.command,.option]),("插入目錄",#selector(contents),"",[])]
         for (i,(title,selector,key,mods)) in formats.enumerated() {
-            if i == 2 || i == 7 || i == 11 { format.addItem(.separator()) }
+            if i == 2 || i == 7 || i == 13 || i == 15 { format.addItem(.separator()) }
             let item=format.addItem(withTitle:title,action:selector,keyEquivalent:key)
             item.keyEquivalentModifierMask=mods
             item.target=self
+        }
+        // Find and replace: the editor's own find bar (⌘F, ⌥⌘R, ⌘G, ⇧⌘G).
+        edit.addItem(.separator())
+        for (t,tag,k,mods) in [("尋找…",1,"f",NSEvent.ModifierFlags.command),("尋找並取代…",12,"r",[.command,.option]),
+                               ("找下一個",2,"g",.command),("找上一個",3,"g",[.command,.shift])] {
+            let item=edit.addItem(withTitle:t,action:#selector(NSResponder.performTextFinderAction(_:)),keyEquivalent:k)
+            item.tag=tag
+            item.keyEquivalentModifierMask=mods
         }
         let view=menu("顯示")
         for (i,layout) in PaneLayout.allCases.enumerated() {

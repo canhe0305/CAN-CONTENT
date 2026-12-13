@@ -174,4 +174,36 @@ extension DemoWorkspace {
         draft = text
         selection = NSRange(location: min(selection.location, draft.utf16.count), length: 0)
     }
+
+    /// A footnote at the caret, numbered after the last one; its text goes at the end of the
+    /// document, where the caret moves so it can be typed, as in Word.
+    func insertFootnote() {
+        guard canWrite, NSMaxRange(selection) <= draft.utf16.count else { return }
+        let used = (try? NSRegularExpression(pattern: "\\[\\^(\\d+)\\]"))?
+            .matches(in: draft, range: NSRange(location: 0, length: draft.utf16.count))
+            .compactMap { Int((draft as NSString).substring(with: $0.range(at: 1))) } ?? []
+        let n = (used.max() ?? 0) + 1
+        let at = NSMaxRange(selection)
+        var text = (draft as NSString).replacingCharacters(in: NSRange(location: at, length: 0), with: "[^\(n)]")
+        let trimmed = text.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
+        let tail = "\n\n[^\(n)]: "
+        text = trimmed + tail
+        draft = text
+        selection = NSRange(location: draft.utf16.count, length: 0)
+        formatEpoch += 1
+        message = "已插入註腳 \(n) · 在文件末尾輸入註腳內容"
+    }
+
+    /// A table of contents (headings 1–3) as its own block at the caret's paragraph.
+    func insertContents() {
+        guard canWrite, selection.location <= draft.utf16.count else { return }
+        let source = draft as NSString
+        let line = source.lineRange(for: NSRange(location: selection.location, length: 0))
+        let before = source.substring(to: line.location)
+        let block = (line.location == 0 || before.hasSuffix("\n\n") ? "" : "\n") + "::toc\n\n"
+        draft = source.replacingCharacters(in: NSRange(location: line.location, length: 0), with: block)
+        selection = NSRange(location: line.location + block.utf16.count, length: 0)
+        formatEpoch += 1
+        message = "已插入目錄 · 匯出 Word 時自動更新頁碼"
+    }
 }

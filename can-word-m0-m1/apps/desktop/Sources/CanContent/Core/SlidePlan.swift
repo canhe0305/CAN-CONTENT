@@ -318,7 +318,7 @@ extension DemoWorkspace {
         let line = source.lineRange(for: NSRange(location: selection.location, length: 0))
         let value = source.substring(with: line)
         guard !value.hasPrefix("![") else { return }
-        let old = ["## ", "# ", "- "].first(where: { value.hasPrefix($0) }) ?? Self.numberPrefix(value) ?? ""
+        let old = ["### ", "## ", "# ", "- ", "> "].first(where: { value.hasPrefix($0) }) ?? Self.numberPrefix(value) ?? ""
         let next = old == prefix ? "" : prefix
         let span = NSRange(location: line.location, length: old.utf16.count)
         draft = source.replacingCharacters(in: span, with: next)

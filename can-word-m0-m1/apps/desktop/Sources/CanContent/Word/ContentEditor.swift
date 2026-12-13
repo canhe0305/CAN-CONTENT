@@ -37,6 +37,8 @@ struct ContentEditor: NSViewRepresentable {
         view.drawsBackground = false
         view.isRichText = false
         view.allowsUndo = false
+        view.usesFindBar = true
+        view.isIncrementalSearchingEnabled = true
         view.isAutomaticQuoteSubstitutionEnabled = false
         view.isAutomaticDashSubstitutionEnabled = false
         view.isAutomaticTextReplacementEnabled = false
@@ -325,6 +327,8 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
     }
 
     var figures: [(NSRange, String)] = []
+    private var quotes: [NSRange] = []
+    private var contents: [(NSRange, [(level: Int, text: String)])] = []
 
     /// Replace the differing middle of the text, keeping the rest of the layout.
     func replace(with text: String) {
@@ -363,6 +367,10 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
             .paragraphStyle: paragraph
         ]
         figures.removeAll(keepingCapacity: true)
+        quotes.removeAll(keepingCapacity: true)
+        contents.removeAll(keepingCapacity: true)
+        let headings = plan.pages.joined().filter { $0.length > 0 && ($0.heading || ($0.role == "h3" && $0.level <= 3)) }
+            .map { (level: $0.role == "h1" ? 1 : $0.role == "h2" ? 2 : 3, text: $0.runs.map(\.text).joined()) }
         storage.beginEditing()
         storage.setAttributes(attributes, range: limit)
         for page in plan.pages {
@@ -395,6 +403,16 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
                         storage.addAttribute(.font, value: NSFont.systemFont(ofSize: size, weight: .semibold),
                                              range: NSRange(location: b.start, length: b.length))
                     }
+                } else if b.role == "quote" {
+                    // A quotation: indented, quieter, its `>` hidden; a rule is drawn at its left.
+                    let line = text.lineRange(for: NSRange(location: b.source, length: 0))
+                    let indent = NSMutableParagraphStyle()
+                    indent.lineSpacing = 7
+                    indent.firstLineHeadIndent = 28
+                    indent.headIndent = 28
+                    storage.addAttributes([.paragraphStyle: indent, .foregroundColor: NSColor.secondaryLabelColor], range: line)
+                    storage.addAttribute(.canHide, value: true, range: NSRange(location: b.source, length: b.start - b.source))
+                    quotes.append(line)
                 } else if b.role == "image", b.imagePath != nil {
                     let span = NSRange(location: b.start, length: b.length)
                     let style = NSMutableParagraphStyle()
@@ -409,10 +427,35 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
             }
         }
         // The style line is settings, not prose.
+        // Quotations and contents outside the restyled range still need drawing.
+        var scan = 0
+        while scan < text.length {
+            let line = text.lineRange(for: NSRange(location: scan, length: 0))
+            if text.substring(with: line).trimmingCharacters(in: .whitespacesAndNewlines) == "::toc" { contents.append((line, headings)) }
+            scan = NSMaxRange(line)
+        }
         var at = limit.location
         while at < NSMaxRange(limit) {
             let line = text.lineRange(for: NSRange(location: at, length: 0))
             let value = text.substring(with: line)
+            let body = value.trimmingCharacters(in: .newlines).utf16.count
+            if value.trimmingCharacters(in: .whitespacesAndNewlines) == "::toc" {
+                // The contents are drawn under this line; the directive itself recedes.
+                let room = NSMutableParagraphStyle()
+                room.paragraphSpacing = CGFloat(max(1, headings.count)) * 24 + 34
+                storage.addAttributes([.foregroundColor: NSColor.tertiaryLabelColor, .font: NSFont.systemFont(ofSize: 10),
+                                       .paragraphStyle: room, .canHide: true], range: NSRange(location: line.location, length: body))
+            } else if value.hasPrefix("[^"), let close = value.range(of: "]:") {
+                // A footnote's text: small, its label raised, the brackets hidden.
+                let label = value.utf16.distance(from: value.utf16.startIndex, to: close.lowerBound.samePosition(in: value.utf16)!)
+                let note = NSMutableParagraphStyle()
+                note.lineSpacing = 3
+                storage.addAttributes([.font: NSFont.systemFont(ofSize: max(10, bodySize * 0.78)), .foregroundColor: NSColor.secondaryLabelColor,
+                                       .paragraphStyle: note], range: NSRange(location: line.location, length: body))
+                storage.addAttribute(.canHide, value: true, range: NSRange(location: line.location, length: 2))
+                storage.addAttributes([.baselineOffset: 4, .font: NSFont.systemFont(ofSize: 9)], range: NSRange(location: line.location + 2, length: max(0, label - 2)))
+                storage.addAttribute(.canHide, value: true, range: NSRange(location: line.location + label, length: 2))
+            }
             if value.hasPrefix("<!-- can:style ") || value.trimmingCharacters(in: .whitespacesAndNewlines) == "<!-- can:page -->" {
                 // Settings and slide breaks: hidden, and the line itself nearly closed.
                 storage.addAttributes([.foregroundColor: NSColor.tertiaryLabelColor, .font: NSFont.systemFont(ofSize: 2)], range: line)
@@ -475,6 +518,7 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
+        drawQuotesAndContents(dirtyRect)
         guard !figures.isEmpty, !hasMarkedText(), let layoutManager, let textContainer else { return }
         for (span,path) in figures where NSMaxRange(span) <= (textStorage?.length ?? 0) {
             let glyphs = layoutManager.glyphRange(forCharacterRange: span, actualCharacterRange: nil)
@@ -536,5 +580,40 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
         let block=DemoWorkspace.imageBlock(tags,before:String(string[..<pos].suffix(1)),after:String(string[pos...].prefix(1)))
         insertText(block,replacementRange:range)
         workspace?.message="已插入圖片 · ⌘S 儲存至文稿"
+    }
+}
+
+private extension DropEditor {
+    /// The rule at a quotation's left, and the table of contents under each `::toc`.
+    func drawQuotesAndContents(_ dirty: NSRect) {
+        guard let layoutManager, let textContainer, let length = textStorage?.length else { return }
+        let origin = textContainerOrigin
+        NSColor(srgbRed: 0.21, green: 0.36, blue: 0.29, alpha: 0.45).setFill()
+        for line in quotes where NSMaxRange(line) <= length {
+            let glyphs = layoutManager.glyphRange(forCharacterRange: line, actualCharacterRange: nil)
+            let box = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
+            let bar = NSRect(x: origin.x + 10, y: origin.y + box.minY + 2, width: 3, height: max(10, box.height - 9))
+            if bar.intersects(dirty) { bar.fill() }
+        }
+        for (line, entries) in contents where NSMaxRange(line) <= length {
+            let glyphs = layoutManager.glyphRange(forCharacterRange: line, actualCharacterRange: nil)
+            let box = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
+            var y = origin.y + box.minY + 4
+            guard y < dirty.maxY, y + CGFloat(entries.count) * 24 + 40 > dirty.minY else { continue }
+            NSAttributedString(string: "目錄", attributes: [.font: NSFont.systemFont(ofSize: 18, weight: .semibold),
+                                                          .foregroundColor: NSColor.labelColor]).draw(at: NSPoint(x: origin.x, y: y))
+            y += 32
+            if entries.isEmpty {
+                NSAttributedString(string: "加上標題後，目錄會列在這裡", attributes: [.font: NSFont.systemFont(ofSize: 13),
+                                                                            .foregroundColor: NSColor.tertiaryLabelColor]).draw(at: NSPoint(x: origin.x, y: y))
+            }
+            for entry in entries {
+                let size: CGFloat = entry.level == 1 ? 15 : 14
+                NSAttributedString(string: entry.text, attributes: [.font: NSFont.systemFont(ofSize: size, weight: entry.level == 1 ? .medium : .regular),
+                                                                   .foregroundColor: NSColor.labelColor])
+                    .draw(at: NSPoint(x: origin.x + CGFloat(entry.level - 1) * 22, y: y))
+                y += 24
+            }
+        }
     }
 }

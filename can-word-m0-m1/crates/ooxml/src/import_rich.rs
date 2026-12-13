@@ -673,8 +673,27 @@ impl Package {
         let mut image_counter: usize = 0;
         let mut blocks: Vec<String> = Vec::new();
         let mut used_footnote_ids: Vec<String> = Vec::new();
+        let mut toc_heading_before = false;
 
+        // A table of contents is generated: read back as `::toc`, its entries and heading skipped.
+        let mut toc_depth = 0usize;
         for node in doc_body.children().filter(Node::is_element) {
+            if node.has_tag_name((W, "p")) && (toc_depth > 0 || toc_starts(node)) {
+                if toc_depth == 0 {
+                    if toc_heading_before {
+                        blocks.pop();
+                    }
+                    blocks.push("::toc".to_owned());
+                }
+                toc_depth = field_depth(node, toc_depth);
+                toc_heading_before = false;
+                continue;
+            }
+            toc_heading_before = node.has_tag_name((W, "p")) && paragraph_style(node).is_some_and(|s| s.eq_ignore_ascii_case("TOCHeading"));
+            if node.has_tag_name((W, "sdt")) && is_toc_part(node) {
+                blocks.push("::toc".to_owned());
+                continue;
+            }
             if node.has_tag_name((W, "p")) {
                 extract_paragraph(
                     self,
@@ -1275,6 +1294,44 @@ fn parse_numbering_kinds(package: &Package) -> HashMap<String, bool> {
 }
 
 #[allow(clippy::too_many_arguments)]
+fn paragraph_style<'a>(para: Node<'a, '_>) -> Option<&'a str> {
+    para.children()
+        .find(|n| n.is_element() && n.has_tag_name((W, "pPr")))?
+        .children()
+        .find(|n| n.is_element() && n.has_tag_name((W, "pStyle")))?
+        .attribute((W, "val"))
+}
+
+/// Whether a paragraph begins a TOC field.
+fn toc_starts(para: Node<'_, '_>) -> bool {
+    para.descendants()
+        .filter(|n| n.has_tag_name((W, "instrText")))
+        .any(|n| n.text().unwrap_or("").trim_start().starts_with("TOC"))
+        || para
+            .descendants()
+            .filter(|n| n.has_tag_name((W, "fldSimple")))
+            .any(|n| n.attribute((W, "instr")).unwrap_or("").trim_start().starts_with("TOC"))
+}
+
+/// Open fields after this paragraph, counting its begins and ends (entries nest PAGEREF fields).
+fn field_depth(para: Node<'_, '_>, mut depth: usize) -> usize {
+    for n in para.descendants().filter(|n| n.has_tag_name((W, "fldChar"))) {
+        match n.attribute((W, "fldCharType")) {
+            Some("begin") => depth += 1,
+            Some("end") => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    depth
+}
+
+/// A content control holding Word's table of contents.
+fn is_toc_part(sdt: Node<'_, '_>) -> bool {
+    sdt.descendants()
+        .filter(|n| n.has_tag_name((W, "docPartGallery")))
+        .any(|n| n.attribute((W, "val")) == Some("Table of Contents"))
+}
+
 fn extract_paragraph(
     package: &Package,
     para: Node<'_, '_>,
@@ -1306,6 +1363,12 @@ fn extract_paragraph(
         .and_then(|n| n.attribute((W, "val")));
 
     let (mut resolved_ppr, mut base_rpr, mut role) = sheet.resolve_chain(style_id);
+    // A quotation's look (indent, italic, grey) belongs to the role, which `>` already says.
+    if matches!(role, ParagraphRole::Quote) {
+        let (ppr, rpr, _) = sheet.resolve_chain(None);
+        resolved_ppr = ppr;
+        base_rpr = rpr;
+    }
 
     let mut list_num_id: Option<String> = None;
     let mut section_break_after = false;
@@ -1711,7 +1774,7 @@ fn collect_run(
                 if !used_footnote_ids.iter().any(|existing| existing == fid) {
                     used_footnote_ids.push(fid.to_owned());
                 }
-                buf.push_raw(format!("<sup>[{fid}]</sup>"));
+                buf.push_raw(format!("[^{fid}]"));
             }
         } else if child.has_tag_name((W, "drawing")) || child.has_tag_name((W, "pict")) {
             if let Some(img_md) = extract_drawing_image(package, child, image_counter, assets) {

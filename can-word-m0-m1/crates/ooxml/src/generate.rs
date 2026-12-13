@@ -510,7 +510,7 @@ impl<'a> Writer<'a> {
                 Inline::Image(image) => self.image(output, image, false)?,
                 Inline::Footnote(label) => {
                     if !self.notes.contains_key(label) {
-                        return fail(&format!("footnote [^{label}] has no text; add a line [^{label}]: …"));
+                        return fail(format!("footnote [^{label}] has no text; add a line [^{label}]: …"));
                     }
                     let id = match self.note_order.iter().position(|l| l == label) {
                         Some(at) => at + 1,

@@ -10,8 +10,10 @@ struct FormatBar: View {
             Group {
                 Button("H1") { model.formatParagraph("# ") }.help("主標題（⌥⌘1）· 開始新投影片")
                 Button("H2") { model.formatParagraph("## ") }.help("小標題（⌥⌘2）· 開始新投影片")
+                Button("H3") { model.formatParagraph("### ") }.help("三級標題（⌥⌘3）")
                 Button { model.formatParagraph("- ") } label: { Image(systemName: "list.bullet") }.help("項目符號（⇧⌘8）")
                 Button { model.toggleNumbered() } label: { Image(systemName: "list.number") }.help("編號清單（⇧⌘7）")
+                Button { model.formatParagraph("> ") } label: { Image(systemName: "text.quote") }.help("引用區塊（⌥⌘Q）")
                 rule.frame(width: 1, height: 18)
                 // Shortcuts live in the 格式 menu so they work in every view and text field.
                 Button { model.toggleInline("**") } label: { Image(systemName: "bold") }.help("粗體（⌘B）· 未選取時套用整段")
@@ -29,6 +31,9 @@ struct FormatBar: View {
                     Button("移除顏色") { model.setColor(nil) }
                 } label: { Image(systemName: "paintpalette") }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("文字顏色")
+                rule.frame(width: 1, height: 18)
+                Button { model.insertFootnote() } label: { Image(systemName: "note.text.badge.plus") }.help("插入註腳（⌥⌘F）")
+                Button { model.insertContents() } label: { Image(systemName: "list.bullet.indent") }.help("插入目錄")
                 rule.frame(width: 1, height: 18)
                 size("標題", 0)
                 size("小標", 1)

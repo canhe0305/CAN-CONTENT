@@ -93,6 +93,10 @@ fn styles(root: Element<'_>) -> Option<String> {
     let mut output = String::new();
     for style in elements(root) {
         let id = style.attribute((W, "styleId"))?;
+        // Styles CAN always writes the same way (see generate::styles); not document metadata.
+        if fixed(id) {
+            continue;
+        }
         if style.attribute((W, "type")) != Some("paragraph") || !builtin(id) {
             return None;
         }
@@ -202,6 +206,13 @@ fn enabled(node: Element<'_>) -> Option<bool> {
         Some("false" | "off" | "0") => Some(false),
         _ => None,
     }
+}
+
+fn fixed(id: &str) -> bool {
+    matches!(
+        id,
+        "Quote" | "FootnoteText" | "FootnoteReference" | "TOCHeading" | "TOC1" | "TOC2" | "TOC3"
+    )
 }
 
 fn builtin(id: &str) -> bool {

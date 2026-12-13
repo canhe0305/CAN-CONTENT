@@ -207,6 +207,23 @@ struct SlidesSmoke {
         model.pasteboard.clearContents(); model.pasteboard.setString("移 <!-- can:100,100,200,50 -->", forType: .string)
         step { model.pasteObject() }
         try check(model.draft.hasSuffix("移 <!-- can:120,120,200,50 -->"),"a placed copy lands offset")
-        print("OK · dual editing, Unicode, CRLF, list, stale document, multi-image flow, free image and text placement, moving between slides, bold, italic, numbering, style sizes, several pictures per slide, automatic rebuild, save, reopen, DOCX, PPTX readback, new slide, Word marks, headings 3–6, tables, page breaks, multi-line paragraphs, strikethrough, underline, scripts, colour, links, Word view marks, undo across views, object copy, paste and delete")
+        // Thesis commands: footnotes numbered in order, their text at the end; quotes; contents.
+        step { model.draft = "# 甲\n\n乙" }
+        model.selection = NSRange(location: model.draft.utf16.count, length: 0)
+        step { model.insertFootnote() }
+        try check(model.draft == "# 甲\n\n乙[^1]\n\n[^1]: " && model.selection.location == model.draft.utf16.count,"footnote and its text")
+        step { model.draft += "註一" }
+        model.selection = NSRange(location: 10, length: 0)
+        step { model.insertFootnote() }
+        try check(model.draft.contains("乙[^1][^2]") && model.draft.hasSuffix("[^1]: 註一\n\n[^2]: "),"second footnote numbered")
+        step { model.draft += "註二" }
+        try check(model.slidePlan.warning == nil && model.slidePlan.pages[0][1].runs.contains { $0.sup && $0.text.hasSuffix("2") },"footnotes read as Word reads them")
+        model.selection = NSRange(location: 5, length: 0)
+        step { model.formatParagraph("> ") }
+        try check(model.draft.hasPrefix("# 甲\n\n> 乙") && model.slidePlan.pages[0][1].role == "quote","quote block")
+        model.selection = NSRange(location: 5, length: 0)
+        step { model.insertContents() }
+        try check(model.draft.hasPrefix("# 甲\n\n::toc\n\n> 乙") && model.slidePlan.warning == nil,"table of contents")
+        print("OK · dual editing, Unicode, CRLF, list, stale document, multi-image flow, free image and text placement, moving between slides, bold, italic, numbering, style sizes, several pictures per slide, automatic rebuild, save, reopen, DOCX, PPTX readback, new slide, Word marks, headings 3–6, tables, page breaks, multi-line paragraphs, strikethrough, underline, scripts, colour, links, Word view marks, undo across views, object copy, paste and delete, footnotes, quotes, contents")
     }
 }
