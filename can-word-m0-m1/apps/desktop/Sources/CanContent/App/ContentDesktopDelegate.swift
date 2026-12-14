@@ -96,6 +96,10 @@ final class ContentDesktopDelegate: NSObject, NSApplicationDelegate, NSMenuItemV
     @objc private func link(){model?.toggleLink()}
     @objc private func bigger(){model?.changeSize(2,by:1)}
     @objc private func smaller(){model?.changeSize(2,by:-1)}
+    @objc private func toggleSnap(_ item:NSMenuItem){
+        PaneChoice.shared.snap.toggle()
+        item.state=PaneChoice.shared.snap ? .on : .off
+    }
     @objc private func showView(_ item:NSMenuItem){
         PaneChoice.shared.layout = PaneLayout.allCases[item.tag]
     }
@@ -276,6 +280,9 @@ final class ContentDesktopDelegate: NSObject, NSApplicationDelegate, NSMenuItemV
         let outline=view.addItem(withTitle:"顯示或隱藏大綱",action:#selector(toggleOutline),keyEquivalent:"o")
         outline.keyEquivalentModifierMask=[.command,.option]
         outline.target=self
+        let snap=view.addItem(withTitle:"滑桿吸附",action:#selector(toggleSnap(_:)),keyEquivalent:"")
+        snap.target=self
+        snap.state=PaneChoice.shared.snap ? .on : .off
         let windows=menu("視窗")
         windows.addItem(withTitle:"最小化",action:#selector(NSWindow.performMiniaturize(_:)),keyEquivalent:"m")
         windows.addItem(withTitle:"縮放",action:#selector(NSWindow.performZoom(_:)),keyEquivalent:"")

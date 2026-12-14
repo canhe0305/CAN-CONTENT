@@ -21,6 +21,11 @@ import Observation
     var split: Double {
         didSet { if split != oldValue { save("CANContentSplit", split) } }
     }
+    /// Whether the W────S slider and the strip pull to the ends and to 30, 50 and 70 (顯示 › 滑桿吸附).
+    /// Off, the edge stays where it is let go, and only the very end shows one form alone.
+    @ObservationIgnored var snap: Bool {
+        didSet { if snap != oldValue { save("CANContentSnap", snap) } }
+    }
     /// `layout`, read without being watched: for a view that must not be updated when it changes
     /// (the Word editor waits behind the Slides view and catches up in its own turn).
     @ObservationIgnored private(set) var layoutNow: PaneLayout
@@ -34,6 +39,7 @@ import Observation
         self.layout = layout
         layoutNow = layout
         split = defaults.object(forKey: "CANContentSplit") as? Double ?? 0.48
+        snap = defaults.object(forKey: "CANContentSnap") as? Bool ?? true
     }
 
     nonisolated private static let writer = DispatchQueue(label: "app.can.content.preferences", qos: .utility)

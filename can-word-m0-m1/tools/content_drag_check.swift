@@ -415,6 +415,16 @@ let S: String = {
             }
             exit(0)
         }
+        do {
+            // 滑桿吸附 off: nothing pulled, only the very end shows one form; on again for the drags.
+            PaneChoice.shared.snap = false
+            expect(FormSlider.settle(0.33) == 0.33 && FormSlider.settle(0.52) == 0.52 && FormSlider.settle(0.93) == 0.8
+                   && FormSlider.settle(0.999) == 1 && FormSlider.settle(0.06) == 0.2 && FormSlider.settle(0.001) == 0,
+                   "without snapping the edge stays where it is let go (0.33 → \(FormSlider.settle(0.33)), 0.93 → \(FormSlider.settle(0.93)))")
+            PaneChoice.shared.snap = true
+            expect(FormSlider.settle(0.33) == 0.3 && FormSlider.settle(0.93) == 1 && FormSlider.settle(0.06) == 0,
+                   "with snapping the slider pulls to 30 and to the ends")
+        }
         if ProcessInfo.processInfo.environment["WAKE_COST"] != nil {
             // Each card in sight made the card that edits, as the pointer coming onto it does, then
             // put back, and again: the frame it takes, drawing included.

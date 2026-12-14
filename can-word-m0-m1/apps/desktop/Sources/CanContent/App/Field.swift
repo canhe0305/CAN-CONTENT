@@ -405,7 +405,7 @@ final class Still: CALayer {
 
 /// W────S: one slider for which form is shown and how the width is shared. At the W end only Word,
 /// at the S end only Slides, anywhere between both, Word taking more the nearer the knob is to W.
-/// It stops at the ends, 30, 50 and 70; ⌘1–3 still jump to Word, 兩者 and Slides.
+/// It stops at the ends, 30, 50 and 70, unless 滑桿吸附 is off; ⌘1–3 still jump to Word, 兩者 and Slides.
 struct FormSlider: View {
     @Binding var layout: PaneLayout
     /// Word's share of the width in 兩者.
@@ -423,10 +423,14 @@ struct FormSlider: View {
     }
 
     /// Word's share, as the panes will take it: 1 or 0 near the ends, else 20–80%, pulled to 30, 50, 70.
+    /// Without snapping (`PaneChoice.snap` off): only the very end, and nothing pulled.
     static func settle(_ share: Double) -> Double {
+        let snap = PaneChoice.shared.snap
+        let end = snap ? Self.end : 0.005
         if share > 1 - end { return 1 }
         if share < end { return 0 }
         var s = min(0.8, max(0.2, share))
+        guard snap else { return s }
         // On a short track the stops pull from a little further.
         for stop in [0.3, 0.5, 0.7] where abs(s - stop) < 0.04 { s = stop }
         return s
