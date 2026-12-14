@@ -1,8 +1,11 @@
-# CAN CONTENT 0.3.39 · Claude 工程交接
+# CAN CONTENT 0.3.40 · Claude 工程交接
 
-**2026-12-14 更新**　[分欄拖動最新結果](DRAG-120HZ.md) 取代下方拖動計畫。分欄已交給 AppKit 管理。三輪均未過 120 Hz 門檻，尚未發版。
+**2026-12-14 晚 · 0.3.40 已發版**　[分欄拖動最新結果](DRAG-120HZ.md) 取代下方拖動計畫。
+- 投影片卡片平常由 AppKit 畫成靜態卡片，指標移上去才換成可編輯卡片，兩者逐像素一致。
+- 放開時最長等待由 18–33 ms 降到 9–14 ms，還沒全部低於 8.3 ms；剩下的卡點見 DRAG-120HZ.md。
+- 0.3.39 有本地標籤 `can-content-0.3.39`，可隨時退回。
 
-2026-12-13 ｜ macOS arm64，build 42 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
+2026-12-14 ｜ macOS arm64，build 43 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
 
 **先確認工作目錄。** 這是 CAN-WORD 倉庫的獨立 Git worktree。正式開發入口是下方目錄。不要在相鄰的 CAN-WORD/main 或舊 M2 工作樹上改本版本。M3.1 是分支名，目前功能進度是 M3.5。從本機工作樹繼續，未推送到遠端。
 
@@ -98,7 +101,7 @@ cmp "$demo/new.pptx" "$demo/copy.pptx"
 cat "$demo/readback/document.md"
 ```
 
-無需 Office、模型、API 金鑰或 HUB。未修改的 PPTX 往返應位元組一致。需要開啟視窗時執行 `open "/Applications/CAN CONTENT.app"`。⌘N 新建、⌘O 匯入、⇧⌘I 插圖、⌘S 儲存版本、⌘E 匯出 PPTX。選「匯出」亦可取得 DOCX 或 Markdown 與附件。安裝包位於本機工程的 `target/current/CAN-CONTENT-0.3.39-macOS-arm64.zip`，不在 Git 內。
+無需 Office、模型、API 金鑰或 HUB。未修改的 PPTX 往返應位元組一致。需要開啟視窗時執行 `open "/Applications/CAN CONTENT.app"`。⌘N 新建、⌘O 匯入、⇧⌘I 插圖、⌘S 儲存版本、⌘E 匯出 PPTX。選「匯出」亦可取得 DOCX 或 Markdown 與附件。安裝包位於本機工程的 `target/current/CAN-CONTENT-0.3.40-macOS-arm64.zip`，不在 Git 內。
 
 ## 2. 使用者已定的方向
 
