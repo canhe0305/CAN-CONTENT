@@ -27,6 +27,8 @@ struct ContentView: View {
     @AppStorage("CANContentOutline") private var showOutline = true
     /// The Word side's share of the 兩者 view.
     @AppStorage("CANContentSplit") private var split = 0.48
+    /// Where the edge between Word and Slides was when the strip began to move.
+    @State private var edgeFrom: CGFloat?
     /// Pages (the paper as set, scaled to the pane) or one continuous column, as the writer picks.
     @AppStorage("CANContentPaged") private var editorPaged = true
     @State private var heldWidth: CGFloat = 0
@@ -43,34 +45,38 @@ struct ContentView: View {
             HStack(spacing: 0) {
                 if showDocuments { sidebar }
                 if showOutline && layout != .slides { OutlinePane(model: model) }
-                Spectrum(model: model).frame(width: 34)
                 // One Word editor for every view, so switching never rebuilds or re-lays out the
                 // document: Word shows it as pages, 兩者 beside the slides, Slides covers it.
+                // The document strip stands where Word meets Slides: between them in 兩者, at Word's
+                // right in Word, at the slides' left in Slides. Dragged sideways it moves that edge.
                 GeometryReader { proxy in
-                    let total = proxy.size.width
+                    let strip: CGFloat = 34
+                    let total = max(0, proxy.size.width - strip)
                     // Behind Slides the editor keeps the width it had, so it is not laid out again.
                     let column = min(max(312, total * split), total - 326)
                     let left = layout == .slides ? (heldWidth > 0 ? heldWidth : total) : layout == .both ? column : total
+                    let edge = layout == .slides ? 0 : left
                     let right = layout == .slides ? total : max(0, total - left)
                     ZStack(alignment: .topLeading) {
                         Color.clear.onAppear { if layout != .slides { heldWidth = left } }
                             .onChange(of: left) { _, width in if layout != .slides { heldWidth = width } }
-                        HStack(spacing: 0) {
-                            writingPane(paged: editorPaged).frame(width: left)
-                                // Under the slides: kept, but neither drawn nor clickable.
-                                .opacity(layout == .slides ? 0 : 1)
-                                .allowsHitTesting(layout != .slides)
-                                .accessibilityHidden(layout == .slides)
-                        }
+                        writingPane(paged: editorPaged).frame(width: left)
+                            // Under the slides: kept, but neither drawn nor clickable.
+                            .opacity(layout == .slides ? 0 : 1)
+                            .allowsHitTesting(layout != .slides)
+                            .accessibilityHidden(layout == .slides)
                         // One slides view too, kept while Word is shown, so 兩者 and Slides open at once.
                         // Behind Word it keeps the Slides width, just outside the view: at no width every
                         // slide would fit in its list, and all of them would be made and measured.
                         SlidesPane(model: model)
                             .frame(width: layout == .word ? total : right, height: proxy.size.height)
-                            .offset(x: layout == .word ? total + 1 : total - right)
+                            .offset(x: layout == .word ? proxy.size.width + 1 : proxy.size.width - right)
                             .opacity(layout == .word ? 0 : 1)
                             .allowsHitTesting(layout != .word)
                             .accessibilityHidden(layout == .word)
+                        Spectrum(model: model) { dx, done in moveEdge(dx, done: done, from: edge, total: total) }
+                            .frame(width: strip, height: proxy.size.height)
+                            .offset(x: edge)
                     }
                 }
                 .overlay { FormFlash(stamp: flash, label: flashLabel) }
@@ -286,6 +292,20 @@ struct ContentView: View {
         .padding(.vertical, 22)
         .frame(width: 198)
         .background(rail)
+    }
+
+    /// The strip dragged sideways: the edge between Word and Slides follows it. Near an end only
+    /// one form is shown, as on the W────S slider.
+    private func moveEdge(_ dx: CGFloat, done: Bool, from edge: CGFloat, total: CGFloat) {
+        let start = edgeFrom ?? edge
+        if edgeFrom == nil { edgeFrom = edge }
+        if done { edgeFrom = nil }
+        let place = Double((start + dx) / max(1, total))
+        if place < FormSlider.end { if layout != .slides { layout = .slides }; return }
+        if place > 1 - FormSlider.end { if layout != .word { layout = .word }; return }
+        let share = min(0.8, max(0.2, place))
+        if abs(share - split) > 0.001 { split = share }
+        if layout != .both { layout = .both }
     }
 
     private func writingPane(paged: Bool) -> some View {

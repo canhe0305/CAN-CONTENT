@@ -100,11 +100,6 @@ struct FormSlider: View {
                 ZStack(alignment: .leading) {
                     Capsule().fill(LinearGradient(colors: [blue, leaf, pink], startPoint: .leading, endPoint: .trailing))
                         .frame(height: 6)
-                    // The stops, as dots.
-                    ForEach([0.3, 0.5, 0.7], id: \.self) { stop in
-                        Circle().fill(Color.white.opacity(0.9)).frame(width: 3, height: 3)
-                            .offset(x: width * stop - 1.5)
-                    }
                     RoundedRectangle(cornerRadius: min(corner, 8), style: .continuous)
                         .fill(formColour(layout))
                         .overlay(RoundedRectangle(cornerRadius: min(corner, 8), style: .continuous).inset(by: 3).fill(Color.white))
@@ -112,11 +107,10 @@ struct FormSlider: View {
                         .offset(x: width * place - (dragging ? 9 : 8))
                 }
                 .frame(width: width, height: proxy.size.height)
-                .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 0)
-                    .onChanged { value in dragging = true; move(to: value.location.x / max(1, width)) }
-                    .onEnded { _ in dragging = false })
-                .onTapGesture(count: 2) { layout = .both; split = 0.5 }
+                .overlay {
+                    SliderMouse(moved: { place, done in dragging = !done; move(to: place) },
+                                twice: { layout = .both; split = 0.5 })
+                }
             }
             .frame(width: Self.track, height: 22)
             Text("S").font(mono(12, .heavy)).foregroundStyle(pink).fixedSize()
@@ -205,6 +199,9 @@ struct FieldGrid: View {
 /// drag to go there.
 struct Spectrum: View {
     @Bindable var model: DemoWorkspace
+    /// Dragged sideways: how far, and whether the drag has ended. The strip is the edge between
+    /// Word and Slides, so this moves that edge.
+    var moved: (CGFloat, Bool) -> Void = { _, _ in }
 
     var body: some View {
         let plan = model.slides
@@ -216,7 +213,7 @@ struct Spectrum: View {
             .overlay { StripCaret(model: model, total: total) }
             .background(ink)
             // AppKit takes the clicks, so the first one counts even when the window is in the background.
-            .overlay { StripClicks { y, height in jump(y, height: height, total: total, blocks: blocks.map(\.1)) } }
+            .overlay { StripClicks(pressed: { y, height in jump(y, height: height, total: total, blocks: blocks.map(\.1)) }, moved: moved) }
             .accessibilityLabel("文件全貌")
     }
 
@@ -304,25 +301,81 @@ private struct StripCaret: View {
 /// Clicks and drags on the strip, as a height from its top.
 private struct StripClicks: NSViewRepresentable {
     let pressed: (CGFloat, CGFloat) -> Void
+    let moved: (CGFloat, Bool) -> Void
 
+    /// A click, or a drag up and down, goes to that place; a drag sideways moves the strip.
     final class Area: NSView {
         var pressed: ((CGFloat, CGFloat) -> Void)?
+        var moved: ((CGFloat, Bool) -> Void)?
+        private enum Drag { case undecided, jumping, moving }
+        private var drag = Drag.undecided
+        private var from = NSPoint.zero
+        /// Sideways in the window: the strip itself moves while it is dragged.
+        private var fromX: CGFloat = 0
         override var isFlipped: Bool { true }
+        override var mouseDownCanMoveWindow: Bool { false }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-        override func mouseDown(with event: NSEvent) { report(event) }
-        override func mouseDragged(with event: NSEvent) { report(event) }
-        override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
-        private func report(_ event: NSEvent) {
-            pressed?(convert(event.locationInWindow, from: nil).y, bounds.height)
+        override func mouseDown(with event: NSEvent) { from = point(event); fromX = event.locationInWindow.x; drag = .undecided }
+        override func mouseDragged(with event: NSEvent) {
+            let p = point(event), dx = event.locationInWindow.x - fromX, dy = p.y - from.y
+            if drag == .undecided {
+                if abs(dx) > 4 && abs(dx) > abs(dy) { drag = .moving; NSCursor.resizeLeftRight.push() }
+                else if abs(dy) > 3 { drag = .jumping }
+            }
+            switch drag {
+            case .moving: moved?(dx, false)
+            case .jumping: pressed?(p.y, bounds.height)
+            case .undecided: break
+            }
         }
+        override func mouseUp(with event: NSEvent) {
+            switch drag {
+            case .moving: moved?(event.locationInWindow.x - fromX, true); NSCursor.pop()
+            case .undecided: pressed?(from.y, bounds.height)
+            case .jumping: break
+            }
+            drag = .undecided
+        }
+        override func resetCursorRects() {
+            // The edges say the strip can be moved; the middle, that it can be clicked.
+            addCursorRect(bounds, cursor: .pointingHand)
+            addCursorRect(NSRect(x: 0, y: 0, width: 7, height: bounds.height), cursor: .resizeLeftRight)
+            addCursorRect(NSRect(x: bounds.width - 7, y: 0, width: 7, height: bounds.height), cursor: .resizeLeftRight)
+        }
+        private func point(_ event: NSEvent) -> NSPoint { convert(event.locationInWindow, from: nil) }
     }
 
     func makeNSView(context: Context) -> Area {
         let area = Area()
-        area.toolTip = "整份文件從上到下：黃線是標題，粉紅條紋是整段上了投影片，淺藍是濃縮成一句，藍色只留在 Word，綠圓是圖片，綠點只在投影片。點一下或拖動跳過去"
+        area.toolTip = "整份文件從上到下：黃線是標題，粉紅條紋是整段上了投影片，淺藍是濃縮成一句，藍色只留在 Word，綠圓是圖片，綠點只在投影片。點一下或上下拖動跳過去；左右拖動調整 Word 與 Slides 的寬度"
         return area
     }
-    func updateNSView(_ view: Area, context: Context) { view.pressed = pressed }
+    func updateNSView(_ view: Area, context: Context) { view.pressed = pressed; view.moved = moved }
+}
+
+/// The mouse on the view slider, taken here so a drag moves the knob and not the window (the slider
+/// sits in the title bar, where a drag would otherwise move the window).
+private struct SliderMouse: NSViewRepresentable {
+    /// Where the mouse is, 0 to 1 along the track; whether it was let go.
+    let moved: (Double, Bool) -> Void
+    let twice: () -> Void
+
+    final class Area: NSView {
+        var moved: ((Double, Bool) -> Void)?
+        var twice: (() -> Void)?
+        override var mouseDownCanMoveWindow: Bool { false }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func mouseDown(with event: NSEvent) { if event.clickCount == 2 { twice?() } else { report(event, done: false) } }
+        override func mouseDragged(with event: NSEvent) { report(event, done: false) }
+        override func mouseUp(with event: NSEvent) { if event.clickCount < 2 { report(event, done: true) } }
+        override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+        private func report(_ event: NSEvent, done: Bool) {
+            moved?(Double(convert(event.locationInWindow, from: nil).x / max(1, bounds.width)), done)
+        }
+    }
+
+    func makeNSView(context: Context) -> Area { Area() }
+    func updateNSView(_ view: Area, context: Context) { view.moved = moved; view.twice = twice }
 }
 
 /// A form appearing: a line sweeps the field and says what it became.

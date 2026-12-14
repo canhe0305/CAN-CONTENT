@@ -1,10 +1,12 @@
-# CAN CONTENT 0.3.34 · Claude 工程交接
+# CAN CONTENT 0.3.35 · Claude 工程交接
 
-2026-12-13 ｜ macOS arm64，build 37 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
+2026-12-13 ｜ macOS arm64，build 38 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
 
 **先確認工作目錄。** 這是 CAN-WORD 倉庫的獨立 Git worktree。正式開發入口是下方目錄。不要在相鄰的 CAN-WORD/main 或舊 M2 工作樹上改本版本。M3.1 是分支名，目前功能進度是 M3.5。從本機工作樹繼續，未推送到遠端。
 
 **交接瞬間。** 上次看到測試分支 draft-4bc68b24 有未儲存的兩頁文字與一張測試圖，切回原分支的操作未確認完成。使用者可能已繼續操作。開始前確認畫面，保留任何未儲存變更。原長文稿只讀開啟，測試未寫回。不要為了跑測試重啟使用者的 App 或直接操作其資料庫。以下第一組指令可在不改動草稿的情況下執行。
+
+**0.3.35 更新（2026-12-14）。** (1) **全貌條當分隔**：`Spectrum` 從最左移到 Word 與 Slides 交界（兩者時在兩欄之間，只看 Word 時在右緣，只看 Slides 時在左緣），取代原本的豎線。`StripClicks` 分辨手勢：點一下（放開時）或上下拖動跳到該處；左右拖動（橫移 > 4pt 且大於縱移）移動交界，`ContentView.moveEdge` 依位置換算 `split`（20–80%），離兩端 8% 內切成單一視圖，所以從邊緣把它拖進來就會打開另一邊。橫移用視窗座標算，因為條本身會跟著動。兩側 7pt 游標是左右箭頭。(2) **W────S 可拖**：滑桿在標題列裡，SwiftUI 的 `DragGesture` 會被視窗搶去拖動整個視窗；改由 `SliderMouse`（NSView，`mouseDownCanMoveWindow = false`）自己處理按下、拖動、放開與雙擊。拿掉 30／50／70 的點（吸附仍在）。(3) 投影片欄的工具列在窄欄時改成可左右捲動（`ViewThatFits`），不再兩邊溢出、被全貌條蓋住。離屏測試以合成滑鼠事件驗證：滑桿拖到 0.3 → 兩者 70%、拖到兩端切單一視圖、雙擊回 50%，全貌條右拖 200pt 跟著移動、拖到右緣切成 Word，點擊跳位不改版面，視窗位置都沒動。
 
 **0.3.34 更新（2026-12-14）。** 自己設計的主題、W────S 滑桿、介面不再用線。(1) **主題**（`App/Theme.swift`）：`Theme` 是 12 個用途明確的顏色（底色、面板、文字、次要文字、Word／兩者／Slides、正在進行、選取、暖／亮／冷）加底色帶形式色的比例、圓角、點格、等寬字；預設「印刷」「報紙」「螢光」「安靜」。`ThemeStore.shared` 存在 UserDefaults（`CANTheme`、`CANThemes`），換主題時 `palette` 一次算好並發 `ThemeStore.changed`，Word 編輯器據此換游標色並重排樣式。`Field.swift` 的顏色名稱（`paper`、`ink`、`pink`…）改成讀目前主題的計算屬性，其餘程式不用改。主題只管 App 外觀，不影響匯出與投影片配色。(2) **設定視窗**（⌘,，`App/Settings.swift`）：外觀（主題清單、即時縮圖預覽、每個顏色的取色器、比例與圓角滑桿、點格與等寬字開關；改預設主題會自動建立「副本」；匯入／匯出 `.cantheme` JSON，壞檔拒收）、寫作（頁面／連續、大綱）、投影片（預設大小、放映按鍵）。(3) **W────S**（`FormSlider` 取代 `FormSwitch` 與兩欄間的分隔線）：最左只看 Word，最右只看 Slides，中間是兩者，滑塊越靠 W，Word 越寬（20–80%）；30／50／70 吸附，離兩端 8% 內直接切成單一視圖；雙擊回到 50；點 W、S 字母直接切；⌘1–3 照舊。(4) **去線**：工具列、格式列、狀態列、側欄、大綱、投影片列之間的線全部拿掉，改用面板與第二面板（`paper2`）兩種明度分層；群組之間用留白；Word 頁面拿掉裁切記號，頁碼改成頁面左上角外側一塊 Word 色標籤，紙張尺寸放右上；投影片、縮圖、講者提示不再有灰框，只有目前與滑過時有顏色框。注意：格式列的底色要 `ignoresSafeAreaEdges: []`，否則沒有分隔線時它會往上蓋住工具列。
 
@@ -84,7 +86,7 @@ cmp "$demo/new.pptx" "$demo/copy.pptx"
 cat "$demo/readback/document.md"
 ```
 
-無需 Office、模型、API 金鑰或 HUB。未修改的 PPTX 往返應位元組一致。需要開啟視窗時執行 `open "/Applications/CAN CONTENT.app"`。⌘N 新建、⌘O 匯入、⇧⌘I 插圖、⌘S 儲存版本、⌘E 匯出 PPTX。選「匯出」亦可取得 DOCX 或 Markdown 與附件。安裝包位於本機工程的 `target/current/CAN-CONTENT-0.3.34-macOS-arm64.zip`，不在 Git 內。
+無需 Office、模型、API 金鑰或 HUB。未修改的 PPTX 往返應位元組一致。需要開啟視窗時執行 `open "/Applications/CAN CONTENT.app"`。⌘N 新建、⌘O 匯入、⇧⌘I 插圖、⌘S 儲存版本、⌘E 匯出 PPTX。選「匯出」亦可取得 DOCX 或 Markdown 與附件。安裝包位於本機工程的 `target/current/CAN-CONTENT-0.3.35-macOS-arm64.zip`，不在 Git 內。
 
 ## 2. 使用者已定的方向
 
