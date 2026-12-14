@@ -145,7 +145,7 @@ cargo test --locked --offline -p can-conversion
 cargo fmt --all -- --check
 cargo clippy --workspace --locked --offline --all-targets -- -D warnings
 cargo test --workspace --locked --offline --no-fail-fast
-for suite in 33 34 35; do sh tools/content_m33_smoke.sh "$suite" || break; done
+for suite in m34_smoke m35_smoke; do sh tools/content_check_build.sh "tools/content_$suite.swift" "target/$suite" && "target/$suite" || break; done
 out=$(mktemp -d /tmp/can-content-buildcheck.XXXXXXXX)
 sh tools/build_content_demo.sh "$out/CAN CONTENT.app"
 codesign --verify --deep --strict "$out/CAN CONTENT.app"
