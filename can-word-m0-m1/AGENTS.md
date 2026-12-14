@@ -1,5 +1,7 @@
 # Can.word 工程约束
 
+> CAN CONTENT（本分支的產品）的現況、修改位置、紅線與發布見倉庫根目錄的 [AGENTS.md](../AGENTS.md)。本檔是原 CAN WORD 工程的約束，CAN CONTENT 與它衝突時以根目錄 AGENTS.md 為準。
+
 本目录是现有 Can.word 工程的开发入口。先读 [v0.3 白皮书](docs/spec-v0.3/WHITEPAPER.md)、[GATES](docs/spec-v0.3/GATES.md)、[Cortex](docs/spec-v0.3/CORTEX.md) 和 [v0.1 格式、OOXML 映射及测试](docs/spec-v0.3/reference-v0.1/README.md)。v0.3 是架构与阶段验收的当前约束，工作格式仍为 can-format 0.1。v0.2 归档用于追溯。开始前查看 DEVELOPMENT.md、TASKS.md、adr/ 和用户已有改动。
 
 - 借鉴 EwokOS 最小机制与故障隔离思想。Rust 文档核心只持有一致性所需的状态、索引、版本、事务、快照和历史。格式、存储、OOXML、布局、UI、PDF、AI 和网络位于独立边界。单写者、只读快照，计算使用有版本的变更集。按需初始化，有界任务与历史，按实测决定线程或进程边界。

@@ -1,32 +1,129 @@
-# CAN CONTENT 项目入口
+# CAN CONTENT · Agent 入口
 
-先读 [Claude 交接与可执行示例](HANDOFF.md)。当前开发版本为本地分支 CAN-CONTENT-M3.1 的 0.3.50。
+這是接手 CAN CONTENT 的第一份文件：先讀這裡，再動手。2026-12-15 更新，對應 **0.3.50（build 53）**。
 
-2026-12-14 · 当前桌面版 0.3.50 只显示 Word 和 Slides 双栏，转换规则位于 can-conversion，表格暂停。[交接与限制](can-word-m0-m1/docs/can-content/M3.5.md)。用户要求每次升级验证通过后删除过时应用与安装包。保留数据和源代码，详见内层 AGENTS.md。下列旧 App 位置只作历史记录。
+CAN CONTENT 是寫論文的 macOS App：同一份文稿，左邊是 Word（分頁紙張），右邊是 Slides（由段落轉成的投影片），中間用 W────S 滑桿調整兩欄比例。一篇論文是一個 `.cantent` 套件（`content.md`、`assets/`、`history/`），預設放在 `~/Documents/CAN CONTENT/`。
 
-## 紅線（使用者定版，不可更改）
+## 一、先確認在哪裡
 
-**W────S 滑桿與全貌條的拖動，0.3.45 定版（2026-12-14）。** 以後只能修 bug 或提速，不能改它的行為與手感；要改，先問使用者。
+- 這個資料夾是 GitHub 倉庫 `canhe0305/CAN-WORD` 的一個 **Git worktree**，分支 `CAN-CONTENT-M3.1`。主 checkout 在 `~/Documents/GitHub/CAN-WORD`（`main`，原 CAN WORD 產品），不要在那裡改 CAN CONTENT。
+- 程式碼都在 `can-word-m0-m1/`；本檔、README、CLAUDE.md、HANDOFF.md、can-manifest.json 在倉庫根目錄。
+- 分支名 M3.1 是歷史，功能進度早已超過；以版本號為準。每個發布都有本地標籤 `can-content-0.3.X`，可以退回。
+- 開始前先 `git status`，保留使用者和其他工作階段的改動。
 
-- 吸附開關在選單「顯示 › 滑桿吸附」，預設打開，設定會記住。
-- 吸附關閉時：分隔線從 0 到 100 連續可拖，沒有 20/80 限制，也沒有最窄寬度；滑塊全程跟著滑鼠；只有拖到 0 或 100 才切成「只看 Slides」或「只看 Word」。
-- 吸附打開時：30、50、70 會吸附；離兩端約 8% 內切成單一檢視；欄寬限制在 20–80%，Word 至少 312 點、Slides 至少 326 點。
-- 拖動中看到的一律是真實頁面（烘焙圖層），不可改成佔位、色塊或簡化預覽。
-- 拖動中每一步主執行緒不超過 8.3 ms（120 Hz）。守門測試是 `can-word-m0-m1/tools/content_drag_check.swift`，不可放寬它的要求。
+## 二、目前到哪一步（0.3.50）
 
-## 模組（0.3.46 起，使用者要求）
+做好、已驗證的：
 
-以後的工作都是功能，而且要模組化。CAN CONTENT 分成 Kit ← Core ← Word、Slides ← Workspace（App）五個 Swift 模組，依賴只往下走、由編譯器把關；Word 與 Slides 互不依賴。新功能先決定放哪一層，跨模組的宣告標 `package`，下層需要上層時用協定或回呼。規則與表格見 [DEVELOPMENT.md](can-word-m0-m1/DEVELOPMENT.md) 的「0.3.46 模組化」。
+- **Word 欄**：分頁編輯、格式列（字體、字號、粗斜底刪、上下標、螢光、顏色、清單、縮排、對齊、行距段距）、頁首頁尾與頁碼（各自靠左／置中／靠右）、封面、註腳、題注、目錄、交互參照、大綱、表格（儲存格可帶格式）、PDF 匯出與列印。
+- **Slides 欄**：段落自動成為投影片；文字框、圖片、形狀可自由擺放；表格可在投影片上雙擊改字、選取後改顏色；講者備註；放映（講者畫面、排練）；縮圖列排序；投影片自己的對齊。
+- **兩邊同一份資料**：在任一邊改格式或文字，另一邊跟著變；投影片專用的字留在投影片。
+- **匯出**：DOCX、PPTX、Markdown（含附件）、PDF；PPTX 未修改時位元組一致回寫。
+- **W────S 滑桿與全貌條**：拖動中看到真實頁面，每一步不超過一幀（120 Hz）；吸附可開關（「顯示 › 滑桿吸附」）。
+- **投影片欄是一張圖**（0.3.49–0.3.50）：分隔線移動時，投影片內容、講者備註、卡片間距都只等比例縮放，不重新換行、不移位。
+- **主題**：介面配色可自訂，只影響 App 外觀，不影響匯出。
 
-可编译的 Cargo workspace 位于 [can-word-m0-m1/](can-word-m0-m1/)。
-进入该目录执行构建和测试。工程约束、阶段验收以及后续任务分别见
-[AGENTS.md](can-word-m0-m1/AGENTS.md)、[DEVELOPMENT.md](can-word-m0-m1/DEVELOPMENT.md) 和
-[TASKS.md](can-word-m0-m1/TASKS.md)。
+尚未完成、已知的事：
 
-## CAN CONTENT 接手
+- **正式簽名與公證**：目前是 ad-hoc 簽名，只能在本機開啟；別人從 GitHub 下載會被 Gatekeeper 擋下。需要使用者的 Apple Developer ID 憑證，做法見「六、發布」。
+- **GitHub Actions**：`.github/workflows/release.yml` 打包的是舊的 CAN WORD（`build_desktop.sh`），不是 CAN CONTENT。要用 GitHub 發 CAN CONTENT，得另寫一個工作流程。
+- **拖動檢查**偶爾有一項「偏好設定保存時機」不過（背景寫入時間），改動前就有，重跑會過；其他項目不可放寬。
+- **待辦**（使用者說不急）：批註、修訂追蹤、公式、拼字檢查等，設計寫在 [BACKLOG.md](can-word-m0-m1/docs/can-content/BACKLOG.md)。
+- 卡片很窄時投影片上的小字會很小：這是投影片的真實比例，使用者要求如此（不是 bug）。
 
-- M3.1 从 `8ba4547` 分出，继续开发请用 `~/Documents/GitHub/CAN-CONTENT-M3.1` 的 `CAN-CONTENT-M3.1` 分支，原 `CAN-CONTENT` 保留 M2。先读 [当前状态](can-word-m0-m1/docs/can-content/STATUS.md)、[CAN CONTENT 白皮书](can-word-m0-m1/docs/can-content/WHITEPAPER.md) 与内层 [AGENTS.md](can-word-m0-m1/AGENTS.md)。M2 的本机签名 Demo 为 0.3.0。原 CAN WORD checkout 的 `main` 保留为独立工作线。
-- 旧版表格与画布保留兼容性，回退见 [M3.3](can-word-m0-m1/docs/can-content/M3.3.md)。现行范围和后续建议以 HANDOFF.md 为准。
-- 系列交接入口在 `~/Documents/GitHub/CAN-HUB/docs/series/HANDOFF.md`。保留用户改动和已存在的工作空间。历史交接中提到的未提交文件以每次开始时的 `git status` 核对。
+## 三、紅線（使用者定版，不可更改；要改先問使用者）
 
-根目录的 STATUS.md、benchmark.json 和 test-log.txt 是原始工程包附带的历史证据。本机和当前实现的测试结果写入内层工程。
+1. **W────S 滑桿與全貌條的拖動，0.3.45 定版。** 只能修 bug 或提速，不能改行為與手感。
+   - 吸附關閉：分隔線 0–100 連續可拖，沒有 20/80 限制和最窄寬度；滑塊全程跟著滑鼠；只有到 0 或 100 才切成單一檢視。
+   - 吸附打開：30／50／70 吸附；離兩端約 8% 內切成單一檢視；欄寬 20–80%，Word 至少 312 點、Slides 至少 326 點。
+   - 拖動中一律顯示**真實頁面**（烘焙好的圖層），不准換成佔位、色塊或簡化預覽。
+   - 拖動中每一步主執行緒 ≤ 8.3 ms。放開後 Word 紙張重畫那一幀（5–14 ms）使用者已接受（理由見 [DRAG-120HZ.md](DRAG-120HZ.md)）。
+2. **投影片內容就是使用者設定的樣子**（0.3.50）。任何卡片大小都只是整張縮放：字級、換行、位置、表格列高都用投影片點數算，不准再加「畫面上至少幾點」之類的規則；講者備註同樣只縮放、不重新換行（0.3.49）。
+3. **守門測試不可放寬**：`content_drag_check.swift`、`content_slide_sizes_check.swift`、`content_still_check.swift` 的門檻只能收緊。測試不過就修程式，不改測試。
+4. **模組化**（0.3.46 起）：依賴只往下走，見下一節。新功能先決定放哪一層。
+5. **使用者資料**：不刪、不覆蓋使用者的論文、圖片原件、備份和設定。測試用複本或暫存資料夾。可以唯讀開啟使用者的論文做比對。
+6. **操作規矩**：
+   - 只 commit 到本機，**不要 push**（除非使用者當下明說）。commit 訊息結尾 `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`。
+   - 結束 App 只能正常退出：`osascript -e 'tell application id "app.can.content" to quit'`，不准強制結束。
+   - 不准在使用者桌面上注入滑鼠、鍵盤事件；互動測試一律用離屏視窗（見 tools 裡的檢查程式）。被動的 `sample` 可以。
+   - 每次升級驗證通過後，刪除過時的 App 和安裝包，只留目前版本。
+   - 產品裡不加 AI、動畫、圖表。
+   - 不要用無標籤的 `git stash`（stash 與其他 worktree 共用）。
+   - 回覆使用者用繁體中文。
+
+## 四、在哪裡改
+
+### Swift App：`can-word-m0-m1/apps/desktop/Sources/CanContent/`
+
+五個 SwiftPM 模組，依賴只往下走，由編譯器把關；Word 與 Slides 互不依賴。跨模組的宣告標 `package`，下層需要上層時用協定或回呼。
+
+| 模組 | 資料夾 | 放什麼 |
+| --- | --- | --- |
+| Kit | `Kit/` | 外觀、主題（`Theme.swift`）、檢視選擇（`PaneChoice.swift`） |
+| Core | `Core/` | 文稿與模型 `DemoWorkspace`、段落設定與對齊（`Layout.swift`）、格式（`Formatting.swift`）、投影片計畫與格式套用（`SlidePlan.swift`）、投影片字型（`SlideType.swift`）、表格（`Tables.swift`）、`.cantent` 存取（`Cantent.swift`）、引擎呼叫（`ContentEngine.swift`） |
+| Word | `Word/` | 分頁編輯器（`ContentEditor.swift`：排版、表格、頁首頁尾 `drawPageWords`）、格式列與頁面設定（`FormatBar.swift`）、大綱、PDF 與列印（`PaperOutput.swift`） |
+| Slides | `Slides/` | 投影片欄（`SlideColumn.swift`：卡片排列、放開後分批排版）、可編輯卡片（`SlidesPane.swift`：`SlideCard`、`FreeObject`、`SlideTable`）、靜態卡片（`StillCard.swift`）、文字排版（`RichText.swift`、`WordsAhead.swift` 的 `WordsPlan`）、講者備註（`NotesView.swift`）、烘焙圖層（`Baked.swift`）、放映（`Show.swift`）、縮圖（`SlideArt.swift`） |
+| Workspace | `App/` | 視窗與兩欄（`ContentView.swift`）、W────S 拖動與放開後的整理（`Field.swift`、`SplitField.swift`）、設定 |
+
+要點：
+
+- 靜態卡片（`StillCard`，AppKit 圖）與可編輯卡片（`SlideCard`，SwiftUI）必須畫得一模一樣；改其中一邊，另一邊一起改，並跑 `content_still_check`。
+- 投影片文字一律在投影片點數排版（`WordsPlan`、`SlideWords.wrap`、`SlideTable.rows`），再乘上 `scale`。
+- 拖動與放開的流程（`EdgeDrag`、`SplitField.settle`、`SlideColumn.settleSome`）在紅線內：只修 bug 或提速。
+
+### Rust 引擎：`can-word-m0-m1/crates/`
+
+| crate | 做什麼 |
+| --- | --- |
+| `format` | Markdown 草稿解析，保留原文；版面行 `<!-- can:layout … -->`、頁首頁尾 `<!-- can:header/footer … -->` 等中繼資料 |
+| `conversion` | Word 段落 → 投影片的規則、格式標記（marks、`table_marks`）、講者備註 |
+| `ooxml` | DOCX／PPTX 讀寫（`generate.rs`） |
+| `content` | 有版本的本機工作空間（`Store`） |
+| `engine-ffi` | 給 Swift 呼叫的 C 介面（連結為 `libcan_engine_ffi.a`） |
+| `cli` | `canword` 命令列，打包進 App 為 `canword-engine` |
+| `document-core`、`layout` | CAN WORD 時期的文件核心與分頁引擎 |
+
+改了 crate 要跑 `cargo test --workspace --locked`（0.3.50：136 通過）。
+
+## 五、怎麼驗證
+
+在 `can-word-m0-m1/` 執行。檢查程式把全部 Swift 原始碼和檢查一起編成一支程式，用離屏視窗，不碰使用者的桌面和資料：
+
+```sh
+S=$(mktemp -d)   # 輸出路徑不可是已存在的資料夾
+sh tools/content_check_build.sh tools/content_drag_check.swift "$S/drag" && "$S/drag"
+```
+
+| 檢查 | 看什麼 |
+| --- | --- |
+| `content_drag_check.swift` | W────S 與全貌條拖動：每步 ≤ 8.3 ms、放開後的位置、真實頁面 |
+| `content_slide_sizes_check.swift` | 卡片 1040→300 點：每個文字框換行一致、位置差 ≤ 0.75 點；可加一個 `content.md` 參數用真實論文（複本） |
+| `content_still_check.swift` | 靜態卡片與可編輯卡片逐像素相同 |
+| `content_notes_check.swift` | 縮放後的講者備註點擊位置 |
+| `content_slide_table_check.swift` | 投影片上表格雙擊改字、Esc、改顏色、復原 |
+| `content_page_words_check.swift` | 頁首頁尾頁碼、對齊、表格顏色：畫面、PDF、DOCX 三方一致 |
+| `content_m34_smoke.swift`、`content_m35_smoke.swift` | 大範圍冒煙：存檔、匯入匯出、格式、投影片、復原等 |
+
+發布前至少跑：Rust 測試、上表全部，拖動檢查連跑三輪。結果寫進 HANDOFF.md 該版的說明。
+
+## 六、發布（每一版都照做）
+
+1. 改 `tools/build_content_demo.sh` 的 `CFBundleShortVersionString` 與 `CFBundleVersion`。
+2. 打包：`sh tools/build_content_demo.sh "$S/build/CAN CONTENT.app"`。
+   - 正式簽名：先設 `CAN_SIGN_IDENTITY="Developer ID Application: 名字 (TEAMID)"`（鑰匙圈裡要有這張憑證，`security find-identity -v -p codesigning` 看得到）。
+   - 公證：先做一次 `xcrun notarytool store-credentials 設定名 --apple-id … --team-id … --password <App 專用密碼>`，再設 `CAN_NOTARY_PROFILE=設定名`；腳本會送公證、釘上票據、用 `spctl` 驗證。
+   - 都不設就是 ad-hoc 簽名（只在本機能開）。
+3. 壓縮：`ditto -c -k --keepParent "$S/build/CAN CONTENT.app" target/current/CAN-CONTENT-版本-macOS-arm64.zip`。
+4. 更新 `tools/Preview-CAN-CONTENT.command` 的檔名與 `expected=`（`shasum -a 256`），跑 `sh tools/Preview-CAN-CONTENT.command --check`（要 exit 0）。
+5. 更新版本號：README.md、CLAUDE.md 第一行、can-manifest.json、本檔開頭、HANDOFF.md（標題、狀態行、build、安裝包檔名）。
+6. commit，打標籤 `can-content-版本`。
+7. 正常退出舊 App → 刪除 `/Applications/CAN CONTENT.app` → `ditto` 新版進去 → `codesign --verify --deep --strict` 與 PlistBuddy 核對版本 → 刪除舊安裝包與建置資料夾 → `open` 新版。
+
+## 七、其他文件
+
+- [HANDOFF.md](HANDOFF.md)：每一版的改動細節（最新的在最上面），以及可執行的示例。
+- [DRAG-120HZ.md](DRAG-120HZ.md)：拖動效能做過什麼、為什麼這樣定。
+- [can-word-m0-m1/DEVELOPMENT.md](can-word-m0-m1/DEVELOPMENT.md)：開發記錄與模組規則。
+- [can-word-m0-m1/docs/can-content/](can-word-m0-m1/docs/can-content/)：白皮書、檔案格式、各里程碑記錄（M1–M3.5 是歷史）、待辦。
+- 根目錄的 STATUS.md、benchmark.json、test-log.txt 是 2026-12-05 CAN WORD 原始工程的歷史證據，與 CAN CONTENT 現況無關；內層 `can-word-m0-m1/AGENTS.md` 是 CAN WORD 的工程約束，CAN CONTENT 以本檔為準。
+- 系列交接入口在 `~/Documents/GitHub/CAN-HUB/docs/series/HANDOFF.md`。

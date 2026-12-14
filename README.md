@@ -1,10 +1,18 @@
 # CAN CONTENT 0.3.50
 
-本分支在一个窗口中同步编辑左侧 Word 与右侧 Slides。转换规则由独立 Rust 模块 can-conversion 维护。表格与 XLSX 暂缓。
+寫論文的 macOS App：同一份文稿，左邊是 Word（分頁紙張），右邊是 Slides（由段落轉成的投影片），兩邊同步編輯。中間的 W────S 滑桿調整兩欄比例，也可以只看其中一邊。
 
-**[Claude 接手与快速验证](HANDOFF.md)** · [使用指南](can-word-m0-m1/docs/can-content/M3.5.md) · [工程约束](AGENTS.md) · [测试证据](can-word-m0-m1/docs/can-content/evidence/desktop-035.json)
+- **Word**：分頁編輯、完整格式列、頁首頁尾與頁碼、註腳、題注、目錄、大綱、表格，匯出 PDF 與列印。
+- **Slides**：段落自動成為投影片；文字框、圖片、形狀自由擺放；表格可直接改字改色；講者備註；放映與排練。
+- **一份資料**：在任一邊改字或格式，另一邊跟著變。論文存成 `.cantent` 套件（`content.md`、`assets/`、`history/`），有版本歷史。
+- **匯出**：DOCX、PPTX、Markdown、PDF。
+- 全部在本機完成，不聯網。
 
-本机启动 `open "/Applications/CAN CONTENT.app"`。构建与测试从 `can-word-m0-m1/` 执行。下方保留原 CAN WORD 工程说明，所列产物、版本、界面及工具名仅对应原工作线。
+**安裝**：macOS 14 以上，Apple 晶片。安裝包 `CAN-CONTENT-0.3.50-macOS-arm64.zip` 由本機打包（不在 Git 裡），解壓後把 `CAN CONTENT.app` 放進「應用程式」。目前是 ad-hoc 簽名，尚未經 Apple 公證；在別台 Mac 上第一次開啟需要按右鍵選「打開」，或到「系統設定 › 隱私權與安全性」允許。
+
+**開發**：程式碼在 [`can-word-m0-m1/`](can-word-m0-m1/)（Swift App 與 Rust 引擎）。接手、修改位置、紅線、驗證與發布步驟見 **[AGENTS.md](AGENTS.md)**；各版改動見 [HANDOFF.md](HANDOFF.md)。
+
+下方保留原 CAN WORD 工程說明，所列產物、版本、介面及工具名只對應原工作線。
 
 ---
 

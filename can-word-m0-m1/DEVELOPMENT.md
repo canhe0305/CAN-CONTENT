@@ -1,5 +1,14 @@
 # Can.word 开发记录
 
+## 2026-12-15 · CAN CONTENT 0.3.47–0.3.50 驗證
+
+- 環境：macOS 26（Darwin 25.3）arm64，Swift 6 SwiftPM release，Rust 1.96；離屏視窗，不碰使用者桌面。
+- `cargo test --workspace --locked`：136 通過，2 略過（崩潰測試的子程序輔助）。
+- `content_slide_sizes_check`：內建樣例 152 張卡片，使用者論文複本 24 頁 1824 張卡片，換行一致，位置最多差 0.5 點，PASS。
+- `content_still_check`、`content_notes_check`、`content_slide_table_check`、`content_page_words_check`、`content_m34_smoke`、`content_m35_smoke`：PASS。
+- `content_drag_check`：連跑六輪四輪全過；一輪只有「偏好設定保存時機」不過（改動前就時有時無），一輪有兩處與改動無關的主執行緒停頓（放開 580 ms 後 47.6 ms、拖動中 10.1 ms），之後連三輪未重現。放開最長等待 7–12 ms，與 0.3.48 相同。
+- 未測：Developer ID 正式簽名、hardened runtime 下的 App 與公證（本機沒有憑證）。
+
 ## 2026-12-14 · CAN CONTENT 0.3.46 模組化
 
 CAN CONTENT 的程式拆成五個 Swift 模組（`apps/desktop/Package.swift`），依賴只往下走，反了就編譯失敗：

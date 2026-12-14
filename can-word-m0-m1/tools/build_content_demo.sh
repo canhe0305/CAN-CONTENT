@@ -81,9 +81,29 @@ for name,size,scale in [('icp4',16,1),('ic11',16,2),('icp5',32,1),('ic12',32,2),
 Path(sys.argv[2]).write_bytes(struct.pack(">4sI",b'icns',len(records)+8)+records)
 ICNS
 
-codesign --force --sign - "$bundle/Contents/MacOS/canword-engine"
-codesign --force --sign - "$bundle"
+# Signing. Without CAN_SIGN_IDENTITY: ad hoc, which runs on this Mac only (Gatekeeper rejects
+# it on others). With a Developer ID Application identity from the keychain, e.g.
+#   CAN_SIGN_IDENTITY="Developer ID Application: NAME (TEAMID)"
+# signed for distribution: hardened runtime and a secure timestamp. Adding
+#   CAN_NOTARY_PROFILE=PROFILE   (made once: xcrun notarytool store-credentials PROFILE ...)
+# sends it to Apple to be notarized and staples the ticket to the app.
+sign_id=${CAN_SIGN_IDENTITY:--}
+if [ "$sign_id" = - ]; then
+    codesign --force --sign - "$bundle/Contents/MacOS/canword-engine"
+    codesign --force --sign - "$bundle"
+else
+    codesign --force --options runtime --timestamp --sign "$sign_id" "$bundle/Contents/MacOS/canword-engine"
+    codesign --force --options runtime --timestamp --sign "$sign_id" "$bundle"
+fi
 codesign --verify --deep --strict "$bundle"
+if [ -n "${CAN_NOTARY_PROFILE:-}" ]; then
+    [ "$sign_id" != - ] || { printf 'Notarizing needs CAN_SIGN_IDENTITY (a Developer ID)\n' >&2; exit 2; }
+    ditto -c -k --keepParent "$bundle" "$scratch/notarize.zip"
+    xcrun notarytool submit "$scratch/notarize.zip" --keychain-profile "$CAN_NOTARY_PROFILE" --wait
+    xcrun stapler staple "$bundle"
+    xcrun stapler validate "$bundle"
+    spctl --assess --type execute --verbose=2 "$bundle"
+fi
 mkdir -p "$(dirname "$out")"
 ditto "$bundle" "$out"
 codesign --verify --deep --strict "$out"
