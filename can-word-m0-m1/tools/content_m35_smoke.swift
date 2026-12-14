@@ -542,6 +542,16 @@ struct SlidesSmoke {
         // A page break: Word starts a new page, the slides a new slide.
         step { model.selection = NSRange(location: 6, length: 0); model.insertPageBreak(); model.draft += "後文\n" }
         try check(model.draft.contains("大字與小字\n\n::pagebreak\n\n") && model.slidePlan.pages.count == 2,"page break")
+        // While typing the plan is made on another thread; asking for it before then makes it at once.
+        var heard = 0
+        model.planned = { heard += 1 }
+        model.undo.beginUndoGrouping(); model.typing = true; model.draft += "\n打字中\n"; model.typing = false; model.undo.endUndoGrouping()
+        try check(!model.planReady && model.slidePlan.pages.joined().contains { $0.text == "打字中" } && model.planReady,"a plan asked for while typing")
+        model.undo.beginUndoGrouping(); model.typing = true; model.draft += "\n再打\n"; model.typing = false; model.undo.endUndoGrouping()
+        for _ in 0..<100 where !model.planReady { try await Task.sleep(for: .milliseconds(10)) }
+        try check(model.planReady && heard == 1 && model.slidePlan.pages.joined().contains { $0.text == "再打" },"a plan made in the background")
+        model.planned = nil
+        step { model.draft = model.draft.replacingOccurrences(of: "\n打字中\n\n再打\n", with: "") }
         // Header, footer and page numbers: hidden lines Word, the page view and the PDF read.
         step { model.setPageWords("header", "我的論文"); model.setPageWords("footer", "學校") }
         step { model.setLayout("numbers", "right"); model.setLayout("numstyle", "page"); model.setLayout("numstart", "3") }

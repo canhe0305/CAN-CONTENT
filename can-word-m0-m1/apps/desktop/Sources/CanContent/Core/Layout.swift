@@ -130,8 +130,7 @@ extension DemoWorkspace {
 
     /// The document's page settings.
     var layoutSettings: [(String, String)] {
-        draft.split(separator: "\n", omittingEmptySubsequences: false).reversed()
-            .lazy.compactMap { Self.settings(String($0), prefix: Self.layoutPrefix, separator: " ") }.first ?? []
+        pageLines.first.flatMap { Self.settings($0, prefix: Self.layoutPrefix, separator: " ") } ?? []
     }
 
     func layoutSetting(_ key: String) -> String? { layoutSettings.first { $0.0 == key }?.1 }
@@ -151,7 +150,7 @@ extension DemoWorkspace {
 
     /// The header or footer words now set.
     func pageWords(_ which: String) -> String? {
-        draft.components(separatedBy: "\n").compactMap { Self.pageText($0, which) }.last
+        pageLines.compactMap { Self.pageText($0, which) }.first
     }
 
     /// Set the words at the top (header) or foot (footer) of every page; nil or empty removes them.

@@ -1097,12 +1097,14 @@ private struct SlideStrip: View {
         let count = model.slides.pages.count
         ScrollViewReader { reader in
             ScrollView {
-                VStack(spacing: 10) {
+                // Lazy, at a fixed size: only the thumbnails in view are drawn, and none is measured.
+                LazyVStack(spacing: 10) {
                     ForEach(0..<count, id: \.self) { page in
                         HStack(alignment: .top, spacing: 6) {
                             Text("\(page + 1)").font(mono(10, .medium)).foregroundStyle(page == active ? ink : muted)
                                 .frame(width: 18, alignment: .trailing)
                             SlideRender(model: model, page: page)
+                                .frame(width: 114, height: 114 * 9 / 16)
                                 .overlay(Rectangle().stroke(page == active ? pink : rule, lineWidth: page == active ? 2 : 1))
                                 .overlay(alignment: .top) {
                                     if target == page { Rectangle().fill(pink).frame(height: 3).offset(y: -6) }

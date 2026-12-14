@@ -135,8 +135,14 @@ struct ContentEditor: NSViewRepresentable {
             model.typing = true
             parent.text = view.string
             model.typing = false
-            view.style(model.slidePlan, near: touched)
-            touched = nil
+            // The key shows at once; its paragraph is styled when the plan, made on another
+            // thread, is ready (keys typed meanwhile are styled together).
+            model.planned = { [weak self, weak view] in
+                guard let self, let view, !view.hasMarkedText(), view.string.utf16.count == model.draft.utf16.count else { return }
+                view.style(model.slidePlan, near: self.touched)
+                self.touched = nil
+            }
+            if model.planReady { model.planned?() }
             parent.selection = view.selectedRange()
             restyle?.cancel()
             restyle = Task { [weak view] in
@@ -367,11 +373,14 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
             let c = characterIndexes[i]
             guard c < storage.length else { continue }
             if !NSLocationInRange(c, run) {
-                let attributes = storage.attributes(at: c, effectiveRange: &run)
-                hide = attributes[.canHide] != nil
-                dot = attributes[.canBullet] != nil
-                grid = attributes[.canGrid] != nil
-                border = attributes[.canCell] != nil
+                // Core Foundation, not a Swift dictionary: bridging one per run cost more than the layout.
+                var cf = CFRange()
+                let attributes = CFAttributedStringGetAttributes(storage as CFAttributedString, c, &cf) as NSDictionary
+                run = NSRange(location: cf.location, length: cf.length)
+                hide = attributes[NSAttributedString.Key.canHide.rawValue] != nil
+                dot = attributes[NSAttributedString.Key.canBullet.rawValue] != nil
+                grid = attributes[NSAttributedString.Key.canGrid.rawValue] != nil
+                border = attributes[NSAttributedString.Key.canCell.rawValue] != nil
             }
             if border {
                 props[i] = .controlCharacter
@@ -634,7 +643,10 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
 
     /// Style the whole text, or only the blocks around a just-typed range.
     func style(_ plan: SlidePlan, near touched: NSRange? = nil) {
-        guard let storage = textStorage else { return }
+        guard let real = textStorage else { return }
+        // Styled on a copy, then only the runs that differ go to the view's text: every attribute
+        // set on it invalidates its layout, and pages are laid out from the top.
+        let storage = NSTextStorage(attributedString: real)
         let text = storage.string as NSString
         var limit = NSRange(location: 0, length: storage.length)
         if let touched, NSMaxRange(touched) <= storage.length {
@@ -879,10 +891,31 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
             at = NSMaxRange(line)
         }
         storage.endEditing()
+        Self.applyChanges(from: storage, to: real)
         usePaper(A4.read(paper), PageWords(paper, header: pageWords.header, footer: pageWords.footer))
         typingAttributes = attributes
         // Only what is on screen: marking the whole view would lay out the whole document.
         setNeedsDisplay(visibleRect)
+    }
+
+    /// Set on `real` the attributes of `scratch` (the same text) where they differ.
+    static func applyChanges(from scratch: NSAttributedString, to real: NSTextStorage) {
+        let n = min(scratch.length, real.length)
+        let a = scratch as CFAttributedString, b = real as CFAttributedString
+        var i = 0
+        var began = false
+        while i < n {
+            var ra = CFRange(), rb = CFRange()
+            let da = CFAttributedStringGetAttributes(a, i, &ra)
+            let db = CFAttributedStringGetAttributes(b, i, &rb)
+            let end = min(ra.location + ra.length, rb.location + rb.length, n)
+            if let da, !(db.map { CFEqual(da, $0) } ?? false) {
+                if !began { real.beginEditing(); began = true }
+                real.setAttributes((da as NSDictionary) as? [NSAttributedString.Key: Any], range: NSRange(location: i, length: end - i))
+            }
+            i = max(end, i + 1)
+        }
+        if began { real.endEditing() }
     }
 
     /// Every Word mark on the Markdown it comes from, where the conversion module found it, so
@@ -942,7 +975,8 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
         super.draw(dirtyRect)
         drawQuotesAndContents(dirtyRect)
         guard !figures.isEmpty, !hasMarkedText(), let layoutManager, let textContainer else { return }
-        for (span,path) in figures where NSMaxRange(span) <= (textStorage?.length ?? 0) {
+        let shown = shownCharacters(dirtyRect.insetBy(dx: 0, dy: -160))
+        for (span,path) in figures where NSMaxRange(span) <= (textStorage?.length ?? 0) && NSLocationInRange(span.location, shown) {
             // The top of the picture's own line (its first character is kept for this).
             let line = layoutManager.lineFragmentRect(forGlyphAt: layoutManager.glyphIndexForCharacter(at: span.location), effectiveRange: nil)
             let top = textContainerOrigin.y + line.minY + 8
@@ -1084,7 +1118,8 @@ private extension DropEditor {
         let origin = textContainerOrigin
         let tag: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 9, weight: .medium),
                                                   .foregroundColor: signalNS.withAlphaComponent(0.9)]
-        for (range, label) in slideOnly where NSMaxRange(range) <= length {
+        let shown = shownCharacters(dirty)
+        for (range, label) in slideOnly where NSMaxRange(range) <= length && NSIntersectionRange(range, shown).length > 0 {
             let glyphs = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
             let box = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
             let text = NSAttributedString(string: label, attributes: tag)
@@ -1096,7 +1131,7 @@ private extension DropEditor {
         let dots = NSBezierPath()
         dots.lineWidth = 2
         dots.setLineDash([2, 3], count: 2, phase: 0)
-        for note in keptInWord where NSMaxRange(note) <= length {
+        for note in keptInWord where NSMaxRange(note) <= length && NSIntersectionRange(note, shown).length > 0 {
             let glyphs = layoutManager.glyphRange(forCharacterRange: note, actualCharacterRange: nil)
             let box = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
             let x = origin.x - 14
@@ -1108,11 +1143,22 @@ private extension DropEditor {
         dots.stroke()
     }
 
+    /// The characters laid out in a rectangle of the view (with some room around it), without
+    /// laying out more: asking where text far below is would lay out everything up to it.
+    func shownCharacters(_ dirty: NSRect) -> NSRange {
+        guard let layoutManager, let textContainer else { return NSRange(location: 0, length: 0) }
+        let rect = dirty.offsetBy(dx: -textContainerOrigin.x, dy: -textContainerOrigin.y).insetBy(dx: -4000, dy: -80)
+        let glyphs = layoutManager.glyphRange(forBoundingRectWithoutAdditionalLayout: rect, in: textContainer)
+        return layoutManager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+    }
+
     func drawQuotesAndContents(_ dirty: NSRect) {
         guard let layoutManager, let textContainer, let length = textStorage?.length else { return }
         let origin = textContainerOrigin
+        let shown = shownCharacters(dirty)
+        func near(_ r: NSRange) -> Bool { NSIntersectionRange(r, shown).length > 0 || NSLocationInRange(r.location, shown) }
         signalNS.withAlphaComponent(0.55).setFill()
-        for line in quotes where NSMaxRange(line) <= length {
+        for line in quotes where NSMaxRange(line) <= length && near(line) {
             let glyphs = layoutManager.glyphRange(forCharacterRange: line, actualCharacterRange: nil)
             let box = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
             let bar = NSRect(x: origin.x + 10, y: origin.y + box.minY + 2, width: 3, height: max(10, box.height - 9))
@@ -1120,7 +1166,7 @@ private extension DropEditor {
         }
         let pad = textContainer.lineFragmentPadding
         NSColor(srgbRed: 0.15, green: 0.17, blue: 0.16, alpha: 0.35).setStroke()
-        for table in tables where NSMaxRange(table.rows.last!) <= length {
+        for table in tables where NSMaxRange(table.rows.last!) <= length && near(NSUnionRange(table.rows.first!, table.rows.last!)) {
             let rows = table.rows.enumerated().filter { $0.offset != 1 }.map(\.element)
             let boxes = rows.map { row -> NSRect in
                 // A border between cells is laid out on the row's own line; the hidden outer one is not.
@@ -1140,14 +1186,14 @@ private extension DropEditor {
             for x in table.edges { path.move(to: NSPoint(x: left + x, y: origin.y + top)); path.line(to: NSPoint(x: left + x, y: origin.y + bottom)) }
             path.stroke()
         }
-        for (colon, number, font) in captions where colon < length {
+        for (colon, number, font) in captions where colon < length && NSLocationInRange(colon, shown) {
             let glyph = layoutManager.glyphIndexForCharacter(at: colon)
             let box = layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: textContainer)
             let label = NSAttributedString(string: number, attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor])
             let at = NSPoint(x: origin.x + box.minX - label.size().width - font.pointSize * 0.25, y: origin.y + box.minY)
             if NSRect(origin: at, size: label.size()).intersects(dirty) { label.draw(at: at) }
         }
-        for (at, number, font, missing) in refs where at < length {
+        for (at, number, font, missing) in refs where at < length && NSLocationInRange(at, shown) {
             let glyph = layoutManager.glyphIndexForCharacter(at: at)
             let box = layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: textContainer)
             let char = (textStorage!.string as NSString).substring(with: NSRange(location: at, length: 1)) as NSString
@@ -1155,7 +1201,7 @@ private extension DropEditor {
             let point = NSPoint(x: origin.x + box.minX + char.size(withAttributes: [.font: font]).width, y: origin.y + box.minY)
             if NSRect(origin: point, size: label.size()).intersects(dirty) { label.draw(at: point) }
         }
-        for (line, entries) in contents where NSMaxRange(line) <= length {
+        for (line, entries) in contents where NSMaxRange(line) <= length && line.location <= NSMaxRange(shown) {
             let glyphs = layoutManager.glyphRange(forCharacterRange: line, actualCharacterRange: nil)
             let box = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
             var y = origin.y + box.minY + 4

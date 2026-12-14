@@ -227,7 +227,8 @@ extension DemoWorkspace {
             return editor.pickedSize ?? Int((editor.size / max(0.01, editor.scale)).rounded())
         }
         let at = selection.location
-        guard let block = slidePlan.pages.joined().first(where: { $0.role != "image" && $0.length > 0 && $0.source <= at && at <= $0.end })
+        // Shown in the bar: never wait for a plan still being made while typing.
+        guard let block = (planReady ? slidePlan : slides).pages.joined().first(where: { $0.role != "image" && $0.length > 0 && $0.source <= at && at <= $0.end })
         else { return 12 }
         if let own = block.marks.first(where: { block.start + $0.at <= at && at <= block.start + $0.at + $0.len && $0.style.size != nil })?.style.size {
             return own

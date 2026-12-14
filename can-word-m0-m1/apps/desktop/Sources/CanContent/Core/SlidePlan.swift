@@ -252,7 +252,7 @@ struct SlideBlock: Decodable, Identifiable {
     var runs: [SlideSpan] { spans.isEmpty ? [SlideSpan(text: text)] : spans }
 }
 
-struct SlidePlan: Decodable {
+struct SlidePlan: Decodable, @unchecked Sendable {
     let version: Int
     let pages: [[SlideBlock]]
     let warning: String?
@@ -264,7 +264,7 @@ struct SlidePlan: Decodable {
     static let defaultSizes: [CGFloat] = [40, 29, 19]
     var style: [CGFloat] { sizes?.count == 3 ? sizes! : Self.defaultSizes }
 
-    static func read(_ text: String) -> SlidePlan {
+    nonisolated static func read(_ text: String) -> SlidePlan {
         let unavailable = SlidePlan(version: 0, pages: [], warning: "無法預覽，請檢查文稿大小或轉換模組版本")
         if text.isEmpty { return SlidePlan(version: 1, pages: [], warning: nil) }
         return text.utf8CString.withUnsafeBufferPointer { bytes in
@@ -314,7 +314,7 @@ private extension Int {
 }
 
 extension DemoWorkspace {
-    var activeSlide: Int { slidePlan.page(at: selection.location) }
+    var activeSlide: Int { (planReady ? slidePlan : slides).page(at: selection.location) }
 
     func editSlide(_ field: SlideBlock, value: String, plain: String? = nil, page: Int, document expected: UUID) {
         // Word text: the words on the slide change, the paper does not. A change of format only (the

@@ -38,7 +38,9 @@ final class DemoWorkspace {
     /// (after typing pauses) rather than on every keystroke.
     var quietDraft: String { _draft }
     /// The outline and word count of the last draft they were made for.
-    @ObservationIgnored var outlineCache: (draft: String, items: [OutlineItem], words: Int)?
+    @ObservationIgnored var outlineCache: (epoch: Int, items: [OutlineItem], words: Int)?
+    /// Counts each new plan shown, for what is made again only then.
+    @ObservationIgnored var slidesEpoch = 0
     /// A heading the outline asked the Word view to bring to the top: its offset, and a count so
     /// asking for the same heading again still scrolls.
     var outlineJump: (location: Int, count: Int)? = nil
@@ -54,14 +56,64 @@ final class DemoWorkspace {
     var history: [Revision] = []
     var document = UUID()
     /// Always matches the draft; editing code reads positions from it.
-    @ObservationIgnored private(set) var slidePlan = SlidePlan.read("")
+    /// The plan of the draft. While typing in Word it is made on another thread and the editor
+    /// is told when it is ready; anything that asks before then gets it made at once.
+    var slidePlan: SlidePlan {
+        if planStale { planCache = SlidePlan.read(draft); planStale = false }
+        return planCache
+    }
+    @ObservationIgnored private var planCache = SlidePlan.read("")
+    @ObservationIgnored private var planStale = false
+    @ObservationIgnored private var planTask: Task<Void, Never>?
+    /// Called when a plan made in the background is ready (the Word editor restyles then).
+    @ObservationIgnored var planned: (() -> Void)?
+    /// True when the plan follows the draft, so styling now needs no waiting.
+    var planReady: Bool { !planStale }
+
+    private func planInBackground() {
+        planTask?.cancel()
+        let text = draft
+        planTask = Task.detached(priority: .userInitiated) { [weak self] in
+            let plan = SlidePlan.read(text)
+            guard !Task.isCancelled else { return }
+            await self?.adopt(plan, for: text)
+        }
+    }
+
+    private func adopt(_ plan: SlidePlan, for text: String) {
+        guard planStale, draft.utf8.count == text.utf8.count, draft == text else { return }
+        planCache = plan
+        planStale = false
+        planned?()
+    }
     /// What the views draw. Follows the draft at once, except while typing in Word, where it
     /// waits for a pause so a long document does not redraw every slide on every key.
-    private(set) var slides = SlidePlan.read("")
+    private(set) var slides = SlidePlan.read("") {
+        didSet {
+            slidesEpoch += 1
+            let count = draft.count
+            if count != characters { characters = count }
+        }
+    }
+    /// The draft's length in characters, counted when the slides are shown (after a pause in typing).
+    private(set) var characters = 0
     var draft = "" {
         didSet {
             guard !draft.utf8.elementsEqual(oldValue.utf8) else { return }
-            slidePlan = SlidePlan.read(draft)
+            // What the bars show, set only when it changes: views reading these are not redrawn per key.
+            let first = draft.split(maxSplits: 1, whereSeparator: { $0.isNewline }).first.map(String.init) ?? ""
+            if first != firstLine { firstLine = first }
+            if draft.isEmpty != draftEmpty { draftEmpty = draft.isEmpty }
+            let lines = Self.pageLines(in: draft)
+            if lines != pageLines { pageLines = lines }
+            if typing {
+                planStale = true
+                planInBackground()
+            } else {
+                planTask?.cancel()
+                planCache = SlidePlan.read(draft)
+                planStale = false
+            }
             showSlides(later: typing)
             recordUndo(oldValue)
         }
@@ -139,8 +191,32 @@ final class DemoWorkspace {
     var canEdit: Bool { isHead && !slow }
     var canSave: Bool { canWrite && dirty }
     var canPin: Bool { snapshot != nil && !dirty && !busy && selection.length > 0 }
+    /// The draft's first line.
+    private(set) var firstLine = ""
+    /// Whether the draft is empty (read by views instead of the draft itself).
+    private(set) var draftEmpty = true
+    /// The draft's last layout, header and footer lines.
+    private(set) var pageLines: [String] = []
+
+    /// The last line starting with each page prefix (layout, header, footer); "" when none.
+    static func pageLines(in text: String) -> [String] {
+        let source = text as NSString
+        return ["<!-- can:layout ", "<!-- can:header ", "<!-- can:footer "].map { prefix in
+            var end = source.length
+            while end > 0 {
+                let r = source.range(of: prefix, options: .backwards, range: NSRange(location: 0, length: end))
+                guard r.location != NSNotFound else { return "" }
+                if r.location == 0 || source.character(at: r.location - 1) == 10 {
+                    return source.substring(with: source.lineRange(for: r)).trimmingCharacters(in: .newlines)
+                }
+                end = r.location
+            }
+            return ""
+        }
+    }
+
     var title: String {
-        documentNames[branch] ?? draft.split(whereSeparator: { $0.isNewline }).first.map {
+        documentNames[branch] ?? (firstLine.isEmpty ? nil : firstLine).map {
             // Without the slide marks and Markdown syntax on the line.
             String(Self.plainTitle(String($0.drop(while: { $0 == "#" || $0 == " " }))).prefix(42))
         } ?? "未命名"

@@ -1563,6 +1563,7 @@ pub fn plan(md: &str) -> Plan<'_> {
         };
         for block in pager.pages.iter_mut().flatten() {
             fix(&mut block.spans);
+            fix(&mut block.full);
             block.cells.iter_mut().flatten().for_each(fix);
         }
     }
@@ -1748,6 +1749,19 @@ mod tests {
             .map(|s| s.text.as_str())
             .collect();
         assert!(text.contains("如圖 2與表 ?所示"), "{text}");
+        let long = format!(
+            "# 題\n\n圖：流程\n\n{}見[[圖：流程]]。\n",
+            "很長的一句話，".repeat(40)
+        );
+        let p = plan(&long);
+        let full: String = p
+            .pages
+            .iter()
+            .flatten()
+            .flat_map(|b| b.full.iter())
+            .map(|s| s.text.as_str())
+            .collect();
+        assert!(!full.contains("[["), "{full}");
     }
 
     #[test]

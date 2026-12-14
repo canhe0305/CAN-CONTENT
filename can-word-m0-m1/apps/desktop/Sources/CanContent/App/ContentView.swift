@@ -66,9 +66,11 @@ struct ContentView: View {
                             if layout == .both { splitter(total: total) }
                         }
                         // One slides view too, kept while Word is shown, so 兩者 and Slides open at once.
+                        // Behind Word it keeps the Slides width, just outside the view: at no width every
+                        // slide would fit in its list, and all of them would be made and measured.
                         SlidesPane(model: model)
-                            .frame(width: right, height: proxy.size.height)
-                            .offset(x: total - right)
+                            .frame(width: layout == .word ? total : right, height: proxy.size.height)
+                            .offset(x: layout == .word ? total + 1 : total - right)
                             .opacity(layout == .word ? 0 : 1)
                             .allowsHitTesting(layout != .word)
                             .accessibilityHidden(layout == .word)
@@ -90,7 +92,7 @@ struct ContentView: View {
             // Keys go to the slides, not the hidden editor.
             if next == .slides, let window = NSApp.keyWindow, window.firstResponder is NSTextView { window.makeFirstResponder(nil) }
             let count = model.slides.pages.count
-            show(next == .word ? "→ WORD · \(model.draft.count) 字" : next == .slides ? "→ SLIDES · \(count) 張" : "→ WORD + SLIDES")
+            show(next == .word ? "→ WORD · \(model.characters) 字" : next == .slides ? "→ SLIDES · \(count) 張" : "→ WORD + SLIDES")
         }
         // Only a save writes a version; opening another paper, branch or version is not marked.
         .onChange(of: model.saves) { _, _ in
@@ -335,7 +337,7 @@ struct ContentView: View {
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay(alignment: paged ? .top : .topLeading) {
-                    if model.draft.isEmpty {
+                    if model.draftEmpty {
                         Text("輸入正文，或拖入圖片與文稿").font(.system(size:16)).foregroundStyle(muted)
                             .padding(.leading, paged ? 0 : 35).padding(.top, paged ? 130 : 23).allowsHitTesting(false)
                     }
@@ -767,7 +769,7 @@ private struct StatusBar: View {
                 seam
             }
             if model.snapshot != nil {
-                Text("\(model.draft.count) 字")
+                Text("\(model.characters) 字")
                 seam
                 Text("\(model.slides.pages.count) 張投影片")
                 if let package = model.package {

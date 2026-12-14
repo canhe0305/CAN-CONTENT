@@ -147,78 +147,19 @@ struct FieldGrid: View {
 /// drag to go there.
 struct Spectrum: View {
     @Bindable var model: DemoWorkspace
-    @State private var pulse: Date?
 
     var body: some View {
         let plan = model.slides
-        let caret = model.selection.location
         let blocks = plan.pages.enumerated().flatMap { page, blocks in blocks.map { (page, $0) } }
-        let total = max(1, blocks.map { $0.1.end }.max() ?? 1, caret)
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: pulse == nil)) { context in
-            let age = pulse.map { context.date.timeIntervalSince($0) } ?? 9
-            Canvas { g, size in
-                let pad: CGFloat = 14
-                let height = size.height - pad * 2
-                func y(_ offset: Int) -> CGFloat { pad + CGFloat(offset) / CGFloat(total) * height }
-                // Slide breaks: where a new form begins.
-                var lastPage = -1
-                for (page, b) in blocks where page != lastPage && !b.only {
-                    lastPage = page
-                    let top = y(b.start)
-                    g.fill(Path(CGRect(x: 0, y: top, width: size.width, height: 0.6)), with: .color(.white.opacity(0.22)))
-                }
-                for (_, b) in blocks {
-                    let top = y(b.start), extent = max(1, y(b.end) - top - 0.6)
-                    if b.only {
-                        // On the slides only: outside the paper, at the strip's edge.
-                        g.fill(Path(ellipseIn: CGRect(x: size.width - 8, y: top - 2.5, width: 5, height: 5)), with: .color(lime))
-                    } else if b.role == "image" {
-                        g.fill(Path(ellipseIn: CGRect(x: 8, y: top, width: 14, height: 14)), with: .color(leaf))
-                    } else if b.role.hasPrefix("h") {
-                        g.fill(Path(CGRect(x: 3, y: top, width: size.width - 6, height: 2.4)), with: .color(yellow))
-                    } else if b.notes {
-                        g.fill(Path(CGRect(x: 8, y: top, width: 18, height: extent)), with: .color(blue))
-                    } else if b.condensed {
-                        g.fill(Path(CGRect(x: 8, y: top, width: 18, height: extent)), with: .color(sky.opacity(0.9)))
-                        g.fill(Path(CGRect(x: 8, y: top, width: 18, height: min(extent, 2.6))), with: .color(pink))
-                    } else if b.role == "table" {
-                        g.fill(Path(CGRect(x: 8, y: top, width: 18, height: extent)), with: .color(orange))
-                    } else {
-                        // On the slides whole: pink stripes.
-                        var stripes = Path()
-                        for k in 0..<5 { stripes.addRect(CGRect(x: 8 + CGFloat(k) * 4, y: top, width: 2.4, height: extent)) }
-                        g.fill(stripes, with: .color(pink))
-                    }
-                }
-                // The caret, and the signal it sends when it moves.
-                let at = y(min(caret, total))
-                if age < 0.9 {
-                    let k = age / 0.9
-                    let spread = CGFloat(4 + 26 * k)
-                    g.fill(Path(CGRect(x: 0, y: at - spread, width: size.width, height: spread * 2)),
-                           with: .color(lime.opacity(0.4 * (1 - k))))
-                }
-                g.fill(Path(CGRect(x: 0, y: at - 1, width: size.width, height: 2)), with: .color(lime))
-                var mark = Path()
-                mark.move(to: CGPoint(x: 0, y: at - 4)); mark.addLine(to: CGPoint(x: 5, y: at)); mark.addLine(to: CGPoint(x: 0, y: at + 4))
-                g.fill(mark, with: .color(lime))
-                let percent = Text("\(Int((Double(min(caret, total)) / Double(total) * 100).rounded()))").font(mono(8.5, .bold)).foregroundColor(lime)
-                g.draw(percent, at: CGPoint(x: size.width / 2, y: size.height - 6))
-            }
-        }
-        .background(ink)
-        // AppKit takes the clicks, so the first one counts even when the window is in the background.
-        .overlay { StripClicks { y, height in jump(y, height: height, total: total, blocks: blocks.map(\.1)) } }
-        .onChange(of: caret) { _, _ in
-            guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
-            let started = Date.now
-            pulse = started
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(950))
-                if pulse == started { pulse = nil }
-            }
-        }
-        .accessibilityLabel("文件全貌")
+        let total = max(1, blocks.map { $0.1.end }.max() ?? 1)
+        // The blocks are drawn again only when the slides change; the caret, on its own, as it moves.
+        StripArt(blocks: blocks, total: total)
+            .equatable()
+            .overlay { StripCaret(model: model, total: total) }
+            .background(ink)
+            // AppKit takes the clicks, so the first one counts even when the window is in the background.
+            .overlay { StripClicks { y, height in jump(y, height: height, total: total, blocks: blocks.map(\.1)) } }
+            .accessibilityLabel("文件全貌")
     }
 
     private func jump(_ y: CGFloat, height: CGFloat, total: Int, blocks: [SlideBlock]) {
@@ -228,6 +169,77 @@ struct Spectrum: View {
         // The start of the paragraph there, so the jump lands on a line, not inside a word.
         let start = blocks.filter { !$0.only && $0.start <= offset }.map(\.start).max() ?? 0
         if start != model.selection.location { model.jump(toOffset: start) }
+    }
+}
+
+/// Every block of the document on the strip.
+private struct StripArt: View, Equatable {
+    let blocks: [(Int, SlideBlock)]
+    let total: Int
+
+    nonisolated static func == (a: StripArt, b: StripArt) -> Bool {
+        a.total == b.total && a.blocks.count == b.blocks.count && zip(a.blocks, b.blocks).allSatisfy { x, y in
+            x.0 == y.0 && x.1.start == y.1.start && x.1.end == y.1.end && x.1.role == y.1.role
+                && x.1.only == y.1.only && x.1.notes == y.1.notes && x.1.condensed == y.1.condensed
+        }
+    }
+
+    var body: some View {
+        Canvas { g, size in
+            let pad: CGFloat = 14
+            let height = size.height - pad * 2
+            func y(_ offset: Int) -> CGFloat { pad + CGFloat(offset) / CGFloat(total) * height }
+            // Slide breaks: where a new form begins.
+            var lastPage = -1
+            for (page, b) in blocks where page != lastPage && !b.only {
+                lastPage = page
+                g.fill(Path(CGRect(x: 0, y: y(b.start), width: size.width, height: 0.6)), with: .color(.white.opacity(0.22)))
+            }
+            for (_, b) in blocks {
+                let top = y(b.start), extent = max(1, y(b.end) - top - 0.6)
+                if b.only {
+                    // On the slides only: outside the paper, at the strip's edge.
+                    g.fill(Path(ellipseIn: CGRect(x: size.width - 8, y: top - 2.5, width: 5, height: 5)), with: .color(lime))
+                } else if b.role == "image" {
+                    g.fill(Path(ellipseIn: CGRect(x: 8, y: top, width: 14, height: 14)), with: .color(leaf))
+                } else if b.role.hasPrefix("h") {
+                    g.fill(Path(CGRect(x: 3, y: top, width: size.width - 6, height: 2.4)), with: .color(yellow))
+                } else if b.notes {
+                    g.fill(Path(CGRect(x: 8, y: top, width: 18, height: extent)), with: .color(blue))
+                } else if b.condensed {
+                    g.fill(Path(CGRect(x: 8, y: top, width: 18, height: extent)), with: .color(sky.opacity(0.9)))
+                    g.fill(Path(CGRect(x: 8, y: top, width: 18, height: min(extent, 2.6))), with: .color(pink))
+                } else if b.role == "table" {
+                    g.fill(Path(CGRect(x: 8, y: top, width: 18, height: extent)), with: .color(orange))
+                } else {
+                    // On the slides whole: pink stripes.
+                    var stripes = Path()
+                    for k in 0..<5 { stripes.addRect(CGRect(x: 8 + CGFloat(k) * 4, y: top, width: 2.4, height: extent)) }
+                    g.fill(stripes, with: .color(pink))
+                }
+            }
+        }
+    }
+}
+
+/// Where the caret is on the strip.
+private struct StripCaret: View {
+    @Bindable var model: DemoWorkspace
+    let total: Int
+
+    var body: some View {
+        let caret = min(model.selection.location, total)
+        Canvas { g, size in
+            let pad: CGFloat = 14
+            let at = pad + CGFloat(caret) / CGFloat(total) * (size.height - pad * 2)
+            g.fill(Path(CGRect(x: 0, y: at - 1, width: size.width, height: 2)), with: .color(lime))
+            var mark = Path()
+            mark.move(to: CGPoint(x: 0, y: at - 4)); mark.addLine(to: CGPoint(x: 5, y: at)); mark.addLine(to: CGPoint(x: 0, y: at + 4))
+            g.fill(mark, with: .color(lime))
+            let percent = Text("\(Int((Double(caret) / Double(total) * 100).rounded()))").font(mono(8.5, .bold)).foregroundColor(lime)
+            g.draw(percent, at: CGPoint(x: size.width / 2, y: size.height - 6))
+        }
+        .allowsHitTesting(false)
     }
 }
 

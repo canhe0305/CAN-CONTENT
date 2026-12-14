@@ -15,10 +15,11 @@ extension DemoWorkspace {
 
     /// Outline and word count, made once per draft; reading it does not follow each keystroke.
     func outlineSnapshot() -> (items: [OutlineItem], words: Int) {
+        // Made again when the slides are (after a pause in typing), not on every key.
+        if let cache = outlineCache, cache.epoch == slidesEpoch { return (cache.items, cache.words) }
         let text = quietDraft
-        if let cache = outlineCache, cache.draft == text { return (cache.items, cache.words) }
         let result = (Self.outline(of: text), Self.wordCount(of: text))
-        outlineCache = (text, result.0, result.1)
+        outlineCache = (slidesEpoch, result.0, result.1)
         return result
     }
 

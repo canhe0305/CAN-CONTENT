@@ -251,7 +251,8 @@ struct FormatBar: View {
 
     /// The style of the paragraph at the caret, by its Markdown prefix.
     private var styleName: String {
-        let source = model.draft as NSString
+        // Not a dependency on the draft: the bar follows the caret, not every key.
+        let source = model.quietDraft as NSString
         guard model.selection.location <= source.length else { return "正文" }
         let line = source.substring(with: source.lineRange(for: NSRange(location: model.selection.location, length: 0)))
         if line.hasPrefix("### ") { return "標題 3" }
@@ -264,7 +265,8 @@ struct FormatBar: View {
     /// The typeface of the words at the caret, by its name in the menu.
     private var typefaceName: String {
         let at = model.selection.location
-        guard let block = model.slidePlan.pages.joined().first(where: { $0.role != "image" && $0.length > 0 && $0.source <= at && at <= $0.end }),
+        // The plan shown (after a pause in typing), so the bar never waits for a new one.
+        guard let block = model.slides.pages.joined().first(where: { $0.role != "image" && $0.length > 0 && $0.source <= at && at <= $0.end }),
               let family = block.marks.first(where: { block.start + $0.at <= at && at <= block.start + $0.at + $0.len && $0.style.font != nil })?.style.font
         else { return "預設字體" }
         return typefaces.first { $0.1 == family }?.0 ?? family
