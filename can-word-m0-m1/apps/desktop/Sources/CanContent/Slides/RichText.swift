@@ -164,6 +164,8 @@ final class SlideWords: Baked {
         return b * scale
     }
 
+    override class var drawsInStrips: Bool { false }
+
     override func render(scale: CGFloat) -> CGImage? {
         guard text.length > 0, let context = Self.context(bounds.size, scale: scale, space: window?.colorSpace?.cgColorSpace) else { return nil }
         context.translateBy(x: 0, y: bounds.height)

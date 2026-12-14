@@ -106,9 +106,22 @@ private struct SlideColumnView: NSViewRepresentable {
         }
     }
 
-    static let top: CGFloat = 44, gap: CGFloat = 48, bottom: CGFloat = 20, side: CGFloat = 20
-    /// Room above a card for the bar of its picked objects, which belongs to the card.
-    static let barRoom: CGFloat = 40
+    /// The spaces between the cards, at `NotesView.reference`: they scale with the cards, as the
+    /// slides and their notes do, so the column is one picture at every width, only larger or smaller,
+    /// and letting go of the W────S edge shows it as it was dragged (the user's wish, 2026-12-14).
+    static let side: CGFloat = 20
+    private static let topAt: CGFloat = 44, gapAt: CGFloat = 48, bottomAt: CGFloat = 20, roomAt: CGFloat = 40
+    /// Room above a card for the bar of its picked objects, which belongs to the card: scaled, but
+    /// never less than the bar (which keeps its size); what it takes is taken from the gap above.
+    static func room(_ width: CGFloat) -> CGFloat {
+        half(max(ObjectBar.height + 6, roomAt * width / NotesView.reference))
+    }
+    /// From one slide's notes to the room above the next: with that room, the scaled space between.
+    private static func gap(_ width: CGFloat) -> CGFloat { max(0, (roomAt + gapAt) * width / NotesView.reference - room(width)) }
+    private static func top(_ width: CGFloat) -> CGFloat { max(topAt * width / NotesView.reference, room(width) + 4) }
+    private static func bottom(_ width: CGFloat) -> CGFloat { bottomAt * width / NotesView.reference }
+    /// On a Retina screen's pixels.
+    private static func half(_ v: CGFloat) -> CGFloat { (v * 2).rounded() / 2 }
 
     private let model: DemoWorkspace
     private let stack = Stack()
@@ -122,6 +135,8 @@ private struct SlideColumnView: NSViewRepresentable {
     private var fold: CGFloat = 0
     private var zoom = 1.0
     private(set) var cardWidth: CGFloat = 0
+    /// The card width the cards were last placed at.
+    private var placedWidth: CGFloat = 0
     /// Laid out once, after `update` gives the first values.
     private var started = false
 
@@ -131,7 +146,8 @@ private struct SlideColumnView: NSViewRepresentable {
     private var stale: [Int] = []
     /// Views of cards laid out at the new width, still to be drawn: one or a few a frame.
     private var unbaked: [Baked] = []
-    package var settled: Bool { stale.isEmpty && unbaked.isEmpty }
+    /// All laid out and drawn at the new width, and every card near what is in sight made.
+    package var settled: Bool { stale.isEmpty && unbaked.isEmpty && (!deferring || missing == nil) }
 
     init(model: DemoWorkspace) {
         self.model = model
@@ -274,11 +290,13 @@ private struct SlideColumnView: NSViewRepresentable {
     static func root(model: DemoWorkspace, page: Int, document: UUID, active: Bool, picked: Set<Int>,
                      height: @escaping (CGFloat) -> Void) -> AnyView {
         AnyView(
-            SlideCard(model: model, page: page, document: document, active: active, picked: picked)
-                .fixedSize(horizontal: false, vertical: true)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height($0) }
-                .padding(.top, barRoom)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            GeometryReader { box in
+                SlideCard(model: model, page: page, document: document, active: active, picked: picked)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height($0) }
+                    .padding(.top, room(box.size.width))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            }
                 .foregroundStyle(ink).tint(signal))
     }
 
@@ -325,12 +343,12 @@ private struct SlideColumnView: NSViewRepresentable {
     package func settleSome(within budget: Double) {
         let start = CACurrentMediaTime()
         // The slowest of each kind of work so far: another is begun only if one as slow still fits.
-        var longestLay = 0.0, longestBake = 0.0
+        var longestLay = 0.0, longestBake = 0.0, longestMake = 0.0
         while true {
             let t = CACurrentMediaTime()
-            if !unbaked.isEmpty {
-                let view = unbaked.removeFirst()
-                view.bake()
+            if let view = unbaked.first {
+                // One strip of a tall picture at a time: the next is drawn only if it still fits.
+                if view.bakeSome() { unbaked.removeFirst() }
                 longestBake = max(longestBake, (CACurrentMediaTime() - t) * 1000)
                 Self.timing?(String(format: "  bake %@ %.0fx%.0f %.1f", "\(type(of: view))", view.bounds.width, view.bounds.height, (CACurrentMediaTime() - t) * 1000))
             } else if let page = stale.first {
@@ -338,9 +356,15 @@ private struct SlideColumnView: NSViewRepresentable {
                 if let card = cards[page] { lay(card, later: true) }
                 place()
                 longestLay = max(longestLay, (CACurrentMediaTime() - t) * 1000)
+            } else if deferring, let page = missing {
+                // A card come into reach: made, laid out, and drawn in strips like the others.
+                lay(make(page), later: true)
+                place()
+                longestMake = max(longestMake, (CACurrentMediaTime() - t) * 1000)
+                Self.timing?(String(format: "  made card %d %.1f", page, (CACurrentMediaTime() - t) * 1000))
             } else { break }
             let used = (CACurrentMediaTime() - start) * 1000
-            let next = unbaked.isEmpty ? longestLay : max(longestBake, 0.5)
+            let next = !unbaked.isEmpty ? max(longestBake, 0.5) : !stale.isEmpty ? longestLay : max(longestMake, longestLay)
             if used + next > budget { break }
         }
         if settled {
@@ -411,14 +435,14 @@ private struct SlideColumnView: NSViewRepresentable {
 
     // MARK: Places
 
-    /// A card's height at the current width: as measured, or guessed from another width (the slide
-    /// scales with the width; the notes are as tall as their words wrap).
+    /// A card's height at the current width: as measured, or from another width (the slide and its
+    /// notes both scale with the width, `NotesView.reference`).
     private func height(_ page: Int) -> CGFloat {
         let slide = cardWidth * 9 / 16
-        guard heights.indices.contains(page), measured[page] > 0 else { return slide + 48 }
+        guard heights.indices.contains(page), measured[page] > 0 else { return slide + 48 * cardWidth / NotesView.reference }
         if measured[page] == cardWidth { return heights[page] }
         let notes = max(0, heights[page] - measured[page] * 9 / 16)
-        return slide + notes * measured[page] / max(1, cardWidth)
+        return slide + notes * cardWidth / measured[page]
     }
 
     /// Every card where it goes, the one at the top of what is in sight kept where it is seen.
@@ -428,17 +452,20 @@ private struct SlideColumnView: NSViewRepresentable {
         let seen = contentView.bounds
         var anchor: (page: Int, at: CGFloat)?
         if tops.count == count, let first = (0..<count).first(where: { tops[$0] + height($0) > seen.minY }) {
-            anchor = (first, tops[first] - seen.minY)
+            // Where it was seen, at the new width: the column was shown scaled while the edge moved.
+            anchor = (first, (tops[first] - seen.minY) * (placedWidth > 0 ? cardWidth / placedWidth : 1))
         }
-        var y = Self.top
+        placedWidth = cardWidth
+        let gap = Self.gap(cardWidth)
+        var y = Self.top(cardWidth)
         tops = []
         tops.reserveCapacity(count)
         for page in 0..<count {
-            tops.append(y)
-            y += height(page) + Self.gap
+            tops.append(Self.half(y))
+            y += height(page) + gap
         }
         let docWidth = max(frame.width, cardWidth + Self.side * 2)
-        let docHeight = y - Self.gap + Self.bottom
+        let docHeight = (y - gap + Self.bottom(cardWidth)).rounded(.up)
         let x = ((docWidth - cardWidth) / 2).rounded()
         if stack.frame.size != NSSize(width: docWidth, height: docHeight) {
             stack.setFrameSize(NSSize(width: docWidth, height: docHeight))
@@ -446,8 +473,9 @@ private struct SlideColumnView: NSViewRepresentable {
         hasHorizontalScroller = docWidth > frame.width + 1
         for (page, card) in cards {
             // A card not laid out at the new width yet keeps its width (`deferring`).
-            let frame = NSRect(x: x, y: tops[page] - Self.barRoom, width: card.laidAt > 0 ? card.laidAt : cardWidth,
-                               height: height(page) + Self.barRoom)
+            let width = card.laidAt > 0 ? card.laidAt : cardWidth
+            let room = Self.room(width)
+            let frame = NSRect(x: x, y: tops[page] - room, width: width, height: height(page) + room)
             if card.frame != frame { card.frame = frame }
         }
         if let anchor {
@@ -465,7 +493,7 @@ private struct SlideColumnView: NSViewRepresentable {
     /// The slide `page` at the top of what is in sight.
     func scroll(to page: Int) {
         guard tops.indices.contains(page) else { return }
-        scrollTo(tops[page] - Self.barRoom)
+        scrollTo(tops[page] - Self.room(cardWidth))
         fill()
     }
 
@@ -477,31 +505,53 @@ private struct SlideColumnView: NSViewRepresentable {
         for (_, card) in cards where !card.live && card.pointed { hover(card) }
     }
 
+    /// The part of the column cards are kept for: what is in sight and half as much again each way.
+    private var near: CGRect { let seen = contentView.bounds; return seen.insetBy(dx: 0, dy: -seen.height * 0.5) }
+
+    private func reaches(_ page: Int, _ rect: CGRect) -> Bool {
+        let room = Self.room(cardWidth)
+        return tops[page] + height(page) >= rect.minY && tops[page] - room <= rect.maxY
+    }
+
+    /// A card now near what is in sight that has none yet, the nearest first: the narrower column
+    /// after letting go of the W────S edge holds more of them.
+    private var missing: Int? {
+        guard started, count > 0, tops.count == count else { return nil }
+        let near = near
+        return (0..<count).filter { cards[$0] == nil && reaches($0, near) }.min { distance($0) < distance($1) }
+    }
+
+    /// Makes the card for `page`, at the current width.
+    @discardableResult private func make(_ page: Int) -> Card {
+        let room = Self.room(cardWidth)
+        let card = Card(model: model, page: page)
+        card.column = self
+        card.still.reported = { [weak self, weak card] height in
+            guard let self, let card, !card.live else { return }
+            self.reported(page, card, height)
+        }
+        cards[page] = card
+        dress(card, page)
+        card.laidAt = cardWidth
+        card.frame = NSRect(x: 0, y: tops[page] - room, width: cardWidth, height: height(page) + room)
+        stack.addSubview(card)
+        return card
+    }
+
     /// Makes the cards near what is in sight and lets go of those far from it.
     private func fill() {
         guard started, count > 0, tops.count == count, !deferring || stale.isEmpty else { return }
         let seen = contentView.bounds
-        let near = seen.insetBy(dx: 0, dy: -seen.height * 0.5)
+        let near = near
         let far = seen.insetBy(dx: 0, dy: -seen.height * 2.5)
         var made = false
         for page in 0..<count {
-            let top = tops[page] - Self.barRoom, bottom = tops[page] + height(page)
-            if bottom >= near.minY && top <= near.maxY {
+            if reaches(page, near) {
                 if cards[page] == nil {
-                    let card = Card(model: model, page: page)
-                    card.column = self
-                    card.still.reported = { [weak self, weak card] height in
-                        guard let self, let card, !card.live else { return }
-                        self.reported(page, card, height)
-                    }
-                    cards[page] = card
-                    dress(card, page)
-                    card.laidAt = cardWidth
-                    card.frame = NSRect(x: 0, y: top, width: cardWidth, height: height(page) + Self.barRoom)
-                    stack.addSubview(card)
+                    make(page)
                     made = true
                 }
-            } else if (bottom < far.minY || top > far.maxY), let card = cards[page] {
+            } else if !reaches(page, far), let card = cards[page] {
                 card.removeFromSuperview()
                 cards[page] = nil
             }

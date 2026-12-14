@@ -131,7 +131,7 @@ var failures = 0
                     live.sizingOptions = []
                     let still = StillCard(model: model, page: page)
                     still.active = page == 1
-                    let h = still.height(width) + SlideColumn.barRoom
+                    let h = still.height(width) + SlideColumn.room(width)
                     live.frame = NSRect(x: 0, y: 0, width: width, height: h)
                     still.frame = NSRect(x: 0, y: 0, width: width, height: h)
                     field.addSubview(live)

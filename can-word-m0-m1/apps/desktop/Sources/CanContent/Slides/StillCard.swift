@@ -161,7 +161,7 @@ import CanContentCore
         let width = bounds.width
         guard width > 0, let c = content, laidAt != width else { return }
         laidAt = width
-        let top = SlideColumn.barRoom
+        let top = SlideColumn.room(width)
         // Drawn with its edges on the pixels, as SwiftUI draws it.
         let slide = CGRect(x: 0, y: top, width: width, height: px(top + slideHeight(width)) - top)
         face.frame = slide

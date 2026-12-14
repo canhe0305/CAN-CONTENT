@@ -611,7 +611,7 @@ struct SlideCard: View {
 }
 
 /// The buttons for the picked objects, over them: what can be done, without a menu or a shortcut.
-private struct ObjectBar: View {
+struct ObjectBar: View {
     static let height: CGFloat = 32
     @Bindable var model: DemoWorkspace
     let blocks: [SlideBlock]

@@ -14,8 +14,10 @@ struct NoteLine: Equatable {
     let help: String
 }
 
-/// A slide's speaker notes, drawn by AppKit: a new width only wraps the words again, which takes a
-/// fraction of a millisecond, where SwiftUI laid out a row and a button for every sentence. Pointing
+/// A slide's speaker notes, drawn by AppKit, where SwiftUI laid out a row and a button for every
+/// sentence. Like the slide above them, they are one picture at every width, only larger or smaller
+/// (the user's wish, 2026-12-14): laid out once at `reference`, drawn scaled, so letting go of the
+/// W────S edge shows them as they were dragged, and nothing below them moves. Pointing
 /// at a sentence offers to put it on the slide; the pencil edits the paragraph, the dots open its
 /// menu, a double-click edits it too.
 struct NotesArea: NSViewRepresentable {
@@ -49,6 +51,11 @@ final class NotesView: Baked {
     var actions = Actions()
     /// False on a card at rest: it is drawn only, and the card that edits answers the pointer.
     var interactive = true { didSet { updateTrackingAreas() } }
+
+    /// The card width the notes are laid out at; at other widths they are scaled, words and all.
+    static let reference: CGFloat = 560
+    /// Shown points for each laid-out point.
+    private var k: CGFloat { max(0.01, bounds.width / Self.reference) }
 
     private(set) var lines: [NoteLine] = []
     private var prompt = false, canWrite = false, canEdit = false
@@ -260,25 +267,30 @@ final class NotesView: Baked {
         return out
     }
 
-    func height(_ width: CGFloat) -> CGFloat {
-        if let known = heights[width] { return known }
-        let h = layout(width).height
-        if heights.count > 8 { heights = [:] }
-        heights[width] = h
-        return h
+    /// As tall as the notes are at `reference`, scaled to `width`: the same picture at every width.
+    /// (On the pixel grid of a Retina screen, so the card below starts on a whole pixel.)
+    func height(_ width: CGFloat) -> CGFloat { (current().height * width / Self.reference * 2).rounded() / 2 }
+
+    /// Laid out at `reference`, once until the notes change.
+    private func current() -> Layout {
+        if let laid, laidFor == Self.reference { return laid }
+        let l = layout(Self.reference)
+        laid = l
+        laidFor = Self.reference
+        return l
     }
 
-    private func current() -> Layout {
-        if let laid, laidFor == bounds.width { return laid }
-        let l = layout(bounds.width)
-        laid = l
-        laidFor = bounds.width
-        return l
+    /// A laid-out rectangle where it is shown, and a shown point where it is in the layout.
+    private func shown(_ r: CGRect) -> CGRect { CGRect(x: r.minX * k, y: r.minY * k, width: r.width * k, height: r.height * k) }
+    private func laidOut(_ event: NSEvent) -> NSPoint {
+        let p = convert(event.locationInWindow, from: nil)
+        return NSPoint(x: p.x / k, y: p.y / k)
     }
 
     override func setFrameSize(_ size: NSSize) {
         let wider = size.width != frame.width
         super.setFrameSize(size)
+        // Only drawn larger or smaller: nothing is laid out again.
         if wider { needsDisplay = true; updateTrackingAreas() }
     }
 
@@ -290,6 +302,7 @@ final class NotesView: Baked {
 
     override func draw(_ dirtyRect: NSRect) {
         let l = current()
+        NSGraphicsContext.current?.cgContext.scaleBy(x: k, y: k)
         if let h = l.header { header.draw(with: h, options: [.usesLineFragmentOrigin, .usesFontLeading]) }
         let pencil = Self.symbol("pencil", palette.mutedNS.withAlphaComponent(canEdit ? 1 : 0.4))
         let dots = Self.symbol("ellipsis", palette.inkNS)
@@ -340,10 +353,10 @@ final class NotesView: Baked {
         tracking = area
         let l = current()
         for (k, p) in l.lines.enumerated() where lines.indices.contains(k) {
-            addToolTip(p.pencil, owner: lines[k].help as NSString, userData: nil)
-            for r in p.rows { addToolTip(r.link, owner: "把這句做成投影片上的文字框（論文不變）" as NSString, userData: nil) }
+            addToolTip(shown(p.pencil), owner: lines[k].help as NSString, userData: nil)
+            for r in p.rows { addToolTip(shown(r.link), owner: "把這句做成投影片上的文字框（論文不變）" as NSString, userData: nil) }
         }
-        if let r = l.prompt { addToolTip(r, owner: "寫一句只給自己看的提示，匯出時放進 PowerPoint／Keynote 的講者備註" as NSString, userData: nil) }
+        if let r = l.prompt { addToolTip(shown(r), owner: "寫一句只給自己看的提示，匯出時放進 PowerPoint／Keynote 的講者備註" as NSString, userData: nil) }
     }
 
     private func sentence(at point: NSPoint) -> (Int, Int)? {
@@ -353,11 +366,11 @@ final class NotesView: Baked {
         return nil
     }
 
-    override func mouseMoved(with event: NSEvent) { hovered = sentence(at: convert(event.locationInWindow, from: nil)) }
+    override func mouseMoved(with event: NSEvent) { hovered = sentence(at: laidOut(event)) }
     override func mouseExited(with event: NSEvent) { hovered = nil }
 
     override func mouseDown(with event: NSEvent) {
-        let at = convert(event.locationInWindow, from: nil)
+        let at = laidOut(event)
         let l = current()
         if let r = l.prompt, r.insetBy(dx: -4, dy: -4).contains(at) { actions.addPrompt(); return }
         for (k, p) in l.lines.enumerated() where lines.indices.contains(k) {
