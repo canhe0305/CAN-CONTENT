@@ -20,7 +20,8 @@ struct RichLabel: NSViewRepresentable {
     func updateNSView(_ view: SlideWords, context: Context) {
         // The words are laid out in slide points, once; a new width of the slide only scales them
         // (`SlideWords.scale`). Laid out again only when they change.
-        let points = size / max(0.01, scale)
+        // Rounded: the size given is the slide's size times the scale, and dividing back is not exact.
+        let points = (size / max(0.01, scale) * 100).rounded() / 100
         view.scale = scale
         if let shown = context.coordinator.shown, shown.0 == spans, shown.1 == points, shown.2 == heading, shown.3 == look, shown.4 == align { return }
         context.coordinator.shown = (spans, points, heading, look, align, 1)

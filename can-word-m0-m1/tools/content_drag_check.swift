@@ -161,6 +161,7 @@ import SwiftUI
     let dragging = watch.stop()
     var stepped: [String] = []
     SplitField.steps = { what, ms in stepped.append(String(format: "%@ %.1f", what, ms)) }
+    SlideColumn.timing = { stepped.append($0) }
     watch.start()
     let startRelease = CACurrentMediaTime()
     mouse(w, .leftMouseUp, b)

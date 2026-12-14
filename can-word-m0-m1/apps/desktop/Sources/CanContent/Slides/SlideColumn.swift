@@ -179,24 +179,39 @@ private struct SlideColumnView: NSViewRepresentable {
     /// (at least one).
     func settleSome(within budget: Double) {
         let start = CACurrentMediaTime()
+        var longest = 0.0
         while let page = stale.first {
+            let t = CACurrentMediaTime()
             stale.removeFirst()
             if let card = cards[page] { lay(card) }
             place()
-            if (CACurrentMediaTime() - start) * 1000 > budget { break }
+            let now = CACurrentMediaTime()
+            longest = max(longest, (now - t) * 1000)
+            // Another card only if one as slow as the slowest so far still fits.
+            if (now - start) * 1000 + longest > budget { break }
         }
         if stale.isEmpty { fill() }
     }
 
     /// The card at the current width, measured and drawn.
     private func lay(_ card: Card) {
+        let t0 = CACurrentMediaTime()
         var f = card.frame
         f.size.width = cardWidth
         card.frame = f
         card.laidAt = cardWidth
         card.layoutSubtreeIfNeeded()
+        let t1 = CACurrentMediaTime()
         card.displayIfNeeded()
+        let t2 = CACurrentMediaTime()
+        if let report = Self.timing {
+            CATransaction.flush()
+            report(String(format: "card layout %.1f display %.1f commit %.1f", (t1 - t0) * 1000, (t2 - t1) * 1000, (CACurrentMediaTime() - t2) * 1000))
+        }
     }
+
+    /// For measuring: told what laying out each card took.
+    static var timing: ((String) -> Void)?
 
     private func reported(_ page: Int, _ card: Card, _ height: CGFloat) {
         guard heights.indices.contains(page) else { return }
