@@ -1,10 +1,12 @@
-# CAN CONTENT 0.3.38 · Claude 工程交接
+# CAN CONTENT 0.3.39 · Claude 工程交接
 
-2026-12-13 ｜ macOS arm64，build 41 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
+2026-12-13 ｜ macOS arm64，build 42 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
 
 **先確認工作目錄。** 這是 CAN-WORD 倉庫的獨立 Git worktree。正式開發入口是下方目錄。不要在相鄰的 CAN-WORD/main 或舊 M2 工作樹上改本版本。M3.1 是分支名，目前功能進度是 M3.5。從本機工作樹繼續，未推送到遠端。
 
 **交接瞬間。** 上次看到測試分支 draft-4bc68b24 有未儲存的兩頁文字與一張測試圖，切回原分支的操作未確認完成。使用者可能已繼續操作。開始前確認畫面，保留任何未儲存變更。原長文稿只讀開啟，測試未寫回。不要為了跑測試重啟使用者的 App 或直接操作其資料庫。以下第一組指令可在不改動草稿的情況下執行。
+
+**0.3.39 更新（2026-12-14）。** **拖動 W────S／全貌條時看到的是真實頁面，而且順滑**（取代 0.3.38 的色塊預覽，使用者說「偷懶」、要看實際頁面）。做法是「烘焙」：`EdgePictures`（`App/Field.swift`）把兩欄區域用 `cacheDisplay` 拍成一張圖，切成 Word 標題列、Word 紙張、全貌條、Slides 標題列、投影片；拖動中只在視窗框架視圖裡移動、縮放這些 `CALayer`，SwiftUI 不做任何事，放開才 `FormSlider.commit` 排版一次。紙張按 `PageScroll.fit(width:)` 縮放並置中（連續模式不縮放），投影片按 `EdgePictures.slideWidth` 縮放並置中，標題列不縮放、只平移與裁切（右側補標題列底色）。縮小時下方要露出的內容也是真的：紙張從 `DropEditor` 多拍可見範圍以下一段；投影片在畫面外另排一份同寬、捲到同一位置、較高的 `SlideList` 拍下方幾張。拖動前看不到的那一欄：「只看 Word」時在畫面外排一份完整 `SlidesPane`；「只看 Slides」時直接拍 `PageScroll`；沒拍到時（滑鼠沒停留就拖），該欄先在原寬度畫一次、用底色蓋住，下一步拍下。拍圖在滑鼠停在滑桿或全貌條上 0.12 秒後分段做（`EdgeHandle` 追蹤進出；整片＋紙張下方約 40–55 ms、投影片下方約 60 ms、看不到的一欄約 125 ms，每段之間讓出主執行緒；文字、游標、目前投影片或版面一變就作廢、版面移動就重來）。`LiveEdge` 只留給還沒拍到的欄；點陣格改為 `DotTiles`（圖層平鋪，改寬度不重畫）。量測（離屏）：拖動每步主執行緒中位數 0.1 ms、最慢 0.2 ms（0.3.37 為 6.5／13.7 ms）；拖動測試每步上限平均 < 4 ms、最慢 < 16.7 ms，停留後拖動 6 種情況第一步 ≤ 4 ms、之後 1 ms，最慢 16 ms；不停留直接拖時第一步 42–55 ms（當場拍）。`tools/content_drag_check.swift` 檢查拖動中有真實頁面的圖、邊緣位置即放開後位置、放開後圖消失；並在視圖被拖動以外的方式改變、或視窗移動時印出呼叫堆疊。**未解決**：約 40 次執行各出現 1 次「第一次拖滑桿後視圖變成 Slides（比例 0.70 正確）」與「測試視窗移動」，之後 30 次（含上述堆疊記錄）未重現，原因未確認。放開那一下的重排（35–110 ms）沒有改。
 
 **0.3.38 更新（2026-12-14）。** **拖動 W────S 與全貌條不再經過 SwiftUI**：0.3.37 拖動時兩欄仍以 SwiftUI 位移跟隨，每一步都要跑一輪 SwiftUI 更新與整片合成，肉眼仍覺得卡。現在按下時在視窗框架視圖（`NSThemeFrame`，不在 SwiftUI 的視圖裡）蓋一層 `EdgeGhost`：Word 平面（寫「WORD 70%」或「只看 WORD」）、深色分隔、Slides 平面，全是 `CALayer`，拖動只改這幾個圖層的 frame（關閉隱式動畫、取整到整點）；滑桿的滑塊在拖動時也改由 `SliderMouse` 自己的圖層畫，SwiftUI 的滑塊與讀數暫時隱藏（`EdgeDrag.active`）。兩欄在拖動中完全不動，放開時 `FormSlider.commit` 重排一次，60 ms 後移除預覽層。`FollowEdge`／`EdgeGrounds`／`EdgeDrag.share` 都拿掉了。量測（離屏、按滑鼠節奏每 16 ms 一步，主執行緒 CPU）：中位數 0.1–0.4 ms、95% 0.2–0.7 ms、最慢 0.2–1.0 ms（0.3.37 為 6.5／10.2／13.7 ms）；`tools/content_drag_check.swift` 新增「拖動中預覽層在、放開後消失」，每步上限收緊為平均 < 4 ms、最慢 < 16.7 ms，連續 10 次通過；`SHOT_MID=1` 存下拖動中的畫面。放開那一下的重排（35–110 ms）沒有改。
 
@@ -92,7 +94,7 @@ cmp "$demo/new.pptx" "$demo/copy.pptx"
 cat "$demo/readback/document.md"
 ```
 
-無需 Office、模型、API 金鑰或 HUB。未修改的 PPTX 往返應位元組一致。需要開啟視窗時執行 `open "/Applications/CAN CONTENT.app"`。⌘N 新建、⌘O 匯入、⇧⌘I 插圖、⌘S 儲存版本、⌘E 匯出 PPTX。選「匯出」亦可取得 DOCX 或 Markdown 與附件。安裝包位於本機工程的 `target/current/CAN-CONTENT-0.3.38-macOS-arm64.zip`，不在 Git 內。
+無需 Office、模型、API 金鑰或 HUB。未修改的 PPTX 往返應位元組一致。需要開啟視窗時執行 `open "/Applications/CAN CONTENT.app"`。⌘N 新建、⌘O 匯入、⇧⌘I 插圖、⌘S 儲存版本、⌘E 匯出 PPTX。選「匯出」亦可取得 DOCX 或 Markdown 與附件。安裝包位於本機工程的 `target/current/CAN-CONTENT-0.3.39-macOS-arm64.zip`，不在 Git 內。
 
 ## 2. 使用者已定的方向
 

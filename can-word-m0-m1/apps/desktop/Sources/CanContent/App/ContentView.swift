@@ -62,30 +62,42 @@ struct ContentView: View {
                     let rest: CGFloat = layout == .slides ? 0 : left
                     let right = layout == .slides ? total : max(0, total - left)
                     let _ = (edgeDrag.moved = { dx, done, window in moveEdge(dx, done: done, from: rest, total: total, window: window) })
-                    let _ = (edgeDrag.area = proxy.frame(in: .global))
-                    let _ = (edgeDrag.strip = strip)
-                    // While the edge is dragged the panes stay as they are; layers over them show the
-                    // new edge (EdgeDrag), and they are laid out once, when the mouse is let go.
+                    let _ = (edgeDrag.geometry = EdgeDrag.Geometry(
+                        area: proxy.frame(in: .global), total: total, strip: strip, edge: rest,
+                        word: left, wordShown: layout != .slides,
+                        slidesX: layout == .word ? strip : proxy.size.width - right, slides: layout == .word ? total : right,
+                        slidesShown: layout != .word,
+                        paged: editorPaged, inset: layout == .slides && !model.slides.pages.isEmpty ? SlideStrip.width : 0))
+                    let _ = (edgeDrag.slideList = { [model] in AnyView(SlideList(model: model)) })
+                    let _ = (edgeDrag.slidesPane = { [model] in AnyView(SlidesPane(model: model)) })
+                    let _ = (edgeDrag.stamp = { [model] in model.draft.utf8.count &* 31 &+ model.selection.location &* 7 &+ model.activeSlide })
+                    // While the edge is dragged, the panes as they were are shown over them, moved and
+                    // scaled (EdgeDrag); a pane that was out of sight comes in live (`LiveEdge`) until
+                    // it has been drawn and taken as a picture too.
                     ZStack(alignment: .topLeading) {
                         Color.clear.onAppear { if layout != .slides { heldWidth = left } }
                             .onChange(of: left) { _, width in if layout != .slides { heldWidth = width } }
-                        writingPane(paged: editorPaged).frame(width: left)
+                        writingPane(paged: editorPaged)
                             // Under the slides: kept, but neither drawn nor clickable.
-                            .opacity(layout == .slides ? 0 : 1)
+                            .modifier(LiveEdge(drag: edgeDrag, total: total, full: proxy.size.width, strip: strip, role: .word,
+                                               width: left, x: 0, shown: layout != .slides))
                             .allowsHitTesting(layout != .slides)
                             .accessibilityHidden(layout == .slides)
                         // One slides view too, kept while Word is shown, so 兩者 and Slides open at once.
                         // Behind Word it keeps the Slides width, just outside the view: at no width every
                         // slide would fit in its list, and all of them would be made and measured.
                         SlidesPane(model: model)
-                            .frame(width: layout == .word ? total : right, height: proxy.size.height)
-                            .offset(x: layout == .word ? proxy.size.width + 1 : proxy.size.width - right)
-                            .opacity(layout == .word ? 0 : 1)
+                            .modifier(LiveEdge(drag: edgeDrag, total: total, full: proxy.size.width, strip: strip, role: .slides,
+                                               width: layout == .word ? total : right,
+                                               x: layout == .word ? proxy.size.width + 1 : proxy.size.width - right,
+                                               shown: layout != .word))
+                            .frame(height: proxy.size.height, alignment: .top)
                             .allowsHitTesting(layout != .word)
                             .accessibilityHidden(layout == .word)
                         Spectrum(model: model, drag: edgeDrag).equatable()
                             .frame(width: strip, height: proxy.size.height)
-                            .offset(x: rest)
+                            .modifier(LiveEdge(drag: edgeDrag, total: total, full: proxy.size.width, strip: strip, role: .edge,
+                                               width: strip, x: rest, shown: true))
                     }
                     .clipped()
                 }
@@ -826,4 +838,46 @@ private struct StatusBar: View {
     }
 
     private var seam: some View { Text("/").foregroundStyle(muted.opacity(0.45)) }
+}
+
+/// Sizes and places a pane, or the strip, from the edge while it is dragged; at rest, from the
+/// view and its split. The edge is read here and nowhere above it, so a step of a drag changes
+/// the panes' widths and places and builds nothing else.
+private struct LiveEdge: ViewModifier {
+    enum Role { case word, slides, edge }
+    let drag: EdgeDrag
+    /// The panes' width together, and the whole width with the strip.
+    let total, full, strip: CGFloat
+    let role: Role
+    /// At rest: its width, its place, and whether it shows.
+    let width, x: CGFloat
+    let shown: Bool
+
+    /// Word's width for a share, as `FormSlider.commit` and ContentView will lay it out.
+    private func column(_ share: Double) -> CGFloat {
+        min(max(312, total * CGFloat(share)), total - 326)
+    }
+
+    func body(content: Content) -> some View {
+        // A pane shown as it was, over it, stays as it is and out of sight until the drag ends.
+        let pictured = role == .word ? drag.pictured.word : role == .slides ? drag.pictured.slides : true
+        let (w, place, visible) = pictured && drag.active ? (width, role == .word ? 0 : x, false) : frame(drag.share)
+        content
+            .frame(width: w)
+            // Its views are placed within it: moving it does not place every one of them again.
+            .geometryGroup()
+            .offset(x: place)
+            .opacity(visible ? 1 : 0)
+    }
+
+    private func frame(_ share: Double?) -> (CGFloat, CGFloat, Bool) {
+        guard let share else { return (width, role == .word ? 0 : x, shown) }
+        // A pane out of sight when the drag began is drawn once, whole, at the width it was laid out
+        // at, under a cover, and taken as a picture (EdgeDrag).
+        switch role {
+        case .word: return (width, 0, true)
+        case .slides: return (width, strip, true)
+        case .edge: return (strip, x, false)
+        }
+    }
 }

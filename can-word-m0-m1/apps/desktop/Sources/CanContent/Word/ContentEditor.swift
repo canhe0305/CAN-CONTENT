@@ -188,9 +188,12 @@ final class PageScroll: NSScrollView {
 
     func fitPage() {
         guard let view = documentView as? DropEditor else { return }
-        let fit: CGFloat = view.paged ? min(1, max(0.35, (frame.width - 16) / (A4.width + 56))) : 1
+        let fit: CGFloat = view.paged ? Self.fit(width: frame.width) : 1
         if abs(magnification - fit) > 0.004 { magnification = fit }
     }
+
+    /// The pages' scale in a pane of `width`.
+    static func fit(width: CGFloat) -> CGFloat { min(1, max(0.35, (width - 16) / (A4.width + 56))) }
 }
 
 private enum A4 {

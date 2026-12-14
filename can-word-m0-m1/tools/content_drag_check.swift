@@ -1,7 +1,11 @@
-// The view slider and the document strip, driven with real mouse events in an offscreen window:
-// each press must land on the control, each drag must end in the right view and width, a step of a
-// drag must take less than a frame, the window must not move, and the slider must not move while the
-// paper loads. Prints "RESULT PASS" and exits 0, or lists every failure and exits 1.
+// The view slider and the document strip, driven with real mouse events in an offscreen window. Before
+// each drag the mouse rests on the handle, as a hand does (NO_HOVER=1: it does not). Each press must
+// land on the control; while dragging, the panes must be shown as they were drawn (pictures moved and
+// scaled, not blank planes) with the edge where it will stay; after, the pictures must be gone and the
+// view and width right. A step of a drag must take less than 4 ms on average and less than a frame at
+// worst; the window must not move, and the slider must not move while the paper loads. If the view
+// changes, or the window moves, other than by a drag, it says from where. Prints "RESULT PASS" and
+// exits 0, or lists every failure and exits 1.
 // Build like tools/content_m35_smoke.swift, with this file in its place. BENCH=1 also times 300 steps
 // and 120 steps at a mouse's pace; SHOT_MID=1 saves the window in the middle of each drag. Screenshots
 // go to $TMPDIR/can-drag-check.
@@ -71,6 +75,13 @@ import SwiftUI
 }
 /// Press on `view` (checked by hit test), drag to `b`, let go; each step timed.
 @MainActor func drag(_ w: NSWindow, on view: NSView, from a: NSPoint, to b: NSPoint, _ what: String) async {
+    // The mouse comes onto the handle and rests there before pressing, as a hand does.
+    if let handle = view as? EdgeHandle, ProcessInfo.processInfo.environment["NO_HOVER"] == nil,
+       let enter = NSEvent.enterExitEvent(with: .mouseEntered, location: a, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                          windowNumber: w.windowNumber, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil) {
+        handle.mouseEntered(with: enter)
+        await wait(0.6)
+    }
     let hit = w.contentView!.superview!.hitTest(a)
     expect(hit === view, "\(what): the press lands on \(String(describing: type(of: view))) (hit \(hit.map { String(describing: type(of: $0)) } ?? "nil"))")
     mouse(w, .leftMouseDown, a)
@@ -101,10 +112,21 @@ import SwiftUI
             }
         }
     }
-    expect(all(w.contentView!.superview!).contains { $0 is EdgeGhost }, "\(what): the new edge is shown over the panes while dragging")
+    // While dragging, the panes are shown as they were drawn (pictures, not blank planes), and the
+    // edge is where it will stay.
+    let pictures = all(w.contentView!.superview!).first { $0 is EdgePictures } as? EdgePictures
+    expect(pictures != nil && (pictures!.word != nil || pictures!.slides != nil)
+           && [pictures!.word, pictures!.slides].compactMap { $0 }.allSatisfy { $0.body.contents != nil },
+           "\(what): the panes are shown as they were drawn while dragging")
+    let during = pictures?.edgeInWindow ?? area(w, "StripClicks")?.convert(NSPoint.zero, to: nil).x
     mouse(w, .leftMouseUp, b)
     await wait(0.6)
-    expect(!all(w.contentView!.superview!).contains { $0 is EdgeGhost }, "\(what): the preview is gone after letting go")
+    expect(!all(w.contentView!.superview!).contains { $0 is EdgePictures }, "\(what): the pictures are gone after letting go")
+    let after = area(w, "StripClicks")?.convert(NSPoint.zero, to: nil).x
+    // Slides alone hides the outline beside Word, so the strip sits further left once let go.
+    if layoutNow().0 != "Slides" {
+        expect(abs((during ?? -1) - (after ?? -9)) < 2, "\(what): the edge while dragging is where it stays (\(during ?? -1) → \(after ?? -1))")
+    }
     expect(total / 20 < 4 && worst < 16.7, String(format: "\(what): drag steps avg %.1f ms, worst %.1f ms (one frame is 16.7)", total / 20, worst))
 }
 
@@ -145,6 +167,22 @@ let S: String = {
         expect(slider === slider0 && slider.convert(slider.bounds, to: nil) == emptyFrame, "the slider stays put while the paper loads (\(emptyFrame) → \(slider.convert(slider.bounds, to: nil)))")
         expect(!w.isMovable, "the window is moved only from the bar's empty places")
         let origin = w.frame.origin
+        // Who changes the view, if it is not the drag: written down with where it came from.
+        var lastView = layoutNow().0
+        NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: nil) { _ in
+            MainActor.assumeIsolated {
+                let now = layoutNow().0
+                if now != lastView {
+                    log("VIEW \(lastView) → \(now)\n" + Thread.callStackSymbols.prefix(30).joined(separator: "\n"))
+                    lastView = now
+                }
+            }
+        }
+        NotificationCenter.default.addObserver(forName: NSWindow.didMoveNotification, object: w, queue: nil) { _ in
+            MainActor.assumeIsolated {
+                log("MOVED to \(w.frame.origin)\n" + Thread.callStackSymbols.prefix(40).joined(separator: "\n"))
+            }
+        }
         @MainActor func at(_ v: NSView, _ fx: CGFloat, _ fy: CGFloat = 0.5) -> NSPoint { v.convert(NSPoint(x: v.bounds.width * fx, y: v.bounds.height * fy), to: nil) }
         @MainActor func check(_ want: (String, Double?), _ what: String) {
             let now = layoutNow()
@@ -204,6 +242,10 @@ let S: String = {
                 wall.append((CFAbsoluteTimeGetCurrent() - t) * 1000)
                 work.append(cpu() - c)
                 await wait(0.016)
+            }
+            if ProcessInfo.processInfo.environment["PACED_DUMP"] != nil {
+                log("PACED each wall: " + wall.prefix(40).map { String(format: "%.1f", $0) }.joined(separator: " "))
+                log("PACED each cpu:  " + work.prefix(40).map { String(format: "%.1f", $0) }.joined(separator: " "))
             }
             if pacedSampler.isRunning { pacedSampler.waitUntilExit() }
             for (name, var v) in [("wall (with commit)", wall), ("wall (before commit)", noflush), ("main thread CPU", work)] {

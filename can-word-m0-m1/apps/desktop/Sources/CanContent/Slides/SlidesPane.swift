@@ -6,13 +6,10 @@ struct SlidesPane: View {
     @AppStorage("CANContentPaneLayout") private var layout = PaneLayout.both
     /// The slides' size: 1 fits the pane's width.
     @AppStorage("CANSlidesZoom") private var zoom = 1.0
-    @State private var pinchFrom: Double?
 
     var body: some View {
         let count = max(1, model.slides.pages.count)
         let active = model.activeSlide
-        let picked = model.pickedObject
-        let pickedLines = model.pickedLines
         VStack(spacing: 0) {
             // When the pane is narrower than its commands, they scroll sideways instead of spilling
             // under the document strip and past the window's edge.
@@ -30,40 +27,7 @@ struct SlidesPane: View {
                 if layout == .slides && !model.slides.pages.isEmpty {
                     SlideStrip(model: model, active: active)
                 }
-                GeometryReader { proxy in
-                    let fit = min(1040, max(240, proxy.size.width - 40))
-                    let card = max(200, fit * zoom)
-                    ScrollViewReader { reader in
-                        ScrollView(card + 40 > proxy.size.width + 1 ? [.vertical, .horizontal] : .vertical) {
-                            // Room above each slide for the bar of its picked objects.
-                            LazyVStack(spacing: 48) {
-                                ForEach(0..<count, id: \.self) { page in
-                                    SlideCard(model: model, page: page, document: model.document, active: page == active,
-                                              picked: picked?.page == page && picked?.document == model.document
-                                                ? pickedLines.union([picked!.line]) : [])
-                                        .id(page)
-                                }
-                            }
-                            .frame(width: card)
-                            .padding(.horizontal, 20).padding(.top, 44).padding(.bottom, 20)
-                            .frame(minWidth: proxy.size.width)
-                        }
-                        .onChange(of: model.activeSlide) { _, next in
-                            // Follow the Word caret, not a click on a slide that is already in view.
-                            if model.selectionFromSlides { model.selectionFromSlides = false; return }
-                            reader.scrollTo(next, anchor: .top)
-                        }
-                        .onChange(of: model.document) { _, _ in reader.scrollTo(model.activeSlide, anchor: .top) }
-                    }
-                    // Pinch to zoom, as in Word.
-                    .simultaneousGesture(MagnifyGesture()
-                        .onChanged { value in
-                            let start = pinchFrom ?? zoom
-                            if pinchFrom == nil { pinchFrom = zoom }
-                            zoom = min(3, max(0.3, start * value.magnification))
-                        }
-                        .onEnded { _ in pinchFrom = nil })
-                }
+                SlideList(model: model)
             }
             .background(FieldGrid(ground: slidesGround))
         }
@@ -1093,7 +1057,8 @@ extension Double {
 
 /// The slides in order, small, down the side: click to go to one, drag to reorder, and copy or
 /// remove a whole slide from its menu.
-private struct SlideStrip: View {
+struct SlideStrip: View {
+    static let width: CGFloat = 156
     @Bindable var model: DemoWorkspace
     let active: Int
     @State private var target: Int?
@@ -1142,7 +1107,57 @@ private struct SlideStrip: View {
             }
             .onChange(of: active) { _, next in withAnimation { reader.scrollTo(next, anchor: .center) } }
         }
-        .frame(width: 156)
+        .frame(width: Self.width)
         .background(paper.opacity(0.7))
+    }
+}
+
+/// The slides one under another, each as wide as the pane allows (and the zoom says).
+struct SlideList: View {
+    @Bindable var model: DemoWorkspace
+    /// The slides' size: 1 fits the pane's width.
+    @AppStorage("CANSlidesZoom") private var zoom = 1.0
+    @State private var pinchFrom: Double?
+
+    var body: some View {
+        let count = max(1, model.slides.pages.count)
+        let active = model.activeSlide
+        let picked = model.pickedObject
+        let pickedLines = model.pickedLines
+        GeometryReader { proxy in
+            let size = proxy.size
+            let fit = min(1040, max(240, size.width - 40))
+            let card = max(200, fit * zoom)
+            ScrollViewReader { reader in
+                ScrollView(card + 40 > size.width + 1 ? [.vertical, .horizontal] : .vertical) {
+                    // Room above each slide for the bar of its picked objects.
+                    LazyVStack(spacing: 48) {
+                        ForEach(0..<count, id: \.self) { page in
+                            SlideCard(model: model, page: page, document: model.document, active: page == active,
+                                      picked: picked?.page == page && picked?.document == model.document
+                                        ? pickedLines.union([picked!.line]) : [])
+                                .id(page)
+                        }
+                    }
+                    .frame(width: card)
+                    .padding(.horizontal, 20).padding(.top, 44).padding(.bottom, 20)
+                    .frame(minWidth: size.width)
+                }
+                .onChange(of: model.activeSlide) { _, next in
+                    // Follow the Word caret, not a click on a slide that is already in view.
+                    if model.selectionFromSlides { model.selectionFromSlides = false; return }
+                    reader.scrollTo(next, anchor: .top)
+                }
+                .onChange(of: model.document) { _, _ in reader.scrollTo(model.activeSlide, anchor: .top) }
+            }
+            // Pinch to zoom, as in Word.
+            .simultaneousGesture(MagnifyGesture()
+                .onChanged { value in
+                    let start = pinchFrom ?? zoom
+                    if pinchFrom == nil { pinchFrom = zoom }
+                    zoom = min(3, max(0.3, start * value.magnification))
+                }
+                .onEnded { _ in pinchFrom = nil })
+        }
     }
 }
