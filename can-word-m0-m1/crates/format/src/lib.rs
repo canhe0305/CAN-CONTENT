@@ -463,6 +463,12 @@ fn apply_layout(metadata: &mut Metadata, spec: &str) {
                     metadata.number_align = value.to_owned();
                 }
             }
+            "halign" if matches!(value, "left" | "center" | "right") => {
+                metadata.header_align = value.to_owned()
+            }
+            "falign" if matches!(value, "left" | "center" | "right") => {
+                metadata.footer_align = value.to_owned()
+            }
             "numstyle" if matches!(value, "plain" | "dash" | "page" | "total") => {
                 metadata.number_style = value.to_owned()
             }

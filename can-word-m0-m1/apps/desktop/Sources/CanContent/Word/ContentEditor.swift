@@ -287,8 +287,10 @@ private enum A4 {
 struct PageWords: Equatable {
     var header: String?
     var footer: String?
-    /// left, center or right.
+    /// Where the footer line (its words and the number) sits: left, center or right.
     var align = "center"
+    /// Where the header words sit.
+    var headerAlign = "center"
     /// plain, dash, page or total.
     var style = "plain"
     var start = 1
@@ -299,15 +301,19 @@ struct PageWords: Equatable {
     init(_ pairs: [(String, String)], header: String?, footer: String?) {
         self.header = header
         self.footer = footer
+        var footerAlign: String?
         for (key, value) in pairs {
             switch key {
             case "numbers" where ["left", "center", "right"].contains(value): align = value
+            case "falign" where ["left", "center", "right"].contains(value): footerAlign = value
+            case "halign" where ["left", "center", "right"].contains(value): headerAlign = value
             case "numstyle" where ["plain", "dash", "page", "total"].contains(value): style = value
             case "numstart": start = Int(value).map { min(max($0, 0), 9999) } ?? 1
             case "cover": cover = ["on", "true", "1"].contains(value)
             default: break
             }
         }
+        if let footerAlign { align = footerAlign }
     }
 
     /// The number as it reads on page `k` (from 0) of `count`.
@@ -629,18 +635,19 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
         if words.cover && k == 0 { return }
         let style: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 9 * A4.scale),
                                                     .foregroundColor: NSColor(white: 0.25, alpha: 1)]
+        // As Word places a header or footer paragraph: from the left margin, in the middle, or to the right margin.
+        func x(_ align: String, _ width: CGFloat) -> CGFloat {
+            align == "left" ? sheet.minX + A4.marginLeft : align == "right" ? sheet.maxX - A4.marginRight - width : sheet.midX - width / 2
+        }
         if let header = words.header {
             let text = label(header, style)
-            drawLabel(text, at: NSPoint(x: sheet.midX - text.size.width / 2, y: sheet.minY + A4.marginTop / 2 - text.size.height / 2))
+            drawLabel(text, at: NSPoint(x: x(words.headerAlign, text.size.width), y: sheet.minY + A4.marginTop / 2 - text.size.height / 2))
         }
         var foot = words.footer ?? ""
         if A4.numbers { foot += (foot.isEmpty ? "" : "  ·  ") + words.number(k, of: pages) }
         guard !foot.isEmpty else { return }
         let text = label(foot, style)
-        let w = text.size.width
-        let x = words.align == "left" ? sheet.minX + A4.marginLeft
-            : words.align == "right" && A4.numbers ? sheet.maxX - A4.marginRight - w : sheet.midX - w / 2
-        drawLabel(text, at: NSPoint(x: x, y: sheet.maxY - A4.marginBottom / 2 - text.size.height / 2))
+        drawLabel(text, at: NSPoint(x: x(words.align, text.size.width), y: sheet.maxY - A4.marginBottom / 2 - text.size.height / 2))
     }
 
     var figures: [(NSRange, String)] = []

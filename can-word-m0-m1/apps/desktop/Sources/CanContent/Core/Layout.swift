@@ -21,8 +21,8 @@ extension DemoWorkspace {
 
     /// The paragraphs the selection touches: the range of each one's text (blank lines apart),
     /// and of its settings line above, if any.
-    private func selectedParagraphs() -> [(text: NSRange, settings: NSRange?)] {
-        let source = draft as NSString
+    private func selectedParagraphs(in text: String? = nil) -> [(text: NSRange, settings: NSRange?)] {
+        let source = (text ?? draft) as NSString
         guard NSMaxRange(selection) <= source.length else { return [] }
         func blank(_ r: NSRange) -> Bool { source.substring(with: r).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         func isSettings(_ r: NSRange) -> Bool { source.substring(with: r).hasPrefix(Self.paragraphPrefix) }
@@ -91,6 +91,15 @@ extension DemoWorkspace {
     func paragraphSetting(_ key: String) -> String? {
         guard let p = selectedParagraphs().first, let r = p.settings else { return nil }
         return Self.settings((draft as NSString).substring(with: r), prefix: Self.paragraphPrefix, separator: ";")?.first { $0.0 == key }?.1
+    }
+
+    /// The caret's paragraph setting as the format bar shows it: read from the draft without watching
+    /// it, so the bar follows the caret and the format commands (`formatEpoch`), not every key.
+    package func paragraphSettingShown(_ key: String) -> String? {
+        _ = formatEpoch
+        let text = quietDraft
+        guard let p = selectedParagraphs(in: text).first, let r = p.settings else { return nil }
+        return Self.settings((text as NSString).substring(with: r), prefix: Self.paragraphPrefix, separator: ";")?.first { $0.0 == key }?.1
     }
 
     package func align(_ value: String) {

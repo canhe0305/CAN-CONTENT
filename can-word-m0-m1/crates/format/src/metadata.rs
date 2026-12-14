@@ -12,8 +12,13 @@ pub struct Metadata {
     pub styles: BTreeMap<String, Style>,
     /// Page numbers at the foot of each page (`numbers=on` in the layout line).
     pub page_numbers: bool,
-    /// Where the number sits: `left`, `center` or `right`.
+    /// Where the number sits: `left`, `center` or `right` (`numbers=left`, from before the footer
+    /// had an alignment of its own).
     pub number_align: String,
+    /// Where the header words sit (`halign=`): `left`, `center` (when empty) or `right`.
+    pub header_align: String,
+    /// Where the footer line, words and number, sits (`falign=`); empty: as `number_align`.
+    pub footer_align: String,
     /// How it reads: `plain` (1), `dash` (- 1 -), `page` (第 1 頁) or `total` (1 / 9).
     pub number_style: String,
     /// The first page's number, when not 1.

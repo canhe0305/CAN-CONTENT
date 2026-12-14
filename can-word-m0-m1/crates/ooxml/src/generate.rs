@@ -139,6 +139,14 @@ pub(crate) fn generate_with_template(
 
     // Header words, unless a template brings its own header.
     let meta = &document.metadata;
+    // Word's paragraph alignment for a header or footer line; centred unless set.
+    fn side(align: &str) -> &'static str {
+        match align {
+            "left" => "left",
+            "right" => "right",
+            _ => "center",
+        }
+    }
     if let Some(words) = meta.header.as_deref() {
         if !sect_refs.contains("headerReference") {
             let rid = writer.relationship("header", "header1.xml", false)?;
@@ -147,7 +155,8 @@ pub(crate) fn generate_with_template(
             writer.parts.insert(
                 "word/header1.xml".into(),
                 format!(
-                    r#"{DECL}<w:hdr xmlns:w="{W}" xmlns:r="{R}"><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:sz w:val="18"/><w:szCs w:val="18"/></w:rPr><w:t xml:space="preserve">{text}</w:t></w:r></w:p></w:hdr>"#
+                    r#"{DECL}<w:hdr xmlns:w="{W}" xmlns:r="{R}"><w:p><w:pPr><w:jc w:val="{jc}"/></w:pPr><w:r><w:rPr><w:sz w:val="18"/><w:szCs w:val="18"/></w:rPr><w:t xml:space="preserve">{text}</w:t></w:r></w:p></w:hdr>"#,
+                    jc = side(&meta.header_align)
                 )
                 .into_bytes(),
             );
@@ -203,11 +212,11 @@ pub(crate) fn generate_with_template(
                 _ => runs.push_str(&field("PAGE")),
             }
         }
-        let jc = match meta.number_align.as_str() {
-            "left" => "left",
-            "right" => "right",
-            _ => "center",
-        };
+        let jc = side(if meta.footer_align.is_empty() {
+            &meta.number_align
+        } else {
+            &meta.footer_align
+        });
         writer.parts.insert(
             "word/footer1.xml".into(),
             format!(

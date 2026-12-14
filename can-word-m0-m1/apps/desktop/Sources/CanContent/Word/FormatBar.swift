@@ -75,10 +75,7 @@ package struct FormatBar: View {
                 lists; indents
                 word("首行縮排", help: "段落第一行縮排兩字") { model.toggleFirstLineIndent() }
                 gap
-                Button { model.align("left") } label: { Image(systemName: "text.alignleft") }.help("靠左（⌘{）")
-                Button { model.align("center") } label: { Image(systemName: "text.aligncenter") }.help("置中（⌘|）")
-                Button { model.align("right") } label: { Image(systemName: "text.alignright") }.help("靠右（⌘}）")
-                Button { model.align("both") } label: { Image(systemName: "text.justify") }.help("左右對齊")
+                paperAlign
                 gap
                 menu("行距", help: "行距") {
                     ForEach([1.0, 1.15, 1.5, 2.0, 2.5, 3.0], id: \.self) { v in Button("行距 \(v == 1 ? "1.0" : String(v))") { model.lineSpacing(v) } }
@@ -235,6 +232,20 @@ package struct FormatBar: View {
     @ViewBuilder private var indents: some View {
         Button { model.indent(by: -1) } label: { Image(systemName: "decrease.indent") }.help("減少縮排（⌘[）")
         Button { model.indent(by: 1) } label: { Image(systemName: "increase.indent") }.help("增加縮排（⌘]）")
+    }
+
+    /// The caret's paragraph alignment on the paper, the one in use dark, as 正文 and the headings.
+    @ViewBuilder private var paperAlign: some View {
+        let now = model.paragraphSettingShown("align") ?? "left"
+        ForEach([("left", "text.alignleft", "靠左（⌘{）"), ("center", "text.aligncenter", "置中（⌘|）"),
+                 ("right", "text.alignright", "靠右（⌘}）"), ("both", "text.justify", "左右對齊")], id: \.0) { value, icon, name in
+            Button { model.align(value) } label: {
+                Image(systemName: icon).foregroundStyle(now == value ? Color.white : ink)
+                    .padding(.horizontal, 5).frame(height: 22)
+                    .background(RoundedRectangle(cornerRadius: corner, style: .continuous).fill(now == value ? ink : Color.clear))
+                    .contentShape(Rectangle())
+            }.help(name)
+        }
     }
 
     /// Alignment of the picked slide boxes, on the slide only (the paper keeps its own).
@@ -450,15 +461,25 @@ private struct PageWordsEditor: View {
         let numbers = model.layoutSetting("numbers")
         let on = numbers != nil
         let style = model.layoutSetting("numstyle") ?? "plain"
-        let align = ["left", "right"].contains(numbers ?? "") ? numbers! : "center"
+        // The footer line's place: its own setting, or where the number was put before it had one.
+        let footAlign = model.layoutSetting("falign") ?? (["left", "right"].contains(numbers ?? "") ? numbers! : "center")
+        let headAlign = model.layoutSetting("halign") ?? "center"
         let start = Int(model.layoutSetting("numstart") ?? "") ?? 1
         VStack(alignment: .leading, spacing: 12) {
             Text("頁首頁尾與頁碼").font(.system(size: 13, weight: .semibold))
             row("頁首") {
                 TextField("每一頁上方，例如論文題目", text: $header).onSubmit { model.setPageWords("header", header) }
             }
+            row("") { place(headAlign) { model.setLayout("halign", $0 == "center" ? nil : $0) } }
             row("頁尾") {
                 TextField("每一頁下方，例如學校名稱", text: $footer).onSubmit { model.setPageWords("footer", footer) }
+            }
+            row("") {
+                place(footAlign) { v in
+                    // One setting for the footer line; the number's old place goes with it.
+                    if ["left", "right"].contains(numbers ?? "") { model.setLayout("numbers", "on") }
+                    model.setLayout("falign", v == "center" ? nil : v)
+                }
             }
             Divider()
             row("頁碼") {
@@ -474,13 +495,7 @@ private struct PageWordsEditor: View {
                     Text("1 / 總頁數").tag("total")
                 }.labelsHidden().pickerStyle(.segmented)
             }
-            row("位置") {
-                Picker("", selection: Binding(get: { align }, set: { v in model.setLayout("numbers", v == "center" ? "on" : v) })) {
-                    Text("靠左").tag("left")
-                    Text("置中").tag("center")
-                    Text("靠右").tag("right")
-                }.labelsHidden().pickerStyle(.segmented).disabled(!on)
-            }
+            Text("頁碼排在頁尾那一行，跟著頁尾靠左、置中或靠右。").font(.system(size: 11)).foregroundStyle(.secondary)
             row("起始") {
                 Stepper(value: Binding(get: { start }, set: { v in model.setLayout("numstart", v == 1 ? nil : String(v)) }), in: 0...999) {
                     Text("第一頁是 \(start)").font(.system(size: 12)).monospacedDigit()
@@ -510,6 +525,15 @@ private struct PageWordsEditor: View {
             Text(label).font(.system(size: 12, weight: .medium)).frame(width: 34, alignment: .leading)
             content()
         }
+    }
+
+    /// Left, centre or right, as Word aligns a header or footer.
+    private func place(_ now: String, _ set: @escaping (String) -> Void) -> some View {
+        Picker("", selection: Binding(get: { now }, set: set)) {
+            Text("靠左").tag("left")
+            Text("置中").tag("center")
+            Text("靠右").tag("right")
+        }.labelsHidden().pickerStyle(.segmented)
     }
 }
 
