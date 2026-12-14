@@ -202,7 +202,7 @@ private struct ThemePreview: View {
             HStack(spacing: 8) {
                 Text("城市中的設計實踐").font(.system(size: 10, weight: .semibold))
                 Spacer()
-                FormSlider(layout: .constant(.both), split: .constant(0.5)).scaleEffect(0.7).frame(width: 170, height: 22)
+                FormSlider(layout: .constant(.both), split: .constant(0.5), drag: EdgeDrag()).scaleEffect(0.7).frame(width: 170, height: 22)
                 Spacer()
                 Text("儲存版本").font(mono(9, .bold)).padding(.horizontal, 8).frame(height: 16)
                     .background(RoundedRectangle(cornerRadius: corner * 0.7, style: .continuous).fill(heat))

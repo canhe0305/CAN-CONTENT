@@ -72,7 +72,6 @@ struct SlidesPane: View {
     /// The slides' size: smaller, fit the width, larger (also a pinch on the trackpad).
     private func header(_ count: Int) -> some View {
         HStack(spacing: 12) {
-            FormTag("SLIDES", pink)
             Text(String(format: "%02d / %02d", model.activeSlide + 1, count)).font(mono(10.5)).foregroundStyle(muted)
             zoomControls
             Spacer()

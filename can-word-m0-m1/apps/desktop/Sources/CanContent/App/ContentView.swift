@@ -29,6 +29,10 @@ struct ContentView: View {
     @AppStorage("CANContentSplit") private var split = 0.48
     /// Where the edge between Word and Slides was when the strip began to move.
     @State private var edgeFrom: CGFloat?
+    /// While the slider or the strip is dragged: Word's share of the width (0 is Slides alone,
+    /// 1 Word alone). Only the edge moves while dragging; the panes are laid out again once, when
+    /// the mouse is let go, so the drag follows the hand.
+    @State private var edgeDrag = EdgeDrag()
     /// Pages (the paper as set, scaled to the pane) or one continuous column, as the writer picks.
     @AppStorage("CANContentPaged") private var editorPaged = true
     @State private var heldWidth: CGFloat = 0
@@ -55,14 +59,18 @@ struct ContentView: View {
                     // Behind Slides the editor keeps the width it had, so it is not laid out again.
                     let column = min(max(312, total * split), total - 326)
                     let left = layout == .slides ? (heldWidth > 0 ? heldWidth : total) : layout == .both ? column : total
-                    let edge = layout == .slides ? 0 : left
+                    let rest: CGFloat = layout == .slides ? 0 : left
                     let right = layout == .slides ? total : max(0, total - left)
+                    let _ = (edgeDrag.moved = { dx, done in moveEdge(dx, done: done, from: rest, total: total) })
+                    // Nothing here reads the dragged edge: only the `FollowEdge` modifiers and
+                    // `EdgeGrounds` do, so a step of a drag moves the panes without rebuilding them.
                     ZStack(alignment: .topLeading) {
                         Color.clear.onAppear { if layout != .slides { heldWidth = left } }
                             .onChange(of: left) { _, width in if layout != .slides { heldWidth = width } }
+                        EdgeGrounds(drag: edgeDrag, total: total, strip: strip, width: proxy.size.width)
                         writingPane(paged: editorPaged).frame(width: left)
                             // Under the slides: kept, but neither drawn nor clickable.
-                            .opacity(layout == .slides ? 0 : 1)
+                            .modifier(FollowEdge(drag: edgeDrag, total: total, rest: nil, shift: 0, shownAtRest: layout != .slides))
                             .allowsHitTesting(layout != .slides)
                             .accessibilityHidden(layout == .slides)
                         // One slides view too, kept while Word is shown, so 兩者 and Slides open at once.
@@ -70,14 +78,16 @@ struct ContentView: View {
                         // slide would fit in its list, and all of them would be made and measured.
                         SlidesPane(model: model)
                             .frame(width: layout == .word ? total : right, height: proxy.size.height)
-                            .offset(x: layout == .word ? proxy.size.width + 1 : proxy.size.width - right)
-                            .opacity(layout == .word ? 0 : 1)
+                            .modifier(FollowEdge(drag: edgeDrag, total: total,
+                                                 rest: layout == .word ? proxy.size.width + 1 : proxy.size.width - right,
+                                                 shift: strip, shownAtRest: layout != .word))
                             .allowsHitTesting(layout != .word)
                             .accessibilityHidden(layout == .word)
-                        Spectrum(model: model) { dx, done in moveEdge(dx, done: done, from: edge, total: total) }
+                        Spectrum(model: model, drag: edgeDrag).equatable()
                             .frame(width: strip, height: proxy.size.height)
-                            .offset(x: edge)
+                            .modifier(FollowEdge(drag: edgeDrag, total: total, rest: rest, shift: 0, shownAtRest: true))
                     }
+                    .clipped()
                 }
                 .overlay { FormFlash(stamp: flash, label: flashLabel) }
                 if showDetails { inspectorPane }
@@ -138,7 +148,6 @@ struct ContentView: View {
     }
 
     private func show(_ label: String) {
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
         let now = Date.now
         flashLabel = label
         flash = now
@@ -153,48 +162,13 @@ struct ContentView: View {
         HStack(spacing: 4) {
             // The window's own buttons sit here.
             Color.clear.frame(width: 66, height: 1)
-            Button("分支") { showDetails = false; showDocuments.toggle() }
-                .buttonStyle(ChromeButton(on: showDocuments)).help("文稿與分支")
-            Button("結構") { showOutline.toggle() }
-                .buttonStyle(ChromeButton(on: showOutline && layout != .slides)).help("大綱（⌥⌘O）").disabled(layout == .slides)
-            tick
-            Menu {
-                Button("開啟…") { Task { await model.chooseImport() } }
-                Button("新增文件") { Task { await model.newDocument() } }
-                let recent = RecentPapers.all.filter { $0 != model.package }
-                if !recent.isEmpty {
-                    Section("最近的文件") {
-                        ForEach(recent, id: \.self) { url in
-                            Button(url.deletingPathExtension().lastPathComponent) { Task { await model.openPackage(url) } }
-                        }
-                    }
-                }
-                if model.package != nil {
-                    Divider()
-                    Button("重新命名…") { model.askRename() }
-                    Button("在 Finder 中顯示") { model.showInFinder() }
-                }
-            } label: { Text("開啟").font(mono(11.5, .medium)) } primaryAction: { Task { await model.chooseImport() } }
-                .menuStyle(.borderlessButton).fixedSize().disabled(model.slow).padding(.horizontal, 6)
-                .help("開啟 .cantent 文件，或匯入 Word、PowerPoint、Markdown；箭頭看最近的文件")
-            Button("新增") { Task { await model.newDocument() } }
-                .buttonStyle(ChromeButton()).help("新增空白文稿（⌘N）").disabled(model.slow)
-            tick
-            FormSlider(layout: $layout, split: $split)
+            documentMenu
             Spacer(minLength: 12)
-            HStack(spacing: 8) {
-                Text(model.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                if let revision = model.snapshot?.revision.id {
-                    Text(revision.prefix(7)).font(mono(10.5)).foregroundStyle(muted)
-                }
-                if !model.isHead && model.snapshot != nil {
-                    Text("歷史版本 · 唯讀").font(mono(10.5)).foregroundStyle(signal)
-                    Button("回到最新") { Task { await model.switchBranch(model.branch) } }
-                        .buttonStyle(ChromeButton()).disabled(model.slow)
-                }
+            if !model.isHead && model.snapshot != nil {
+                Text("歷史版本 · 唯讀").font(mono(10.5)).foregroundStyle(signal).fixedSize()
+                Button("回到最新") { Task { await model.switchBranch(model.branch) } }
+                    .buttonStyle(ChromeButton()).disabled(model.slow)
             }
-            .layoutPriority(-1)
-            Spacer(minLength: 12)
             Button("圖片") { model.chooseImages() }
                 .buttonStyle(ChromeButton()).disabled(!model.canEdit)
             Menu {
@@ -234,10 +208,50 @@ struct ContentView: View {
         .padding(.trailing, 10)
         // As tall as the title bar, so the window's buttons sit on its line.
         .frame(height: 32)
+        // The view slider in the middle of the window, where it stays whatever the paper is called.
+        .overlay { FormSlider(layout: $layout, split: $split, drag: edgeDrag) }
         .tint(ink.opacity(0.86))
         .background(DragArea())
         .background(paper)
         .zIndex(1)
+    }
+
+    /// The paper's name, and under it everything about which paper: new, open, recent, its branches,
+    /// rename, show in Finder. One place instead of four buttons.
+    private var documentMenu: some View {
+        Menu {
+            Button("新增文件（⌘N）") { Task { await model.newDocument() } }.disabled(model.slow)
+            Button("開啟…（⌘O）") { Task { await model.chooseImport() } }.disabled(model.slow)
+            let recent = RecentPapers.all.filter { $0 != model.package }
+            if !recent.isEmpty {
+                Section("最近的文件") {
+                    ForEach(recent, id: \.self) { url in
+                        Button(url.deletingPathExtension().lastPathComponent) { Task { await model.openPackage(url) } }
+                    }
+                }
+            }
+            Divider()
+            Button(showDocuments ? "收起文稿與分支" : "文稿與分支…") { showDetails = false; showDocuments.toggle() }
+            Button("從這個版本建立分支…") { naming = .branch }.disabled(model.snapshot == nil || model.slow)
+            if model.package != nil {
+                Divider()
+                Button("重新命名…") { model.askRename() }
+                Button("在 Finder 中顯示") { model.showInFinder() }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Text(model.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                if let revision = model.snapshot?.revision.id {
+                    Text(revision.prefix(7)).font(mono(10.5)).foregroundStyle(muted)
+                }
+            }
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize(horizontal: false, vertical: true)
+        // Short enough never to reach the slider in the middle, even in the narrowest window.
+        .frame(maxWidth: 240, alignment: .leading)
+        .padding(.leading, 6)
+        .help("這份文件：新增、開啟、最近的文件、文稿與分支、重新命名")
     }
 
     private var tick: some View { Color.clear.frame(width: 12, height: 1) }
@@ -299,33 +313,57 @@ struct ContentView: View {
     private func moveEdge(_ dx: CGFloat, done: Bool, from edge: CGFloat, total: CGFloat) {
         let start = edgeFrom ?? edge
         if edgeFrom == nil { edgeFrom = edge }
-        if done { edgeFrom = nil }
-        let place = Double((start + dx) / max(1, total))
-        if place < FormSlider.end { if layout != .slides { layout = .slides }; return }
-        if place > 1 - FormSlider.end { if layout != .word { layout = .word }; return }
-        let share = min(0.8, max(0.2, place))
-        if abs(share - split) > 0.001 { split = share }
-        if layout != .both { layout = .both }
+        let share = FormSlider.settle(Double((start + dx) / max(1, total)))
+        if done {
+            edgeFrom = nil
+            FormSlider.commit(share, layout: &layout, split: &split)
+            edgeDrag.share = nil
+        } else {
+            edgeDrag.share = share
+        }
+    }
+
+    /// Word's own commands: the outline, how the paper is shown, and its page settings.
+    private func wordHeader(paged: Bool) -> some View {
+        HStack(spacing: 10) {
+            Button("大綱") { showOutline.toggle() }
+                .buttonStyle(ChromeButton(on: showOutline)).help("顯示或收起左側的大綱（⌥⌘O）")
+            // One button with both ways in it: the one shown now is dark; a click turns to the other.
+            Button { editorPaged.toggle() } label: {
+                HStack(spacing: 0) {
+                    Text("分頁").foregroundStyle(paged ? Color.white : muted)
+                        .padding(.horizontal, 8).frame(height: 22)
+                        .background(RoundedRectangle(cornerRadius: corner, style: .continuous).fill(paged ? ink : Color.clear))
+                    Text("連續").foregroundStyle(paged ? muted : Color.white)
+                        .padding(.horizontal, 8).frame(height: 22)
+                        .background(RoundedRectangle(cornerRadius: corner, style: .continuous).fill(paged ? Color.clear : ink))
+                }
+                .font(mono(11.5, .semibold))
+                .padding(1)
+                .background(RoundedRectangle(cornerRadius: corner, style: .continuous).fill(Color.black.opacity(0.06)))
+                .contentShape(Rectangle())
+            }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .help(paged ? "現在依紙張分頁，和匯出的 Word 一樣。點一下改成不分頁、一欄寫到底"
+                            : "現在不分頁、一欄寫到底。點一下改成依紙張分頁，和匯出的 Word 一樣")
+            if paged {
+                PageMenus(model: model).foregroundStyle(ink).tint(ink).disabled(!model.canEdit)
+            }
+            Spacer(minLength: 10)
+            reuseMenu
+        }
+        .padding(.horizontal, 16).frame(height: 32)
     }
 
     private func writingPane(paged: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
-                FormTag("WORD", blue)
-                // How the paper is shown: as its pages, or as one column to write in.
-                HStack(spacing: 2) {
-                    Button("頁面") { editorPaged = true }.buttonStyle(ChromeButton(on: paged))
-                        .help("依紙張與邊界分頁顯示，和匯出的 Word 一樣")
-                    Button("連續") { editorPaged = false }.buttonStyle(ChromeButton(on: !paged))
-                        .help("不分頁，一欄寫到底（版面只在匯出時套用）")
-                }
-                // Paper, orientation and margins are set in Word; 兩者 only shows the pages.
-                if paged && layout == .word {
-                    PageMenus(model: model).foregroundStyle(ink).tint(ink).disabled(!model.canEdit)
-                }
-                Spacer()
-                reuseMenu
-            }.padding(.horizontal, 16).frame(height: 32).background(paper)
+            // When the pane is narrower than its commands, they scroll sideways.
+            ViewThatFits(in: .horizontal) {
+                wordHeader(paged: paged)
+                ScrollView(.horizontal, showsIndicators: false) { wordHeader(paged: paged) }
+            }
+            .frame(height: 32).background(paper)
 
             if model.snapshot != nil {
                 ContentEditor(
@@ -788,4 +826,42 @@ private struct StatusBar: View {
     }
 
     private var seam: some View { Text("/").foregroundStyle(muted.opacity(0.45)) }
+}
+
+/// A pane, or the strip, following the edge between Word and Slides while it is dragged; at rest it
+/// sits at `rest`. The edge is read here and nowhere above, so a step of a drag changes an offset only.
+private struct FollowEdge: ViewModifier {
+    let drag: EdgeDrag
+    let total: CGFloat
+    /// Where it sits when nothing is dragged (nil: it does not move).
+    let rest: CGFloat?
+    /// How far right of the edge it sits while dragging.
+    let shift: CGFloat
+    /// Whether it shows when nothing is dragged.
+    let shownAtRest: Bool
+
+    func body(content: Content) -> some View {
+        let share = drag.share
+        let x = share.map { CGFloat($0) * total + shift } ?? rest ?? 0
+        content
+            .offset(x: rest == nil ? 0 : x)
+            .opacity(share != nil || shownAtRest ? 1 : 0)
+    }
+}
+
+/// While the edge is dragged, each side's ground (and its bar) fills what its pane does not yet cover.
+private struct EdgeGrounds: View {
+    let drag: EdgeDrag
+    let total: CGFloat
+    let strip: CGFloat
+    let width: CGFloat
+
+    var body: some View {
+        if let share = drag.share {
+            let edge = CGFloat(share) * total
+            VStack(spacing: 0) { paper.frame(height: 32); wordGround }.frame(width: edge)
+            VStack(spacing: 0) { paper.frame(height: 32); slidesGround }
+                .frame(width: max(0, width - edge - strip)).offset(x: edge + strip)
+        }
+    }
 }

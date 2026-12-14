@@ -4,7 +4,7 @@ import SwiftUI
 /// The format bar, different in each view:
 /// - Word: the whole of Word's Home tab, in two rows (words and inserting; paragraphs and spacing).
 /// - Slides: the words, lists and the slide's own alignment; nothing that only shows on a page.
-/// - 兩者: the least, what shows in both at once (marks, colours, size, links, lists).
+/// - 兩者: the same as Word, since the writing happens in its Word column.
 struct FormatBar: View {
     @Bindable var model: DemoWorkspace
     let layout: PaneLayout
@@ -16,9 +16,7 @@ struct FormatBar: View {
         VStack(spacing: 0) {
             // Scrolls sideways when the window is narrower than every command.
             ScrollView(.horizontal, showsIndicators: false) { first }.frame(height: 32)
-            if layout != .both {
-                ScrollView(.horizontal, showsIndicators: false) { second }.frame(height: 32)
-            }
+            ScrollView(.horizontal, showsIndicators: false) { second }.frame(height: 32)
         }
         .font(.system(size: 12.5))
         .foregroundStyle(ink)
@@ -46,21 +44,14 @@ struct FormatBar: View {
     @ViewBuilder private var first: some View {
         HStack(spacing: 13) {
             switch layout {
-            case .both:
-                styleMenu; gap
-                sizeControls; gap
-                marks(scripts: false); gap
-                highlightMenu; colourMenu; clear; gap
-                link; gap
-                lists
             case .slides:
-                styleMenu; gap
+                styleButtons; gap
                 typefaceMenu; sizeControls; gap
                 marks(scripts: true); gap
                 highlightMenu; colourMenu; clear; gap
                 link
-            case .word:
-                styleMenu; gap
+            case .word, .both:
+                styleButtons; gap
                 typefaceMenu; sizeControls; gap
                 marks(scripts: true); gap
                 highlightMenu; colourMenu; clear; gap
@@ -76,7 +67,7 @@ struct FormatBar: View {
                 lists; indents; gap
                 slideAlign; gap
                 defaultSizes
-                Text("段距、首行縮排、分頁、註腳、題注、目錄只在 Word 版面").font(.system(size: 11)).foregroundStyle(muted)
+                Text("段距、首行縮排、分頁、註腳、題注和目錄只影響論文頁面，請在 Word 或兩者中設定").font(.system(size: 11)).foregroundStyle(muted)
             } else {
                 lists; indents
                 word("首行縮排", help: "段落第一行縮排兩字") { model.toggleFirstLineIndent() }
@@ -102,6 +93,23 @@ struct FormatBar: View {
     }
 
     // MARK: Pieces
+
+    /// 正文, H1–H3 and 引用 as buttons, the one at the caret dark: always in sight, one click each.
+    private var styleButtons: some View {
+        let now = styleName
+        return HStack(spacing: 2) {
+            ForEach([("正文", "", "正文"), ("H1", "# ", "標題 1"), ("H2", "## ", "標題 2"), ("H3", "### ", "標題 3"), ("引用", "> ", "引用")], id: \.0) { label, prefix, name in
+                Button { model.formatParagraph(prefix) } label: {
+                    Text(label).font(.system(size: 12, weight: now == name ? .bold : .medium))
+                        .foregroundStyle(now == name ? Color.white : ink)
+                        .padding(.horizontal, 7).frame(height: 22)
+                        .background(RoundedRectangle(cornerRadius: corner, style: .continuous).fill(now == name ? ink : Color.clear))
+                        .contentShape(Rectangle())
+                }
+                .help(name == "正文" ? "正文" : name == "引用" ? "引用（⌥⌘Q）" : "\(name)（⌥⌘\(prefix.count - 1)）" + (prefix == "# " ? "：也會開始一張新投影片" : ""))
+            }
+        }
+    }
 
     private var styleMenu: some View {
         menu(styleName, help: "段落樣式：正文、標題、引用（標題 1 會開始新投影片）") {

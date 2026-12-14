@@ -73,6 +73,15 @@ struct ChromeButton: ButtonStyle {
     }
 }
 
+/// The edge between Word and Slides while it is dragged. Only the views that move with it read
+/// `share`, so a step of the drag redraws the slider's knob and moves the panes, nothing else.
+@Observable final class EdgeDrag {
+    /// Word's share of the width while dragging (0 is Slides alone, 1 Word alone); nil otherwise.
+    var share: Double?
+    /// What the document strip does when it is dragged sideways; set by the view that lays out the panes.
+    @ObservationIgnored var moved: (CGFloat, Bool) -> Void = { _, _ in }
+}
+
 /// W────S: one slider for which form is shown and how the width is shared. At the W end only Word,
 /// at the S end only Slides, anywhere between both, Word taking more the nearer the knob is to W.
 /// It stops at the ends, 30, 50 and 70; ⌘1–3 still jump to Word, 兩者 and Slides.
@@ -80,6 +89,8 @@ struct FormSlider: View {
     @Binding var layout: PaneLayout
     /// Word's share of the width in 兩者.
     @Binding var split: Double
+    /// The edge while the knob is dragged; the panes follow it, and it is let go on release.
+    let drag: EdgeDrag
     @State private var dragging = false
 
     static let track: CGFloat = 96
@@ -88,7 +99,26 @@ struct FormSlider: View {
 
     /// Where the knob is, 0 (Word) to 1 (Slides).
     private var place: Double {
-        switch layout { case .word: 0; case .slides: 1; case .both: 1 - split }
+        if let preview = drag.share { return 1 - preview }
+        switch layout { case .word: return 0; case .slides: return 1; case .both: return 1 - split }
+    }
+
+    /// Word's share, as the panes will take it: 1 or 0 near the ends, else 20–80%, pulled to 30, 50, 70.
+    static func settle(_ share: Double) -> Double {
+        if share > 1 - end { return 1 }
+        if share < end { return 0 }
+        var s = min(0.8, max(0.2, share))
+        // On a short track the stops pull from a little further.
+        for stop in [0.3, 0.5, 0.7] where abs(s - stop) < 0.04 { s = stop }
+        return s
+    }
+
+    /// Take a share: Word or Slides alone at the ends, 兩者 between.
+    static func commit(_ share: Double, layout: inout PaneLayout, split: inout Double) {
+        if share >= 1 { if layout != .word { layout = .word }; return }
+        if share <= 0 { if layout != .slides { layout = .slides }; return }
+        if abs(share - split) > 0.001 { split = share }
+        if layout != .both { layout = .both }
     }
 
     var body: some View {
@@ -108,8 +138,12 @@ struct FormSlider: View {
                 }
                 .frame(width: width, height: proxy.size.height)
                 .overlay {
-                    SliderMouse(moved: { place, done in dragging = !done; move(to: place) },
-                                twice: { layout = .both; split = 0.5 })
+                    SliderMouse(moved: { place, done in
+                                    dragging = !done
+                                    let share = Self.settle(1 - min(1, max(0, place)))
+                                    if done { Self.commit(share, layout: &layout, split: &split); drag.share = nil } else { drag.share = share }
+                                },
+                                twice: { drag.share = nil; layout = .both; split = 0.5 })
                 }
             }
             .frame(width: Self.track, height: 22)
@@ -129,7 +163,13 @@ struct FormSlider: View {
     }
 
     private var reading: String {
-        switch layout {
+        if let preview = drag.share {
+            if preview >= 1 { return "只看 WORD" }
+            if preview <= 0 { return "只看 SLIDES" }
+            let w = Int((preview * 100).rounded())
+            return "W \(w) · S \(100 - w)"
+        }
+        return switch layout {
         case .word: "只看 WORD"
         case .slides: "只看 SLIDES"
         case .both: "W \(Int((split * 100).rounded())) · S \(100 - Int((split * 100).rounded()))"
@@ -137,14 +177,7 @@ struct FormSlider: View {
     }
 
     private func move(to raw: Double) {
-        var p = min(1, max(0, raw))
-        // On a short track the stops pull from a little further.
-        for stop in [0.3, 0.5, 0.7] where abs(p - stop) < 0.04 { p = stop }
-        if p < Self.end { if layout != .word { layout = .word }; return }
-        if p > 1 - Self.end { if layout != .slides { layout = .slides }; return }
-        let share = min(0.8, max(0.2, 1 - p))
-        if abs(share - split) > 0.001 { split = share }
-        if layout != .both { layout = .both }
+        Self.commit(Self.settle(1 - min(1, max(0, raw))), layout: &layout, split: &split)
     }
 }
 
@@ -198,11 +231,20 @@ struct FieldGrid: View {
 /// The document as one strip, top to bottom: every heading, every paragraph and how it reached the
 /// slides (whole, as one sentence, or kept in Word), pictures, slide breaks and the caret. Click or
 /// drag to go there.
-struct Spectrum: View {
+struct Spectrum: View, Equatable {
     @Bindable var model: DemoWorkspace
-    /// Dragged sideways: how far, and whether the drag has ended. The strip is the edge between
-    /// Word and Slides, so this moves that edge.
-    var moved: (CGFloat, Bool) -> Void = { _, _ in }
+    /// Dragged sideways, the strip moves the edge between Word and Slides: `drag.moved` says how.
+    let drag: EdgeDrag
+    private let identity: [ObjectIdentifier]
+
+    init(model: DemoWorkspace, drag: EdgeDrag) {
+        self.model = model
+        self.drag = drag
+        identity = [ObjectIdentifier(model), ObjectIdentifier(drag)]
+    }
+
+    /// The same paper and the same edge: nothing to draw again when the panes around it move.
+    nonisolated static func == (a: Spectrum, b: Spectrum) -> Bool { a.identity == b.identity }
 
     var body: some View {
         let plan = model.slides
@@ -214,7 +256,7 @@ struct Spectrum: View {
             .overlay { StripCaret(model: model, total: total) }
             .background(ink)
             // AppKit takes the clicks, so the first one counts even when the window is in the background.
-            .overlay { StripClicks(pressed: { y, height in jump(y, height: height, total: total, blocks: blocks.map(\.1)) }, moved: moved) }
+            .overlay { StripClicks(pressed: { y, height in jump(y, height: height, total: total, blocks: blocks.map(\.1)) }, moved: { [drag] dx, done in drag.moved(dx, done) }) }
             .accessibilityLabel("文件全貌")
     }
 
@@ -379,45 +421,40 @@ private struct SliderMouse: NSViewRepresentable {
     func updateNSView(_ view: Area, context: Context) { view.moved = moved; view.twice = twice }
 }
 
-/// A form appearing: a line sweeps the field and says what it became.
+/// A form appearing: a tag says what it became.
 struct FormFlash: View {
     let stamp: Date?
     let label: String
 
+    /// A still tag in the corner that says what the view became, gone after a moment. Nothing moves:
+    /// no frame is drawn again while it shows, so it never competes with typing or dragging.
     var body: some View {
-        if let stamp {
-            TimelineView(.animation(minimumInterval: 1 / 60)) { context in
-                let t = context.date.timeIntervalSince(stamp)
-                Canvas { g, size in
-                    let sweep = min(1, t / 0.55)
-                    let eased = 1 - pow(1 - sweep, 3)
-                    let y = eased * size.height
-                    let fade = max(0, 1 - max(0, t - 0.55) / 0.6)
-                    let band = CGRect(x: 0, y: max(0, y - 120), width: size.width, height: min(120, y))
-                    g.fill(Path(band), with: .linearGradient(Gradient(colors: [sky.opacity(0), pink.opacity(0.22 * fade)]),
-                                                            startPoint: CGPoint(x: 0, y: band.minY), endPoint: CGPoint(x: 0, y: band.maxY)))
-                    g.fill(Path(CGRect(x: 0, y: y - 5, width: size.width, height: 10)),
-                           with: .linearGradient(Gradient(colors: [pink, orange, yellow, lime, sky, blue].map { $0.opacity(fade) }),
-                                                 startPoint: .zero, endPoint: CGPoint(x: size.width, y: 0)))
-                    let text = Text(label).font(mono(12, .bold)).foregroundColor(ink.opacity(fade))
-                    let at = CGPoint(x: size.width - 40, y: min(size.height - 20, max(20, y - 22)))
-                    let width = CGFloat(label.count) * 9 + 28
-                    g.fill(Path(roundedRect: CGRect(x: at.x - width + 14, y: at.y - 12, width: width, height: 24), cornerRadius: 12),
-                           with: .color(yellow.opacity(fade)))
-                    g.draw(text, at: at, anchor: .trailing)
-                }
-            }
-            .allowsHitTesting(false)
+        if stamp != nil {
+            Text(label).font(mono(12, .bold)).foregroundStyle(ink)
+                .padding(.horizontal, 14).frame(height: 24)
+                .background(RoundedRectangle(cornerRadius: min(corner, 12), style: .continuous).fill(yellow))
+                .fixedSize()
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                .padding(20)
+                .allowsHitTesting(false)
         }
     }
 }
 
 /// The empty part of the top bar moves the window, as a title bar does.
 struct DragArea: NSViewRepresentable {
+    /// The window itself is not movable (see `dressAsField`): the system would otherwise take a drag
+    /// anywhere in the title bar, the view slider's included. The bar's empty places move it here.
     final class Area: NSView {
-        override var mouseDownCanMoveWindow: Bool { true }
+        override var mouseDownCanMoveWindow: Bool { false }
         override func mouseDown(with event: NSEvent) {
-            if event.clickCount == 2 { window?.performZoom(nil) } else { window?.performDrag(with: event) }
+            guard let window else { return }
+            if event.clickCount == 2 { window.performZoom(nil); return }
+            let start = NSEvent.mouseLocation, origin = window.frame.origin
+            while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]), next.type == .leftMouseDragged {
+                let now = NSEvent.mouseLocation
+                window.setFrameOrigin(NSPoint(x: origin.x + now.x - start.x, y: origin.y + now.y - start.y))
+            }
         }
     }
     func makeNSView(context: Context) -> NSView { Area() }
@@ -442,6 +479,8 @@ extension NSWindow {
         titlebarAppearsTransparent = true
         titleVisibility = .hidden
         titlebarSeparatorStyle = .none
+        // Moved only from the top bar's empty places (DragArea), never by a drag on its controls.
+        isMovable = false
         backgroundColor = ThemeStore.shared.palette.planeNS
     }
 }
