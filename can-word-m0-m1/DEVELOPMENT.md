@@ -16,6 +16,7 @@ CAN CONTENT 的程式拆成五個 Swift 模組（`apps/desktop/Package.swift`）
 - 下層要知道上層的事，用協定或回呼，由上層接上：例如 Core 的 `SlideWordsEditor`（Slides 的 `SlideTextView` 實作）、`DemoWorkspace.paperShown`（視窗標題由 App 設定）。
 - 新功能先決定放哪一層；Word 與 Slides 彼此不依賴，兩邊都要用的放 Kit 或 Core。
 - 檢查工具（`tools/content_*.swift`）要看各模組內部，所以用 `sh tools/content_check_build.sh CHECK.swift OUTPUT` 把全部原始碼編成一個模組，模組間的 import 由空的替身模組回應。
+- 加 `--modules`（`sh tools/content_check_build.sh --modules CHECK.swift OUTPUT`）則對著 App 實際的五個模組（SwiftPM release，`-enable-testing`、`@testable import`）編譯，量的是出貨的結構。2026-12-14 兩種編法與拆分前的程式輪流各跑三輪拖放測試：每次拖動第一步 1–6 ms、之後約 1 ms，三者分佈相同；冒煙測試與投影片像素比對在模組版也通過。機器負載約 3 時，任何一版偶爾會有一步主執行緒等待 8.4–9.7 ms。
 
 ## 2026-12-14 · CAN CONTENT 分欄離屏回歸
 
