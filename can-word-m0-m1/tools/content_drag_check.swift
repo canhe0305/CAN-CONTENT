@@ -3,7 +3,8 @@
 // drag must take less than a frame, the window must not move, and the slider must not move while the
 // paper loads. Prints "RESULT PASS" and exits 0, or lists every failure and exits 1.
 // Build like tools/content_m35_smoke.swift, with this file in its place. BENCH=1 also times 300 steps
-// and 120 steps at a mouse's pace. Screenshots of failures go to $TMPDIR/can-drag-check.
+// and 120 steps at a mouse's pace; SHOT_MID=1 saves the window in the middle of each drag. Screenshots
+// go to $TMPDIR/can-drag-check.
 import AppKit
 import SwiftUI
 
@@ -87,9 +88,24 @@ import SwiftUI
         await wait(0.016)
     }
     log("     steps: " + steps.joined(separator: " "))
+    if ProcessInfo.processInfo.environment["SHOT_MID"] != nil, let root = w.contentView?.superview?.layer {
+        // The layers drawn over the panes are not in a view snapshot: render the layer tree.
+        let scale: CGFloat = 1
+        let size = root.bounds.size
+        if let ctx = CGContext(data: nil, width: Int(size.width * scale), height: Int(size.height * scale), bitsPerComponent: 8, bytesPerRow: 0,
+                               space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+            root.render(in: ctx)
+            if let image = ctx.makeImage() {
+                try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?
+                    .write(to: URL(fileURLWithPath: S + "/mid-\(what.replacingOccurrences(of: " ", with: "-")).png"))
+            }
+        }
+    }
+    expect(all(w.contentView!.superview!).contains { $0 is EdgeGhost }, "\(what): the new edge is shown over the panes while dragging")
     mouse(w, .leftMouseUp, b)
     await wait(0.6)
-    expect(total / 20 < 16.7 && worst < 33, String(format: "\(what): drag steps avg %.1f ms, worst %.1f ms (one frame is 16.7)", total / 20, worst))
+    expect(!all(w.contentView!.superview!).contains { $0 is EdgeGhost }, "\(what): the preview is gone after letting go")
+    expect(total / 20 < 4 && worst < 16.7, String(format: "\(what): drag steps avg %.1f ms, worst %.1f ms (one frame is 16.7)", total / 20, worst))
 }
 
 let S: String = {

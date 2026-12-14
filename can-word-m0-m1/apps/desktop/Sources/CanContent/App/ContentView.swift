@@ -61,16 +61,17 @@ struct ContentView: View {
                     let left = layout == .slides ? (heldWidth > 0 ? heldWidth : total) : layout == .both ? column : total
                     let rest: CGFloat = layout == .slides ? 0 : left
                     let right = layout == .slides ? total : max(0, total - left)
-                    let _ = (edgeDrag.moved = { dx, done in moveEdge(dx, done: done, from: rest, total: total) })
-                    // Nothing here reads the dragged edge: only the `FollowEdge` modifiers and
-                    // `EdgeGrounds` do, so a step of a drag moves the panes without rebuilding them.
+                    let _ = (edgeDrag.moved = { dx, done, window in moveEdge(dx, done: done, from: rest, total: total, window: window) })
+                    let _ = (edgeDrag.area = proxy.frame(in: .global))
+                    let _ = (edgeDrag.strip = strip)
+                    // While the edge is dragged the panes stay as they are; layers over them show the
+                    // new edge (EdgeDrag), and they are laid out once, when the mouse is let go.
                     ZStack(alignment: .topLeading) {
                         Color.clear.onAppear { if layout != .slides { heldWidth = left } }
                             .onChange(of: left) { _, width in if layout != .slides { heldWidth = width } }
-                        EdgeGrounds(drag: edgeDrag, total: total, strip: strip, width: proxy.size.width)
                         writingPane(paged: editorPaged).frame(width: left)
                             // Under the slides: kept, but neither drawn nor clickable.
-                            .modifier(FollowEdge(drag: edgeDrag, total: total, rest: nil, shift: 0, shownAtRest: layout != .slides))
+                            .opacity(layout == .slides ? 0 : 1)
                             .allowsHitTesting(layout != .slides)
                             .accessibilityHidden(layout == .slides)
                         // One slides view too, kept while Word is shown, so 兩者 and Slides open at once.
@@ -78,14 +79,13 @@ struct ContentView: View {
                         // slide would fit in its list, and all of them would be made and measured.
                         SlidesPane(model: model)
                             .frame(width: layout == .word ? total : right, height: proxy.size.height)
-                            .modifier(FollowEdge(drag: edgeDrag, total: total,
-                                                 rest: layout == .word ? proxy.size.width + 1 : proxy.size.width - right,
-                                                 shift: strip, shownAtRest: layout != .word))
+                            .offset(x: layout == .word ? proxy.size.width + 1 : proxy.size.width - right)
+                            .opacity(layout == .word ? 0 : 1)
                             .allowsHitTesting(layout != .word)
                             .accessibilityHidden(layout == .word)
                         Spectrum(model: model, drag: edgeDrag).equatable()
                             .frame(width: strip, height: proxy.size.height)
-                            .modifier(FollowEdge(drag: edgeDrag, total: total, rest: rest, shift: 0, shownAtRest: true))
+                            .offset(x: rest)
                     }
                     .clipped()
                 }
@@ -310,16 +310,16 @@ struct ContentView: View {
 
     /// The strip dragged sideways: the edge between Word and Slides follows it. Near an end only
     /// one form is shown, as on the W────S slider.
-    private func moveEdge(_ dx: CGFloat, done: Bool, from edge: CGFloat, total: CGFloat) {
+    private func moveEdge(_ dx: CGFloat, done: Bool, from edge: CGFloat, total: CGFloat, window: NSWindow?) {
         let start = edgeFrom ?? edge
         if edgeFrom == nil { edgeFrom = edge }
         let share = FormSlider.settle(Double((start + dx) / max(1, total)))
         if done {
             edgeFrom = nil
             FormSlider.commit(share, layout: &layout, split: &split)
-            edgeDrag.share = nil
+            edgeDrag.finish()
         } else {
-            edgeDrag.share = share
+            edgeDrag.show(share, in: window)
         }
     }
 
@@ -826,42 +826,4 @@ private struct StatusBar: View {
     }
 
     private var seam: some View { Text("/").foregroundStyle(muted.opacity(0.45)) }
-}
-
-/// A pane, or the strip, following the edge between Word and Slides while it is dragged; at rest it
-/// sits at `rest`. The edge is read here and nowhere above, so a step of a drag changes an offset only.
-private struct FollowEdge: ViewModifier {
-    let drag: EdgeDrag
-    let total: CGFloat
-    /// Where it sits when nothing is dragged (nil: it does not move).
-    let rest: CGFloat?
-    /// How far right of the edge it sits while dragging.
-    let shift: CGFloat
-    /// Whether it shows when nothing is dragged.
-    let shownAtRest: Bool
-
-    func body(content: Content) -> some View {
-        let share = drag.share
-        let x = share.map { CGFloat($0) * total + shift } ?? rest ?? 0
-        content
-            .offset(x: rest == nil ? 0 : x)
-            .opacity(share != nil || shownAtRest ? 1 : 0)
-    }
-}
-
-/// While the edge is dragged, each side's ground (and its bar) fills what its pane does not yet cover.
-private struct EdgeGrounds: View {
-    let drag: EdgeDrag
-    let total: CGFloat
-    let strip: CGFloat
-    let width: CGFloat
-
-    var body: some View {
-        if let share = drag.share {
-            let edge = CGFloat(share) * total
-            VStack(spacing: 0) { paper.frame(height: 32); wordGround }.frame(width: edge)
-            VStack(spacing: 0) { paper.frame(height: 32); slidesGround }
-                .frame(width: max(0, width - edge - strip)).offset(x: edge + strip)
-        }
-    }
 }

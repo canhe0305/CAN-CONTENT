@@ -1,10 +1,12 @@
-# CAN CONTENT 0.3.37 · Claude 工程交接
+# CAN CONTENT 0.3.38 · Claude 工程交接
 
-2026-12-13 ｜ macOS arm64，build 40 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
+2026-12-13 ｜ macOS arm64，build 41 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
 
 **先確認工作目錄。** 這是 CAN-WORD 倉庫的獨立 Git worktree。正式開發入口是下方目錄。不要在相鄰的 CAN-WORD/main 或舊 M2 工作樹上改本版本。M3.1 是分支名，目前功能進度是 M3.5。從本機工作樹繼續，未推送到遠端。
 
 **交接瞬間。** 上次看到測試分支 draft-4bc68b24 有未儲存的兩頁文字與一張測試圖，切回原分支的操作未確認完成。使用者可能已繼續操作。開始前確認畫面，保留任何未儲存變更。原長文稿只讀開啟，測試未寫回。不要為了跑測試重啟使用者的 App 或直接操作其資料庫。以下第一組指令可在不改動草稿的情況下執行。
+
+**0.3.38 更新（2026-12-14）。** **拖動 W────S 與全貌條不再經過 SwiftUI**：0.3.37 拖動時兩欄仍以 SwiftUI 位移跟隨，每一步都要跑一輪 SwiftUI 更新與整片合成，肉眼仍覺得卡。現在按下時在視窗框架視圖（`NSThemeFrame`，不在 SwiftUI 的視圖裡）蓋一層 `EdgeGhost`：Word 平面（寫「WORD 70%」或「只看 WORD」）、深色分隔、Slides 平面，全是 `CALayer`，拖動只改這幾個圖層的 frame（關閉隱式動畫、取整到整點）；滑桿的滑塊在拖動時也改由 `SliderMouse` 自己的圖層畫，SwiftUI 的滑塊與讀數暫時隱藏（`EdgeDrag.active`）。兩欄在拖動中完全不動，放開時 `FormSlider.commit` 重排一次，60 ms 後移除預覽層。`FollowEdge`／`EdgeGrounds`／`EdgeDrag.share` 都拿掉了。量測（離屏、按滑鼠節奏每 16 ms 一步，主執行緒 CPU）：中位數 0.1–0.4 ms、95% 0.2–0.7 ms、最慢 0.2–1.0 ms（0.3.37 為 6.5／10.2／13.7 ms）；`tools/content_drag_check.swift` 新增「拖動中預覽層在、放開後消失」，每步上限收緊為平均 < 4 ms、最慢 < 16.7 ms，連續 10 次通過；`SHOT_MID=1` 存下拖動中的畫面。放開那一下的重排（35–110 ms）沒有改。
 
 **0.3.37 更新（2026-12-14）。** (1) **拖動順滑**：拖 W────S 或全貌條時只改 `EdgeDrag.share`（`@Observable`，Word 佔比）。只有 `FollowEdge` 修飾器（兩欄與全貌條的位移、透明度）、`EdgeGrounds`（空出來的地方畫各自的底色與標題列色帶）和滑桿本身讀它，所以每一步只改位移，不重算工具列、格式列、兩欄內容；`Spectrum` 改成 `Equatable`（比較 model 與 drag 的身分），不再每步重算整份文件的區塊。放開才 `FormSlider.commit` 一次重排（35–110 ms）。`FormSlider.settle` 統一兩端與 30／50／70 吸附。量測（離屏、按滑鼠節奏每 16 ms 一步，主執行緒 CPU）：中位數 4–7 ms、95% 7–10 ms、最慢 13–14 ms；先前每一步都重排兩欄。(2) **切換視圖的掃光動畫拿掉**：`FormFlash` 原本以 60fps 畫 1.25 秒，改成右下角一塊靜止標籤，不再逐格重畫，也不跟打字或拖動搶時間。(3) **拖滑桿不再拖動視窗**：`dressAsField` 設 `isMovable = false`；工具列空白處（`DragArea`）自己跟著滑鼠 `setFrameOrigin`，雙擊仍是縮放。(4) **工具列**：「分支、結構、開啟、新增」合併到左上角文件名選單（新增、開啟、最近的文件、文稿與分支、從這個版本建立分支、重新命名、Finder）；滑桿用 `overlay` 固定在工具列正中，不隨標題長度移動（先前載入前後差 7.5 pt）；文件名最寬 240 pt；「歷史版本 · 唯讀／回到最新」移到右側。(5) **Word 欄標題列**：拿掉 WORD／SLIDES 標籤；大綱開關移到這裡；「分頁｜連續」合成一顆切換鈕（深色是目前的方式）；兩者模式也有紙張、方向、邊界、頁首頁尾；窄時可左右捲動。(6) **格式列**：段落樣式改成可見的「正文 H1 H2 H3 引用」按鈕，三種模式都有；兩者模式改為與 Word 相同的完整兩列；Slides 的說明改成完整句子。(7) **新測試** `tools/content_drag_check.swift`：在離屏視窗以真實滑鼠事件拖滑桿與全貌條，每次按下前確認落點、結束後確認版面與比例、每步須小於一個畫面、視窗不得移動、滑桿在載入前後不得移動；`BENCH=1` 另量連續與按滑鼠節奏的每步時間。**未解決**：76 次執行中有 1 次第一個拖動沒有生效（落點確認正確，事件未產生效果），發生在新編譯程式的第一次執行；控制實驗（先拖全貌條、視窗非作用中、高負載、新程式首次執行）都未能重現，原因未確認。
 
@@ -90,7 +92,7 @@ cmp "$demo/new.pptx" "$demo/copy.pptx"
 cat "$demo/readback/document.md"
 ```
 
-無需 Office、模型、API 金鑰或 HUB。未修改的 PPTX 往返應位元組一致。需要開啟視窗時執行 `open "/Applications/CAN CONTENT.app"`。⌘N 新建、⌘O 匯入、⇧⌘I 插圖、⌘S 儲存版本、⌘E 匯出 PPTX。選「匯出」亦可取得 DOCX 或 Markdown 與附件。安裝包位於本機工程的 `target/current/CAN-CONTENT-0.3.37-macOS-arm64.zip`，不在 Git 內。
+無需 Office、模型、API 金鑰或 HUB。未修改的 PPTX 往返應位元組一致。需要開啟視窗時執行 `open "/Applications/CAN CONTENT.app"`。⌘N 新建、⌘O 匯入、⇧⌘I 插圖、⌘S 儲存版本、⌘E 匯出 PPTX。選「匯出」亦可取得 DOCX 或 Markdown 與附件。安裝包位於本機工程的 `target/current/CAN-CONTENT-0.3.38-macOS-arm64.zip`，不在 Git 內。
 
 ## 2. 使用者已定的方向
 

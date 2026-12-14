@@ -54,7 +54,7 @@ struct Palette {
     let theme: Theme
     let ground, plane, plane2, ink, muted, word, both, slides, accent, mark, warm, bright, cool: Color
     let wordGround, slidesGround: Color
-    let accentNS, planeNS, wordNS: NSColor
+    let accentNS, planeNS, wordNS, inkNS, wordGroundNS, slidesGroundNS: NSColor
 
     init(_ t: Theme) {
         theme = t
@@ -70,6 +70,9 @@ struct Palette {
         accentNS = NSColor(hex: t.accent)
         planeNS = NSColor(hex: t.plane)
         wordNS = NSColor(hex: t.word)
+        inkNS = NSColor(hex: t.ink)
+        wordGroundNS = NSColor.white.blended(withFraction: tint, of: NSColor(hex: t.word)) ?? .white
+        slidesGroundNS = NSColor.white.blended(withFraction: tint, of: NSColor(hex: t.slides)) ?? .white
     }
 }
 

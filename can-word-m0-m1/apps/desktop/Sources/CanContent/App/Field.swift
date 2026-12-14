@@ -73,13 +73,90 @@ struct ChromeButton: ButtonStyle {
     }
 }
 
-/// The edge between Word and Slides while it is dragged. Only the views that move with it read
-/// `share`, so a step of the drag redraws the slider's knob and moves the panes, nothing else.
-@Observable final class EdgeDrag {
-    /// Word's share of the width while dragging (0 is Slides alone, 1 Word alone); nil otherwise.
-    var share: Double?
-    /// What the document strip does when it is dragged sideways; set by the view that lays out the panes.
-    @ObservationIgnored var moved: (CGFloat, Bool) -> Void = { _, _ in }
+/// The edge between Word and Slides while it is dragged. Nothing in SwiftUI follows the mouse: a
+/// layer drawn over the panes (`EdgeGhost`) shows where the edge will be and what each side gets,
+/// and the panes are laid out once, when the mouse is let go. A step of a drag moves a few layers.
+@MainActor @Observable final class EdgeDrag {
+    /// A drag is under way: the slider's own knob and reading step aside for the layers'.
+    var active = false
+    /// What the document strip does when it is dragged sideways (how far; let go?; its window).
+    @ObservationIgnored var moved: (CGFloat, Bool, NSWindow?) -> Void = { _, _, _ in }
+    /// The panes' area in the window, in SwiftUI's window coordinates (origin at the top left).
+    @ObservationIgnored var area: CGRect = .zero
+    @ObservationIgnored var strip: CGFloat = 34
+    @ObservationIgnored private var ghost: EdgeGhost?
+
+    /// Show Word's share (0 Slides alone, 1 Word alone) over the panes.
+    func show(_ share: Double, in window: NSWindow?) {
+        // Over everything in the window: in the window's frame view, not among SwiftUI's own views.
+        if ghost == nil, let host = window?.contentView, let frame = host.superview {
+            let ghost = EdgeGhost(frame: host.convert(Self.frame(area, in: host), to: frame))
+            frame.addSubview(ghost, positioned: .above, relativeTo: nil)
+            self.ghost = ghost
+            active = true
+        }
+        ghost?.place(share: share, strip: strip)
+    }
+
+    /// The drag is over: the panes take their new widths, then the layers go.
+    func finish() {
+        active = false
+        guard let ghost else { return }
+        self.ghost = nil
+        // After the panes are laid out and drawn at their new widths, so nothing blinks.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { ghost.removeFromSuperview() }
+    }
+
+    private static func frame(_ area: CGRect, in host: NSView) -> NSRect {
+        host.isFlipped ? area : NSRect(x: area.minX, y: host.bounds.height - area.maxY, width: area.width, height: area.height)
+    }
+}
+
+/// Word's plane, the edge, Slides' plane, each saying what it will be. Layers only, never redrawn
+/// by SwiftUI; it lets the mouse through.
+final class EdgeGhost: NSView {
+    private let word = CALayer(), slides = CALayer(), edge = CALayer()
+    private let wordLabel = CATextLayer(), slidesLabel = CATextLayer()
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        let palette = ThemeStore.shared.palette
+        word.backgroundColor = palette.wordGroundNS.cgColor
+        slides.backgroundColor = palette.slidesGroundNS.cgColor
+        edge.backgroundColor = palette.inkNS.cgColor
+        for (label, colour) in [(wordLabel, palette.wordNS), (slidesLabel, NSColor(hex: palette.theme.slides))] {
+            label.font = NSFont.monospacedSystemFont(ofSize: 24, weight: .bold)
+            label.fontSize = 24
+            label.foregroundColor = colour.cgColor
+            label.alignmentMode = .center
+            label.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
+        }
+        for sub in [word, slides, edge, wordLabel, slidesLabel] { layer?.addSublayer(sub) }
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func place(share: Double, strip: CGFloat) {
+        let w = bounds.width, h = bounds.height
+        // On whole points, so no hairline of the panes shows between the planes.
+        let x = (CGFloat(share) * max(0, w - strip)).rounded()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        word.frame = CGRect(x: 0, y: 0, width: x, height: h)
+        edge.frame = CGRect(x: x, y: 0, width: strip, height: h)
+        slides.frame = CGRect(x: x + strip, y: 0, width: max(0, w - x - strip), height: h)
+        let percent = Int((share * 100).rounded())
+        wordLabel.string = share >= 1 ? "只看 WORD" : "WORD \(percent)%"
+        slidesLabel.string = share <= 0 ? "只看 SLIDES" : "SLIDES \(100 - percent)%"
+        wordLabel.isHidden = share <= 0
+        slidesLabel.isHidden = share >= 1
+        wordLabel.frame = CGRect(x: 0, y: h / 2 - 16, width: x, height: 34)
+        slidesLabel.frame = CGRect(x: x + strip, y: h / 2 - 16, width: max(0, w - x - strip), height: 34)
+        CATransaction.commit()
+    }
 }
 
 /// W────S: one slider for which form is shown and how the width is shared. At the W end only Word,
@@ -89,9 +166,8 @@ struct FormSlider: View {
     @Binding var layout: PaneLayout
     /// Word's share of the width in 兩者.
     @Binding var split: Double
-    /// The edge while the knob is dragged; the panes follow it, and it is let go on release.
+    /// The drag under way, if any: shown over the panes, taken on release.
     let drag: EdgeDrag
-    @State private var dragging = false
 
     static let track: CGFloat = 96
     /// Within this of an end, the slider shows only that form.
@@ -99,7 +175,6 @@ struct FormSlider: View {
 
     /// Where the knob is, 0 (Word) to 1 (Slides).
     private var place: Double {
-        if let preview = drag.share { return 1 - preview }
         switch layout { case .word: return 0; case .slides: return 1; case .both: return 1 - split }
     }
 
@@ -130,20 +205,22 @@ struct FormSlider: View {
                 ZStack(alignment: .leading) {
                     Capsule().fill(LinearGradient(colors: [blue, leaf, pink], startPoint: .leading, endPoint: .trailing))
                         .frame(height: 6)
+                    // While dragging, the mouse's own layer draws the knob (SliderMouse).
                     RoundedRectangle(cornerRadius: min(corner, 8), style: .continuous)
                         .fill(formColour(layout))
                         .overlay(RoundedRectangle(cornerRadius: min(corner, 8), style: .continuous).inset(by: 3).fill(Color.white))
-                        .frame(width: dragging ? 18 : 16, height: dragging ? 18 : 16)
-                        .offset(x: width * place - (dragging ? 9 : 8))
+                        .frame(width: 16, height: 16)
+                        .offset(x: width * place - 8)
+                        .opacity(drag.active ? 0 : 1)
                 }
                 .frame(width: width, height: proxy.size.height)
                 .overlay {
-                    SliderMouse(moved: { place, done in
-                                    dragging = !done
+                    SliderMouse(moved: { place, done, window in
                                     let share = Self.settle(1 - min(1, max(0, place)))
-                                    if done { Self.commit(share, layout: &layout, split: &split); drag.share = nil } else { drag.share = share }
+                                    if done { Self.commit(share, layout: &layout, split: &split); drag.finish() }
+                                    else { drag.show(share, in: window) }
                                 },
-                                twice: { drag.share = nil; layout = .both; split = 0.5 })
+                                twice: { drag.finish(); layout = .both; split = 0.5 })
                 }
             }
             .frame(width: Self.track, height: 22)
@@ -151,6 +228,7 @@ struct FormSlider: View {
                 .onTapGesture { layout = .slides }.help("只看 Slides（⌘3）")
             Text(reading).font(mono(10.5, .semibold)).foregroundStyle(muted)
                 .frame(width: 84, alignment: .leading)
+                .opacity(drag.active ? 0 : 1)
         }
         .fixedSize()
         .help("拖動：往 W 是 Word，往 S 是 Slides，中間兩者並排；雙擊回到一半一半")
@@ -163,12 +241,6 @@ struct FormSlider: View {
     }
 
     private var reading: String {
-        if let preview = drag.share {
-            if preview >= 1 { return "只看 WORD" }
-            if preview <= 0 { return "只看 SLIDES" }
-            let w = Int((preview * 100).rounded())
-            return "W \(w) · S \(100 - w)"
-        }
         return switch layout {
         case .word: "只看 WORD"
         case .slides: "只看 SLIDES"
@@ -256,7 +328,7 @@ struct Spectrum: View, Equatable {
             .overlay { StripCaret(model: model, total: total) }
             .background(ink)
             // AppKit takes the clicks, so the first one counts even when the window is in the background.
-            .overlay { StripClicks(pressed: { y, height in jump(y, height: height, total: total, blocks: blocks.map(\.1)) }, moved: { [drag] dx, done in drag.moved(dx, done) }) }
+            .overlay { StripClicks(pressed: { y, height in jump(y, height: height, total: total, blocks: blocks.map(\.1)) }, moved: { [drag] dx, done, window in drag.moved(dx, done, window) }) }
             .accessibilityLabel("文件全貌")
     }
 
@@ -344,12 +416,12 @@ private struct StripCaret: View {
 /// Clicks and drags on the strip, as a height from its top.
 private struct StripClicks: NSViewRepresentable {
     let pressed: (CGFloat, CGFloat) -> Void
-    let moved: (CGFloat, Bool) -> Void
+    let moved: (CGFloat, Bool, NSWindow?) -> Void
 
     /// A click, or a drag up and down, goes to that place; a drag sideways moves the strip.
     final class Area: NSView {
         var pressed: ((CGFloat, CGFloat) -> Void)?
-        var moved: ((CGFloat, Bool) -> Void)?
+        var moved: ((CGFloat, Bool, NSWindow?) -> Void)?
         private enum Drag { case undecided, jumping, moving }
         private var drag = Drag.undecided
         private var from = NSPoint.zero
@@ -366,14 +438,14 @@ private struct StripClicks: NSViewRepresentable {
                 else if abs(dy) > 3 { drag = .jumping }
             }
             switch drag {
-            case .moving: moved?(dx, false)
+            case .moving: moved?(dx, false, window)
             case .jumping: pressed?(p.y, bounds.height)
             case .undecided: break
             }
         }
         override func mouseUp(with event: NSEvent) {
             switch drag {
-            case .moving: moved?(event.locationInWindow.x - fromX, true); NSCursor.pop()
+            case .moving: moved?(event.locationInWindow.x - fromX, true, window); NSCursor.pop()
             case .undecided: pressed?(from.y, bounds.height)
             case .jumping: break
             }
@@ -399,13 +471,15 @@ private struct StripClicks: NSViewRepresentable {
 /// The mouse on the view slider, taken here so a drag moves the knob and not the window (the slider
 /// sits in the title bar, where a drag would otherwise move the window).
 private struct SliderMouse: NSViewRepresentable {
-    /// Where the mouse is, 0 to 1 along the track; whether it was let go.
-    let moved: (Double, Bool) -> Void
+    /// Where the mouse is, 0 to 1 along the track; whether it was let go; the window.
+    let moved: (Double, Bool, NSWindow?) -> Void
     let twice: () -> Void
 
     final class Area: NSView {
-        var moved: ((Double, Bool) -> Void)?
+        var moved: ((Double, Bool, NSWindow?) -> Void)?
         var twice: (() -> Void)?
+        /// The knob while dragging: a layer, moved with the mouse, no SwiftUI in between.
+        private var knob: CALayer?
         override var mouseDownCanMoveWindow: Bool { false }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
         override func mouseDown(with event: NSEvent) { if event.clickCount == 2 { twice?() } else { report(event, done: false) } }
@@ -413,7 +487,31 @@ private struct SliderMouse: NSViewRepresentable {
         override func mouseUp(with event: NSEvent) { if event.clickCount < 2 { report(event, done: true) } }
         override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
         private func report(_ event: NSEvent, done: Bool) {
-            moved?(Double(convert(event.locationInWindow, from: nil).x / max(1, bounds.width)), done)
+            let place = Double(convert(event.locationInWindow, from: nil).x / max(1, bounds.width))
+            if done { knob?.removeFromSuperlayer(); knob = nil } else { showKnob(at: place) }
+            moved?(place, done, window)
+        }
+        private func showKnob(at place: Double) {
+            wantsLayer = true
+            layer?.masksToBounds = false
+            let share = FormSlider.settle(1 - min(1, max(0, place)))
+            let palette = ThemeStore.shared.palette
+            let colour = share >= 1 ? palette.wordNS : share <= 0 ? NSColor(hex: palette.theme.slides) : NSColor(hex: palette.theme.both)
+            let knob = self.knob ?? {
+                let k = CALayer()
+                k.bounds = CGRect(x: 0, y: 0, width: 18, height: 18)
+                k.borderWidth = 3.5
+                k.backgroundColor = NSColor.white.cgColor
+                k.cornerRadius = min(CGFloat(palette.theme.radius), 9)
+                layer?.addSublayer(k)
+                self.knob = k
+                return k
+            }()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            knob.borderColor = colour.cgColor
+            knob.position = CGPoint(x: CGFloat(1 - share) * bounds.width, y: bounds.midY)
+            CATransaction.commit()
         }
     }
 
