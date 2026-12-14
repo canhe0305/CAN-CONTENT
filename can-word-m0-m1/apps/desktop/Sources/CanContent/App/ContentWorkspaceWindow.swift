@@ -87,11 +87,7 @@ public enum ContentWorkspaceWindow {
 
     #if DEBUG
     public static func importForManagedSmoke(source: URL, workspace: URL) throws -> ManagedProjection {
-        let engine = ContentEngine(workspace: workspace)
-        try engine.createWorkspace()
-        try engine.importFile(source, branch: "main")
-        let saved = try engine.inspect(branch: "main").snapshot
-        return try engine.projection(branch: "main", revision: saved.revision.id)
+        try ContentEngine.importForSmoke(source: source, workspace: workspace)
     }
     #endif
 

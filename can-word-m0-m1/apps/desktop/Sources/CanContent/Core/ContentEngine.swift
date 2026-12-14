@@ -477,3 +477,17 @@ extension ContentEngine {
         return try session.request(request)
     }
 }
+
+#if DEBUG
+extension ContentEngine {
+    /// For the managed-projection smoke test: `source` imported into a new workspace, and the
+    /// projection of what was saved.
+    package static func importForSmoke(source: URL, workspace: URL) throws -> ManagedProjection {
+        let engine = ContentEngine(workspace: workspace)
+        try engine.createWorkspace()
+        try engine.importFile(source, branch: "main")
+        let saved = try engine.inspect(branch: "main").snapshot
+        return try engine.projection(branch: "main", revision: saved.revision.id)
+    }
+}
+#endif

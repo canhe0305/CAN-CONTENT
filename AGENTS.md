@@ -1,6 +1,6 @@
 # CAN CONTENT · Agent 入口
 
-這是接手 CAN CONTENT 的第一份文件：先讀這裡，再動手。2026-12-15 更新，對應 **0.3.50（build 53）**。
+這是接手 CAN CONTENT 的第一份文件：先讀這裡，再動手。2026-12-15 更新，對應 **0.3.51（build 54）**。
 
 CAN CONTENT 是寫論文的 macOS App：同一份文稿，左邊是 Word（分頁紙張），右邊是 Slides（由段落轉成的投影片），中間用 W────S 滑桿調整兩欄比例。一篇論文是一個 `.cantent` 套件（`content.md`、`assets/`、`history/`），預設放在 `~/Documents/CAN CONTENT/`。
 
@@ -11,7 +11,7 @@ CAN CONTENT 是寫論文的 macOS App：同一份文稿，左邊是 Word（分�
 - 分支名 M3.1 是歷史，功能進度早已超過；以版本號為準。每個發布都有本地標籤 `can-content-0.3.X`，可以退回。
 - 開始前先 `git status`，保留使用者和其他工作階段的改動。
 
-## 二、目前到哪一步（0.3.50）
+## 二、目前到哪一步（0.3.51）
 
 做好、已驗證的：
 
@@ -22,6 +22,7 @@ CAN CONTENT 是寫論文的 macOS App：同一份文稿，左邊是 Word（分�
 - **W────S 滑桿與全貌條**：拖動中看到真實頁面，每一步不超過一幀（120 Hz）；吸附可開關（「顯示 › 滑桿吸附」）。
 - **投影片欄是一張圖**（0.3.49–0.3.50）：分隔線移動時，投影片內容、講者備註、卡片間距都只等比例縮放，不重新換行、不移位。
 - **主題**：介面配色可自訂，只影響 App 外觀，不影響匯出。
+- **圖示**（0.3.51）：使用者給的雕塑圖，原圖縮成 1024 存在 `apps/desktop/Resources/ContentLogo.png`；打包時 `tools/content_icon.swift` 把它放進白色圓角方塊（macOS 圖示規格），產生各尺寸。換 logo 只要換這張圖（雕塑位置寫在腳本裡的 `sculpture`）。
 
 尚未完成、已知的事：
 
@@ -29,6 +30,7 @@ CAN CONTENT 是寫論文的 macOS App：同一份文稿，左邊是 Word（分�
 - **GitHub Actions**：`.github/workflows/release.yml` 打包的是舊的 CAN WORD（`build_desktop.sh`），不是 CAN CONTENT。要用 GitHub 發 CAN CONTENT，得另寫一個工作流程。
 - **拖動檢查**偶爾有一項「偏好設定保存時機」不過（背景寫入時間），改動前就有，重跑會過；其他項目不可放寬。
 - **待辦**（使用者說不急）：批註、修訂追蹤、公式、拼字檢查等，設計寫在 [BACKLOG.md](can-word-m0-m1/docs/can-content/BACKLOG.md)。
+- 資料夾在 iCloud 同步的「文件」裡：同名檔案刪掉又重建時，iCloud 會留下「 2」「 15」之類的副本（`target/` 裡出現過），看到就刪。
 - 卡片很窄時投影片上的小字會很小：這是投影片的真實比例，使用者要求如此（不是 bug）。
 
 ## 三、紅線（使用者定版，不可更改；要改先問使用者）
@@ -117,7 +119,8 @@ sh tools/content_check_build.sh tools/content_drag_check.swift "$S/drag" && "$S/
 4. 更新 `tools/Preview-CAN-CONTENT.command` 的檔名與 `expected=`（`shasum -a 256`），跑 `sh tools/Preview-CAN-CONTENT.command --check`（要 exit 0）。
 5. 更新版本號：README.md、CLAUDE.md 第一行、can-manifest.json、本檔開頭、HANDOFF.md（標題、狀態行、build、安裝包檔名）。
 6. commit，打標籤 `can-content-版本`。
-7. 正常退出舊 App → 刪除 `/Applications/CAN CONTENT.app` → `ditto` 新版進去 → `codesign --verify --deep --strict` 與 PlistBuddy 核對版本 → 刪除舊安裝包與建置資料夾 → `open` 新版。
+7. 開發環境（`target/debug`、`target/release`、`target/slides-check`、`apps/desktop/.build`）不要刪，已在 `.gitignore`；只刪舊安裝包和臨時建置資料夾。
+8. 正常退出舊 App → 刪除 `/Applications/CAN CONTENT.app` → `ditto` 新版進去 → `codesign --verify --deep --strict` 與 PlistBuddy 核對版本 → 刪除舊安裝包與建置資料夾 → `open` 新版。
 
 ## 七、其他文件
 
