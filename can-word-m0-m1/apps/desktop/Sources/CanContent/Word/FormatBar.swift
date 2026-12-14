@@ -452,7 +452,7 @@ private struct RefPicker: View {
 }
 
 /// Header and footer words, and the page numbers: what each page carries besides the text.
-private struct PageWordsEditor: View {
+struct PageWordsEditor: View {
     @Bindable var model: DemoWorkspace
     @State private var header = ""
     @State private var footer = ""

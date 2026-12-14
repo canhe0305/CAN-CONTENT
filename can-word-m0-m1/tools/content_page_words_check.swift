@@ -8,6 +8,7 @@
 
 import AppKit
 import PDFKit
+import SwiftUI
 
 @main
 struct PageWordsCheck {
@@ -156,6 +157,47 @@ struct PageWordsCheck {
             model.setPageWords("header", nil)
             model.setPageWords("footer", nil)
             for key in ["numbers", "numstyle", "numstart", "cover"] { model.setLayout(key, nil) }
+        }
+        // The panel's own controls: its 靠左／置中／靠右 for the header and for the footer, used as a click would.
+        do {
+            model.draft = "# 題目\n\n" + body + "\n"
+            model.setPageWords("header", "頁首字")
+            model.setPageWords("footer", "頁尾字")
+            let window = NSWindow(contentRect: NSRect(x: -8000, y: -6000, width: 400, height: 420), styleMask: [.titled], backing: .buffered, defer: false)
+            window.contentView = NSHostingView(rootView: PageWordsEditor(model: model))
+            window.orderFront(nil); window.setFrameOrigin(NSPoint(x: -8000, y: -6000)); window.ignoresMouseEvents = true
+            func spin() { RunLoop.main.run(until: Date().addingTimeInterval(0.4)) }
+            func all(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(all) }
+            func places() -> [NSSegmentedControl] {
+                // Top to bottom: the header's, then the footer's (the number style has five segments).
+                all(window.contentView!).compactMap { $0 as? NSSegmentedControl }.filter { $0.segmentCount == 3 }
+                    .sorted { $0.convert($0.bounds, to: nil).minY > $1.convert($1.bounds, to: nil).minY }
+            }
+            spin()
+            print("== the panel's controls")
+            for (which, segment, header, footer) in [(0, 2, "right", "center"), (1, 0, "right", "left"), (0, 0, "left", "left"), (1, 1, "left", "center")] {
+                let controls = places()
+                guard controls.count == 2 else { expect(false, "the panel has a 靠左／置中／靠右 for the header and the footer (\(controls.count))"); break }
+                controls[which].selectedSegment = segment
+                controls[which].sendAction(controls[which].action, to: controls[which].target)
+                spin()
+                let shown = places().map { $0.selectedSegment }
+                let pdf = PaperPrint.pdf(model).flatMap { PDFDocument(data: $0) }
+                let page = pdf?.page(at: 0)
+                let width = page?.bounds(for: .mediaBox).width ?? 0
+                func side(_ text: String, top: Bool) -> String {
+                    guard let page, let r = pdf?.findString(text, withOptions: []).compactMap({ $0.pages.contains(page) ? $0.bounds(for: page) : nil })
+                        .first(where: { top ? $0.minY > 700 : $0.maxY < 25 * mm }) else { return "missing" }
+                    return abs(r.minX - 25 * mm) < 6 ? "left" : abs(r.maxX - (width - 25 * mm)) < 6 ? "right" : abs(r.midX - width / 2) < 6 ? "center" : "x \(Int(r.minX))"
+                }
+                let index = ["left": 0, "center": 1, "right": 2]
+                expect(side("頁首字", top: true) == header && side("頁尾字", top: false) == footer && shown == [index[header]!, index[footer]!],
+                       "panel \(which == 0 ? "頁首" : "頁尾") → \(["靠左", "置中", "靠右"][segment]): page header \(side("頁首字", top: true)), footer \(side("頁尾字", top: false)), panel shows \(shown)")
+            }
+            window.orderOut(nil)
+            model.setPageWords("header", nil)
+            model.setPageWords("footer", nil)
+            for key in ["halign", "falign"] { model.setLayout(key, nil) }
         }
         // Paragraph alignment (the bar's 靠左, 置中, 靠右, 左右對齊): the page, the PDF and Word agree.
         do {
