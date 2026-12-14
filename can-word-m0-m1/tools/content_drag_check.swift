@@ -415,6 +415,65 @@ let S: String = {
             }
             exit(0)
         }
+        if ProcessInfo.processInfo.environment["WAKE_COST"] != nil {
+            // Each card in sight made the card that edits, as the pointer coming onto it does, then
+            // put back, and again: the frame it takes, drawing included.
+            let cards = all(w.contentView!).compactMap { $0 as? SlideColumn.Card }.sorted { $0.page < $1.page }
+            guard let column = all(w.contentView!).compactMap({ $0 as? SlideColumn }).first else { log("no column"); exit(1) }
+            if ProcessInfo.processInfo.environment["WAKE_PHASES"] != nil {
+                for card in cards.prefix(4) {
+                    let t0 = CACurrentMediaTime()
+                    let host = NSHostingView(rootView: column.root(card))
+                    host.sizingOptions = []
+                    host.frame = card.bounds
+                    card.addSubview(host)
+                    let t1 = CACurrentMediaTime()
+                    host.layoutSubtreeIfNeeded()
+                    let t2 = CACurrentMediaTime()
+                    w.displayIfNeeded()
+                    CATransaction.flush()
+                    let t3 = CACurrentMediaTime()
+                    log(String(format: "WAKE phases card %d: make %.1f layout %.1f draw %.1f", card.page, (t1 - t0) * 1000, (t2 - t1) * 1000, (t3 - t2) * 1000))
+                    host.removeFromSuperview()
+                    await wait(0.1)
+                }
+            }
+            for round in 0..<2 {
+                var out: [String] = []
+                for card in cards.prefix(6) {
+                    let t = CACurrentMediaTime()
+                    column.wake(card)
+                    w.displayIfNeeded()
+                    CATransaction.flush()
+                    out.append(String(format: "%d: %.1f", card.page, (CACurrentMediaTime() - t) * 1000))
+                    await wait(0.1)
+                    column.rest(card)
+                    await wait(0.1)
+                }
+                log("WAKE round \(round + 1) " + out.joined(separator: "  "))
+            }
+            if ProcessInfo.processInfo.environment["WAKE_SAMPLE"] != nil {
+                let prof = Process()
+                prof.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
+                prof.arguments = [String(ProcessInfo.processInfo.processIdentifier), "5", "1", "-f", S + "/sample-wake.txt"]
+                try? prof.run(); await wait(0.4)
+                // A card that edits made again and again: what making one costs.
+                for k in 0..<60 {
+                    let card = cards[k % min(cards.count, 4)]
+                    let host = NSHostingView(rootView: column.root(card))
+                    host.sizingOptions = []
+                    host.frame = card.bounds
+                    card.addSubview(host)
+                    host.layoutSubtreeIfNeeded()
+                    w.displayIfNeeded()
+                    CATransaction.flush()
+                    host.removeFromSuperview()
+                    await wait(0.02)
+                }
+                if prof.isRunning { prof.waitUntilExit() }
+            }
+            exit(0)
+        }
         if ProcessInfo.processInfo.environment["CARD_COST"] != nil {
             // One slide card in a hosting view of its own, at a new width: measured, laid out, drawn.
             func time(_ f: () -> Void) -> Double { let t = CACurrentMediaTime(); f(); return (CACurrentMediaTime() - t) * 1000 }

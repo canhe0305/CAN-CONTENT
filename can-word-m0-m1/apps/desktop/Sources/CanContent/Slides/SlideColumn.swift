@@ -191,7 +191,7 @@ private struct SlideColumnView: NSViewRepresentable {
         if !now.picked.isEmpty { wake(card) } else if card.live { rest(card) }
     }
 
-    private func root(_ card: Card) -> AnyView {
+    func root(_ card: Card) -> AnyView {
         let now = card.inputs ?? inputs(card.page)
         return Self.root(model: model, page: card.page, document: now.document, active: now.active, picked: now.picked) { [weak self, weak card] height in
             guard let self, let card, card.live else { return }
@@ -209,8 +209,29 @@ private struct SlideColumnView: NSViewRepresentable {
         }
     }
 
+    /// The pointer came onto a card, or the slides moved under it. Making the card that edits takes
+    /// two or three frames (SwiftUI builds the whole card), so it waits until the pointer and the
+    /// slides have been still a moment: then nothing on the screen is moving to be held up. A click
+    /// does not wait (`Card.again`).
     func hover(_ card: Card) {
-        if !holding { wake(card) }
+        guard !holding else { return }
+        dwelling = card
+        dwell?.invalidate()
+        let timer = Timer(timeInterval: Self.dwellTime, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.dwelt() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        dwell = timer
+    }
+
+    static let dwellTime: TimeInterval = 0.12
+    private var dwell: Timer?
+    private weak var dwelling: Card?
+
+    private func dwelt() {
+        dwell = nil
+        guard let card = dwelling, !holding, !card.live, card.pointed else { return }
+        wake(card)
     }
 
     func wake(_ card: Card) {
