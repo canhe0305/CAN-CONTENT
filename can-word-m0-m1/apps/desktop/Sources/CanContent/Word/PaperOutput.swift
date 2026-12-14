@@ -1,11 +1,13 @@
 import AppKit
 import PDFKit
 import UniformTypeIdentifiers
+import CanContentKit
+import CanContentCore
 
 /// The paper on paper: a PDF to send, or the printer, laid out as the Word view's pages.
 extension DemoWorkspace {
     /// Save the paper as a PDF, its pages as the Word view shows them.
-    func exportPDF() {
+    package func exportPDF() {
         guard snapshot != nil, let data = PaperPrint.pdf(self) else { return }
         let panel = NSSavePanel()
         panel.nameFieldStringValue = String(title.prefix(60)).replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-") + ".pdf"
@@ -19,7 +21,7 @@ extension DemoWorkspace {
     }
 
     /// Print the paper: the system print sheet, which can also save a PDF.
-    func printPaper() {
+    package func printPaper() {
         guard snapshot != nil, let data = PaperPrint.pdf(self), let document = PDFDocument(data: data) else { return }
         let info = NSPrintInfo.shared.copy() as! NSPrintInfo
         info.topMargin = 0; info.bottomMargin = 0; info.leftMargin = 0; info.rightMargin = 0

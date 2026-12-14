@@ -1,16 +1,19 @@
 import AppKit
 import SwiftUI
+import CanContentKit
+import CanContentCore
 
-struct SlidesPane: View {
+package struct SlidesPane: View {
     /// The whole pane, or its bar or its slides alone (each drawn on its own while the edge beside
     /// it is dragged: `PaneLayer`).
-    enum Part { case whole, bar, body }
+    package enum Part { case whole, bar, body }
     @Bindable var model: DemoWorkspace
     var part = Part.whole
+    package init(model: DemoWorkspace, part: Part = .whole) { (self.model, self.part) = (model, part) }
     /// The slides' size: 1 fits the pane's width.
     @AppStorage("CANSlidesZoom") private var zoom = 1.0
 
-    var body: some View {
+    package var body: some View {
         switch part {
         case .bar: bar
         case .body: slides
@@ -763,17 +766,6 @@ private struct ObjectBar: View {
     }
 }
 
-struct BarButton: ButtonStyle {
-    let on: Bool
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .padding(.horizontal, 7).padding(.vertical, 4)
-            .foregroundStyle(on ? Color.white : ink)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(on ? pink : configuration.isPressed ? yellow : .clear))
-            .contentShape(Rectangle())
-    }
-}
-
 /// One sentence of the speaker notes; on hover, a button puts it on the slide.
 private struct SentenceRow: View {
     let text: String
@@ -1129,14 +1121,15 @@ extension Double {
 
 /// The slides in order, small, down the side: click to go to one, drag to reorder, and copy or
 /// remove a whole slide from its menu.
-struct SlideStrip: View {
-    static let width: CGFloat = 156
+package struct SlideStrip: View {
+    package static let width: CGFloat = 156
     @Bindable var model: DemoWorkspace
     let active: Int
     @State private var target: Int?
+    package init(model: DemoWorkspace, active: Int) { (self.model, self.active) = (model, active) }
     @Environment(\.belowFold) private var fold
 
-    var body: some View {
+    package var body: some View {
         let count = model.slides.pages.count
         GeometryReader { proxy in
         let below = (proxy.size.height * fold / (1 + fold)).rounded()

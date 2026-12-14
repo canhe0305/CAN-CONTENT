@@ -1,5 +1,9 @@
 import AppKit
 import SwiftUI
+import CanContentKit
+import CanContentCore
+import CanContentWord
+import CanContentSlides
 
 @MainActor
 public enum ContentWorkspaceWindow {
@@ -99,6 +103,10 @@ public enum ContentWorkspaceWindow {
     private static func showWindow() -> Controller {
         let controller = controller ?? Controller()
         self.controller = controller
+        DemoWorkspace.paperShown = { url in
+            ContentWorkspaceWindow.window?.title = url.deletingPathExtension().lastPathComponent
+            ContentWorkspaceWindow.window?.representedURL = url
+        }
         controller.showWindow(nil)
         controller.window?.makeKeyAndOrderFront(nil)
         return controller

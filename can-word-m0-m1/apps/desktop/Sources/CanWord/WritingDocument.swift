@@ -1,5 +1,6 @@
 import AppKit
 import CanContentWorkspace
+import CanContentCore
 import os
 import QuartzCore
 import UniformTypeIdentifiers

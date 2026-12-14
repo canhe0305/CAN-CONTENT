@@ -1,6 +1,7 @@
 import AppKit
 import CryptoKit
 import UniformTypeIdentifiers
+import CanContentKit
 
 /// One paper, one file: `論文.cantent`, a folder Finder shows as a single document.
 ///
@@ -141,9 +142,9 @@ enum Cantent {
 }
 
 /// The papers opened lately, most recent first.
-enum RecentPapers {
+package enum RecentPapers {
     private static let key = "cantent.recent"
-    static var all: [URL] {
+    package static var all: [URL] {
         (UserDefaults.standard.stringArray(forKey: key) ?? []).map { URL(fileURLWithPath: $0) }
             .filter { Cantent.isPackage($0) }
     }
@@ -166,6 +167,9 @@ enum RecentPapers {
 // MARK: The model's paper file
 
 extension DemoWorkspace {
+    /// Told when a paper file is shown, for the window's title and its file (the app sets it).
+    package static var paperShown: ((URL) -> Void)?
+
     /// At launch: the paper open last; or, the first time, the old shared workspace moved into
     /// files; or a first paper to start from.
     func startFiles() async {
@@ -196,7 +200,7 @@ extension DemoWorkspace {
     }
 
     /// Open a paper file in this window.
-    func openPackage(_ url: URL, asking: Bool = true) async {
+    package func openPackage(_ url: URL, asking: Bool = true) async {
         guard !busy else { return }
         if asking { guard await prepareToNavigate() else { return } }
         guard Cantent.isPackage(url) else {
@@ -211,8 +215,7 @@ extension DemoWorkspace {
         if previous.session !== next.session { previous.session.close() }
         package = url
         RecentPapers.add(url)
-        ContentWorkspaceWindow.window?.title = url.deletingPathExtension().lastPathComponent
-        ContentWorkspaceWindow.window?.representedURL = url
+        Self.paperShown?(url)
         // Written outside the app since the last save: kept, as an unsaved draft.
         guard branch == "main", let snapshot else { message = ""; return }
         if let outside = Cantent.changedOutside(url, head: snapshot.text) {
@@ -252,7 +255,7 @@ extension DemoWorkspace {
         message = "已重新命名為 \(target.lastPathComponent)"
     }
 
-    func askRename() {
+    package func askRename() {
         guard let package else { return }
         let alert = NSAlert()
         alert.messageText = "重新命名文件"
@@ -266,7 +269,7 @@ extension DemoWorkspace {
         Task { await renamePackage(field.stringValue) }
     }
 
-    func showInFinder() {
+    package func showInFinder() {
         guard let package else { return }
         NSWorkspace.shared.activateFileViewerSelecting([package])
     }

@@ -1,5 +1,9 @@
 import SwiftUI
 import AppKit
+import CanContentKit
+import CanContentCore
+import CanContentWord
+import CanContentSlides
 
 /// SwiftUI supplies content. The ratio never participates in measuring the window.
 struct PaneField<Bar: View, Body: View>: NSViewRepresentable {

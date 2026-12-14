@@ -1,5 +1,6 @@
 import AppKit
 import CanContentWorkspace
+import CanContentCore
 import CryptoKit
 import SwiftUI
 import UniformTypeIdentifiers

@@ -1,5 +1,9 @@
 import AppKit
 import Foundation
+import CanContentKit
+import CanContentCore
+import CanContentWord
+import CanContentSlides
 
 @MainActor
 enum DemoSmoke {

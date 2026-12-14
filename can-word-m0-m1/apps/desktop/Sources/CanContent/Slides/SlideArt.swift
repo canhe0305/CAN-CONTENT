@@ -1,5 +1,7 @@
 import AppKit
 import SwiftUI
+import CanContentKit
+import CanContentCore
 
 /// A slide shape as drawn: filled (rectangle, rounded rectangle, ellipse) with its border and
 /// opacity, or a line or arrow from corner to corner. `flatH`/`flatV`: a straight line through the

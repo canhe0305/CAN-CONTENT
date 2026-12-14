@@ -1,6 +1,10 @@
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
+import CanContentKit
+import CanContentCore
+import CanContentWord
+import CanContentSlides
 
 /// 設定 (⌘,): the app's look, and how Word and the slides open. Nothing here changes a paper.
 struct SettingsView: View {

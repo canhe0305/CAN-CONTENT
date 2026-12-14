@@ -3,9 +3,7 @@
 // second, and the switch must not be seen. Every slide of a deck with every kind of object, at
 // several widths: the same height, and the same pixels.
 //
-// swiftc -O -parse-as-library -I apps/desktop/Sources/CCanEngine/include \
-//   $(find apps/desktop/Sources/CanContent -name '*.swift') tools/content_still_check.swift \
-//   -L target/release -lcan_engine_ffi -o target/still-check && target/still-check
+// sh tools/content_check_build.sh tools/content_still_check.swift target/still-check && target/still-check
 // CAN_STILL_OUT=<folder>: pictures of the cards that differ (live, still, difference).
 
 import AppKit

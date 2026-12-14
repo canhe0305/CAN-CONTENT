@@ -1,14 +1,15 @@
 import Foundation
+import CanContentKit
 
 /// Word's paragraph and page settings, kept in the draft as hidden comment lines that DOCX
 /// export reads: `<!-- can:p align=center;line=360 -->` above a paragraph, and one
 /// `<!-- can:layout paper=a4 margin=25 numbers=on -->` line for the document.
 extension DemoWorkspace {
-    static let paragraphPrefix = "<!-- can:p "
-    static let layoutPrefix = "<!-- can:layout "
+    package static let paragraphPrefix = "<!-- can:p "
+    package static let layoutPrefix = "<!-- can:layout "
 
     /// `key=value` pairs of a settings line, in order.
-    static func settings(_ line: String, prefix: String, separator: Character) -> [(String, String)]? {
+    package static func settings(_ line: String, prefix: String, separator: Character) -> [(String, String)]? {
         let t = line.trimmingCharacters(in: .whitespacesAndNewlines)
         guard t.hasPrefix(prefix), t.hasSuffix("-->") else { return nil }
         let body = t.dropFirst(prefix.count).dropLast(3).trimmingCharacters(in: .whitespaces)
@@ -92,7 +93,7 @@ extension DemoWorkspace {
         return Self.settings((draft as NSString).substring(with: r), prefix: Self.paragraphPrefix, separator: ";")?.first { $0.0 == key }?.1
     }
 
-    func align(_ value: String) {
+    package func align(_ value: String) {
         // On a slide: the boxes' alignment there, not the paper's.
         if let (_, blocks) = slideTargets {
             setSlideAlign(blocks, value, document: document)
@@ -103,24 +104,24 @@ extension DemoWorkspace {
     }
 
     /// Line spacing as a multiple (1, 1.15, 1.5, 2); single spacing needs no setting.
-    func lineSpacing(_ multiple: Double) {
+    package func lineSpacing(_ multiple: Double) {
         if fanOut({ lineSpacing(multiple) }) { return }
         setParagraph("line", multiple == 1 ? nil : String(Int((multiple * 240).rounded())))
     }
 
     /// Space before or after, in points.
-    func paragraphSpace(before: Bool, _ points: Int) {
+    package func paragraphSpace(before: Bool, _ points: Int) {
         setParagraph(before ? "before" : "after", points == 0 ? nil : String(points * 20))
     }
 
     /// First-line indent of two characters at the body size, as Chinese text is set; again to remove.
-    func toggleFirstLineIndent() {
+    package func toggleFirstLineIndent() {
         // Two characters of 12-point text, Word's body size.
         setParagraph("first", paragraphSetting("first") == nil ? "480" : nil)
     }
 
     /// Left indent in half-inch steps, as Word's Increase and Decrease Indent buttons.
-    func indent(by steps: Int) {
+    package func indent(by steps: Int) {
         let now = Int(paragraphSetting("left") ?? "") ?? 0
         let next = max(0, min(720 * 8, now + steps * 720))
         setParagraph("left", next == 0 ? nil : String(next))
@@ -133,15 +134,15 @@ extension DemoWorkspace {
         pageLines.first.flatMap { Self.settings($0, prefix: Self.layoutPrefix, separator: " ") } ?? []
     }
 
-    func layoutSetting(_ key: String) -> String? { layoutSettings.first { $0.0 == key }?.1 }
+    package func layoutSetting(_ key: String) -> String? { layoutSettings.first { $0.0 == key }?.1 }
 
     /// Set one page setting; the line sits at the end of the draft, after the style line, and
     /// goes when nothing differs from Word's defaults.
-    static let headerPrefix = "<!-- can:header "
+    package static let headerPrefix = "<!-- can:header "
     static let footerPrefix = "<!-- can:footer "
 
     /// The words of a header or footer line (as can_format::page_text reads them).
-    nonisolated static func pageText(_ line: String, _ which: String) -> String? {
+    package nonisolated static func pageText(_ line: String, _ which: String) -> String? {
         let t = line.trimmingCharacters(in: .whitespacesAndNewlines)
         guard t.hasPrefix("<!-- can:\(which) "), t.hasSuffix("-->") else { return nil }
         let words = t.dropFirst("<!-- can:\(which) ".count).dropLast(3).trimmingCharacters(in: .whitespaces)
@@ -149,12 +150,12 @@ extension DemoWorkspace {
     }
 
     /// The header or footer words now set.
-    func pageWords(_ which: String) -> String? {
+    package func pageWords(_ which: String) -> String? {
         pageLines.compactMap { Self.pageText($0, which) }.first
     }
 
     /// Set the words at the top (header) or foot (footer) of every page; nil or empty removes them.
-    func setPageWords(_ which: String, _ words: String?) {
+    package func setPageWords(_ which: String, _ words: String?) {
         guard canWrite else { return }
         let clean = words.map { Self.commentSafe($0).trimmingCharacters(in: .whitespaces) }.flatMap { $0.isEmpty ? nil : $0 }
         guard clean != pageWords(which) else { return }
@@ -171,7 +172,7 @@ extension DemoWorkspace {
         message = which == "header" ? (clean == nil ? "已移除頁首" : "已設定頁首 · 每一頁上方") : (clean == nil ? "已移除頁尾文字" : "已設定頁尾 · 每一頁下方")
     }
 
-    func setLayout(_ key: String, _ value: String?) {
+    package func setLayout(_ key: String, _ value: String?) {
         guard canWrite else { return }
         var pairs = layoutSettings
         pairs.removeAll { $0.0 == key }
@@ -196,7 +197,7 @@ extension DemoWorkspace {
 
     /// Take the character formatting (bold, italic, strike, underline, scripts, colour, highlight)
     /// off the selection, or the caret's paragraph, and its paragraph settings; links stay.
-    func clearFormatting() {
+    package func clearFormatting() {
         guard canWrite else { return }
         if fanOut({ clearFormatting() }) { return }
         let source = draft as NSString

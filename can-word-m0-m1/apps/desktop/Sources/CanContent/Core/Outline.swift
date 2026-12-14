@@ -1,12 +1,13 @@
 import Foundation
+import CanContentKit
 
 /// A heading in the document outline.
-struct OutlineItem: Identifiable, Equatable {
+package struct OutlineItem: Identifiable, Equatable {
     /// UTF-16 offset of the heading line.
     let location: Int
-    let level: Int
-    let title: String
-    var id: Int { location }
+    package let level: Int
+    package let title: String
+    package var id: Int { location }
 }
 
 /// The outline of the Word draft: headings 1–3, jumping to them, and moving whole sections.
@@ -14,7 +15,7 @@ extension DemoWorkspace {
     var outline: [OutlineItem] { Self.outline(of: draft) }
 
     /// Outline and word count, made once per draft; reading it does not follow each keystroke.
-    func outlineSnapshot() -> (items: [OutlineItem], words: Int) {
+    package func outlineSnapshot() -> (items: [OutlineItem], words: Int) {
         // Made again when the slides are (after a pause in typing), not on every key.
         if let cache = outlineCache, cache.epoch == slidesEpoch { return (cache.items, cache.words) }
         let text = quietDraft
@@ -58,12 +59,12 @@ extension DemoWorkspace {
     }
 
     /// The heading the caret is under.
-    func currentHeading(in items: [OutlineItem]) -> OutlineItem? {
+    package func currentHeading(in items: [OutlineItem]) -> OutlineItem? {
         items.last { $0.location <= selection.location }
     }
 
     /// Put the caret at a heading and bring it to the top of the Word view.
-    func jump(to item: OutlineItem) {
+    package func jump(to item: OutlineItem) {
         guard item.location <= draft.utf16.count else { return }
         selectionFromSlides = false
         selection = NSRange(location: min(draft.utf16.count, item.location + item.level + 1), length: 0)
@@ -94,7 +95,7 @@ extension DemoWorkspace {
     }
 
     /// Swap a section with the one before or after it at the same level, subheadings and all.
-    func moveSection(_ item: OutlineItem, up: Bool) {
+    package func moveSection(_ item: OutlineItem, up: Bool) {
         guard canWrite else { return }
         let items = outline
         guard let index = items.firstIndex(of: item) else { return }
@@ -127,7 +128,7 @@ extension DemoWorkspace {
     }
 
     /// Change a heading's level by one (1–3), as Word's Promote and Demote.
-    func changeLevel(_ item: OutlineItem, by delta: Int) {
+    package func changeLevel(_ item: OutlineItem, by delta: Int) {
         guard canWrite else { return }
         let level = max(1, min(3, item.level + delta))
         guard level != item.level else { return }

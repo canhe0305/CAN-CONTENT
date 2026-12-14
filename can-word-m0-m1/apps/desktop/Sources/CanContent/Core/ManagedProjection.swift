@@ -1,4 +1,5 @@
 import Foundation
+import CanContentKit
 
 public struct ManagedLayout: Decodable, Sendable {
     public let landscape: Bool?
@@ -21,7 +22,7 @@ public final class ManagedProjection: Sendable {
     public let markdownURL: URL
     public let title: String
     public let layout: ManagedLayout?
-    let workspace: URL
+    package let workspace: URL
     private let engine: ContentEngine
     private let staging: URL
 

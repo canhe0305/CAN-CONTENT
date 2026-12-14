@@ -1,4 +1,8 @@
 import SwiftUI
+import CanContentKit
+import CanContentCore
+import CanContentWord
+import CanContentSlides
 
 // The palette lives in Field.swift.
 private let rail = Color.black.opacity(0.06)
@@ -9,11 +13,6 @@ private enum InspectorTab: String, CaseIterable {
     case references = "引用"
     case search = "搜尋"
     case sources = "來源"
-}
-
-/// One draft, three views. Switching only changes what is shown; the draft is never converted.
-enum PaneLayout: String, CaseIterable {
-    case word = "Word", both = "兩者", slides = "Slides"
 }
 
 struct ContentView: View {

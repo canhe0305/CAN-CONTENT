@@ -1,78 +1,9 @@
 import AppKit
 import SwiftUI
-
-// The field: everything around the paper and the slides. Office software dresses the screen up as a
-// desk: paper with shadows, folders, pens, highlighters, erasers. Here the surroundings show what the
-// work actually is: one text, its structure, which of its parts became slides, and the versions it
-// keeps. The page and the slide are forms that the material takes when asked; the field is the
-// material.
-
-// The colours come from the chosen theme (Theme.swift); these names are what the views use.
-private var now: Palette { ThemeStore.shared.palette }
-/// The field: a printed grey, not a desk.
-var void: Color { now.ground }
-var shell: Color { now.ground }
-/// Bars and panels: lighter planes laid on the field.
-var paper: Color { now.plane }
-/// The second plane: the format bar and the status bar, a step towards the field.
-var paper2: Color { now.plane2 }
-var rule: Color { Color.black.opacity(0.13) }
-var muted: Color { now.muted }
-var ink: Color { now.ink }
-// Print colours, at full strength.
-var pink: Color { now.slides }
-var blue: Color { now.word }
-var sky: Color { now.cool }
-var yellow: Color { now.mark }
-var lime: Color { now.bright }
-var leaf: Color { now.both }
-var orange: Color { now.warm }
-/// What is happening now: the caret, the current slide, a version being written.
-var signal: Color { now.accent }
-var signalNS: NSColor { now.accentNS }
-/// The accent everywhere the earlier palette said green.
-var green: Color { now.accent }
-var selected: Color { now.mark.opacity(0.55) }
-/// Each form of the material keeps its colour: Word blue, both green, Slides pink.
-func formColour(_ layout: PaneLayout) -> Color {
-    switch layout { case .word: blue; case .both: leaf; case .slides: pink }
-}
-var heat: LinearGradient { LinearGradient(colors: [now.accent, now.warm, now.mark], startPoint: .leading, endPoint: .trailing) }
-/// Corner radius of the chrome, from the theme.
-var corner: CGFloat { CGFloat(now.theme.radius) }
-
-func mono(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
-    .system(size: size, weight: weight, design: now.theme.mono ? .monospaced : .default)
-}
-
-/// A command in the chrome: words, not pictures of office supplies.
-struct ChromeButton: ButtonStyle {
-    var primary = false
-    /// A panel this command shows is open.
-    var on = false
-    @Environment(\.isEnabled) private var enabled
-    @State private var hovering = false
-
-    func makeBody(configuration: Configuration) -> some View {
-        let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
-        return configuration.label
-            .font(mono(11.5, primary ? .bold : .medium))
-            .tracking(0.3)
-            .foregroundStyle(primary ? (enabled ? ink : muted) : on ? Color.white : ink)
-            .padding(.horizontal, primary ? 13 : 9)
-            .frame(height: 24)
-            // The primary command glows only when there is something for it to do.
-            .background {
-                if primary { if enabled { shape.fill(heat) } else { shape.fill(Color.black.opacity(0.07)) } }
-                else if on { shape.fill(ink) }
-                else if hovering && enabled { shape.fill(yellow) }
-            }
-            .contentShape(shape)
-            .opacity(enabled ? (configuration.isPressed ? 0.6 : 1) : primary ? 1 : 0.35)
-            .onHover { hovering = $0 }
-    }
-}
-
+import CanContentKit
+import CanContentCore
+import CanContentWord
+import CanContentSlides
 /// The edge between Word and Slides while it is dragged, moved as Blender moves an area's edge: each
 /// part of the panes is drawn by a hosting view of its own (`SplitField`), and a step of the drag only
 /// moves, scales and clips those parts' layers, already drawn, on the GPU. Only newly revealed strips of paper
@@ -147,16 +78,6 @@ struct ChromeButton: ButtonStyle {
     }
 }
 
-private struct BelowFold: EnvironmentKey { static let defaultValue: CGFloat = 0 }
-
-extension EnvironmentValues {
-    /// The share of a part's height laid out below it, out of sight (`PaneView.fold`): a scroll
-    /// view in it keeps its content and indicators above that.
-    var belowFold: CGFloat {
-        get { self[BelowFold.self] }
-        set { self[BelowFold.self] = newValue }
-    }
-}
 
 /// The view under a `SplitField`: its hosting view, and, while dragging, how its layers are shown.
 final class PaneView: NSView {
@@ -519,57 +440,6 @@ struct FormSlider: View {
     }
 }
 
-/// A pane's name as a printed tag in its colour.
-struct FormTag: View {
-    let title: String
-    let colour: Color
-    var text: Color = .white
-    init(_ title: String, _ colour: Color, text: Color = .white) { (self.title, self.colour, self.text) = (title, colour, text) }
-
-    var body: some View {
-        Text(title).font(mono(10.5, .bold)).tracking(1).foregroundStyle(text).fixedSize()
-            .padding(.horizontal, 8).frame(height: 18)
-            .background(RoundedRectangle(cornerRadius: min(corner, 9), style: .continuous).fill(colour))
-    }
-}
-
-
-/// Each form's ground: Word on pale blue, Slides on pale pink. Flat colour and a faint dot grid,
-/// so the page and the slides carry the detail and the ground only says which form this is.
-var wordGround: Color { now.wordGround }
-var slidesGround: Color { now.slidesGround }
-
-/// The field itself: a ground colour with a faint dot grid, not a desk.
-struct FieldGrid: View {
-    var ground: Color = void
-    var body: some View {
-        ZStack {
-            ground
-            // A tile repeated by the layer: the pane can change size without a dot drawn again.
-            if ThemeStore.shared.theme.dots { DotTiles(ink: ThemeStore.shared.palette.inkNS) }
-        }
-        .allowsHitTesting(false)
-    }
-}
-
-/// A dot every 36 points, as a pattern the layer repeats: never redrawn when the size changes.
-private struct DotTiles: NSViewRepresentable {
-    let ink: NSColor
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        view.wantsLayer = true
-        return view
-    }
-    func updateNSView(_ view: NSView, context: Context) {
-        let step: CGFloat = 36
-        let tile = NSImage(size: NSSize(width: step, height: step), flipped: true) { _ in
-            ink.withAlphaComponent(0.16).setFill()
-            NSRect(x: step / 2 - 0.75, y: step / 2 - 0.75, width: 1.5, height: 1.5).fill()
-            return true
-        }
-        view.layer?.backgroundColor = NSColor(patternImage: tile).cgColor
-    }
-}
 
 /// The document as one strip, top to bottom: every heading, every paragraph and how it reached the
 /// slides (whole, as one sentence, or kept in Word), pictures, slide breaks and the caret. Click or

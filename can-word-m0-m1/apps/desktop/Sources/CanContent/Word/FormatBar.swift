@@ -1,18 +1,21 @@
 import AppKit
 import SwiftUI
+import CanContentKit
+import CanContentCore
 
 /// The format bar, different in each view:
 /// - Word: the whole of Word's Home tab, in two rows (words and inserting; paragraphs and spacing).
 /// - Slides: the words, lists and the slide's own alignment; nothing that only shows on a page.
 /// - 兩者: the same as Word, since the writing happens in its Word column.
-struct FormatBar: View {
+package struct FormatBar: View {
     @Bindable var model: DemoWorkspace
     let layout: PaneLayout
+    package init(model: DemoWorkspace, layout: PaneLayout) { (self.model, self.layout) = (model, layout) }
     @State private var defaults = false
     @State private var citing = false
     @State private var referring = false
 
-    var body: some View {
+    package var body: some View {
         VStack(spacing: 0) {
             // Scrolls sideways when the window is narrower than every command.
             ScrollView(.horizontal, showsIndicators: false) { first }.frame(height: 32)
@@ -293,10 +296,11 @@ struct FormatBar: View {
 
 /// The page as Word sets it: paper, orientation, margins and page numbers, each a menu that
 /// shows what is set now. Also above the Word page.
-struct PageMenus: View {
+package struct PageMenus: View {
     @Bindable var model: DemoWorkspace
+    package init(model: DemoWorkspace) { self.model = model }
 
-    var body: some View {
+    package var body: some View {
         let paper = (model.layoutSetting("paper") ?? "a4").lowercased()
         let landscape = model.layoutSetting("orient") == "landscape"
         let margin = model.layoutSetting("margin")
@@ -549,19 +553,6 @@ private let markGlyph: NSImage = {
     image.isTemplate = false
     return image
 }()
-
-/// A colour's dot for the menu: menus draw only text and pictures, so it is a picture.
-func swatch(_ hex: String) -> NSImage {
-    let v = Int(hex, radix: 16) ?? 0
-    let colour = NSColor(srgbRed: CGFloat((v >> 16) & 255) / 255, green: CGFloat((v >> 8) & 255) / 255, blue: CGFloat(v & 255) / 255, alpha: 1)
-    let image = NSImage(size: NSSize(width: 12, height: 12), flipped: false) { rect in
-        colour.setFill()
-        NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1)).fill()
-        return true
-    }
-    image.isTemplate = false
-    return image
-}
 
 /// Text colour, as type tools draw it: an A over a bar of colour.
 private let colourGlyph: NSImage = {

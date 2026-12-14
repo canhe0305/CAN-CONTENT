@@ -1,9 +1,10 @@
 import Foundation
+import CanContentKit
 
 /// Markdown tables edited as tables: the row and column commands of the Word view.
 extension DemoWorkspace {
     /// The UTF-16 offsets of a row's cell borders (`|` not escaped as `\|`).
-    static func pipes(_ line: String) -> [Int] {
+    package static func pipes(_ line: String) -> [Int] {
         var out: [Int] = []
         var escaped = false
         for (i, unit) in line.utf16.enumerated() {
@@ -15,7 +16,7 @@ extension DemoWorkspace {
     }
 
     /// `| --- | :-: |`: the row under a table's header.
-    static func isDelimiterRow(_ line: String) -> Bool {
+    package static func isDelimiterRow(_ line: String) -> Bool {
         let t = line.trimmingCharacters(in: .whitespacesAndNewlines)
         guard t.hasPrefix("|"), t.contains("-") else { return false }
         return t.allSatisfy { "|-: ".contains($0) }
@@ -57,7 +58,7 @@ extension DemoWorkspace {
         return NSRange(location: rows[row].location + inner.location + at, length: trimmed)
     }
 
-    func insertTable() {
+    package func insertTable() {
         guard canWrite, selection.location <= draft.utf16.count else { return }
         let source = draft as NSString
         let line = source.lineRange(for: NSRange(location: selection.location, length: 0))
@@ -74,7 +75,7 @@ extension DemoWorkspace {
     }
 
     /// A row under the caret's (under the header's border row when the caret is in the header).
-    func addTableRow() {
+    package func addTableRow() {
         guard canWrite, let t = table(at: selection.location) else { return }
         let text = draft as NSString
         let columns = Self.pipes(text.substring(with: t.rows[0])).count - 1
@@ -88,7 +89,7 @@ extension DemoWorkspace {
     }
 
     /// A column right of the caret's, in every row.
-    func addTableColumn() {
+    package func addTableColumn() {
         guard canWrite, let t = table(at: selection.location) else { return }
         editRows(t.rows) { index, line in
             let pipes = Self.pipes(line)
@@ -99,7 +100,7 @@ extension DemoWorkspace {
         if let t2 = table(at: selection.location), let c = cell(t2.rows, t.row, t.column + 1) { selection = c }
     }
 
-    func deleteTableRow() {
+    package func deleteTableRow() {
         guard canWrite, let t = table(at: selection.location), t.row >= 2 else {
             message = "標題列不能刪除；刪除整個表格請選取後按刪除鍵"
             return
@@ -116,7 +117,7 @@ extension DemoWorkspace {
         formatEpoch += 1
     }
 
-    func deleteTableColumn() {
+    package func deleteTableColumn() {
         guard canWrite, let t = table(at: selection.location) else { return }
         guard Self.pipes((draft as NSString).substring(with: t.rows[0])).count > 2 else {
             message = "表格至少保留一欄"
@@ -152,7 +153,7 @@ extension DemoWorkspace {
     }
 
     /// Tab in a table: the next cell's content (a new row after the last cell), or the previous.
-    func moveCell(forward: Bool) -> Bool {
+    package func moveCell(forward: Bool) -> Bool {
         guard let t = table(at: selection.location) else { return false }
         let columns = Self.pipes((draft as NSString).substring(with: t.rows[t.row])).count - 1
         var row = t.row, column = t.column + (forward ? 1 : -1)

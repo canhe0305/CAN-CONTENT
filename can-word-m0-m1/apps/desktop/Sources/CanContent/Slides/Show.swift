@@ -1,5 +1,7 @@
 import AppKit
 import SwiftUI
+import CanContentKit
+import CanContentCore
 
 /// Where a slide show is: the slide on screen and when it started. Shared by the audience screen
 /// and the presenter's screen.

@@ -1,5 +1,22 @@
 # Can.word 开发记录
 
+## 2026-12-14 · CAN CONTENT 0.3.46 模組化
+
+CAN CONTENT 的程式拆成五個 Swift 模組（`apps/desktop/Package.swift`），依賴只往下走，反了就編譯失敗：
+
+| 模組 | 資料夾 | 內容 | 可以用 |
+|---|---|---|---|
+| CanContentKit | `Sources/CanContent/Kit` | 外觀：主題、色彩、字、按鈕樣式、視圖選擇（PaneChoice） | — |
+| CanContentCore | `Sources/CanContent/Core` | 論文模型（DemoWorkspace）、引擎、投影片計畫與排字（SlideType） | Kit |
+| CanContentWord | `Sources/CanContent/Word` | Word 欄：編輯器、格式列、結構 | Kit、Core |
+| CanContentSlides | `Sources/CanContent/Slides` | Slides 欄：投影片、備註、放映 | Kit、Core |
+| CanContentWorkspace | `Sources/CanContent/App` | 視窗、分欄與拖動、選單、設定、冒煙測試 | 全部 |
+
+- 跨模組用到的宣告標 `package`（同一個 Swift 套件內可見，不對外公開）；只在模組內用的保持預設。
+- 下層要知道上層的事，用協定或回呼，由上層接上：例如 Core 的 `SlideWordsEditor`（Slides 的 `SlideTextView` 實作）、`DemoWorkspace.paperShown`（視窗標題由 App 設定）。
+- 新功能先決定放哪一層；Word 與 Slides 彼此不依賴，兩邊都要用的放 Kit 或 Core。
+- 檢查工具（`tools/content_*.swift`）要看各模組內部，所以用 `sh tools/content_check_build.sh CHECK.swift OUTPUT` 把全部原始碼編成一個模組，模組間的 import 由空的替身模組回應。
+
 ## 2026-12-14 · CAN CONTENT 分欄離屏回歸
 
 macOS 26.3.1 (a) arm64，Swift 6.2.4，部署目標 14.0。使用既有 release FFI 與隔離測試文稿。無新依賴、格式或資料變更。[測試記錄](../DRAG-120HZ.md)及[雜湊、基準與三輪數據](docs/can-content/evidence/drag-20261214.json)。
@@ -12,7 +29,7 @@ S=$(mktemp -d /tmp/can-split.XXXXXXXX)
 export MACOSX_DEPLOYMENT_TARGET=14.0 CLANG_MODULE_CACHE_PATH="$PWD/target/slides-check/swiftmodules"
 export SWIFT_MODULECACHE_PATH="$CLANG_MODULE_CACHE_PATH" CAN_DRAG_OUT="$S/frames"
 for suite in m35_smoke drag_check; do
-    swiftc -O -j 8 -parse-as-library -I apps/desktop/Sources/CCanEngine/include $(find apps/desktop/Sources/CanContent -name '*.swift') "tools/content_$suite.swift" -L target/release -lcan_engine_ffi -o "$S/$suite" || break
+    sh tools/content_check_build.sh "tools/content_$suite.swift" "$S/$suite" || break
 done
 "$S/m35_smoke"
 for run in 1 2 3; do "$S/drag_check" >"$S/$run.log" 2>&1; done

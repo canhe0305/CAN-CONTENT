@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import CanContentKit
 
 /// Formatting shared by the Word and Slides views. Everything is plain Markdown that CAN WORD
 /// reads, so both views, PPTX and DOCX agree: `**bold**`, `*italic*`, `~~strike~~`, `<u>`,
@@ -22,11 +23,11 @@ extension DemoWorkspace {
     }
 
     /// Wrap the selection, or the whole current paragraph when nothing is selected, in a marker; unwrap if already wrapped.
-    func toggleInline(_ marker: String) { toggleWrap(marker, marker) }
+    package func toggleInline(_ marker: String) { toggleWrap(marker, marker) }
 
     /// Wrap in an opening and closing mark (`~~…~~`, `<u>…</u>`); unwrap when the text is
     /// already wrapped, inside or just outside the selection.
-    func toggleWrap(_ open: String, _ close: String) {
+    package func toggleWrap(_ open: String, _ close: String) {
         guard canWrite else { return }
         // On a slide: the words where they are kept (the paper's, or the slide's own).
         if let style = SlideStyle(open), slideFormat(style, word: { toggleWrap(open, close) }, { Self.wrapping($0, $1, open, close) }) { return }
@@ -62,7 +63,7 @@ extension DemoWorkspace {
     }
 
     /// Superscript and subscript exclude each other: switching replaces the other one.
-    func toggleScript(_ tag: String) {
+    package func toggleScript(_ tag: String) {
         if slideFormat(tag == "sup" ? .sup : .sub, word: { toggleScript(tag) }, { Self.wrapping($0, $1, "<\(tag)>", "</\(tag)>") }) { return }
         if fanOut({ toggleScript(tag) }) { return }
         let other = tag == "sup" ? "sub" : "sup"
@@ -81,7 +82,7 @@ extension DemoWorkspace {
 
     /// Make the selection a link, ready for the address: `[text](https://)` with the address
     /// selected. A selected address links to itself. A selected link becomes plain text again.
-    func toggleLink() {
+    package func toggleLink() {
         guard canWrite else { return }
         formatEpoch += 1
         guard let target = target() else { return }
@@ -102,7 +103,7 @@ extension DemoWorkspace {
     }
 
     /// Colour the selection (nil removes it); a coloured selection is recoloured, not nested.
-    func setColor(_ hex: String?) {
+    package func setColor(_ hex: String?) {
         guard canWrite else { return }
         if slideFormat(.color(hex.flatMap { Int($0, radix: 16) }), word: { setColor(hex) }, { Self.colouring($0, $1, hex) }) { return }
         if fanOut({ setColor(hex) }) { return }
@@ -147,7 +148,7 @@ extension DemoWorkspace {
     }
 
     /// The selected words in a typeface of their own (nil: the default one), in Word and on a slide.
-    func setFont(_ family: String?) {
+    package func setFont(_ family: String?) {
         guard canWrite else { return }
         if slideFormat(.font(family), word: { setFont(family) }, { Self.styling($0, $1, property: "font-family", pattern: #"[^"<>]+"#, value: family) }) { return }
         if fanOut({ setFont(family) }) { return }
@@ -160,7 +161,7 @@ extension DemoWorkspace {
 
     /// Highlight the selected words in a colour (nil removes it); the yellow `<mark>` is replaced,
     /// so the words carry one highlight.
-    func setHighlight(_ hex: String?) {
+    package func setHighlight(_ hex: String?) {
         guard canWrite else { return }
         if slideFormat(.highlight(hex.flatMap { Int($0, radix: 16) }), word: { setHighlight(hex) }, { Self.highlighting($0, $1, hex) }) { return }
         if fanOut({ setHighlight(hex) }) { return }
@@ -186,7 +187,7 @@ extension DemoWorkspace {
 
     /// A page break after the paragraph at the caret: Word starts a new page there, and the slides a
     /// new slide.
-    func insertPageBreak() {
+    package func insertPageBreak() {
         guard canWrite, NSMaxRange(selection) <= draft.utf16.count else { return }
         let source = draft as NSString
         let line = source.lineRange(for: NSRange(location: NSMaxRange(selection), length: 0))
@@ -199,10 +200,10 @@ extension DemoWorkspace {
     }
 
     /// Sizes offered for words, in points, as in Word and Keynote.
-    static let fontSizes = [9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 48, 60, 72, 96]
+    package static let fontSizes = [9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 48, 60, 72, 96]
 
     /// The selected words in their own size (nil: their paragraph's size), in Word and on a slide.
-    func setFontSize(_ points: Int?) {
+    package func setFontSize(_ points: Int?) {
         guard canWrite else { return }
         if slideFormat(.size(points), word: { setFontSize(points) }, { Self.sizing($0, $1, points) }) { return }
         if fanOut({ setFontSize(points) }) { return }
@@ -214,7 +215,7 @@ extension DemoWorkspace {
     }
 
     /// One size larger or smaller than the selected words, from the sizes offered.
-    func stepFontSize(_ delta: Int) {
+    package func stepFontSize(_ delta: Int) {
         let now = pickedFontSize
         let next = delta > 0 ? Self.fontSizes.first { $0 > now } : Self.fontSizes.last { $0 < now }
         if let next { setFontSize(next) }
@@ -222,8 +223,8 @@ extension DemoWorkspace {
 
     /// The size of the selected words, in points: their own, or their paragraph's (on a slide, the
     /// slide's size for it; in Word, the paper's).
-    var pickedFontSize: Int {
-        if let editor = (NSApp as NSApplication?)?.keyWindow?.firstResponder as? SlideTextView {
+    package var pickedFontSize: Int {
+        if let editor = (NSApp as NSApplication?)?.keyWindow?.firstResponder as? any SlideWordsEditor {
             return editor.pickedSize ?? Int((editor.size / max(0.01, editor.scale)).rounded())
         }
         let at = selection.location
@@ -240,7 +241,7 @@ extension DemoWorkspace {
     }
 
     /// Toggle an ordered list item, continuing the number of the item above.
-    func toggleNumbered() {
+    package func toggleNumbered() {
         guard canWrite, selection.location <= draft.utf16.count else { return }
         let source = draft as NSString
         let line = source.lineRange(for: NSRange(location: selection.location, length: 0))
@@ -275,7 +276,7 @@ extension DemoWorkspace {
 
     /// Change one style size (0 = h1, 1 = h2, 2 = body). The style line lives at the end of the draft;
     /// it disappears again when every size is back to the default.
-    func changeSize(_ slot: Int, by delta: CGFloat) {
+    package func changeSize(_ slot: Int, by delta: CGFloat) {
         guard canWrite, (0..<3).contains(slot) else { return }
         var sizes = slidePlan.style
         sizes[slot] = min(120, max(8, sizes[slot] + delta))
@@ -296,7 +297,7 @@ extension DemoWorkspace {
 
     /// A footnote at the caret, numbered after the last one; its text goes at the end of the
     /// document, where the caret moves so it can be typed, as in Word.
-    func insertFootnote() {
+    package func insertFootnote() {
         guard canWrite, NSMaxRange(selection) <= draft.utf16.count else { return }
         let used = (try? NSRegularExpression(pattern: "\\[\\^(\\d+)\\]"))?
             .matches(in: draft, range: NSRange(location: 0, length: draft.utf16.count))
@@ -314,7 +315,7 @@ extension DemoWorkspace {
     }
 
     /// A table of contents (headings 1–3) as its own block at the caret's paragraph.
-    func insertContents() {
+    package func insertContents() {
         guard canWrite, selection.location <= draft.utf16.count else { return }
         let source = draft as NSString
         let line = source.lineRange(for: NSRange(location: selection.location, length: 0))
@@ -327,7 +328,7 @@ extension DemoWorkspace {
     }
 
     /// A caption paragraph (`圖：` or `表：`) after the caret's paragraph, numbered in Word.
-    func insertCaption(_ label: String) {
+    package func insertCaption(_ label: String) {
         guard canWrite, selection.location <= draft.utf16.count else { return }
         let source = draft as NSString
         // After the whole block (a table or picture spans lines up to the blank line).

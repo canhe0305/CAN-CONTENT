@@ -2,13 +2,14 @@ import AppKit
 import ImageIO
 import Observation
 import UniformTypeIdentifiers
+import CanContentKit
 
 /// Each open revision owns its temporary files. Only a successful save makes new images durable.
 @MainActor @Observable
-final class DraftImages {
+package final class DraftImages {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("can-drop-" + UUID().uuidString)
     var pending: [String] = []
-    var projection: ManagedProjection?
+    package var projection: ManagedProjection?
     private var local = Set<String>()
     private let cache = NSCache<NSString,NSImage>()
 
@@ -44,7 +45,7 @@ final class DraftImages {
         return "![\(alt)](\(path) \"can:\(p[0]),\(p[1]),\(p[2]),\(p[3])\")"
     }
 
-    func image(_ path: String) -> NSImage? {
+    package func image(_ path: String) -> NSImage? {
         if let existing = cache.object(forKey: path as NSString) { return existing }
         guard let base = local.contains(path) ? root : projection?.markdownURL.deletingLastPathComponent(),
               let source = CGImageSourceCreateWithURL(base.appendingPathComponent(path) as CFURL, nil),
@@ -84,7 +85,7 @@ final class DraftImages {
         return data as Data
     }
 
-    func stage(_ data: Data, name: String) throws -> String {
+    package func stage(_ data: Data, name: String) throws -> String {
         let path = "assets/" + UUID().uuidString.lowercased() + ".png"
         let url = root.appendingPathComponent(path)
         try FileManager.default.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
@@ -96,7 +97,7 @@ final class DraftImages {
         return "![\(String(alt))](\(path))"
     }
 
-    func stage(_ file: URL) throws -> String {
+    package func stage(_ file: URL) throws -> String {
         let info = try file.resourceValues(forKeys:[.isRegularFileKey,.fileSizeKey,.isSymbolicLinkKey])
         guard info.isRegularFile == true, info.isSymbolicLink != true, (info.fileSize ?? Int.max) <= 64*1024*1024 else {
             throw DemoError.engine(code:"image",message:"請選擇 64 MiB 以內的本機圖片檔案。")
@@ -106,14 +107,14 @@ final class DraftImages {
 }
 
 extension DemoWorkspace {
-    func loadThumbnails() async {
+    package func loadThumbnails() async {
         guard draft.contains("!["), let id = snapshot?.revision.id, media.projection == nil else { return }
         let engine=engine, branch=branch, owner=media
         let result = await Task.detached(priority:.utility) { try? engine.projection(branch:branch, revision:id) }.value
         if media === owner { owner.projection=result }
     }
 
-    func chooseImages() {
+    package func chooseImages() {
         guard canWrite else { return }
         let panel=NSOpenPanel()
         panel.allowedContentTypes=[.png,.jpeg,.heic,.tiff]
@@ -122,7 +123,7 @@ extension DemoWorkspace {
         if panel.runModal() == .OK { insertImages(panel.urls) }
     }
 
-    func insertImages(_ urls:[URL]) {
+    package func insertImages(_ urls:[URL]) {
         guard canWrite, !urls.isEmpty else { return }
         do {
             guard urls.count <= 12 else { throw DemoError.engine(code:"limit",message:"每次最多插入 12 張圖片。") }
@@ -138,7 +139,7 @@ extension DemoWorkspace {
 
     /// Drop pictures onto a slide: they become placed objects around the drop point and share that slide.
     /// Placed pictures take no room in the flow, so no other slide changes.
-    func dropImages(_ urls: [URL], page: Int, at point: CGPoint) {
+    package func dropImages(_ urls: [URL], page: Int, at point: CGPoint) {
         guard canWrite, !urls.isEmpty, slidePlan.pages.indices.contains(page) || slidePlan.pages.isEmpty else { return }
         do {
             guard urls.count <= 12 else { throw DemoError.engine(code:"limit",message:"每次最多插入 12 張圖片。") }
@@ -174,12 +175,12 @@ extension DemoWorkspace {
         return "結構有變動"
     }
 
-    static func imageBlock(_ tags:[String],before:String,after:String)->String {
+    package static func imageBlock(_ tags:[String],before:String,after:String)->String {
         (before.isEmpty || before.last?.isNewline == true ? "" : "\n") + tags.joined(separator:"\n\n") +
         (after.first?.isNewline == true ? "" : "\n")
     }
 
-    func exportCurrent(_ format:String, rebuild:Bool=false) async {
+    package func exportCurrent(_ format:String, rebuild:Bool=false) async {
         guard !busy, snapshot != nil else { return }
         if dirty { guard await save() else {return} }
         guard let id=snapshot?.revision.id else { return }

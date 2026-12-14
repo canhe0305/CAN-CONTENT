@@ -1,4 +1,5 @@
 import Foundation
+import CanContentKit
 
 /// Sources and citations, APA style: the sources are the paragraphs under a 參考文獻 heading,
 /// kept in order (Chinese by strokes, then English by letters); a citation is plain text,
@@ -8,20 +9,23 @@ extension DemoWorkspace {
     /// Each source's paragraph setting: a hanging indent, as APA lists are set.
     static let referenceStyle = "<!-- can:p left=480;hang=480 -->"
 
-    struct Reference: Equatable {
+    package struct Reference: Equatable {
         /// The source as written in the list.
-        var entry: String
+        package var entry: String
         /// The citation in the text.
-        var citation: String
+        package var citation: String
     }
 
     /// What a new source is made of.
-    struct NewSource {
-        var authors = ""
-        var year = ""
-        var title = ""
-        var source = ""
-        var link = ""
+    package struct NewSource {
+        package var authors = ""
+        package var year = ""
+        package var title = ""
+        package var source = ""
+        package var link = ""
+        package init(authors: String = "", year: String = "", title: String = "", source: String = "", link: String = "") {
+            (self.authors, self.year, self.title, self.source, self.link) = (authors, year, title, source, link)
+        }
     }
 
     /// The heading line of the list, and the range of the list after it (to the next heading of
@@ -54,7 +58,7 @@ extension DemoWorkspace {
     }
 
     /// The sources in the list, with the citation each makes.
-    func references() -> [Reference] {
+    package func references() -> [Reference] {
         guard let section = referenceSection() else { return [] }
         return (draft as NSString).substring(with: section.body).components(separatedBy: "\n")
             .filter(Self.isEntry)
@@ -90,7 +94,7 @@ extension DemoWorkspace {
     }
 
     /// An APA entry for a new source.
-    static func entry(_ s: NewSource) -> String {
+    package static func entry(_ s: NewSource) -> String {
         let trim = { (t: String) in t.trimmingCharacters(in: .whitespacesAndNewlines) }
         let names = s.authors.components(separatedBy: CharacterSet(charactersIn: ";；\n")).map(trim).filter { !$0.isEmpty }
         let year = trim(s.year).isEmpty ? (isChinese(s.authors + s.title) ? "無日期" : "n.d.") : trim(s.year)
@@ -127,7 +131,7 @@ extension DemoWorkspace {
     /// Add a source to the list (made at the end of the paper when there is none), in order, and
     /// return its citation.
     @discardableResult
-    func addReference(_ s: NewSource) -> String? {
+    package func addReference(_ s: NewSource) -> String? {
         guard canWrite else { return nil }
         let entry = Self.entry(s)
         guard !entry.isEmpty else { return nil }
@@ -166,7 +170,7 @@ extension DemoWorkspace {
     }
 
     /// Put a citation at the caret.
-    func cite(_ citation: String) {
+    package func cite(_ citation: String) {
         guard canWrite, NSMaxRange(selection) <= draft.utf16.count else { return }
         let at = NSMaxRange(selection)
         draft = (draft as NSString).replacingCharacters(in: NSRange(location: at, length: 0), with: citation)
@@ -176,7 +180,7 @@ extension DemoWorkspace {
     }
 
     /// The captions a cross-reference can point to, numbered as Word numbers them.
-    func captionTargets() -> [(label: String, words: String, number: Int)] {
+    package func captionTargets() -> [(label: String, words: String, number: Int)] {
         var counts: [String: Int] = [:]
         var out: [(String, String, Int)] = []
         let text = draft as NSString
@@ -197,7 +201,7 @@ extension DemoWorkspace {
     }
 
     /// Words without formatting marks (as the Word view and can-format read a caption).
-    static func plainWords(_ words: String) -> String {
+    package static func plainWords(_ words: String) -> String {
         var out = words
         for pattern in [#"</?[a-zA-Z][^>]*>"#, #"(?<!\\)(\*+|~~)"#] {
             out = out.replacingOccurrences(of: pattern, with: "", options: .regularExpression)
@@ -206,7 +210,7 @@ extension DemoWorkspace {
     }
 
     /// Put a cross-reference to a caption at the caret: it reads `圖 2` and follows the caption's number.
-    func insertCrossReference(_ label: String, _ words: String) {
+    package func insertCrossReference(_ label: String, _ words: String) {
         guard canWrite, NSMaxRange(selection) <= draft.utf16.count else { return }
         let ref = "[[\(label)：\(words)]]"
         let at = NSMaxRange(selection)

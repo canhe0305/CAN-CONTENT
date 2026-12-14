@@ -1,5 +1,6 @@
 import CCanEngine
 import Foundation
+import CanContentKit
 
 /// A shared Swift reference owns the opaque Rust workspace and serializes its lifetime.
 final class NativeContentSession: @unchecked Sendable {

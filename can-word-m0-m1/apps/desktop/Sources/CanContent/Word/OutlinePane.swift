@@ -1,10 +1,13 @@
 import SwiftUI
+import CanContentKit
+import CanContentCore
 
 /// The document's headings beside the Word view: click to go there; the caret's heading is marked.
-struct OutlinePane: View {
+package struct OutlinePane: View {
     @Bindable var model: DemoWorkspace
+    package init(model: DemoWorkspace) { self.model = model }
 
-    var body: some View {
+    package var body: some View {
         // Refreshed when the slides catch up after typing, not on every keystroke.
         let _ = model.slides
         let (items, words) = model.outlineSnapshot()

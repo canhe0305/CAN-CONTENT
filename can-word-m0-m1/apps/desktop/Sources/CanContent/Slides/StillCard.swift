@@ -1,6 +1,8 @@
 import AppKit
 import Observation
 import SwiftUI
+import CanContentKit
+import CanContentCore
 
 /// A slide card at rest, laid out and drawn by AppKit: the slide's objects where `SlideCard` puts
 /// them, its words drawn by the same `SlideWords`, its notes by the same `NotesView`. A new width

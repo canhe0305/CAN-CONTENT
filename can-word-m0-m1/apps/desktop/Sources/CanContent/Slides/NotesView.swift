@@ -1,5 +1,7 @@
 import AppKit
 import SwiftUI
+import CanContentKit
+import CanContentCore
 
 /// One paragraph of a slide's speaker notes, as the notes show it.
 struct NoteLine: Equatable {

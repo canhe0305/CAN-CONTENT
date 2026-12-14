@@ -1,8 +1,8 @@
 # CAN CONTENT 项目入口
 
-先读 [Claude 交接与可执行示例](HANDOFF.md)。当前开发版本为本地分支 CAN-CONTENT-M3.1 的 0.3.45。
+先读 [Claude 交接与可执行示例](HANDOFF.md)。当前开发版本为本地分支 CAN-CONTENT-M3.1 的 0.3.46。
 
-2026-12-14 · 当前桌面版 0.3.45 只显示 Word 和 Slides 双栏，转换规则位于 can-conversion，表格暂停。[交接与限制](can-word-m0-m1/docs/can-content/M3.5.md)。用户要求每次升级验证通过后删除过时应用与安装包。保留数据和源代码，详见内层 AGENTS.md。下列旧 App 位置只作历史记录。
+2026-12-14 · 当前桌面版 0.3.46 只显示 Word 和 Slides 双栏，转换规则位于 can-conversion，表格暂停。[交接与限制](can-word-m0-m1/docs/can-content/M3.5.md)。用户要求每次升级验证通过后删除过时应用与安装包。保留数据和源代码，详见内层 AGENTS.md。下列旧 App 位置只作历史记录。
 
 ## 紅線（使用者定版，不可更改）
 
@@ -13,6 +13,10 @@
 - 吸附打開時：30、50、70 會吸附；離兩端約 8% 內切成單一檢視；欄寬限制在 20–80%，Word 至少 312 點、Slides 至少 326 點。
 - 拖動中看到的一律是真實頁面（烘焙圖層），不可改成佔位、色塊或簡化預覽。
 - 拖動中每一步主執行緒不超過 8.3 ms（120 Hz）。守門測試是 `can-word-m0-m1/tools/content_drag_check.swift`，不可放寬它的要求。
+
+## 模組（0.3.46 起，使用者要求）
+
+以後的工作都是功能，而且要模組化。CAN CONTENT 分成 Kit ← Core ← Word、Slides ← Workspace（App）五個 Swift 模組，依賴只往下走、由編譯器把關；Word 與 Slides 互不依賴。新功能先決定放哪一層，跨模組的宣告標 `package`，下層需要上層時用協定或回呼。規則與表格見 [DEVELOPMENT.md](can-word-m0-m1/DEVELOPMENT.md) 的「0.3.46 模組化」。
 
 可编译的 Cargo workspace 位于 [can-word-m0-m1/](can-word-m0-m1/)。
 进入该目录执行构建和测试。工程约束、阶段验收以及后续任务分别见

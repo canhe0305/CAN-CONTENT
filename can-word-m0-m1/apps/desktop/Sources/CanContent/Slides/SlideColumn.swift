@@ -1,16 +1,18 @@
 import AppKit
 import SwiftUI
+import CanContentKit
+import CanContentCore
 
 /// The slides one under another, each as wide as the pane allows (and the zoom says).
-struct SlideList: View {
-    static func fit(_ width: CGFloat) -> CGFloat { min(1040, max(240, width - 40)) }
+package struct SlideList: View {
+    package static func fit(_ width: CGFloat) -> CGFloat { min(1040, max(240, width - 40)) }
 
     @Bindable var model: DemoWorkspace
     @Environment(\.belowFold) private var fold
     /// The slides' size: 1 fits the pane's width.
     @AppStorage("CANSlidesZoom") private var zoom = 1.0
 
-    var body: some View {
+    package var body: some View {
         SlideColumnView(model: model, fold: fold, zoom: zoom)
     }
 }
@@ -37,7 +39,7 @@ private struct SlideColumnView: NSViewRepresentable {
 /// out again on its own, with nothing measured across the column, and after a drag of the edge one
 /// card at a time, a few a frame (`deferring`, `SplitField.settle`). Only the cards near what is in
 /// sight are made.
-@MainActor final class SlideColumn: NSScrollView {
+@MainActor package final class SlideColumn: NSScrollView {
     struct Picked: Equatable { var page: Int; var document: UUID; var lines: Set<Int> }
     fileprivate struct Inputs: Equatable { var active: Bool; var picked: Set<Int>; var document: UUID }
 
@@ -124,12 +126,12 @@ private struct SlideColumnView: NSViewRepresentable {
     private var started = false
 
     /// After a drag of the edge: a new width lays the cards out only when `settleSome` says.
-    var deferring = false
+    package var deferring = false
     /// Cards not yet laid out at the current width, those in sight first.
     private var stale: [Int] = []
     /// Views of cards laid out at the new width, still to be drawn: one or a few a frame.
     private var unbaked: [Baked] = []
-    var settled: Bool { stale.isEmpty && unbaked.isEmpty }
+    package var settled: Bool { stale.isEmpty && unbaked.isEmpty }
 
     init(model: DemoWorkspace) {
         self.model = model
@@ -202,7 +204,7 @@ private struct SlideColumnView: NSViewRepresentable {
     /// The card that edits, in place of the still card.
     /// While the panes are being laid out after a drag, a card the pointer comes over waits: making
     /// the card that edits takes longer than a frame. Woken once all is laid out. A click does not wait.
-    var holding = false {
+    package var holding = false {
         didSet {
             guard oldValue, !holding else { return }
             for (_, card) in cards where !card.live && card.pointed { wake(card) }
@@ -284,7 +286,7 @@ private struct SlideColumnView: NSViewRepresentable {
 
     private var wanted: CGFloat { max(200, SlideList.fit(frame.width) * zoom) }
 
-    override func setFrameSize(_ size: NSSize) {
+    package override func setFrameSize(_ size: NSSize) {
         let wider = size.width != frame.width
         super.setFrameSize(size)
         keepAboveFold()
@@ -320,7 +322,7 @@ private struct SlideColumnView: NSViewRepresentable {
 
     /// Lays out cards still at the old width, nearest first, until `budget` milliseconds are used
     /// (at least one).
-    func settleSome(within budget: Double) {
+    package func settleSome(within budget: Double) {
         let start = CACurrentMediaTime()
         // The slowest of each kind of work so far: another is begun only if one as slow still fits.
         var longestLay = 0.0, longestBake = 0.0
@@ -519,7 +521,7 @@ private struct SlideColumnView: NSViewRepresentable {
 
     // MARK: Pinch to zoom, as in Word
 
-    override func magnify(with event: NSEvent) {
+    package override func magnify(with event: NSEvent) {
         let next = min(3, max(0.3, zoom * (1 + event.magnification)))
         UserDefaults.standard.set(next, forKey: "CANSlidesZoom")
     }

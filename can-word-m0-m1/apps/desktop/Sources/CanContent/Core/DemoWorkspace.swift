@@ -1,12 +1,13 @@
 import AppKit
 import Observation
 import UniformTypeIdentifiers
+import CanContentKit
 
-enum NamingAction: String, Identifiable {
+package enum NamingAction: String, Identifiable {
     case branch, checkpoint, reference, live, independent, external
 
-    var id: String { rawValue }
-    var title: String {
+    package var id: String { rawValue }
+    package var title: String {
         switch self {
         case .branch: "建立分支"
         case .checkpoint: "命名版本"
@@ -16,7 +17,7 @@ enum NamingAction: String, Identifiable {
         case .external: "建立外部文字引用"
         }
     }
-    var placeholder: String {
+    package var placeholder: String {
         switch self {
         case .branch: "例如 new-draft"
         case .checkpoint: "例如 V2"
@@ -29,21 +30,21 @@ enum NamingAction: String, Identifiable {
 }
 
 @MainActor @Observable
-final class DemoWorkspace {
-    private(set) var engine: ContentEngine
-    var catalog = Catalog(branches: [], checkpoints: [], references: [])
+package final class DemoWorkspace {
+    package private(set) var engine: ContentEngine
+    package var catalog = Catalog(branches: [], checkpoints: [], references: [])
     /// Bumped by formatting commands; slide text fields end editing when it changes.
-    var formatEpoch = 0
+    package var formatEpoch = 0
     /// The draft without registering a SwiftUI dependency: for views that refresh on `slides`
     /// (after typing pauses) rather than on every keystroke.
-    var quietDraft: String { _draft }
+    package var quietDraft: String { _draft }
     /// The outline and word count of the last draft they were made for.
     @ObservationIgnored var outlineCache: (epoch: Int, items: [OutlineItem], words: Int)?
     /// Counts each new plan shown, for what is made again only then.
     @ObservationIgnored var slidesEpoch = 0
     /// A heading the outline asked the Word view to bring to the top: its offset, and a count so
     /// asking for the same heading again still scrolls.
-    var outlineJump: (location: Int, count: Int)? = nil
+    package var outlineJump: (location: Int, count: Int)? = nil
     /// Pictures are committed with the asset layout of earlier versions; its items are kept as they are.
     private var assetVersion: Int?
     private var assetItems: [BoxPosition] = []
@@ -51,14 +52,14 @@ final class DemoWorkspace {
         assetItems = []
         assetVersion = nil
     }
-    var branch = "main"
-    var snapshot: ContentSnapshot?
-    var history: [Revision] = []
-    var document = UUID()
+    package var branch = "main"
+    package var snapshot: ContentSnapshot?
+    package var history: [Revision] = []
+    package var document = UUID()
     /// Always matches the draft; editing code reads positions from it.
     /// The plan of the draft. While typing in Word it is made on another thread and the editor
     /// is told when it is ready; anything that asks before then gets it made at once.
-    var slidePlan: SlidePlan {
+    package var slidePlan: SlidePlan {
         if planStale { planCache = SlidePlan.read(draft); planStale = false }
         return planCache
     }
@@ -66,9 +67,9 @@ final class DemoWorkspace {
     @ObservationIgnored private var planStale = false
     @ObservationIgnored private var planTask: Task<Void, Never>?
     /// Called when a plan made in the background is ready (the Word editor restyles then).
-    @ObservationIgnored var planned: (() -> Void)?
+    @ObservationIgnored package var planned: (() -> Void)?
     /// True when the plan follows the draft, so styling now needs no waiting.
-    var planReady: Bool { !planStale }
+    package var planReady: Bool { !planStale }
 
     private func planInBackground() {
         planTask?.cancel()
@@ -88,7 +89,7 @@ final class DemoWorkspace {
     }
     /// What the views draw. Follows the draft at once, except while typing in Word, where it
     /// waits for a pause so a long document does not redraw every slide on every key.
-    private(set) var slides = SlidePlan.read("") {
+    package private(set) var slides = SlidePlan.read("") {
         didSet {
             slidesEpoch += 1
             let count = draft.count
@@ -96,8 +97,8 @@ final class DemoWorkspace {
         }
     }
     /// The draft's length in characters, counted when the slides are shown (after a pause in typing).
-    private(set) var characters = 0
-    var draft = "" {
+    package private(set) var characters = 0
+    package var draft = "" {
         didSet {
             guard !draft.utf8.elementsEqual(oldValue.utf8) else { return }
             // What the bars show, set only when it changes: views reading these are not redrawn per key.
@@ -120,20 +121,20 @@ final class DemoWorkspace {
     }
     /// One undo history for the whole draft, whichever view changed it: Word typing, the format
     /// bar, slide objects. Typing within a short pause is one step, as in Pages.
-    @ObservationIgnored let undo: UndoManager = {
+    @ObservationIgnored package let undo: UndoManager = {
         let undo = UndoManager()
         undo.levelsOfUndo = 300
         return undo
     }()
     /// The slide object selected in Slides, for copy, cut, paste and delete.
-    var pickedObject: PickedObject?
+    package var pickedObject: PickedObject?
     /// Every object picked on that slide (Shift- or ⌘-click, or a drag around them); holds
     /// pickedObject's line too.
-    var pickedLines: Set<Int> = []
+    package var pickedLines: Set<Int> = []
     /// A slide object to start editing (a new text box), taken by its slide.
-    var slideEditRequest: Int? = nil
+    package var slideEditRequest: Int? = nil
     /// The slide box being edited (its slide and line), for formatting its words.
-    @ObservationIgnored var slideEditing: (page: Int, line: Int)? = nil
+    @ObservationIgnored package var slideEditing: (page: Int, line: Int)? = nil
     @ObservationIgnored var fanning = false
     /// A format command running on the paper for a slide box (so it does not turn back to the slide).
     @ObservationIgnored var paperFormat = false
@@ -142,59 +143,59 @@ final class DemoWorkspace {
     /// The clipboard for slide objects; tests use a private one.
     @ObservationIgnored var pasteboard = NSPasteboard.general
     /// Set when a slide changed the selection, so the slide list does not scroll under the pointer.
-    @ObservationIgnored var selectionFromSlides = false
+    @ObservationIgnored package var selectionFromSlides = false
     /// Set by the Word editor around a keystroke.
-    @ObservationIgnored var typing = false
+    @ObservationIgnored package var typing = false
     @ObservationIgnored private var restoring = false
     @ObservationIgnored private var lastTyped = Date.distantPast
     @ObservationIgnored private var pendingSlides: Task<Void, Never>?
-    var selection = NSRange(location: 0, length: 0)
-    var quote: Quote?
-    var detail: RevisionDetail?
-    var sources: [SourceRecord] = []
-    var searchResult: SearchResult?
-    var externalHit: SearchHit?
-    var busy = false
+    package var selection = NSRange(location: 0, length: 0)
+    package var quote: Quote?
+    package var detail: RevisionDetail?
+    package var sources: [SourceRecord] = []
+    package var searchResult: SearchResult?
+    package var externalHit: SearchHit?
+    package var busy = false
     /// Busy for longer than a moment: only then do the controls grey out and a spinner show, so
     /// a quick switch does not flicker the whole window.
-    var slow = false
+    package var slow = false
     /// Saves made, so the window can mark each one.
-    var saves = 0
+    package var saves = 0
     @ObservationIgnored private var busyRun = 0
-    var media = DraftImages()
-    var documentNames: [String:String] = [:]
+    package var media = DraftImages()
+    package var documentNames: [String:String] = [:]
     var titleKey: String { "content.labels." + engine.workspace.path }
     var activeKey: String { "content.last." + engine.workspace.path }
-    var message = ""
-    var error: String?
+    package var message = ""
+    package var error: String?
 
     /// Papers are `.cantent` files (the app); tests work on a bare workspace.
     let files: Bool
     /// The paper file open now.
-    var package: URL?
+    package var package: URL?
 
-    init(engine: ContentEngine = .bundled(), files: Bool = false) {
+    package init(engine: ContentEngine = .bundled(), files: Bool = false) {
         self.engine = engine
         self.files = files
     }
 
-    var isHead: Bool {
+    package var isHead: Bool {
         guard let snapshot else { return false }
         return snapshot.revision.id == catalog.branches.first(where: { $0.name == branch })?.head
     }
-    var dirty: Bool {
+    package var dirty: Bool {
         guard let snapshot else { return false }
         return !snapshot.text.utf8.elementsEqual(draft.utf8)
     }
-    var canWrite: Bool { isHead && !busy }
+    package var canWrite: Bool { isHead && !busy }
     /// Whether editing controls look available (they still check `canWrite` when used).
-    var canEdit: Bool { isHead && !slow }
-    var canSave: Bool { canWrite && dirty }
-    var canPin: Bool { snapshot != nil && !dirty && !busy && selection.length > 0 }
+    package var canEdit: Bool { isHead && !slow }
+    package var canSave: Bool { canWrite && dirty }
+    package var canPin: Bool { snapshot != nil && !dirty && !busy && selection.length > 0 }
     /// The draft's first line.
     private(set) var firstLine = ""
     /// Whether the draft is empty (read by views instead of the draft itself).
-    private(set) var draftEmpty = true
+    package private(set) var draftEmpty = true
     /// The draft's last layout, header and footer lines.
     private(set) var pageLines: [String] = []
 
@@ -215,14 +216,14 @@ final class DemoWorkspace {
         }
     }
 
-    var title: String {
+    package var title: String {
         documentNames[branch] ?? (firstLine.isEmpty ? nil : firstLine).map {
             // Without the slide marks and Markdown syntax on the line.
             String(Self.plainTitle(String($0.drop(while: { $0 == "#" || $0 == " " }))).prefix(42))
         } ?? "未命名"
     }
 
-    func start() async {
+    package func start() async {
         guard !busy, snapshot == nil else { return }
         if files { await startFiles(); return }
         let engine = engine
@@ -230,7 +231,7 @@ final class DemoWorkspace {
         await openWorkspace(engine)
     }
 
-    func newDocument() async {
+    package func newDocument() async {
         guard !busy, await prepareToNavigate() else { return }
         if files {
             let url = Cantent.free("未命名", in: Cantent.folder)
@@ -251,7 +252,7 @@ final class DemoWorkspace {
         message = "已建立空白文稿"
     }
 
-    func load() async {
+    package func load() async {
         await openWorkspace(engine, seed: true)
     }
 
@@ -286,7 +287,7 @@ final class DemoWorkspace {
         }
     }
 
-    func switchBranch(_ name: String) async {
+    package func switchBranch(_ name: String) async {
         guard !busy, await prepareToNavigate() else { return }
         let engine = engine
         guard let (catalog, page) = await perform({ (try engine.catalog(), try engine.inspect(branch: name)) }) else { return }
@@ -296,7 +297,7 @@ final class DemoWorkspace {
         message = ""
     }
 
-    func selectRevision(_ revision: Revision) async {
+    package func selectRevision(_ revision: Revision) async {
         guard !busy, snapshot?.revision.id != revision.id, await prepareToNavigate() else { return }
         let engine = engine
         guard let (page, details) = await perform({
@@ -308,7 +309,7 @@ final class DemoWorkspace {
     }
 
     @discardableResult
-    func save() async -> Bool {
+    package func save() async -> Bool {
         guard canWrite, let current = snapshot else { return false }
         let patch = ContentPatch.between(current.text, draft)
         let engine = engine
@@ -359,7 +360,7 @@ final class DemoWorkspace {
         return true
     }
 
-    func runAction(_ action: NamingAction, name: String) async {
+    package func runAction(_ action: NamingAction, name: String) async {
         guard !busy, let current = snapshot else { return }
         let engine = engine
         switch action {
@@ -430,13 +431,13 @@ final class DemoWorkspace {
         }
     }
 
-    func search(_ query: String) async {
+    package func search(_ query: String) async {
         guard !query.isEmpty else { searchResult = nil; return }
         let engine = engine
         if let hit = await perform({ try engine.search(query) }) { searchResult = hit }
     }
 
-    func openSearchHit(_ hit: SearchHit) async {
+    package func openSearchHit(_ hit: SearchHit) async {
         guard let branch = hit.branch, let revision = hit.revision,
               await prepareToNavigate() else { return }
         let engine = engine
@@ -455,15 +456,15 @@ final class DemoWorkspace {
         }
     }
 
-    func insertQuote() async {
+    package func insertQuote() async {
         guard let quote, quote.status == "resolved", let current = snapshot,
               let cursor = byteSelection(in: current.text)?.lowerBound else { return }
         await changeEmbeds("embed", arguments: [quote.address, "--at", String(cursor)])
     }
 
-    func refreshEmbeds() async { await changeEmbeds("refresh", arguments: []) }
+    package func refreshEmbeds() async { await changeEmbeds("refresh", arguments: []) }
 
-    func removeEmbed(_ slot: String) async { await changeEmbeds("unembed", arguments: [slot]) }
+    package func removeEmbed(_ slot: String) async { await changeEmbeds("unembed", arguments: [slot]) }
 
     private func changeEmbeds(_ operation: String, arguments: [String]) async {
         guard isHead, !dirty, !busy, let base = snapshot else { return }
@@ -483,7 +484,7 @@ final class DemoWorkspace {
         message = "已儲存引用版本"
     }
 
-    func trackFile(replacing id: String? = nil) async {
+    package func trackFile(replacing id: String? = nil) async {
         guard !busy else { return }
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.plainText, UTType(filenameExtension: "md") ?? .plainText]
@@ -500,7 +501,7 @@ final class DemoWorkspace {
         }
     }
 
-    func backup(to file: URL) async -> Bool {
+    package func backup(to file: URL) async -> Bool {
         guard !busy else { return false }
         let engine = engine
         guard let pack = await perform({ try engine.pack(to: file) }) else { return false }
@@ -508,7 +509,7 @@ final class DemoWorkspace {
         return true
     }
 
-    func restore(_ archive: URL, to location: URL) async -> Bool {
+    package func restore(_ archive: URL, to location: URL) async -> Bool {
         guard !busy, await prepareToNavigate() else { return false }
         let engine = engine
         guard let pack = await perform({ try engine.restore(archive, to: location) }) else { return false }
@@ -518,14 +519,14 @@ final class DemoWorkspace {
         return true
     }
 
-    func chooseBackup() async {
+    package func chooseBackup() async {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "CAN CONTENT.canpack"
         panel.allowedContentTypes = [UTType(filenameExtension: "canpack") ?? .data]
         if panel.runModal() == .OK, let file = panel.url { _ = await backup(to: file) }
     }
 
-    func chooseRestore() async {
+    package func chooseRestore() async {
         let archive = NSOpenPanel()
         archive.allowedContentTypes = [UTType(filenameExtension: "canpack") ?? .data]
         archive.prompt = "選擇備份"
@@ -538,7 +539,7 @@ final class DemoWorkspace {
         _ = await restore(file, to: location)
     }
 
-    func chooseWorkspace() async {
+    package func chooseWorkspace() async {
         guard !busy else { return }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
@@ -549,7 +550,7 @@ final class DemoWorkspace {
         await openWorkspace(ContentEngine(workspace: location))
     }
 
-    func rebuildSearch() async {
+    package func rebuildSearch() async {
         let engine = engine
         if await perform({ try engine.rebuildIndex() }) != nil {
             searchResult = nil
@@ -566,7 +567,7 @@ final class DemoWorkspace {
         return NSRange(from..<to, in: text)
     }
 
-    func makeProjection() async -> ManagedProjection? {
+    package func makeProjection() async -> ManagedProjection? {
         guard isHead, !busy, let current = snapshot else { return nil }
         if dirty {
             guard await save() else { return nil }
@@ -589,7 +590,7 @@ final class DemoWorkspace {
         }
     }
 
-    func restoreOriginalFiles() async {
+    package func restoreOriginalFiles() async {
         guard let current = snapshot, !busy else { return }
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "原文檔副本"
@@ -602,7 +603,7 @@ final class DemoWorkspace {
         }
     }
 
-    func chooseImport() async {
+    package func chooseImport() async {
         guard !busy else { return }
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [Cantent.type, .plainText, UTType(filenameExtension: "md") ?? .plainText,
@@ -616,7 +617,7 @@ final class DemoWorkspace {
         await importFile(file)
     }
 
-    func importFile(_ file: URL) async {
+    package func importFile(_ file: URL) async {
         guard !busy, await prepareToNavigate() else { return }
         if files {
             if file.pathExtension.lowercased() == Cantent.ext { await openPackage(file); return }
@@ -645,12 +646,12 @@ final class DemoWorkspace {
         message = file.pathExtension.lowercased() == "pptx" ? "已保留簡報原件 · 複雜物件僅保留於原件" : "已匯入文稿"
     }
 
-    func selectQuote(_ name: String) async {
+    package func selectQuote(_ name: String) async {
         let engine = engine
         if let quote = await perform({ try engine.quote(name) }) { self.quote = quote }
     }
 
-    func checkpointName(_ revision: String) -> String? {
+    package func checkpointName(_ revision: String) -> String? {
         catalog.checkpoints.first(where: { $0.revision == revision }).map {
             $0.name == "first-draft" ? "初稿" : $0.name
         }
@@ -728,7 +729,7 @@ final class DemoWorkspace {
         resetUndo()
     }
 
-    func prepareToClose() async -> Bool {
+    package func prepareToClose() async -> Bool {
         guard !busy, await prepareToNavigate() else { return false }
         if dirty, let snapshot { open(snapshot) }
         return true

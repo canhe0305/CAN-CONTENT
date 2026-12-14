@@ -1,9 +1,11 @@
 import AppKit
 import SwiftUI
+import CanContentKit
+import CanContentCore
 
 /// NSTextView owns selection and IME composition. Undo belongs to the workspace, so the format
 /// bar, slide edits and typing share one history in every view.
-struct ContentEditor: NSViewRepresentable {
+package struct ContentEditor: NSViewRepresentable {
     @Binding var text: String
     @Binding var selection: NSRange
     let document: UUID
@@ -11,6 +13,10 @@ struct ContentEditor: NSViewRepresentable {
     let model: DemoWorkspace
     /// The standalone Word view lays the text out on A4 pages, as CAN WORD does.
     var paged = false
+    package init(text: Binding<String>, selection: Binding<NSRange>, document: UUID, editable: Bool, model: DemoWorkspace, paged: Bool = false) {
+        (_text, _selection) = (text, selection)
+        (self.document, self.editable, self.model, self.paged) = (document, editable, model, paged)
+    }
     /// Behind the Slides view: the editor waits, and catches up with text and selection when shown
     /// (`PageScroll.catchUp`). Read, not watched: watched, every change of the view would compare
     /// the whole text again in the frame the slider is let go.
@@ -18,9 +24,9 @@ struct ContentEditor: NSViewRepresentable {
         PaneChoice.shared.layoutNow == .slides
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    package func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    func makeNSView(context: Context) -> NSScrollView {
+    package func makeNSView(context: Context) -> NSScrollView {
         let scroll = PageScroll()
         scroll.hasVerticalScroller = true
         // Pages shrink to fit a narrow pane, as Word's page width; a pinch zooms too.
@@ -67,7 +73,7 @@ struct ContentEditor: NSViewRepresentable {
         return scroll
     }
 
-    func updateNSView(_ scroll: NSScrollView, context: Context) {
+    package func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let view = scroll.documentView as? DropEditor else { return }
         let coordinator = context.coordinator
         coordinator.parent = self
@@ -125,7 +131,7 @@ struct ContentEditor: NSViewRepresentable {
         }
     }
 
-    final class Coordinator: NSObject, NSTextViewDelegate {
+    package final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: ContentEditor
         var document: UUID?
         var updating = false
@@ -137,13 +143,13 @@ struct ContentEditor: NSViewRepresentable {
 
         init(_ parent: ContentEditor) { self.parent = parent }
 
-        func textView(_ view: NSTextView, shouldChangeTextIn range: NSRange, replacementString text: String?) -> Bool {
+        package func textView(_ view: NSTextView, shouldChangeTextIn range: NSRange, replacementString text: String?) -> Bool {
             let after = NSRange(location: range.location, length: (text ?? "").utf16.count)
             touched = touched.map { NSUnionRange($0, after) } ?? after
             return true
         }
 
-        func textDidChange(_ notification: Notification) {
+        package func textDidChange(_ notification: Notification) {
             guard !updating, let view = notification.object as? DropEditor, !view.hasMarkedText() else { return }
             updating = true
             defer { updating = false }
@@ -169,7 +175,7 @@ struct ContentEditor: NSViewRepresentable {
         }
 
         /// Tab and ⇧Tab move between table cells, as in Word.
-        func textView(_ view: NSTextView, doCommandBy selector: Selector) -> Bool {
+        package func textView(_ view: NSTextView, doCommandBy selector: Selector) -> Bool {
             let forward = selector == #selector(NSResponder.insertTab(_:))
             guard forward || selector == #selector(NSResponder.insertBacktab(_:)), !view.hasMarkedText() else { return false }
             let model = parent.model
@@ -180,7 +186,7 @@ struct ContentEditor: NSViewRepresentable {
             return true
         }
 
-        func textViewDidChangeSelection(_ notification: Notification) {
+        package func textViewDidChangeSelection(_ notification: Notification) {
             guard let view = notification.object as? DropEditor, !view.hasMarkedText() else { return }
             view.reveal(view.selectedRange())
             guard !updating else { return }
@@ -196,11 +202,11 @@ struct ContentEditor: NSViewRepresentable {
 /// The paper and margins follow the document's layout line (A4, 25 mm, as Word's export).
 /// The editor's scroll view: in the page view the pages are scaled to fit the pane's width, so
 /// the paper and margins always show; the continuous view is at full size.
-final class PageScroll: NSScrollView {
+package final class PageScroll: NSScrollView {
     /// Brings the editor up to date after it waited behind the Slides view.
-    var catchUp: (() -> Void)?
+    package var catchUp: (() -> Void)?
 
-    override func setFrameSize(_ size: NSSize) {
+    package override func setFrameSize(_ size: NSSize) {
         // The preview scales from the top. AppKit normally zooms about the centre.
         let top = documentVisibleRect.minY
         let previous = magnification
@@ -221,7 +227,7 @@ final class PageScroll: NSScrollView {
     }
 
     /// The pages' scale in a pane of `width`.
-    static func fit(width: CGFloat) -> CGFloat { min(1, max(0.35, (width - 16) / (A4.width + 56))) }
+    package static func fit(width: CGFloat) -> CGFloat { min(1, max(0.35, (width - 16) / (A4.width + 56))) }
 }
 
 private enum A4 {

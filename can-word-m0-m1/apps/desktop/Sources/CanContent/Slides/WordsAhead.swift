@@ -1,4 +1,6 @@
 import AppKit
+import CanContentKit
+import CanContentCore
 
 /// How a text block of a slide is laid at `scale` view points a slide point, in a box `boxWidth`
 /// view points wide: shared by the still card and by `WordsAhead`, so both come to the same words.

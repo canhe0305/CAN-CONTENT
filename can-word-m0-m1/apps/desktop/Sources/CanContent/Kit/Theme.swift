@@ -3,36 +3,36 @@ import SwiftUI
 
 /// The look of the app itself: its grounds, planes, ink and the colour of each form. A theme
 /// never reaches the paper: exported Word, PDF and slides keep their own colours.
-struct Theme: Codable, Equatable, Identifiable, Sendable {
-    var id: String
-    var name: String
+package struct Theme: Codable, Equatable, Identifiable, Sendable {
+    package var id: String
+    package var name: String
     /// The field: everything around the page and the slides.
-    var ground: String
+    package var ground: String
     /// Bars and panels: planes laid on the field.
-    var plane: String
+    package var plane: String
     /// Text of the interface, and its quieter form.
-    var ink: String
-    var muted: String
+    package var ink: String
+    package var muted: String
     /// Each form keeps its colour.
-    var word: String
-    var both: String
-    var slides: String
+    package var word: String
+    package var both: String
+    package var slides: String
     /// What is happening now: the caret, the current slide, a version being written.
-    var accent: String
+    package var accent: String
     /// Hover and selection.
-    var mark: String
+    package var mark: String
     /// Three more print colours, for the document strip and the save button.
-    var warm: String
-    var bright: String
-    var cool: String
+    package var warm: String
+    package var bright: String
+    package var cool: String
     /// How strongly the Word and Slides grounds take their form's colour (0.08–0.4).
-    var tint: Double
+    package var tint: Double
     /// Corner radius of buttons, tags and the view slider (0 is a sharp print edge).
-    var radius: Double
+    package var radius: Double
     /// A faint dot grid on the grounds.
-    var dots: Bool
+    package var dots: Bool
     /// Commands in a monospaced face, or in the system face.
-    var mono: Bool
+    package var mono: Bool
 
     static let print = Theme(id: "print", name: "印刷", ground: "D5D5D1", plane: "F4F3F0", ink: "121214", muted: "666663",
                              word: "5473FA", both: "2EB36B", slides: "FF3D8F", accent: "FF3D8F", mark: "FAE040",
@@ -50,11 +50,11 @@ struct Theme: Codable, Equatable, Identifiable, Sendable {
 }
 
 /// A theme's colours, made once when it is chosen.
-struct Palette {
-    let theme: Theme
-    let ground, plane, plane2, ink, muted, word, both, slides, accent, mark, warm, bright, cool: Color
+package struct Palette {
+    package let theme: Theme
+    package let ground, plane, plane2, ink, muted, word, both, slides, accent, mark, warm, bright, cool: Color
     let wordGround, slidesGround: Color
-    let accentNS, planeNS, wordNS, inkNS, mutedNS, wordGroundNS, slidesGroundNS: NSColor
+    package let accentNS, planeNS, wordNS, inkNS, mutedNS, wordGroundNS, slidesGroundNS: NSColor
 
     init(_ t: Theme) {
         theme = t
@@ -79,16 +79,16 @@ struct Palette {
 
 /// The chosen theme and the user's own, kept in the preferences. Changing it redraws every view
 /// that reads a colour; the Word editor, drawn by AppKit, is told by a notification.
-@Observable final class ThemeStore: @unchecked Sendable {
-    nonisolated(unsafe) static let shared = ThemeStore()
-    static let changed = Notification.Name("CANThemeChanged")
+@Observable package final class ThemeStore: @unchecked Sendable {
+    package nonisolated(unsafe) static let shared = ThemeStore()
+    package static let changed = Notification.Name("CANThemeChanged")
 
-    private(set) var palette: Palette
+    package private(set) var palette: Palette
     /// Themes the user made, after the presets.
     private(set) var custom: [Theme]
 
-    var theme: Theme { palette.theme }
-    var all: [Theme] { Theme.presets + custom }
+    package var theme: Theme { palette.theme }
+    package var all: [Theme] { Theme.presets + custom }
 
     private init() {
         let defaults = UserDefaults.standard
@@ -98,17 +98,17 @@ struct Palette {
         palette = Palette((Theme.presets + mine).first { $0.id == id } ?? .print)
     }
 
-    func use(_ theme: Theme) {
+    package func use(_ theme: Theme) {
         guard theme != palette.theme else { return }
         palette = Palette(theme)
         UserDefaults.standard.set(theme.id, forKey: "CANTheme")
         NotificationCenter.default.post(name: Self.changed, object: nil)
     }
 
-    func isPreset(_ theme: Theme) -> Bool { Theme.presets.contains { $0.id == theme.id } }
+    package func isPreset(_ theme: Theme) -> Bool { Theme.presets.contains { $0.id == theme.id } }
 
     /// Keep a user's theme (new or changed) and use it.
-    func save(_ theme: Theme) {
+    package func save(_ theme: Theme) {
         guard !isPreset(theme) else { return }
         if let i = custom.firstIndex(where: { $0.id == theme.id }) { custom[i] = theme } else { custom.append(theme) }
         store()
@@ -117,7 +117,7 @@ struct Palette {
     }
 
     /// A copy of a theme the user can change.
-    func copy(of theme: Theme) -> Theme {
+    package func copy(of theme: Theme) -> Theme {
         var copy = theme
         copy.id = UUID().uuidString
         var name = theme.name + " 副本"
@@ -128,7 +128,7 @@ struct Palette {
         return copy
     }
 
-    func delete(_ theme: Theme) {
+    package func delete(_ theme: Theme) {
         custom.removeAll { $0.id == theme.id }
         store()
         if palette.theme.id == theme.id { use(.print) }
@@ -139,14 +139,14 @@ struct Palette {
     }
 
     /// A theme file: the theme as JSON.
-    static func data(_ theme: Theme) -> Data? {
+    package static func data(_ theme: Theme) -> Data? {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         return try? encoder.encode(theme)
     }
 
     /// A theme read from a file, as a new theme of the user's.
-    func read(_ data: Data) -> Theme? {
+    package func read(_ data: Data) -> Theme? {
         guard var theme = try? JSONDecoder().decode(Theme.self, from: data) else { return nil }
         let hexes = [theme.ground, theme.plane, theme.ink, theme.muted, theme.word, theme.both, theme.slides,
                      theme.accent, theme.mark, theme.warm, theme.bright, theme.cool]
@@ -159,17 +159,17 @@ struct Palette {
 }
 
 extension Color {
-    init(hex: String) { self.init(nsColor: NSColor(hex: hex)) }
+    package init(hex: String) { self.init(nsColor: NSColor(hex: hex)) }
 }
 
 extension NSColor {
-    convenience init(hex: String) {
+    package convenience init(hex: String) {
         let v = UInt32(hex, radix: 16) ?? 0
         self.init(srgbRed: CGFloat((v >> 16) & 0xFF) / 255, green: CGFloat((v >> 8) & 0xFF) / 255, blue: CGFloat(v & 0xFF) / 255, alpha: 1)
     }
 
     /// `RRGGBB`.
-    var hex: String {
+    package var hex: String {
         let c = usingColorSpace(.sRGB) ?? self
         return String(format: "%02X%02X%02X", Int((c.redComponent * 255).rounded()), Int((c.greenComponent * 255).rounded()), Int((c.blueComponent * 255).rounded()))
     }

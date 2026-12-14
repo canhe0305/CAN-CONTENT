@@ -1,18 +1,20 @@
 import Foundation
+import CanContentKit
 
-struct Revision: Decodable, Identifiable, Sendable {
-    let id: String
-    let parent: String?
+package struct Revision: Decodable, Identifiable, Sendable {
+    package let id: String
+    package let parent: String?
+    package init(id: String, parent: String?) { (self.id, self.parent) = (id, parent) }
 }
 
-struct ContentSnapshot: Decodable, Sendable {
-    let revision: Revision
+package struct ContentSnapshot: Decodable, Sendable {
+    package let revision: Revision
     let text: String
 }
 
-struct Branch: Decodable, Identifiable, Sendable {
-    var id: String { name }
-    let name: String
+package struct Branch: Decodable, Identifiable, Sendable {
+    package var id: String { name }
+    package let name: String
     let head: String
 }
 
@@ -21,89 +23,89 @@ struct Checkpoint: Decodable, Sendable {
     let revision: String
 }
 
-struct Catalog: Decodable, Sendable {
-    let branches: [Branch]
+package struct Catalog: Decodable, Sendable {
+    package let branches: [Branch]
     let checkpoints: [Checkpoint]
-    let references: [String]
+    package let references: [String]
 }
 
-struct Quote: Decodable, Identifiable, Sendable {
-    var id: String { name }
-    let name: String
+package struct Quote: Decodable, Identifiable, Sendable {
+    package var id: String { name }
+    package let name: String
     let address: String
-    let mode: String
-    let status: String
-    let selection: Selection?
-    let external: ExternalSelection?
-    let text: String?
+    package let mode: String
+    package let status: String
+    package let selection: Selection?
+    package let external: ExternalSelection?
+    package let text: String?
 
-    struct Selection: Decodable, Sendable {
-        let revision: String
+    package struct Selection: Decodable, Sendable {
+        package let revision: String
         let start: Int
         let end: Int
     }
-    struct ExternalSelection: Decodable, Sendable {
-        let source: String
+    package struct ExternalSelection: Decodable, Sendable {
+        package let source: String
         let fingerprint: String
     }
 }
 
-struct SearchHit: Decodable, Identifiable, Sendable {
-    var id: String { "\(branch ?? source ?? revision ?? ""):\(start):\(end)" }
-    let branch: String?
-    let source: String?
+package struct SearchHit: Decodable, Identifiable, Sendable {
+    package var id: String { "\(branch ?? source ?? revision ?? ""):\(start):\(end)" }
+    package let branch: String?
+    package let source: String?
     let revision: String?
     let fingerprint: String?
     let start: Int
     let end: Int
-    let context: String
-    let selectable: Bool
+    package let context: String
+    package let selectable: Bool
 }
 
-struct SearchResult: Decodable, Sendable {
-    let hits: [SearchHit]
-    let truncated: Bool
+package struct SearchResult: Decodable, Sendable {
+    package let hits: [SearchHit]
+    package let truncated: Bool
 }
 
-struct SourceRecord: Decodable, Sendable, Identifiable {
-    let id: String
-    let kind: String
-    let label: String
-    let parent_revision: String?
-    let path: String?
+package struct SourceRecord: Decodable, Sendable, Identifiable {
+    package let id: String
+    package let kind: String
+    package let label: String
+    package let parent_revision: String?
+    package let path: String?
 }
 
-struct ContentOrigin: Decodable, Sendable {
-    let source: SourceRecord
+package struct ContentOrigin: Decodable, Sendable {
+    package let source: SourceRecord
 }
 
-struct ComposedPage: Decodable, Sendable {
-    let text: String
-    let embeds: [Embedded]
+package struct ComposedPage: Decodable, Sendable {
+    package let text: String
+    package let embeds: [Embedded]
 
-    struct Embedded: Decodable, Sendable, Identifiable {
-        var id: String { slot }
-        let slot: String
-        let name: String
-        let status: String
-        let text: String?
+    package struct Embedded: Decodable, Sendable, Identifiable {
+        package var id: String { slot }
+        package let slot: String
+        package let name: String
+        package let status: String
+        package let text: String?
     }
 }
 
-struct PackReport: Decodable, Sendable {
+package struct PackReport: Decodable, Sendable {
     let digest: String
-    let records: Int
+    package let records: Int
 }
 
 
-struct ContentPatch: Encodable, Sendable {
+package struct ContentPatch: Encodable, Sendable {
     let start: Int
-    let end: Int
-    let text: String
+    package let end: Int
+    package let text: String
 
     // Character boundaries keep Swift editing coordinates compatible with Rust's byte ranges.
     // Compare the UTF-8 bytes so canonical-equivalent spellings can still be edited.
-    static func between(_ base: String, _ edited: String) -> Self? {
+    package static func between(_ base: String, _ edited: String) -> Self? {
         var beforeStart = base.startIndex
         var afterStart = edited.startIndex
         var startUnits = 0
@@ -134,13 +136,13 @@ struct ContentPatch: Encodable, Sendable {
     }
 }
 
-enum DemoError: LocalizedError {
+package enum DemoError: LocalizedError {
     case missingEngine
     case invalidResponse
     case invalidSelection
     case engine(code: String, message: String)
 
-    var errorDescription: String? {
+    package var errorDescription: String? {
         switch self {
         case .missingEngine: "找不到 App 內附的 CAN CONTENT 引擎。"
         case .invalidResponse: "引擎回應無法讀取。"
@@ -155,8 +157,8 @@ enum DemoError: LocalizedError {
     }
 }
 
-struct ContentEngine: Sendable {
-    let workspace: URL
+package struct ContentEngine: Sendable {
+    package let workspace: URL
     let session: NativeContentSession
 
     init(workspace: URL) {
@@ -286,7 +288,7 @@ struct ContentEngine: Sendable {
         return answer.sources
     }
 
-    func track(_ file: URL, replacing id: String?) throws -> SourceRecord {
+    package func track(_ file: URL, replacing id: String?) throws -> SourceRecord {
         if let id { return try call("relocate", [id, "--path", file.path]) }
         return try call("track", [file.path])
     }
@@ -304,7 +306,7 @@ struct ContentEngine: Sendable {
 
     func pack(to file: URL) throws -> PackReport { try call("pack", ["--out", file.path]) }
 
-    func verifyPack(_ file: URL) throws -> PackReport { try call("verify", location: file) }
+    package func verifyPack(_ file: URL) throws -> PackReport { try call("verify", location: file) }
 
     func restore(_ file: URL, to output: URL) throws -> PackReport {
         try call("restore", ["--out", output.path], location: file)
@@ -312,7 +314,7 @@ struct ContentEngine: Sendable {
 
     func quote(_ name: String) throws -> Quote { try call("resolve", [name]) }
 
-    func verify() throws {
+    package func verify() throws {
         let _: Acknowledgement = try call("verify")
     }
 
@@ -434,9 +436,9 @@ struct BranchView: Sendable {
     let detail: RevisionDetail
 }
 
-struct RevisionDetail: Sendable {
-    let page: ComposedPage
-    let origin: ContentOrigin
+package struct RevisionDetail: Sendable {
+    package let page: ComposedPage
+    package let origin: ContentOrigin
 }
 
 /// One picture position from the layout of earlier versions. Kept unchanged when pictures are saved.

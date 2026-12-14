@@ -1,4 +1,6 @@
 import AppKit
+import CanContentKit
+import CanContentCore
 
 /// A view whose drawing is made into a picture when it changes, and shown by its layer.
 ///

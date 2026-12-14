@@ -1,4 +1,8 @@
 import AppKit
+import CanContentKit
+import CanContentCore
+import CanContentWord
+import CanContentSlides
 
 /// CAN CONTENT has one window owner. Finder, Dock and the menus all target this workspace.
 @MainActor
