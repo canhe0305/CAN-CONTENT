@@ -626,6 +626,37 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
     private var refs: [(Int, String, NSFont, Bool)] = []
     static let refPattern = try! NSRegularExpression(pattern: #"\[\[([^\[\]\n]{2,200})\]\]"#)
     static let refColor = NSColor(srgbRed: 0.18, green: 0.36, blue: 0.92, alpha: 1)
+    /// Small words drawn over the text (reference and caption numbers, the contents), each set once
+    /// and kept: setting a line of type is most of what a redraw of the page costs.
+    private var labels: [String: (line: CTLine, size: CGSize, ascent: CGFloat)] = [:]
+    private var labelsLook: NSAppearance.Name?
+
+    private func label(_ text: String, _ font: NSFont, _ color: NSColor) -> (line: CTLine, size: CGSize, ascent: CGFloat) {
+        let look = effectiveAppearance.name
+        if labelsLook != look || labels.count > 4000 { labels = [:]; labelsLook = look }
+        var cg = color.cgColor
+        effectiveAppearance.performAsCurrentDrawingAppearance { cg = color.cgColor }
+        let key = "\(text)\u{1}\(font.fontName)\u{1}\(font.pointSize)\u{1}\(cg.components ?? [])"
+        if let made = labels[key] { return made }
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [
+            .font: font, NSAttributedString.Key(kCTForegroundColorAttributeName as String): cg]))
+        var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
+        let width = CTLineGetTypographicBounds(line, &ascent, &descent, &leading)
+        // As NSAttributedString measures and places it: the line is as tall as the font's line.
+        let made = (line, CGSize(width: width, height: ceil(font.ascender - font.descender + font.leading)), font.ascender)
+        labels[key] = made
+        return made
+    }
+
+    /// Draws a label with its top left at `point`, as `NSAttributedString.draw(at:)` does in this view.
+    private func drawLabel(_ made: (line: CTLine, size: CGSize, ascent: CGFloat), at point: NSPoint) {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        context.saveGState()
+        context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+        context.textPosition = CGPoint(x: point.x, y: point.y + made.ascent)
+        CTLineDraw(made.line, context)
+        context.restoreGState()
+    }
 
     /// A caption's words as the cross-references name them: without formatting marks.
     static func plainCaption(_ words: String) -> String { DemoWorkspace.plainWords(words) }
@@ -1199,35 +1230,32 @@ private extension DropEditor {
         for (colon, number, font) in captions where colon < length && NSLocationInRange(colon, shown) {
             let glyph = layoutManager.glyphIndexForCharacter(at: colon)
             let box = layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: textContainer)
-            let label = NSAttributedString(string: number, attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor])
-            let at = NSPoint(x: origin.x + box.minX - label.size().width - font.pointSize * 0.25, y: origin.y + box.minY)
-            if NSRect(origin: at, size: label.size()).intersects(dirty) { label.draw(at: at) }
+            let made = label(number, font, NSColor.secondaryLabelColor)
+            let at = NSPoint(x: origin.x + box.minX - made.size.width - font.pointSize * 0.25, y: origin.y + box.minY)
+            if NSRect(origin: at, size: made.size).intersects(dirty) { drawLabel(made, at: at) }
         }
         for (at, number, font, missing) in refs where at < length && NSLocationInRange(at, shown) {
             let glyph = layoutManager.glyphIndexForCharacter(at: at)
             let box = layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: textContainer)
-            let char = (textStorage!.string as NSString).substring(with: NSRange(location: at, length: 1)) as NSString
-            let label = NSAttributedString(string: number, attributes: [.font: font, .foregroundColor: missing ? NSColor.systemRed : forPaper ? NSColor.black : Self.refColor])
-            let point = NSPoint(x: origin.x + box.minX + char.size(withAttributes: [.font: font]).width, y: origin.y + box.minY)
-            if NSRect(origin: point, size: label.size()).intersects(dirty) { label.draw(at: point) }
+            let char = (textStorage!.string as NSString).substring(with: NSRange(location: at, length: 1))
+            let made = label(number, font, missing ? NSColor.systemRed : forPaper ? NSColor.black : Self.refColor)
+            let point = NSPoint(x: origin.x + box.minX + label(char, font, .black).size.width, y: origin.y + box.minY)
+            if NSRect(origin: point, size: made.size).intersects(dirty) { drawLabel(made, at: point) }
         }
         for (line, entries) in contents where NSMaxRange(line) <= length && line.location <= NSMaxRange(shown) {
             let glyphs = layoutManager.glyphRange(forCharacterRange: line, actualCharacterRange: nil)
             let box = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
             var y = origin.y + box.minY + 4
             guard y < dirty.maxY, y + CGFloat(entries.count) * 24 + 40 > dirty.minY else { continue }
-            NSAttributedString(string: "目錄", attributes: [.font: NSFont.systemFont(ofSize: 18, weight: .semibold),
-                                                          .foregroundColor: NSColor.labelColor]).draw(at: NSPoint(x: origin.x, y: y))
+            drawLabel(label("目錄", NSFont.systemFont(ofSize: 18, weight: .semibold), NSColor.labelColor), at: NSPoint(x: origin.x, y: y))
             y += 32
             if entries.isEmpty {
-                NSAttributedString(string: "加上標題後，目錄會列在這裡", attributes: [.font: NSFont.systemFont(ofSize: 13),
-                                                                            .foregroundColor: NSColor.tertiaryLabelColor]).draw(at: NSPoint(x: origin.x, y: y))
+                drawLabel(label("加上標題後，目錄會列在這裡", NSFont.systemFont(ofSize: 13), NSColor.tertiaryLabelColor), at: NSPoint(x: origin.x, y: y))
             }
             for entry in entries {
                 let size: CGFloat = entry.level == 1 ? 15 : 14
-                NSAttributedString(string: entry.text, attributes: [.font: NSFont.systemFont(ofSize: size, weight: entry.level == 1 ? .medium : .regular),
-                                                                   .foregroundColor: NSColor.labelColor])
-                    .draw(at: NSPoint(x: origin.x + CGFloat(entry.level - 1) * 22, y: y))
+                drawLabel(label(entry.text, NSFont.systemFont(ofSize: size, weight: entry.level == 1 ? .medium : .regular), NSColor.labelColor),
+                          at: NSPoint(x: origin.x + CGFloat(entry.level - 1) * 22, y: y))
                 y += 24
             }
         }

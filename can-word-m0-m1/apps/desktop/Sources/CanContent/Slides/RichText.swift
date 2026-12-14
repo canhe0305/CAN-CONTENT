@@ -15,15 +15,9 @@ struct RichLabel: NSViewRepresentable {
     final class Coordinator { var shown: ([SlideSpan], CGFloat, Bool, SlideTheme, String?, CGFloat)? }
     func makeCoordinator() -> Coordinator { Coordinator() }
 
-    func makeNSView(context: Context) -> NSTextField {
-        let field = NSTextField(wrappingLabelWithString: "")
-        field.isSelectable = false
-        field.drawsBackground = false
-        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        return field
-    }
+    func makeNSView(context: Context) -> SlideWords { SlideWords() }
 
-    func updateNSView(_ field: NSTextField, context: Context) {
+    func updateNSView(_ view: SlideWords, context: Context) {
         // Lay the text out again only when it changed, not on every redraw of the slide.
         if let shown = context.coordinator.shown, shown.0 == spans, shown.1 == size, shown.2 == heading, shown.3 == look, shown.4 == align, shown.5 == scale { return }
         context.coordinator.shown = (spans, size, heading, look, align, scale)
@@ -31,20 +25,68 @@ struct RichLabel: NSViewRepresentable {
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = slideAlignment(align)
         text.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: text.length))
-        field.attributedStringValue = text
+        view.text = text
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView field: NSTextField, context: Context) -> CGSize? {
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView view: SlideWords, context: Context) -> CGSize? {
         let width = proposal.width ?? 400
-        field.preferredMaxLayoutWidth = width
-        return CGSize(width: width, height: field.intrinsicContentSize.height)
+        return CGSize(width: width, height: view.height(width))
+    }
+}
+
+/// A slide's words, drawn into the view's layer as a picture of them (as a wrapping label lays
+/// them out, 2 points in from each side). It is drawn whenever its layer is, wherever it is: in
+/// sight or not, so a slide laid out below the pane (`belowFold`) has its words too.
+final class SlideWords: NSView {
+    var text = NSAttributedString() {
+        didSet { if text != oldValue { needsDisplay = true } }
+    }
+    private static let inset: CGFloat = 2
+
+    override var isFlipped: Bool { true }
+    override var wantsUpdateLayer: Bool { true }
+
+    func height(_ width: CGFloat) -> CGFloat {
+        ceil(text.boundingRect(with: CGSize(width: max(1, width - Self.inset * 2), height: .greatestFiniteMagnitude),
+                               options: [.usesLineFragmentOrigin, .usesFontLeading]).height)
+    }
+
+    override func setFrameSize(_ size: NSSize) {
+        let changed = size != frame.size
+        super.setFrameSize(size)
+        if changed { needsDisplay = true }
+    }
+
+    override func updateLayer() {
+        guard let layer else { return }
+        let scale = window?.backingScaleFactor ?? 2
+        let w = Int((bounds.width * scale).rounded(.up)), h = Int((bounds.height * scale).rounded(.up))
+        guard w > 0, h > 0, text.length > 0,
+              let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            layer.contents = nil
+            return
+        }
+        context.scaleBy(x: scale, y: scale)
+        context.translateBy(x: 0, y: bounds.height)
+        context.scaleBy(x: 1, y: -1)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            text.draw(with: NSRect(x: Self.inset, y: 0, width: bounds.width - Self.inset * 2, height: bounds.height),
+                      options: [.usesLineFragmentOrigin, .usesFontLeading])
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        layer.contentsScale = scale
+        layer.contentsGravity = .topLeft
+        layer.contents = context.makeImage()
     }
 }
 
 let slideInk = NSColor(srgbRed: 0.09, green: 0.16, blue: 0.15, alpha: 1)
 
 /// The slides' look (can_conversion::Theme): colours as 0xRRGGBB, fonts by name.
-struct SlideTheme: Codable, Equatable {
+struct SlideTheme: Codable, Hashable {
     var bg = 0xFFFFFF, ink = 0x172927, title = 0x172927
     var head = "sans", font = "sans"
     static let plain = SlideTheme()

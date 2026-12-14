@@ -1,11 +1,11 @@
-// The view slider and the document strip, driven with real mouse events in an offscreen window. Before
-// each drag the mouse rests on the handle, as a hand does (NO_HOVER=1: it does not). Each press must
-// land on the control; while dragging, the panes must be shown as they were drawn (pictures moved and
-// scaled, not blank planes) with the edge where it will stay; after, the pictures must be gone and the
-// view and width right. A step of a drag must take less than 4 ms on average and less than a frame at
-// worst; the window must not move, and the slider must not move while the paper loads. If the view
-// changes, or the window moves, other than by a drag, it says from where. Prints "RESULT PASS" and
-// exits 0, or lists every failure and exits 1.
+// The view slider and the document strip, driven with real mouse events in an offscreen window. Each
+// press must land on the control; while dragging, the panes' own parts must be shown, moved and scaled
+// as they were drawn, with the edge where it will be laid out; on release the panes must be laid out
+// and the parts put back in the same turn, and the view and width be right. A step of a drag must take
+// less than 4 ms on average and less than a frame at 120 Hz (8.3 ms) at worst, and the main thread must
+// never go a frame without answering while dragging; the window must not move, and the slider must not
+// move while the paper loads. If the view changes, or the window moves, other than by a drag, it says
+// from where. Prints "RESULT PASS" and exits 0, or lists every failure and exits 1.
 // Build like tools/content_m35_smoke.swift, with this file in its place. BENCH=1 also times 300 steps
 // and 120 steps at a mouse's pace; SHOT_MID=1 saves the window in the middle of each drag. Screenshots
 // go to $TMPDIR/can-drag-check.
@@ -99,17 +99,16 @@ import SwiftUI
 @MainActor func layoutNow() -> (String, Double) {
     (UserDefaults.standard.string(forKey: "CANContentPaneLayout") ?? "-", UserDefaults.standard.double(forKey: "CANContentSplit"))
 }
-/// Press on `view` (checked by hit test), drag to `b`, let go; each step timed.
+/// The panes' parts, each drawn by a hosting view of its own (`PaneLayer`).
+@MainActor func parts(_ w: NSWindow) -> [PaneView] { all(w.contentView!).compactMap { $0 as? PaneView } }
+/// Where the strip is shown, from the window's left: where it is laid out, moved as it is shown.
+@MainActor func stripShown(_ w: NSWindow) -> CGFloat? {
+    guard let strip = area(w, "StripClicks"), let part = parts(w).first(where: { strip.isDescendant(of: $0) }) else { return nil }
+    return part.convert(NSPoint.zero, to: nil).x + part.shift
+}
+/// Press on `view` (checked by hit test), drag to `b`, let go; each step timed, and the longest the
+/// main thread went without answering while dragging and while letting go.
 @MainActor func drag(_ w: NSWindow, on view: NSView, from a: NSPoint, to b: NSPoint, _ what: String) async {
-    // The mouse comes onto the handle and rests there before pressing, as a hand does.
-    if let handle = view as? EdgeHandle, ProcessInfo.processInfo.environment["NO_HOVER"] == nil,
-       let enter = NSEvent.enterExitEvent(with: .mouseEntered, location: a, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                          windowNumber: w.windowNumber, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil) {
-        watch.start()
-        handle.mouseEntered(with: enter)
-        await wait(0.6)
-        log(String(format: "     resting: longest wait %.1f ms", watch.stop()))
-    }
     let hit = w.contentView!.superview!.hitTest(a)
     expect(hit === view, "\(what): the press lands on \(String(describing: type(of: view))) (hit \(hit.map { String(describing: type(of: $0)) } ?? "nil"))")
     watch.start()
@@ -125,14 +124,13 @@ import SwiftUI
         let d = (CFAbsoluteTimeGetCurrent() - t0) * 1000
         worst = max(worst, d); total += d
         steps.append(String(format: "%.0f", d))
-        await wait(0.016)
+        await wait(0.008)
     }
     log("     steps: " + steps.joined(separator: " "))
     if ProcessInfo.processInfo.environment["SHOT_MID"] != nil, let root = w.contentView?.superview?.layer {
-        // The layers drawn over the panes are not in a view snapshot: render the layer tree.
-        let scale: CGFloat = 1
+        // Layers moved by a transform are not in a view snapshot: render the layer tree.
         let size = root.bounds.size
-        if let ctx = CGContext(data: nil, width: Int(size.width * scale), height: Int(size.height * scale), bitsPerComponent: 8, bytesPerRow: 0,
+        if let ctx = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
                                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
             root.render(in: ctx)
             if let image = ctx.makeImage() {
@@ -141,26 +139,27 @@ import SwiftUI
             }
         }
     }
-    // While dragging, the panes are shown as they were drawn (pictures, not blank planes), and the
-    // edge is where it will stay.
-    let pictures = all(w.contentView!.superview!).first { $0 is EdgePictures } as? EdgePictures
-    expect(pictures != nil && (pictures!.word != nil || pictures!.slides != nil)
-           && [pictures!.word, pictures!.slides].compactMap { $0 }.allSatisfy { $0.body.contents != nil },
-           "\(what): the panes are shown as they were drawn while dragging")
-    let during = pictures?.edgeInWindow ?? area(w, "StripClicks")?.convert(NSPoint.zero, to: nil).x
+    // While dragging, the parts themselves are shown, moved and scaled as they were drawn.
+    let shown = parts(w)
+    expect(shown.count == 5 && shown.allSatisfy { $0.presenting && !$0.host.subviews.isEmpty || $0.presenting && ($0.host.layer?.sublayers?.isEmpty == false) },
+           "\(what): the panes' own parts are moved while dragging (\(shown.filter(\.presenting).count) of \(shown.count))")
+    let during = stripShown(w)
     let dragging = watch.stop()
     watch.start()
     mouse(w, .leftMouseUp, b)
+    // In the same turn, before anything is drawn: laid out at the new widths, and put back.
+    let landed = stripShown(w)
+    let back = parts(w).allSatisfy { !$0.presenting }
     await wait(0.6)
     let letGo = watch.stop()
     log(String(format: "     dragging: longest wait %.1f ms; letting go: %.1f ms", dragging, letGo))
-    expect(!all(w.contentView!.superview!).contains { $0 is EdgePictures }, "\(what): the pictures are gone after letting go")
-    let after = area(w, "StripClicks")?.convert(NSPoint.zero, to: nil).x
+    expect(back, "\(what): the parts are put back as they are laid out, in the same frame")
     // Slides alone hides the outline beside Word, so the strip sits further left once let go.
     if layoutNow().0 != "Slides" {
-        expect(abs((during ?? -1) - (after ?? -9)) < 2, "\(what): the edge while dragging is where it stays (\(during ?? -1) → \(after ?? -1))")
+        expect(abs((during ?? -1) - (landed ?? -9)) < 2, "\(what): the edge while dragging is where it is laid out at once (\(during ?? -1) → \(landed ?? -1))")
     }
-    expect(total / 20 < 4 && worst < 16.7, String(format: "\(what): drag steps avg %.1f ms, worst %.1f ms (one frame is 16.7)", total / 20, worst))
+    expect(total / 20 < 4 && worst < 8.3, String(format: "\(what): drag steps avg %.1f ms, worst %.1f ms (a frame at 120 Hz is 8.3)", total / 20, worst))
+    expect(dragging < 8.3, String(format: "\(what): while dragging the main thread always answers within a frame (longest %.1f ms)", dragging))
 }
 
 let S: String = {
@@ -205,10 +204,10 @@ let S: String = {
         NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: nil) { _ in
             MainActor.assumeIsolated {
                 let now = layoutNow().0
-                if now != lastView {
+                if now != lastView && !Thread.callStackSymbols.contains(where: { $0.contains("EdgeDrag") || $0.contains("FormSlider") }) {
                     log("VIEW \(lastView) → \(now)\n" + Thread.callStackSymbols.prefix(30).joined(separator: "\n"))
-                    lastView = now
                 }
+                lastView = now
             }
         }
         NotificationCenter.default.addObserver(forName: NSWindow.didMoveNotification, object: w, queue: nil) { _ in
@@ -245,6 +244,140 @@ let S: String = {
         sampler.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
         sampler.arguments = [String(ProcessInfo.processInfo.processIdentifier), "3", "-f", S + "/sample20.txt"]
         if ProcessInfo.processInfo.environment["SAMPLE_DRAG"] != nil { try? sampler.run(); await wait(0.4) }
+        if ProcessInfo.processInfo.environment["LAYER_CENSUS"] != nil {
+            // What the parts are drawn with: their layers, by kind, and how many carry a picture.
+            func layers(_ l: CALayer) -> [CALayer] { [l] + (l.sublayers ?? []).flatMap(layers) + (l.mask.map(layers) ?? []) }
+            for part in parts(w) {
+                let ls = layers(part.layer!)
+                var kinds: [String: (Int, Int)] = [:]
+                for l in ls {
+                    let k = String(describing: type(of: l))
+                    let c = kinds[k] ?? (0, 0)
+                    kinds[k] = (c.0 + 1, c.1 + (l.contents != nil ? 1 : 0))
+                }
+                let what = all(part).compactMap { ($0 as? NSHostingView<AnyView>) }.first.map { _ in "" } ?? ""
+                log("CENSUS \(part.frame) \(ls.count) layers\(what): " + kinds.sorted { $0.value.0 > $1.value.0 }.map { "\($0.key) \($0.value.0)/\($0.value.1)" }.joined(separator: ", "))
+            }
+            exit(0)
+        }
+        if ProcessInfo.processInfo.environment["PREPARED"] != nil {
+            // How much the scroll views have drawn past what is in sight.
+            for v in all(w.contentView!) {
+                if let clip = v as? NSClipView, let doc = clip.documentView, doc is NSTextView {
+                    var chain: [String] = []
+                    var a: NSView? = doc
+                    while let x = a { chain.append("\(String(describing: type(of: x)).prefix(40)) \(Int(x.frame.height)) clips=\(x.clipsToBounds)"); a = x.superview }
+                    log("CHAIN " + chain.joined(separator: " < "))
+                }
+                if let clip = v as? NSClipView, let doc = clip.documentView {
+                    log("PREPARED \(String(describing: type(of: doc))) visible \(doc.visibleRect) prepared \(doc.preparedContentRect) frame \(doc.frame.size) clip \(clip.frame) insets \((clip.superview as? NSScrollView)?.contentInsets.bottom ?? -1) scroll \(clip.superview?.frame ?? .zero) docVisible \((clip.superview as? NSScrollView)?.documentVisibleRect ?? .zero)")
+                }
+            }
+            exit(0)
+        }
+        if ProcessInfo.processInfo.environment["PANE_SPIKE"] != nil {
+            // What laying out one pane at a new width costs, alone: the slides in a hosting view of
+            // their own, and Word's paper scroll view resized in place.
+            func time(_ f: () -> Void) -> Double {
+                let t = CFAbsoluteTimeGetCurrent(); f(); return (CFAbsoluteTimeGetCurrent() - t) * 1000
+            }
+            let side = NSWindow(contentRect: NSRect(x: -9000, y: -6000, width: 700, height: 800), styleMask: [.borderless], backing: .buffered, defer: false)
+            let host = NSHostingView(rootView: SlideList(model: model).preferredColorScheme(.light))
+            host.frame = NSRect(x: 0, y: 0, width: 680, height: 800)
+            side.contentView = NSView(frame: NSRect(x: 0, y: 0, width: 700, height: 800))
+            side.contentView!.wantsLayer = true
+            side.contentView!.addSubview(host)
+            side.orderFront(nil)
+            await wait(1.0)
+            var slides: [String] = []
+            for wd in [600, 520, 680, 450, 640, 380, 680] as [CGFloat] {
+                let layout = time { host.setFrameSize(NSSize(width: wd, height: 800)); host.layoutSubtreeIfNeeded() }
+                let draw = time { side.displayIfNeeded(); CATransaction.flush() }
+                slides.append(String(format: "%.0f→%.1f+%.1f", wd, layout, draw))
+                await wait(0.1)
+            }
+            log("SPIKE slides width→layout+draw ms: " + slides.joined(separator: "  "))
+            if ProcessInfo.processInfo.environment["SPIKE_SLIDES_SAMPLE"] != nil {
+                let prof = Process()
+                prof.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
+                prof.arguments = [String(ProcessInfo.processInfo.processIdentifier), "4", "1", "-f", S + "/sample-slides.txt"]
+                try? prof.run(); await wait(0.4)
+                for k in 0..<160 {
+                    host.setFrameSize(NSSize(width: 380 + CGFloat(k) * 2, height: 800)); host.layoutSubtreeIfNeeded(); side.displayIfNeeded(); CATransaction.flush()
+                    await wait(0.005)
+                }
+                prof.waitUntilExit()
+                exit(0)
+            }
+            var both: [String] = []
+            for wd in [560, 640, 480, 683] as [CGFloat] {
+                let t = time { host.setFrameSize(NSSize(width: wd, height: 2000)); host.layoutSubtreeIfNeeded(); side.displayIfNeeded(); CATransaction.flush() }
+                both.append(String(format: "%.0f×2000→%.1f", wd, t)); await wait(0.1)
+                let back = time { host.setFrameSize(NSSize(width: wd, height: 800)); host.layoutSubtreeIfNeeded(); side.displayIfNeeded(); CATransaction.flush() }
+                both.append(String(format: "back %.1f", back)); await wait(0.1)
+            }
+            log("SPIKE slides taller: " + both.joined(separator: "  "))
+            if let scroll = all(w.contentView!).first(where: { $0 is PageScroll }) as? PageScroll {
+                var word: [String] = []
+                let h = scroll.frame.height
+                for wd in [600, 520, 683, 450, 700] as [CGFloat] {
+                    let t = time { scroll.setFrameSize(NSSize(width: wd, height: h)); scroll.fitPage(); scroll.layoutSubtreeIfNeeded(); w.displayIfNeeded(); CATransaction.flush() }
+                    word.append(String(format: "%.0f→%.1f", wd, t)); await wait(0.1)
+                }
+                log("SPIKE backing scale \(w.backingScaleFactor), scroll \(scroll.frame.size), async off")
+                for v in [scroll, scroll.contentView, scroll.documentView!] as [NSView] { v.layer?.drawsAsynchronously = true }
+                var async: [String] = []
+                for wd in [600, 520, 683, 450, 700] as [CGFloat] {
+                    let t = time { scroll.setFrameSize(NSSize(width: wd, height: h)); scroll.fitPage(); scroll.layoutSubtreeIfNeeded(); w.displayIfNeeded(); CATransaction.flush() }
+                    async.append(String(format: "%.0f→%.1f", wd, t)); await wait(0.1)
+                }
+                log("SPIKE word drawing asynchronously: " + async.joined(separator: "  "))
+                var parts: [String] = []
+                for wd in [600, 520, 683] as [CGFloat] {
+                    let a = time { scroll.setFrameSize(NSSize(width: wd, height: h)); scroll.fitPage() }
+                    let b = time { scroll.layoutSubtreeIfNeeded() }
+                    let c = time { w.displayIfNeeded() }
+                    let d = time { CATransaction.flush() }
+                    parts.append(String(format: "%.0f: size %.1f layout %.1f display %.1f commit %.1f", wd, a, b, c, d)); await wait(0.1)
+                }
+                log("SPIKE word parts: " + parts.joined(separator: " | "))
+                if ProcessInfo.processInfo.environment["SPIKE_SAMPLE"] != nil {
+                    let prof = Process()
+                    prof.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
+                    prof.arguments = [String(ProcessInfo.processInfo.processIdentifier), "4", "1", "-f", S + "/sample-word.txt"]
+                    try? prof.run(); await wait(0.4)
+                    for k in 0..<120 {
+                        scroll.setFrameSize(NSSize(width: k % 2 == 0 ? 600 : 520, height: h)); scroll.fitPage(); scroll.layoutSubtreeIfNeeded(); w.displayIfNeeded(); CATransaction.flush()
+                        await wait(0.01)
+                    }
+                    prof.waitUntilExit()
+                }
+                let tall = time { scroll.setFrameSize(NSSize(width: 683, height: h * 2.5)); scroll.layoutSubtreeIfNeeded(); w.displayIfNeeded(); CATransaction.flush() }
+                word.append(String(format: "×2.5 tall→%.1f", tall))
+                log("SPIKE word width→layout+draw ms: " + word.joined(separator: "  "))
+            }
+            exit(0)
+        }
+        if ProcessInfo.processInfo.environment["RELEASE_PROFILE"] != nil {
+            // Let go again and again, between two widths, with `sample` watching: what letting go costs.
+            let prof = Process()
+            prof.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
+            prof.arguments = [String(ProcessInfo.processInfo.processIdentifier), "6", "1", "-f", S + "/sample-release.txt"]
+            try? prof.run(); await wait(0.4)
+            var stalls: [Double] = []
+            for k in 0..<24 {
+                let p0 = at(strip, 0.5, 0.3)
+                mouse(w, .leftMouseDown, p0)
+                for i in 1...6 { mouse(w, .leftMouseDragged, NSPoint(x: p0.x + CGFloat(i * (k % 2 == 0 ? 20 : -20)), y: p0.y)); await wait(0.01) }
+                watch.start()
+                mouse(w, .leftMouseUp, NSPoint(x: p0.x + (k % 2 == 0 ? 120 : -120), y: p0.y))
+                await wait(0.2)
+                stalls.append(watch.stop())
+            }
+            log("RELEASE stalls: " + stalls.map { String(format: "%.0f", $0) }.joined(separator: " "))
+            if prof.isRunning { prof.waitUntilExit() }
+            exit(0)
+        }
         if ProcessInfo.processInfo.environment["BENCH"] != nil {
             // Many steps back and forth, nothing else: what one step of a drag costs.
             let p0 = at(strip, 0.5, 0.3)

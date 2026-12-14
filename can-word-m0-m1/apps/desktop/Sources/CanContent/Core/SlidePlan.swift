@@ -2,7 +2,7 @@ import CCanEngine
 import AppKit
 
 /// A run of slide text with the marks Word gives it (from can_conversion::Span).
-struct SlideSpan: Codable, Equatable {
+struct SlideSpan: Codable, Hashable {
     var text: String
     var bold = false, italic = false, strike = false, underline = false, sup = false, sub = false
     /// 0xRRGGBB.
@@ -464,10 +464,8 @@ extension DemoWorkspace {
         }
         if b.role != "table", b.length > 0 {
             let indent: CGFloat = b.role == "list" ? b.size + 4 : b.role == "number" ? b.size * 1.6 + 4 : 0
-            let words = richSlideText(b.runs, size: b.size, heading: b.bold, look: slides.look)
-                .boundingRect(with: CGSize(width: max(20, b.width - indent), height: .greatestFiniteMagnitude),
-                              options: [.usesLineFragmentOrigin, .usesFontLeading])
-            r.size.height = min(max(ceil(words.height) + 8, b.size * 1.3), max(20, 540 - r.minY))
+            let height = TextHeights.height(b.runs, size: b.size, heading: b.bold, look: slides.look, width: max(20, b.width - indent))
+            r.size.height = min(max(ceil(height) + 8, b.size * 1.3), max(20, 540 - r.minY))
         }
         return r
     }
@@ -1394,4 +1392,29 @@ struct PickedObject: Equatable {
     let document: UUID
     let page: Int
     let line: Int
+}
+
+/// How tall a slide's words are, in slide points, measured once for each text, look and width:
+/// every slide's boxes are asked for each time it is drawn, and setting the type is most of that.
+enum TextHeights {
+    private struct Key: Hashable {
+        let runs: [SlideSpan]
+        let size: CGFloat, width: CGFloat
+        let heading: Bool
+        let look: SlideTheme
+    }
+    nonisolated(unsafe) private static var known: [Key: CGFloat] = [:]
+    private static let lock = NSLock()
+
+    static func height(_ runs: [SlideSpan], size: CGFloat, heading: Bool, look: SlideTheme, width: CGFloat) -> CGFloat {
+        let key = Key(runs: runs, size: size, width: width, heading: heading, look: look)
+        if let h = lock.withLock({ known[key] }) { return h }
+        let h = richSlideText(runs, size: size, heading: heading, look: look)
+            .boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading]).height
+        lock.withLock {
+            if known.count > 20000 { known = [:] }
+            known[key] = h
+        }
+        return h
+    }
 }

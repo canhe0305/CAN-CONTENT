@@ -73,468 +73,364 @@ struct ChromeButton: ButtonStyle {
     }
 }
 
-/// The edge between Word and Slides while it is dragged. The panes in sight are taken as one picture,
-/// just as they are drawn: Word's bar and paper, the document strip, Slides' bar and slides. It is
-/// taken when the mouse rests on the slider or the strip, so a drag starts at once, or else when the
-/// drag starts. While the mouse moves, the pieces are moved and scaled as the panes will be (the
-/// paper and the slides scaled to their width, as they are laid out; the bars cut at the edge), in
-/// layers over the panes, and nothing is laid out or drawn again. A pane that was out of sight comes
-/// in at the width it had, moved only, and is taken as a picture once it has been drawn. Let go, the
-/// panes are laid out once at their new widths and the pictures go.
+/// The edge between Word and Slides while it is dragged, moved as Blender moves an area's edge: each
+/// part of the panes is drawn by a hosting view of its own (`PaneLayer`), and a step of the drag only
+/// moves, scales and clips those parts' layers, already drawn, on the GPU. Nothing is laid out, drawn
+/// or taken as a picture while dragging; on release the panes are laid out once at their new widths.
 @MainActor @Observable final class EdgeDrag {
+    enum Part: CaseIterable { case wordBar, wordBody, strip, slidesBar, slidesBody }
+
     /// Where the panes are, as ContentView last laid them out.
     struct Geometry: Equatable {
         /// The panes' area in the window (SwiftUI's window coordinates, origin at the top left).
         var area: CGRect = .zero
         /// The panes' width together; the strip's width; where the strip is.
         var total: CGFloat = 0, strip: CGFloat = 34, edge: CGFloat = 0
-        /// Word's width, and whether it is in sight.
-        var word: CGFloat = 0, wordShown = true
-        /// Slides' place and width, and whether they are in sight.
-        var slidesX: CGFloat = 0, slides: CGFloat = 0, slidesShown = true
         var paged = true
         /// The slides' thumbnails at the left of the list, in Slides alone.
         var inset: CGFloat = 0
     }
 
-    /// Word's share while dragging (0 Slides alone, 1 Word alone); nil when nothing is dragged. Only
-    /// a pane without a picture follows it.
-    private(set) var share: Double?
     /// A drag is under way: set when it begins and when it ends, not at each step.
     private(set) var active = false
     /// What the document strip does when it is dragged sideways (how far; let go?; its window).
     @ObservationIgnored var moved: (CGFloat, Bool, NSWindow?) -> Void = { _, _, _ in }
     @ObservationIgnored var geometry = Geometry()
-    /// Something that changes whenever what the panes show changes (the text, the caret, the slide).
-    @ObservationIgnored var stamp: () -> Int = { 0 }
-    /// The slides' list, to draw more of it than is in sight.
-    @ObservationIgnored var slideList: (() -> AnyView)?
-    /// The whole slides pane, to draw it when it is out of sight.
-    @ObservationIgnored var slidesPane: (() -> AnyView)?
-    /// Which panes are shown as pictures now.
-    @ObservationIgnored private(set) var pictured = (word: false, slides: false)
-    @ObservationIgnored private var pictures: EdgePictures?
-    /// Taken while the mouse rests on a handle: the picture, and what it was taken of.
-    @ObservationIgnored private var ready: (shot: EdgePictures.Shot, geometry: Geometry, stamp: Int)?
-    @ObservationIgnored private var resting = 0
-    @ObservationIgnored private var steps = 0
+    /// Where the edge is while dragging, from the window's left; nil at rest.
+    @ObservationIgnored private(set) var edgeInWindow: CGFloat?
+    @ObservationIgnored private var parts: [Part: Weak] = [:]
+    /// Each part's frame in the panes' area when the drag began.
+    @ObservationIgnored private var rests: [Part: CGRect] = [:]
 
-    /// The mouse came onto the slider or the strip (or left it): once it rests there, take the
-    /// pictures, a piece at a time, so a press while they are taken waits for one piece at most.
-    func hover(_ inside: Bool, in window: NSWindow?) {
-        resting += 1
-        ready = nil
-        guard inside, let window else { return }
-        let mark = resting
-        var pieces: [(inout EdgePictures.Shot, NSView) -> Void] = []
-        let g = geometry
-        if let list = slideList { pieces.append { shot, host in EdgePictures.addSlidesBelow(&shot, g, host: host, list: list) } }
-        if let pane = slidesPane { pieces.append { shot, host in EdgePictures.addHidden(&shot, g, host: host, slidesPane: pane) } }
-        func next(_ delay: Double) {
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self, weak window] in
-                guard let self, let window, self.resting == mark, !self.active, let host = window.contentView else { return }
-                // The panes moved since (a view still settling): begin again from where they are now.
-                if self.geometry != g { self.hover(true, in: window); return }
-                if self.ready == nil {
-                    guard let shot = EdgePictures.take(g, host: host) else { return }
-                    self.ready = (shot, g, self.stamp())
-                } else if !pieces.isEmpty, var shot = self.ready?.shot {
-                    pieces.removeFirst()(&shot, host)
-                    self.ready?.shot = shot
-                } else { return }
-                next(0)
-            }
-        }
-        next(0.12)
+    final class Weak { weak var view: PaneView?; init(_ view: PaneView) { self.view = view } }
+
+    func attach(_ view: PaneView, as part: Part) { if parts[part]?.view !== view { parts[part] = Weak(view) } }
+    func part(_ part: Part) -> PaneView? { parts[part]?.view }
+
+    /// Word's width for a share, as `FormSlider.commit` and ContentView will lay it out.
+    static func edge(_ share: Double, _ g: Geometry) -> CGFloat {
+        (share >= 1 ? g.total : share <= 0 ? 0 : min(max(312, g.total * CGFloat(share)), g.total - 326)).rounded()
+    }
+
+    /// The slides' width in a pane of `width` (as SlideList lays them out at zoom 1).
+    static func slideWidth(_ width: CGFloat, inset: CGFloat) -> CGFloat {
+        max(200, min(1040, max(240, width - inset - 40)))
     }
 
     func show(_ share: Double, in window: NSWindow?) {
-        if !active, let window, let host = window.contentView {
-            let fresh = ready.flatMap { $0.geometry == geometry && $0.stamp == stamp() ? $0.shot : nil }
-            ready = nil
-            if let shot = fresh ?? EdgePictures.take(geometry, host: host) {
-                let pictures = EdgePictures(geometry: geometry, shot: shot, host: host)
-                pictured = (pictures.word != nil, pictures.slides != nil)
-                self.pictures = pictures
+        let g = geometry
+        guard let window, let content = window.contentView else { return }
+        if !active {
+            rests = [:]
+            for part in Part.allCases {
+                guard let view = self.part(part), view.window === window else { continue }
+                let r = view.convert(view.bounds, to: nil)
+                rests[part] = CGRect(x: r.minX - g.area.minX, y: content.bounds.height - r.maxY - g.area.minY, width: r.width, height: r.height)
             }
-            steps = 0
             active = true
         }
-        steps += 1
-        if let pictures {
-            // A pane that came into sight is taken as a picture once it has been drawn.
-            if steps >= 2, !pictured.slides, let host = window?.contentView { pictured.slides = pictures.takeSlides(host: host) }
-            if steps >= 2, !pictured.word, let host = window?.contentView { pictured.word = pictures.takeWord(host: host) }
-            pictures.place(share: share)
-        }
-        // Only a pane without a picture follows the edge.
-        if pictures == nil || !(pictured.word && pictured.slides), self.share != share { self.share = share }
-    }
-
-    func finish() {
-        if share != nil { share = nil }
-        if active { active = false }
-        pictured = (false, false)
-        guard let pictures else { return }
-        self.pictures = nil
-        // After the panes are laid out and drawn at their new widths, so nothing blinks.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { pictures.removeFromSuperview() }
-    }
-}
-
-/// The panes as pictures, in layers over them: Word's bar and paper, the document strip, Slides' bar
-/// and slides. Moved and scaled as the edge moves; never laid out or drawn again. It lets the mouse
-/// through.
-final class EdgePictures: NSView {
-    final class Pane {
-        let clip = CALayer(), ground = CALayer(), bar = CALayer(), body = CALayer()
-        /// More of the paper, below what was in sight: it comes into view as the paper gets smaller.
-        let more = CALayer()
-        var moreHeight: CGFloat = 0
-        /// Where `more` starts across the pane (after the slides' thumbnails, in Slides alone).
-        var moreX: CGFloat = 0
-        /// The width the pane was laid out at, and how much of it, from its left, is in the picture.
-        let laidOut: CGFloat, shown: CGFloat
-        init(laidOut: CGFloat, shown: CGFloat) { self.laidOut = laidOut; self.shown = shown }
-    }
-    let geometry: EdgeDrag.Geometry
-    private(set) var word: Pane?, slides: Pane?
-    private let strip = CALayer()
-    private let scale: CGFloat
-    /// Where the edge is now, in the window's coordinates (for checks).
-    private(set) var edgeInWindow: CGFloat = 0
-    private var edge: CGFloat = 0
-    private static let bar: CGFloat = 32
-
-    /// The panes' area as it is drawn now, and the paper below what is in sight.
-    struct Shot {
-        let image: CGImage
-        let more: CGImage?
-        /// How tall `more` is, in the window's points.
-        let moreHeight: CGFloat
-        /// The slides below those in sight (only when there was time: the mouse resting on a handle).
-        var slides: CGImage? = nil
-        var slidesHeight: CGFloat = 0
-        /// A pane out of sight, drawn on its own: the whole slides pane (bar, slides and more below),
-        /// or Word's paper (no bar).
-        var hiddenSlides: CGImage? = nil
-        var hiddenSlidesHeight: CGFloat = 0
-        var hiddenWord: CGImage? = nil
-    }
-
-    /// The panes' area as it is drawn now, and the paper below what is in sight.
-    static func take(_ g: EdgeDrag.Geometry, host: NSView) -> Shot? {
-        guard let image = take(NSRect(origin: .zero, size: g.area.size), g, host: host) else { return nil }
-        let (more, height) = g.wordShown ? paperBelow(g, host: host) : (nil, 0)
-        return Shot(image: image, more: more, moreHeight: height)
-    }
-
-    /// The slides below those in sight: drawn in a list of their own, as wide and scrolled as far as
-    /// the one in the pane, only taller.
-    static func addSlidesBelow(_ shot: inout Shot, _ g: EdgeDrag.Geometry, host: NSView, list: () -> AnyView) {
-        guard g.slidesShown else { return }
-        (shot.slides, shot.slidesHeight) = slidesBelow(g, host: host, list: list)
-    }
-
-    /// A pane out of sight, drawn on its own: Slides when Word is alone, Word's paper when Slides are.
-    static func addHidden(_ shot: inout Shot, _ g: EdgeDrag.Geometry, host: NSView, slidesPane: () -> AnyView) {
-        if !g.slidesShown {
-            // The slides pane as wide as it is laid out, and taller.
-            let h = g.area.height
-            let least = slideWidth(326, inset: 0) / slideWidth(g.total, inset: 0)
-            let extra = min(h * (1 / least - 1), h * 2.5).rounded(.up)
-            let real = scrollers(host).filter { host.convert($0.bounds, from: $0).minX >= host.bounds.maxX - 1 }.max { $0.frame.height < $1.frame.height }
-            shot.hiddenSlides = offscreen(slidesPane(), size: NSSize(width: g.total, height: h + extra),
-                                          scrolledTo: real?.contentView.bounds.origin, rect: NSRect(x: 0, y: 0, width: g.total, height: h + extra))
-            shot.hiddenSlidesHeight = extra
-        }
-        if !g.wordShown, let scroll = allViews(host).first(where: { $0 is PageScroll }) as? PageScroll,
-           let rep = scroll.bitmapImageRepForCachingDisplay(in: scroll.bounds) {
-            // Word's paper, as it is laid out under the slides.
-            scroll.cacheDisplay(in: scroll.bounds, to: rep)
-            shot.hiddenWord = rep.cgImage
-        }
-    }
-
-    private static func scrollers(_ host: NSView) -> [NSScrollView] {
-        allViews(host).compactMap { $0 as? NSScrollView }.filter { !($0.documentView is NSTextView) && $0.frame.height > 100 }
-    }
-
-    /// `view` drawn on its own, at `size`, its scrolling list scrolled to `origin`: the part in `rect`.
-    private static func offscreen(_ view: AnyView, size: NSSize, scrolledTo origin: NSPoint?, rect: NSRect) -> CGImage? {
-        let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -30000, y: -30000), size: size), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        let hosting = NSHostingView(rootView: view.preferredColorScheme(.light))
-        hosting.frame = NSRect(origin: .zero, size: size)
-        window.contentView = hosting
-        defer { window.contentView = nil; window.close() }
-        hosting.layoutSubtreeIfNeeded()
-        if let origin, let scroll = scrollers(hosting).max(by: { $0.frame.height < $1.frame.height }) {
-            scroll.contentView.scroll(to: origin)
-            scroll.reflectScrolledClipView(scroll.contentView)
-            hosting.needsLayout = true
-            hosting.layoutSubtreeIfNeeded()
-        }
-        let r = hosting.isFlipped ? rect : NSRect(x: rect.minX, y: size.height - rect.maxY, width: rect.width, height: rect.height)
-        guard let rep = hosting.bitmapImageRepForCachingDisplay(in: r) else { return nil }
-        hosting.cacheDisplay(in: r, to: rep)
-        return rep.cgImage
-    }
-
-    /// The slides' width at a pane's width (as `SlideList` lays them out).
-    static func slideWidth(_ width: CGFloat, inset: CGFloat) -> CGFloat {
-        let zoom = UserDefaults.standard.object(forKey: "CANSlidesZoom") as? Double ?? 1
-        return max(200, min(1040, max(240, width - inset - 40)) * zoom)
-    }
-
-    private static func slidesBelow(_ g: EdgeDrag.Geometry, host: NSView, list: () -> AnyView) -> (CGImage?, CGFloat) {
-        // The pane's own list: the tallest scrolling view in the slides' part of the area.
-        let part = NSRect(x: g.area.minX + g.slidesX, y: g.area.minY + 32, width: g.slides, height: g.area.height - 32)
-        let inHost = host.isFlipped ? part : NSRect(x: part.minX, y: host.bounds.height - part.maxY, width: part.width, height: part.height)
-        guard let real = scrollers(host).filter({ host.convert($0.bounds, from: $0).intersects(inHost) })
-                .max(by: { $0.frame.height < $1.frame.height }) else { return (nil, 0) }
-        let shown = real.contentView.bounds
-        let least = slideWidth(326, inset: g.inset) / slideWidth(g.slides, inset: g.inset)
-        guard least < 1, shown.height > 1 else { return (nil, 0) }
-        let extra = min(shown.height * (1 / least - 1), shown.height * 2.5).rounded(.up)
-        let size = NSSize(width: real.frame.width, height: shown.height + extra)
-        let image = offscreen(list(), size: size, scrolledTo: shown.origin, rect: NSRect(x: 0, y: shown.height, width: size.width, height: extra))
-        return (image, extra)
-    }
-
-    /// The paper below what is in sight, as far as it can come into view in this drag: the pages get
-    /// smaller as Word narrows, down to its narrowest width.
-    private static func paperBelow(_ g: EdgeDrag.Geometry, host: NSView) -> (CGImage?, CGFloat) {
-        guard g.paged, let scroll = allViews(host).first(where: { $0 is PageScroll }) as? PageScroll,
-              let paper = scroll.documentView else { return (nil, 0) }
-        let shown = scroll.contentView.documentVisibleRect
-        let least = PageScroll.fit(width: 312) / PageScroll.fit(width: g.word)
-        guard least < 1, shown.height > 1 else { return (nil, 0) }
-        let below = NSRect(x: shown.minX, y: shown.maxY, width: shown.width, height: min(shown.height * (1 / least - 1), shown.height * 2.5))
-        guard let rep = paper.bitmapImageRepForCachingDisplay(in: below) else { return (nil, 0) }
-        paper.cacheDisplay(in: below, to: rep)
-        return (rep.cgImage, below.height * scroll.magnification)
-    }
-
-    private static func allViews(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(allViews) }
-
-    /// Part of the panes' area (in its own points) as it is drawn now.
-    private static func take(_ rect: NSRect, _ g: EdgeDrag.Geometry, host: NSView) -> CGImage? {
-        let r = rect.offsetBy(dx: g.area.minX, dy: g.area.minY)
-        let inHost = host.isFlipped ? r : NSRect(x: r.minX, y: host.bounds.height - r.maxY, width: r.width, height: r.height)
-        guard rect.width >= 1, rect.height >= 1, let rep = host.bitmapImageRepForCachingDisplay(in: inHost) else { return nil }
-        host.cacheDisplay(in: inHost, to: rep)
-        return rep.cgImage
-    }
-
-    init(geometry g: EdgeDrag.Geometry, shot: EdgePictures.Shot, host: NSView) {
-        let image = shot.image
-        geometry = g
-        scale = CGFloat(image.width) / max(1, g.area.width)
-        let area = host.isFlipped ? g.area : NSRect(x: g.area.minX, y: host.bounds.height - g.area.maxY, width: g.area.width, height: g.area.height)
-        super.init(frame: host.convert(area, to: host.superview))
-        wantsLayer = true
-        // The strip on top; the panes go in below it.
-        layer?.addSublayer(strip)
-        edge = g.edge
-        if g.wordShown {
-            let p = pane(image, x: 0, laidOut: g.word, shown: g.word, ground: ThemeStore.shared.palette.wordGroundNS)
-            if let more = shot.more {
-                p.more.contents = more
-                p.more.contentsScale = scale
-                p.more.anchorPoint = .zero
-                p.more.contentsGravity = .resize
-                p.moreHeight = shot.moreHeight
-                p.clip.addSublayer(p.more)
-            }
-            word = p
-        }
-        if g.slidesShown {
-            let p = pane(image, x: g.slidesX, laidOut: g.slides, shown: g.slides, ground: ThemeStore.shared.palette.slidesGroundNS)
-            if let more = shot.slides {
-                p.more.contents = more
-                p.more.contentsScale = scale
-                p.more.anchorPoint = .zero
-                p.more.contentsGravity = .resize
-                p.moreHeight = shot.slidesHeight
-                p.moreX = g.inset
-                p.clip.addSublayer(p.more)
-            }
-            slides = p
-        }
-        if !g.slidesShown, let whole = shot.hiddenSlides {
-            // Slides out of sight: their own picture, laid out at the whole width.
-            let p = paneFrom(whole, laidOut: g.total, ground: ThemeStore.shared.palette.slidesGroundNS, cover: slidesCover)
-            if let more = whole.cropping(to: CGRect(x: 0, y: g.area.height * scale, width: CGFloat(whole.width), height: shot.hiddenSlidesHeight * scale).integral) {
-                p.more.contents = more
-                p.more.contentsScale = scale
-                p.more.anchorPoint = .zero
-                p.more.contentsGravity = .resize
-                p.moreHeight = shot.hiddenSlidesHeight
-                p.clip.addSublayer(p.more)
-            }
-            slides = p
-        }
-        if !g.wordShown, let paper = shot.hiddenWord {
-            // Word out of sight: its paper as laid out under the slides; its bar, a plain plane.
-            let p = Pane(laidOut: g.word, shown: g.word)
-            p.clip.masksToBounds = true
-            p.clip.backgroundColor = ThemeStore.shared.palette.wordGroundNS.cgColor
-            p.ground.backgroundColor = ThemeStore.shared.palette.planeNS.cgColor
-            p.ground.anchorPoint = .zero
-            p.clip.addSublayer(p.ground)
-            p.body.contents = paper
-            p.body.contentsScale = scale
-            p.body.anchorPoint = .zero
-            p.body.contentsGravity = .resize
-            p.clip.addSublayer(p.body)
-            layer?.insertSublayer(p.clip, at: 0)
-            word = p
-        }
-        strip.contents = crop(image, NSRect(x: g.edge, y: 0, width: g.strip, height: g.area.height))
-        strip.contentsScale = scale
-        host.superview?.addSubview(self, positioned: .above, relativeTo: nil)
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-    override var isFlipped: Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    private func crop(_ image: CGImage, _ rect: NSRect) -> CGImage? {
-        image.cropping(to: CGRect(x: rect.minX * scale, y: rect.minY * scale, width: rect.width * scale, height: rect.height * scale).integral)
-    }
-
-    /// A pane from the picture: its bar and its body, cut at `x` in the panes' area.
-    private func pane(_ image: CGImage, x: CGFloat, laidOut: CGFloat, shown: CGFloat, ground: NSColor) -> Pane {
-        let p = Pane(laidOut: laidOut, shown: shown)
-        let h = geometry.area.height, bar = Self.bar
-        p.clip.masksToBounds = true
-        p.clip.backgroundColor = ground.cgColor
-        p.ground.backgroundColor = ThemeStore.shared.palette.planeNS.cgColor
-        p.ground.anchorPoint = .zero
-        p.clip.addSublayer(p.ground)
-        for (layer, rect) in [(p.bar, NSRect(x: x, y: 0, width: shown, height: bar)), (p.body, NSRect(x: x, y: bar, width: shown, height: h - bar))] {
-            layer.contents = crop(image, rect)
-            layer.contentsScale = scale
-            layer.anchorPoint = .zero
-            layer.contentsGravity = .resize
-            layer.bounds = CGRect(origin: .zero, size: rect.size)
-            p.clip.addSublayer(layer)
-        }
-        layer?.insertSublayer(p.clip, at: 0)
-        return p
-    }
-
-    /// Slides out of sight when the drag began: drawn under the cover at the width they were laid out
-    /// at (`LiveEdge`), and taken whole. Whether they could be.
-    func takeSlides(host: NSView) -> Bool {
-        let w = geometry.total
-        guard w >= 1, let image = Self.take(NSRect(x: geometry.strip, y: 0, width: w, height: bounds.height), geometry, host: host) else { return false }
-        slides = paneFrom(image, laidOut: w, ground: ThemeStore.shared.palette.slidesGroundNS, cover: slidesCover)
-        return true
-    }
-
-    /// Word, out of sight when the drag began: drawn under the cover at its width, and taken whole.
-    func takeWord(host: NSView) -> Bool {
-        let w = geometry.word
-        guard w >= 1, let image = Self.take(NSRect(x: 0, y: 0, width: w, height: bounds.height), geometry, host: host) else { return false }
-        word = paneFrom(image, laidOut: w, ground: ThemeStore.shared.palette.wordGroundNS, cover: wordCover)
-        return true
-    }
-
-    /// A pane from a picture of it alone.
-    private func paneFrom(_ image: CGImage, laidOut: CGFloat, ground: NSColor, cover: CALayer) -> Pane {
-        let shown = laidOut
-        let p = Pane(laidOut: laidOut, shown: shown)
-        let h = bounds.height, bar = Self.bar
-        p.clip.masksToBounds = true
-        p.clip.backgroundColor = ground.cgColor
-        p.ground.backgroundColor = ThemeStore.shared.palette.planeNS.cgColor
-        p.ground.anchorPoint = .zero
-        p.clip.addSublayer(p.ground)
-        for (layer, rect) in [(p.bar, NSRect(x: 0, y: 0, width: shown, height: bar)), (p.body, NSRect(x: 0, y: bar, width: shown, height: h - bar))] {
-            layer.contents = image.cropping(to: CGRect(x: rect.minX * scale, y: rect.minY * scale, width: rect.width * scale, height: rect.height * scale).integral)
-            layer.contentsScale = scale
-            layer.anchorPoint = .zero
-            layer.contentsGravity = .resize
-            layer.bounds = CGRect(origin: .zero, size: rect.size)
-            p.clip.addSublayer(layer)
-        }
-        layer?.insertSublayer(p.clip, below: strip)
-        cover.removeFromSuperlayer()
-        return p
-    }
-
-    /// Over a pane not yet taken: its ground and its bar, so the pane being drawn below is not seen.
-    private lazy var wordCover = cover(ThemeStore.shared.palette.wordGroundNS)
-    private lazy var slidesCover = cover(ThemeStore.shared.palette.slidesGroundNS)
-    private func cover(_ ground: NSColor) -> CALayer {
-        let c = CALayer(), bar = CALayer()
-        c.backgroundColor = ground.cgColor
-        c.masksToBounds = true
-        bar.backgroundColor = ThemeStore.shared.palette.planeNS.cgColor
-        bar.frame = CGRect(x: 0, y: 0, width: 4000, height: Self.bar)
-        c.addSublayer(bar)
-        layer?.insertSublayer(c, below: strip)
-        return c
-    }
-
-    /// The paper's scale at a pane's width (as `PageScroll` fits it), or 1 when not paged.
-    private func paperScale(_ width: CGFloat) -> CGFloat { geometry.paged ? PageScroll.fit(width: width) : 1 }
-    private func slideWidth(_ width: CGFloat) -> CGFloat { Self.slideWidth(width, inset: geometry.inset) }
-
-    func place(share: Double) {
-        let g = geometry, h = bounds.height, bar = Self.bar
-        let total = g.total
-        edge = (share >= 1 ? total : share <= 0 ? 0 : min(max(312, total * CGFloat(share)), total - 326)).rounded()
-        edgeInWindow = frame.minX + edge
+        let edge = Self.edge(share, g)
+        edgeInWindow = g.area.minX + edge
+        let full = g.area.width, high = g.area.height
+        let left = edge + g.strip, right = max(0, full - left)
+        let palette = ThemeStore.shared.palette
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        if word == nil { wordCover.frame = CGRect(x: 0, y: 0, width: edge, height: h) }
-        if slides == nil { slidesCover.frame = CGRect(x: edge + g.strip, y: 0, width: max(0, bounds.width - edge - g.strip), height: h) }
-        if let p = word {
-            let w = edge
-            p.clip.frame = CGRect(x: 0, y: 0, width: w, height: h)
-            p.ground.bounds = CGRect(x: 0, y: 0, width: w, height: bar)
-            p.bar.position = .zero
-            // Pages scale with the pane and stay in its middle; a continuous column keeps its size.
-            let k = g.paged ? paperScale(w) / paperScale(p.laidOut) : 1
-            p.body.bounds = CGRect(x: 0, y: 0, width: p.shown * k, height: (h - bar) * k)
-            p.body.position = CGPoint(x: g.paged ? (w - p.laidOut * k) / 2 : 0, y: bar)
-            p.more.bounds = CGRect(x: 0, y: 0, width: p.shown * k, height: p.moreHeight * k)
-            p.more.position = CGPoint(x: p.body.position.x, y: bar + (h - bar) * k)
+        for (part, r) in rests {
+            guard let view = self.part(part) else { continue }
+            // In the part's own coordinates: where it may be seen, and how it is moved and scaled.
+            let below = high - r.minY
+            switch part {
+            case .wordBar:
+                view.present(k: 1, tx: 0, visible: CGRect(x: -r.minX, y: -r.minY, width: edge, height: high),
+                             ground: palette.planeNS.cgColor, groundHeight: r.height)
+            case .wordBody:
+                let k = g.paged && r.width > 0 ? PageScroll.fit(width: edge) / PageScroll.fit(width: r.width) : 1
+                // Pages scale with the pane and stay in its middle; a continuous column keeps its size.
+                let tx = g.paged ? edge / 2 - r.minX - r.width / 2 * k : 0
+                view.present(k: k, tx: tx, visible: CGRect(x: -r.minX, y: -r.minY, width: edge, height: high),
+                             ground: palette.wordGroundNS.cgColor, groundHeight: below, still: true)
+                // Smaller, the pane shows the pages below: drawn as they come into sight.
+                if k < 1 && edge > 1 { view.paperBelow(min(below, r.height) / k - r.height) }
+            case .strip:
+                view.present(k: 1, tx: edge - r.minX, visible: nil, ground: nil, groundHeight: 0)
+            case .slidesBar:
+                view.present(k: 1, tx: left - r.minX, visible: CGRect(x: left - r.minX, y: -r.minY, width: right, height: high),
+                             ground: palette.planeNS.cgColor, groundHeight: r.height)
+            case .slidesBody:
+                // The slides scale with their width, and stay in the middle of the pane.
+                let k = Self.slideWidth(right, inset: g.inset) / Self.slideWidth(r.width, inset: g.inset)
+                let tx = left - r.minX + right / 2 - r.width / 2 * k
+                view.present(k: k, tx: tx, visible: CGRect(x: left - r.minX, y: -r.minY, width: right, height: high),
+                             ground: palette.slidesGroundNS.cgColor, groundHeight: below, still: true)
+            }
         }
-        strip.frame = CGRect(x: edge, y: 0, width: g.strip, height: h)
-        if let p = slides {
-            let x = edge + g.strip, w = max(0, bounds.width - x)
-            p.clip.frame = CGRect(x: x, y: 0, width: w, height: h)
-            p.ground.bounds = CGRect(x: 0, y: 0, width: w, height: bar)
-            p.bar.position = .zero
-            // The slides scale with their width, and stay in the middle of the pane.
-            let k = slideWidth(w) / slideWidth(p.laidOut)
-            p.body.bounds = CGRect(x: 0, y: 0, width: p.shown * k, height: (h - bar) * k)
-            p.body.position = CGPoint(x: (w - p.laidOut * k) / 2, y: bar)
-            p.more.bounds = CGRect(x: 0, y: 0, width: (p.shown - p.moreX) * k, height: p.moreHeight * k)
-            p.more.position = CGPoint(x: p.body.position.x + p.moreX * k, y: bar + (h - bar) * k)
-        }
+        CATransaction.commit()
+    }
+
+    /// The drag ended: `commit` lays the panes out at their new widths, at once, and the parts are put
+    /// back as they are laid out, in the same frame, so nothing is shown twice or blinks.
+    func finish(_ commit: () -> Void = {}) {
+        let was = active
+        commit()
+        guard was else { return }
+        active = false
+        edgeInWindow = nil
+        let views = rests.keys.compactMap { part($0) }
+        rests = [:]
+        let window = views.first?.window
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        window?.contentView?.layoutSubtreeIfNeeded()
+        for view in views { view.rest() }
+        window?.contentView?.layoutSubtreeIfNeeded()
         CATransaction.commit()
     }
 }
 
-/// The view under the slider or the strip: tells when the mouse comes onto it and leaves, so the
-/// panes can be taken as a picture before a drag starts.
-class EdgeHandle: NSView {
-    var hover: ((Bool, NSWindow?) -> Void)?
-    private var watch: NSTrackingArea?
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let watch { removeTrackingArea(watch) }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
-        addTrackingArea(area)
-        watch = area
+/// A part of the panes drawn by a hosting view of its own, so its drawn layers can be moved and
+/// scaled while the edge between Word and Slides is dragged (`EdgeDrag`).
+struct PaneLayer<Content: View>: NSViewRepresentable {
+    let drag: EdgeDrag
+    let part: EdgeDrag.Part
+    /// How much is laid out and drawn below the part, out of sight, as a share of its height
+    /// (`belowFold`): what shows below it while it is made smaller by a drag.
+    let fold: CGFloat
+    let content: Content
+
+    init(_ drag: EdgeDrag, _ part: EdgeDrag.Part, fold: CGFloat = 0, @ViewBuilder content: () -> Content) {
+        self.drag = drag
+        self.part = part
+        self.fold = fold
+        self.content = content()
     }
-    override func mouseEntered(with event: NSEvent) { hover?(true, window) }
-    override func mouseExited(with event: NSEvent) { hover?(false, window) }
+
+    private var root: AnyView { AnyView(content.foregroundStyle(ink).tint(signal).environment(\.belowFold, fold)) }
+
+    func makeNSView(context: Context) -> PaneView {
+        let view = PaneView(root: root)
+        view.fold = fold
+        drag.attach(view, as: part)
+        return view
+    }
+
+    func updateNSView(_ view: PaneView, context: Context) {
+        view.host.rootView = root
+        view.fold = fold
+        drag.attach(view, as: part)
+    }
+}
+
+private struct BelowFold: EnvironmentKey { static let defaultValue: CGFloat = 0 }
+
+extension EnvironmentValues {
+    /// The share of a part's height laid out below it, out of sight (`PaneLayer.fold`): a scroll
+    /// view in it keeps its content and indicators above that.
+    var belowFold: CGFloat {
+        get { self[BelowFold.self] }
+        set { self[BelowFold.self] = newValue }
+    }
+}
+
+/// The view under a `PaneLayer`: its hosting view, and, while dragging, how its layers are shown.
+final class PaneView: NSView {
+    let host: NSHostingView<AnyView>
+    private let mask = CALayer(), ground = CALayer()
+    /// While a scaled part is dragged: a copy of its layers, sharing what they have drawn (`Still`).
+    private var stage: CALayer?
+    /// Shown moved or scaled now (a drag of the edge), and how far it is moved.
+    private(set) var presenting = false
+    private(set) var shift: CGFloat = 0
+    /// Laid out below the part, out of sight, as a share of its height (`PaneLayer.fold`).
+    var fold: CGFloat = 0 {
+        didSet { if fold != oldValue { needsLayout = true } }
+    }
+    /// At rest, what is below the fold is hidden by this mask, not clipped: AppKit draws only what
+    /// no view clips away.
+    private let restMask = CALayer()
+    private var seen: CGFloat { (bounds.height / (1 + fold)).rounded() }
+
+    init(root: AnyView) {
+        host = NSHostingView(rootView: root)
+        super.init(frame: .zero)
+        wantsLayer = true
+        clipsToBounds = false
+        host.sizingOptions = []
+        addSubview(host)
+        mask.backgroundColor = NSColor.black.cgColor
+        restMask.backgroundColor = NSColor.black.cgColor
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+    override var isFlipped: Bool { true }
+
+    override func layout() {
+        super.layout()
+        host.frame = bounds
+        guard let layer, !presenting else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        restMask.frame = CGRect(x: -4000, y: 0, width: bounds.width + 8000, height: seen)
+        layer.mask = fold > 0 ? restMask : nil
+        CATransaction.commit()
+    }
+
+    /// Below the fold is out of sight, and takes no clicks.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let p = convert(point, from: superview)
+        return fold > 0 && p.y > seen ? nil : super.hitTest(point)
+    }
+
+    /// Moves and scales what is drawn: a point x, y of the part is shown at tx + k·x, k·y. Only
+    /// `visible` is seen (in the part's coordinates; nil: all of it), over `ground` down to
+    /// `groundHeight` where the part does not reach. AppKit draws its views again whenever their
+    /// scale changes, so a part that is scaled (`still`) is shown as a copy of its layers, which
+    /// share what was drawn and are never drawn again; one that is only moved is moved as it is.
+    func present(k: CGFloat, tx: CGFloat, visible: CGRect?, ground colour: CGColor?, groundHeight: CGFloat, still: Bool = false) {
+        guard let layer else { return }
+        presenting = true
+        shift = tx
+        var target = layer
+        if still, let hostLayer = host.layer {
+            if stage == nil {
+                let stage = CALayer()
+                stage.anchorPoint = .zero
+                stage.frame = hostLayer.frame.union(layer.bounds)
+                stage.addSublayer(Still.copy(hostLayer))
+                layer.mask = nil
+                layer.addSublayer(stage)
+                hostLayer.opacity = 0
+                self.stage = stage
+            }
+            target = stage ?? layer
+        }
+        var t = CATransform3DMakeTranslation(tx, 0, 0)
+        t = CATransform3DScale(t, k, k, 1)
+        target.sublayerTransform = t
+        // The mask and the ground are drawn through the same transform: placed where they land.
+        func back(_ r: CGRect) -> CGRect { CGRect(x: (r.minX - tx) / k, y: r.minY / k, width: r.width / k, height: r.height / k) }
+        if let visible {
+            mask.frame = back(visible)
+            if target.mask !== mask { target.mask = mask }
+        }
+        if let colour, let visible {
+            ground.backgroundColor = colour
+            ground.frame = back(CGRect(x: visible.minX, y: 0, width: visible.width, height: groundHeight))
+            if ground.superlayer !== target { target.insertSublayer(ground, at: 0) }
+        }
+    }
+
+    /// The paper below what is in sight, in the part's points, drawn so far this drag.
+    private var belowDrawn: CGFloat = 0
+    static let paperStrip: CGFloat = 180
+
+    /// Draws Word's paper below what is in sight, down to `height` below the part, one strip per
+    /// call: AppKit draws nothing past the window, so the pages a smaller pane shows are drawn here,
+    /// a few milliseconds at a time, as they come into sight.
+    func paperBelow(_ height: CGFloat) {
+        guard let stage, belowDrawn < height,
+              let scroll = Self.views(host).first(where: { $0 is PageScroll }) as? NSScrollView,
+              let paper = scroll.documentView else { return }
+        let seen = paper.convert(scroll.contentView.bounds, from: scroll.contentView)
+        let k = max(0.01, scroll.magnification)
+        // Each strip starts a little above where the last one ends: scaled, a picture's edge blends
+        // with what is beyond it, and the overlap keeps the seam out of sight.
+        let top = seen.maxY + (belowDrawn - 3) / k
+        let tall = min(Self.paperStrip / k, paper.bounds.maxY - top)
+        guard tall >= 1 else { belowDrawn = .infinity; return }
+        // On whole pixels, so the strips meet without a seam.
+        let rect = paper.backingAlignedRect(NSRect(x: seen.minX, y: top, width: seen.width, height: tall), options: .alignAllEdgesOutward)
+        guard let rep = paper.bitmapImageRepForCachingDisplay(in: rect) else { return }
+        paper.cacheDisplay(in: rect, to: rep)
+        let piece = Still()
+        piece.contents = rep.cgImage
+        piece.contentsGravity = .resize
+        piece.frame = convert(rect, from: paper)
+        stage.addSublayer(piece)
+        belowDrawn = (rect.maxY - seen.maxY) * k
+    }
+
+    private static func views(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(views) }
+
+    /// Back as laid out.
+    func rest() {
+        guard let layer else { return }
+        presenting = false
+        shift = 0
+        layer.sublayerTransform = CATransform3DIdentity
+        layer.mask = fold > 0 ? restMask : nil
+        ground.removeFromSuperlayer()
+        belowDrawn = 0
+        if let stage {
+            stage.removeFromSuperlayer()
+            self.stage = nil
+            host.layer?.opacity = 1
+        }
+    }
+}
+
+/// A layer copied from one already drawn: the same pictures (shared, not drawn again), colours,
+/// corners, borders, clips and places, and copies of its sublayers. It is never drawn itself.
+final class Still: CALayer {
+    override func display() {}
+    override func draw(in ctx: CGContext) {}
+    override func setNeedsDisplay() {}
+    override func setNeedsDisplay(_ r: CGRect) {}
+
+    static func copy(_ l: CALayer) -> CALayer {
+        let c: CALayer
+        if let shape = l as? CAShapeLayer {
+            let s = CAShapeLayer()
+            s.path = shape.path; s.fillColor = shape.fillColor; s.fillRule = shape.fillRule
+            s.strokeColor = shape.strokeColor; s.lineWidth = shape.lineWidth; s.lineCap = shape.lineCap
+            s.lineJoin = shape.lineJoin; s.lineDashPattern = shape.lineDashPattern; s.lineDashPhase = shape.lineDashPhase
+            s.strokeStart = shape.strokeStart; s.strokeEnd = shape.strokeEnd; s.miterLimit = shape.miterLimit
+            c = s
+        } else if let gradient = l as? CAGradientLayer {
+            let g = CAGradientLayer()
+            g.colors = gradient.colors; g.locations = gradient.locations; g.type = gradient.type
+            g.startPoint = gradient.startPoint; g.endPoint = gradient.endPoint
+            c = g
+        } else {
+            c = Still()
+        }
+        c.anchorPoint = l.anchorPoint
+        c.bounds = l.bounds
+        c.position = l.position
+        c.zPosition = l.zPosition
+        c.transform = l.transform
+        c.sublayerTransform = l.sublayerTransform
+        c.isGeometryFlipped = l.isGeometryFlipped
+        c.contents = l.contents
+        c.contentsRect = l.contentsRect
+        c.contentsCenter = l.contentsCenter
+        c.contentsGravity = l.contentsGravity
+        c.contentsScale = l.contentsScale
+        c.contentsFormat = l.contentsFormat
+        c.minificationFilter = l.minificationFilter
+        c.magnificationFilter = l.magnificationFilter
+        c.backgroundColor = l.backgroundColor
+        c.cornerRadius = l.cornerRadius
+        c.cornerCurve = l.cornerCurve
+        c.maskedCorners = l.maskedCorners
+        // What a scroll view has drawn past its edge (ready for scrolling) is shown too: below a
+        // part made smaller is what comes next in it.
+        c.masksToBounds = l.masksToBounds && !(l.delegate is NSClipView)
+        c.borderWidth = l.borderWidth
+        c.borderColor = l.borderColor
+        c.opacity = l.opacity
+        c.isHidden = l.isHidden
+        c.compositingFilter = l.compositingFilter
+        c.filters = l.filters
+        c.backgroundFilters = l.backgroundFilters
+        if l.shadowOpacity > 0 {
+            c.shadowOpacity = l.shadowOpacity; c.shadowColor = l.shadowColor; c.shadowOffset = l.shadowOffset
+            c.shadowRadius = l.shadowRadius; c.shadowPath = l.shadowPath
+        }
+        if let m = l.mask { c.mask = copy(m) }
+        if let subs = l.sublayers, !subs.isEmpty { c.sublayers = subs.map(copy) }
+        return c
+    }
 }
 
 /// W────S: one slider for which form is shown and how the width is shared. At the W end only Word,
@@ -595,11 +491,10 @@ struct FormSlider: View {
                 .overlay {
                     SliderMouse(moved: { place, done, window in
                                     let share = Self.settle(1 - min(1, max(0, place)))
-                                    if done { Self.commit(share, layout: &layout, split: &split); drag.finish() }
+                                    if done { drag.finish { Self.commit(share, layout: &layout, split: &split) } }
                                     else { drag.show(share, in: window) }
                                 },
-                                twice: { drag.finish(); layout = .both; split = 0.5 },
-                                hover: { inside, window in drag.hover(inside, in: window) })
+                                twice: { drag.finish { layout = .both; split = 0.5 } })
                 }
             }
             .frame(width: Self.track, height: 22)
@@ -712,8 +607,7 @@ struct Spectrum: View, Equatable {
             .overlay { StripCaret(model: model, total: total) }
             .background(ink)
             // AppKit takes the clicks, so the first one counts even when the window is in the background.
-            .overlay { StripClicks(pressed: { y, height in jump(y, height: height, total: total, blocks: blocks.map(\.1)) }, moved: { [drag] dx, done, window in drag.moved(dx, done, window) },
-                                         hover: { [drag] inside, window in drag.hover(inside, in: window) }) }
+            .overlay { StripClicks(pressed: { y, height in jump(y, height: height, total: total, blocks: blocks.map(\.1)) }, moved: { [drag] dx, done, window in drag.moved(dx, done, window) }) }
             .accessibilityLabel("文件全貌")
     }
 
@@ -802,10 +696,9 @@ private struct StripCaret: View {
 private struct StripClicks: NSViewRepresentable {
     let pressed: (CGFloat, CGFloat) -> Void
     let moved: (CGFloat, Bool, NSWindow?) -> Void
-    let hover: (Bool, NSWindow?) -> Void
 
     /// A click, or a drag up and down, goes to that place; a drag sideways moves the strip.
-    final class Area: EdgeHandle {
+    final class Area: NSView {
         var pressed: ((CGFloat, CGFloat) -> Void)?
         var moved: ((CGFloat, Bool, NSWindow?) -> Void)?
         private enum Drag { case undecided, jumping, moving }
@@ -851,7 +744,7 @@ private struct StripClicks: NSViewRepresentable {
         area.toolTip = "整份文件從上到下：黃線是標題，粉紅條紋是整段上了投影片，淺藍是濃縮成一句，藍色只留在 Word，綠圓是圖片，綠點只在投影片。點一下或上下拖動跳過去；左右拖動調整 Word 與 Slides 的寬度"
         return area
     }
-    func updateNSView(_ view: Area, context: Context) { view.pressed = pressed; view.moved = moved; view.hover = hover }
+    func updateNSView(_ view: Area, context: Context) { view.pressed = pressed; view.moved = moved }
 }
 
 /// The mouse on the view slider, taken here so a drag moves the knob and not the window (the slider
@@ -860,9 +753,8 @@ private struct SliderMouse: NSViewRepresentable {
     /// Where the mouse is, 0 to 1 along the track; whether it was let go; the window.
     let moved: (Double, Bool, NSWindow?) -> Void
     let twice: () -> Void
-    let hover: (Bool, NSWindow?) -> Void
 
-    final class Area: EdgeHandle {
+    final class Area: NSView {
         var moved: ((Double, Bool, NSWindow?) -> Void)?
         var twice: (() -> Void)?
         /// The knob while dragging: a layer, moved with the mouse, no SwiftUI in between.
@@ -903,7 +795,7 @@ private struct SliderMouse: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> Area { Area() }
-    func updateNSView(_ view: Area, context: Context) { view.moved = moved; view.twice = twice; view.hover = hover }
+    func updateNSView(_ view: Area, context: Context) { view.moved = moved; view.twice = twice }
 }
 
 /// A form appearing: a tag says what it became.

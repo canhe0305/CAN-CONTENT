@@ -2,22 +2,36 @@ import AppKit
 import SwiftUI
 
 struct SlidesPane: View {
+    /// The whole pane, or its bar or its slides alone (each drawn on its own while the edge beside
+    /// it is dragged: `PaneLayer`).
+    enum Part { case whole, bar, body }
     @Bindable var model: DemoWorkspace
+    var part = Part.whole
     @AppStorage("CANContentPaneLayout") private var layout = PaneLayout.both
     /// The slides' size: 1 fits the pane's width.
     @AppStorage("CANSlidesZoom") private var zoom = 1.0
 
     var body: some View {
+        switch part {
+        case .bar: bar
+        case .body: slides
+        case .whole: VStack(spacing: 0) { bar; slides }
+        }
+    }
+
+    private var bar: some View {
         let count = max(1, model.slides.pages.count)
-        let active = model.activeSlide
+        // When the pane is narrower than its commands, they scroll sideways instead of spilling
+        // under the document strip and past the window's edge.
+        return ViewThatFits(in: .horizontal) {
+            header(count)
+            ScrollView(.horizontal, showsIndicators: false) { header(count) }
+        }
+        .frame(height: 32).background(paper)
+    }
+
+    private var slides: some View {
         VStack(spacing: 0) {
-            // When the pane is narrower than its commands, they scroll sideways instead of spilling
-            // under the document strip and past the window's edge.
-            ViewThatFits(in: .horizontal) {
-                header(count)
-                ScrollView(.horizontal, showsIndicators: false) { header(count) }
-            }
-            .frame(height: 32).background(paper)
             if let warning = model.slides.warning {
                 Label(warning, systemImage: "exclamationmark.triangle").font(.caption)
                     .foregroundStyle(.orange).padding(.top, 10)
@@ -25,12 +39,12 @@ struct SlidesPane: View {
             HStack(spacing: 0) {
                 // Slides alone: the slides in order down the side, to go to, reorder, copy and remove.
                 if layout == .slides && !model.slides.pages.isEmpty {
-                    SlideStrip(model: model, active: active)
+                    SlideStrip(model: model, active: model.activeSlide)
                 }
                 SlideList(model: model)
             }
-            .background(FieldGrid(ground: slidesGround))
         }
+        .background(FieldGrid(ground: slidesGround))
     }
 
     /// The slides' size: smaller, fit the width, larger (also a pinch on the trackpad).
@@ -110,6 +124,11 @@ struct SlidesPane: View {
     }
 }
 
+/// A width read by gestures and never drawn from: changing it updates nothing.
+private final class DrawnWidth {
+    var value: CGFloat = 960
+}
+
 private struct SlideCard: View {
     @Bindable var model: DemoWorkspace
     let page: Int
@@ -120,7 +139,10 @@ private struct SlideCard: View {
     /// whose selection changes.
     let picked: Set<Int>
     @State private var hovering = false
-    @State private var width: CGFloat = 960
+    /// How wide the slide is drawn, kept for turning clicks and drags into slide points. Held in a
+    /// box, not as state, so a new width does not make the whole card again.
+    @State private var drawn = DrawnWidth()
+    private var width: CGFloat { drawn.value }
     /// Double-click edits text in place.
     @State private var editing: Int?
     @FocusState private var focused: Int?
@@ -134,7 +156,7 @@ private struct SlideCard: View {
     @State private var marquee: CGRect?
 
     private func measure(_ value: CGFloat) {
-        if abs(value - width) > 0.5 { DispatchQueue.main.async { width = value } }
+        drawn.value = value
     }
 
     @State private var prompt = ""
@@ -1062,9 +1084,12 @@ struct SlideStrip: View {
     @Bindable var model: DemoWorkspace
     let active: Int
     @State private var target: Int?
+    @Environment(\.belowFold) private var fold
 
     var body: some View {
         let count = model.slides.pages.count
+        GeometryReader { proxy in
+        let below = (proxy.size.height * fold / (1 + fold)).rounded()
         ScrollViewReader { reader in
             ScrollView {
                 // Lazy, at a fixed size: only the thumbnails in view are drawn, and none is measured.
@@ -1105,7 +1130,11 @@ struct SlideStrip: View {
                 }
                 .padding(.vertical, 14).padding(.leading, 6).padding(.trailing, 12)
             }
-            .onChange(of: active) { _, next in withAnimation { reader.scrollTo(next, anchor: .center) } }
+            .contentMargins(.bottom, below, for: .scrollContent)
+            .contentMargins(.bottom, below, for: .scrollIndicators)
+            // In the middle of what is in sight, above the fold.
+            .onChange(of: active) { _, next in withAnimation { reader.scrollTo(next, anchor: UnitPoint(x: 0.5, y: 0.5 / (1 + fold))) } }
+        }
         }
         .frame(width: Self.width)
         .background(paper.opacity(0.7))
@@ -1115,6 +1144,7 @@ struct SlideStrip: View {
 /// The slides one under another, each as wide as the pane allows (and the zoom says).
 struct SlideList: View {
     @Bindable var model: DemoWorkspace
+    @Environment(\.belowFold) private var fold
     /// The slides' size: 1 fits the pane's width.
     @AppStorage("CANSlidesZoom") private var zoom = 1.0
     @State private var pinchFrom: Double?
@@ -1126,6 +1156,8 @@ struct SlideList: View {
         let pickedLines = model.pickedLines
         GeometryReader { proxy in
             let size = proxy.size
+            // Laid out further down than is in sight (`belowFold`): the slides end above it.
+            let below = (size.height * fold / (1 + fold)).rounded()
             let fit = min(1040, max(240, size.width - 40))
             let card = max(200, fit * zoom)
             ScrollViewReader { reader in
@@ -1143,6 +1175,8 @@ struct SlideList: View {
                     .padding(.horizontal, 20).padding(.top, 44).padding(.bottom, 20)
                     .frame(minWidth: size.width)
                 }
+                .contentMargins(.bottom, below, for: .scrollContent)
+                .contentMargins(.bottom, below, for: .scrollIndicators)
                 .onChange(of: model.activeSlide) { _, next in
                     // Follow the Word caret, not a click on a slide that is already in view.
                     if model.selectionFromSlides { model.selectionFromSlides = false; return }
