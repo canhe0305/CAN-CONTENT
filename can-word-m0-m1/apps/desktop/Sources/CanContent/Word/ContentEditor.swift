@@ -11,8 +11,12 @@ struct ContentEditor: NSViewRepresentable {
     let model: DemoWorkspace
     /// The standalone Word view lays the text out on A4 pages, as CAN WORD does.
     var paged = false
-    /// Behind the Slides view: the editor waits, and catches up with text and selection when shown.
-    @AppStorage("CANContentPaneLayout") private var paneLayout = PaneLayout.both
+    /// Behind the Slides view: the editor waits, and catches up with text and selection when shown
+    /// (`PageScroll.catchUp`). Read, not watched: watched, every change of the view would compare
+    /// the whole text again in the frame the slider is let go.
+    private var behindSlides: Bool {
+        UserDefaults.standard.string(forKey: "CANContentPaneLayout") == PaneLayout.slides.rawValue
+    }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -68,7 +72,19 @@ struct ContentEditor: NSViewRepresentable {
         let coordinator = context.coordinator
         coordinator.parent = self
         view.isEditable = editable
-        if paneLayout == .slides { return }
+        if let scroll = scroll as? PageScroll, scroll.catchUp == nil {
+            scroll.catchUp = { [weak scroll, weak coordinator] in
+                guard let scroll, let coordinator else { return }
+                coordinator.parent.sync(scroll, coordinator)
+            }
+        }
+        if behindSlides { return }
+        sync(scroll, coordinator)
+    }
+
+    /// The editor brought up to the text, the page and the selection.
+    func sync(_ scroll: NSScrollView, _ coordinator: Coordinator) {
+        guard let view = scroll.documentView as? DropEditor else { return }
         if view.paged != paged { view.paged = paged }
         let changedPage = coordinator.document != document
         // Updating a SwiftUI binding must not reset an active IME composition.
@@ -181,6 +197,9 @@ struct ContentEditor: NSViewRepresentable {
 /// The editor's scroll view: in the page view the pages are scaled to fit the pane's width, so
 /// the paper and margins always show; the continuous view is at full size.
 final class PageScroll: NSScrollView {
+    /// Brings the editor up to date after it waited behind the Slides view.
+    var catchUp: (() -> Void)?
+
     override func setFrameSize(_ size: NSSize) {
         // The preview scales from the top. AppKit normally zooms about the centre.
         let top = documentVisibleRect.minY

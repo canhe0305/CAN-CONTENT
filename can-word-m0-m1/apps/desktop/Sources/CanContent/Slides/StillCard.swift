@@ -66,9 +66,11 @@ import SwiftUI
 
     /// Reads the slide from the model, and reads it again whenever what it read changes.
     func refresh() {
+        let tr = CACurrentMediaTime()
         let next = withObservationTracking { read() } onChange: { [weak self] in
             DispatchQueue.main.async { self?.refresh() }
         }
+        defer { if window != nil { SlideColumn.timing?(String(format: "REFRESH card %d %.1f", page, (CACurrentMediaTime() - tr) * 1000)) } }
         guard next.0 != content else { return }
         content = next.0
         build(next.0, next.1)

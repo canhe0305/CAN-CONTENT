@@ -123,9 +123,17 @@ final class SplitField: NSView {
         arrange()
     }
 
+    /// The Word editor waited behind the Slides view: brought up to date in its turn.
+    private var wordBehind = false
+
     private func readPreferences() {
         let defaults = UserDefaults.standard
+        let was = mode
         mode = defaults.string(forKey: "CANContentPaneLayout").flatMap(PaneLayout.init(rawValue:)) ?? .both
+        if was == .slides, mode != .slides {
+            if holding.contains(.wordBody) || parts.first(where: { $0.0 == .wordBody })?.1.presenting == true { wordBehind = true }
+            else { catchUpWord() }
+        }
         split = defaults.object(forKey: "CANContentSplit") as? Double ?? 0.48
     }
 
@@ -136,10 +144,12 @@ final class SplitField: NSView {
     private var queue: [EdgeDrag.Part] = []
     /// A part laid out and drawn last frame, under what is shown of it: put back this frame.
     private var drawn: EdgeDrag.Part?
+    /// A part laid out while hidden, to be shown (and drawn) next frame.
+    private var unveil: EdgeDrag.Part?
     private var settler: Timer?
     /// The slides, laid out a few cards a frame after their pane took its new width.
     private var cards: SlideColumn?
-    var settling: Bool { settler != nil || drawn != nil || !queue.isEmpty || cards != nil }
+    var settling: Bool { settler != nil || drawn != nil || unveil != nil || !queue.isEmpty || cards != nil }
 
     /// After a drag: each part is laid out at its new width in a frame of its own, while it is still
     /// shown as it was dragged (`PaneView.present`); a scaled part is put back a frame later, once
@@ -155,12 +165,19 @@ final class SplitField: NSView {
         thumbs.layer?.opacity = thumbs.covered ? 0 : 1
         CATransaction.commit()
         guard settler == nil, !queue.isEmpty else { return }
+        Self.first(SlideColumn.self, in: slides)?.holding = true
         let timer = Timer(timeInterval: 1.0 / 120, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.step() }
         }
         RunLoop.main.add(timer, forMode: .common)
         settler = timer
     }
+
+    private func catchUpWord() {
+        (Self.views(word).first { $0 is PageScroll } as? PageScroll)?.catchUp?()
+    }
+
+    private static func views(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(views) }
 
     /// Cheapest first: the strip is only moved; the bars are laid out as they are shown.
     private static let order: [EdgeDrag.Part] = [.strip, .wordBar, .slidesBar, .wordBody, .slidesBody]
@@ -173,9 +190,8 @@ final class SplitField: NSView {
 
     private func step() {
         if let report = Self.steps {
-            let what = queue.first.map { "\($0)" } ?? "put back"
             let t = CACurrentMediaTime()
-            step(timed: ())
+            let what = step(timed: ())
             let tf = CACurrentMediaTime()
             CATransaction.flush()
             report(what, (CACurrentMediaTime() - t) * 1000)
@@ -184,77 +200,59 @@ final class SplitField: NSView {
         step(timed: ())
     }
 
-    private func step(timed: Void) {
+    /// What it did, for measuring.
+    @discardableResult private func step(timed: Void) -> String {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer {
-            if ProcessInfo.processInfo.environment["STEP_HOSTS"] != nil, let window {
-                var hosts: [NSView] = []
-                func walk(_ v: NSView) { if String(describing: type(of: v)).contains("Hosting") { hosts.append(v) }; v.subviews.forEach(walk) }
-                walk(window.contentView!.superview!)
-                for h in hosts.reversed() where h.needsLayout {
-                    let t0 = CACurrentMediaTime()
-                    h.layoutSubtreeIfNeeded()
-                    Self.steps?("  host \(String(describing: type(of: h)).prefix(30)) \(Int(h.frame.width))x\(Int(h.frame.height))", (CACurrentMediaTime() - t0) * 1000)
-                }
-                func layers(_ l: CALayer, _ d: Int) {
-                    if l.needsDisplay() {
-                        let t0 = CACurrentMediaTime()
-                        l.displayIfNeeded()
-                        let ms = (CACurrentMediaTime() - t0) * 1000
-                        if ms > 0.2 { Self.steps?("  layer \(type(of: l)) \((l.delegate as AnyObject?).map { "\(type(of: $0))" } ?? "-") \(Int(l.bounds.width))x\(Int(l.bounds.height)) async \(l.drawsAsynchronously)", ms) }
-                    }
-                    l.sublayers?.forEach { layers($0, d + 1) }
-                }
-                var t1 = CACurrentMediaTime()
-                window.layoutIfNeeded()
-                Self.steps?("  window layout", (CACurrentMediaTime() - t1) * 1000)
-                t1 = CACurrentMediaTime()
-                window.displayIfNeeded()
-                Self.steps?("  display", (CACurrentMediaTime() - t1) * 1000)
-                if let root = window.contentView?.superview?.layer { layers(root, 0) }
-                t1 = CACurrentMediaTime()
-                window.layoutIfNeeded()
-                Self.steps?("  window layout", (CACurrentMediaTime() - t1) * 1000)
-                t1 = CACurrentMediaTime()
-                window.displayIfNeeded()
-                Self.steps?("  display", (CACurrentMediaTime() - t1) * 1000)
-            }
             let t = CACurrentMediaTime()
             CATransaction.commit()
             Self.steps?("  commit", (CACurrentMediaTime() - t) * 1000)
         }
-        if let part = drawn { view(part).rest(); drawn = nil }
+        var did = ""
+        if let part = drawn { view(part).rest(); drawn = nil; did = "put back \(part) · " }
+        // Laid out last frame while hidden: shown, and so drawn, this frame; put back the next.
+        if let part = unveil {
+            view(part).host.isHidden = false
+            unveil = nil
+            drawn = part
+            return did + "draw \(part)"
+        }
         if let column = cards {
             column.settleSome(within: Self.budget)
-            guard column.settled else { return }
+            guard column.settled else { return did + "cards" }
             column.deferring = false
             cards = nil
             view(.slidesBody).displayIfNeeded()
             drawn = .slidesBody
-            return
+            return did + "cards, last"
         }
         guard !queue.isEmpty else {
             settler?.invalidate()
             settler = nil
-            return
+            Self.first(SlideColumn.self, in: slides)?.holding = false
+            return did + "done"
         }
         let part = queue.removeFirst()
         holding.remove(part)
         let view = view(part)
+        // Word's page is laid out in one frame and drawn in the next: hidden, it is neither drawn
+        // nor are its tracking areas worked out again, which with the layout is more than a frame.
+        // What is seen meanwhile is the part as dragged (`PaneView.present`).
+        let split = part == .wordBody
+        if split { view.host.isHidden = true }
         if let root = pending.removeValue(forKey: part) { view.host.rootView = root }
+        if part == .wordBody, wordBehind { wordBehind = false; catchUpWord() }
         let column = part == .slidesBody ? Self.first(SlideColumn.self, in: view) : nil
         column?.deferring = true
-        var tp = CACurrentMediaTime()
         arrange()
-        Self.steps?("  arrange", (CACurrentMediaTime() - tp) * 1000)
-        tp = CACurrentMediaTime()
         view.layoutSubtreeIfNeeded()
-        Self.steps?("  layout", (CACurrentMediaTime() - tp) * 1000)
-        if let column, !column.settled { cards = column; return }
+        if split { unveil = part; return did + "lay \(part)" }
+        if let column, !column.settled { cards = column; return did + "lay \(part)" }
         column?.deferring = false
         if Self.scaled.contains(part) { view.displayIfNeeded(); drawn = part }
         else { view.rest() }
+        return did + "lay \(part)"
     }
 
     /// What one frame of letting go may take, in milliseconds, leaving room for drawing.

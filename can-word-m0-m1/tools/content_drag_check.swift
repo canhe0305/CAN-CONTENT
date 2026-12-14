@@ -68,12 +68,18 @@ import SwiftUI
     private var timer: Timer?
     private var last = CACurrentMediaTime()
     private(set) var worst = 0.0
+    private var began = CACurrentMediaTime()
+    /// Waits over a frame: when, how long, and what was reported just before.
+    var gaps: [String] = []
+    var label = ""
     func start() {
-        worst = 0; last = CACurrentMediaTime()
+        worst = 0; last = CACurrentMediaTime(); began = last; gaps = []; label = ""
         let t = Timer(timeInterval: 0.002, repeats: true) { _ in
             MainActor.assumeIsolated {
                 let now = CACurrentMediaTime()
-                self.worst = max(self.worst, (now - self.last) * 1000)
+                let gap = (now - self.last) * 1000
+                if gap > 8.3 { self.gaps.append(String(format: "at %.0f ms: %.1f ms after [%@]", (self.last - self.began) * 1000, gap, self.label)) }
+                self.worst = max(self.worst, gap)
                 self.last = now
             }
         }
@@ -160,14 +166,36 @@ import SwiftUI
     let during = edgePosition()
     let dragging = watch.stop()
     var stepped: [String] = []
-    SplitField.steps = { what, ms in stepped.append(String(format: "%@ %.1f", what, ms)) }
-    SlideColumn.timing = { stepped.append($0) }
+    SplitField.steps = { what, ms in stepped.append(String(format: "%@ %.1f", what, ms)); if !what.hasPrefix("  ") { watch.label = what + String(format: " %.1f", ms) } }
+    SlideColumn.timing = { stepped.append($0); if $0.hasPrefix("WAKE") || $0.hasPrefix("REFRESH") { watch.label = $0 } }
     watch.start()
     let startRelease = CACurrentMediaTime()
     mouse(w, .leftMouseUp, b)
     let up = ms(startRelease)
     // In the same turn, before anything is drawn: the edge stays where it was dragged to.
     let landed = edgePosition()
+    if ProcessInfo.processInfo.environment["RELEASE_PARTS"] != nil {
+        var line: [String] = []
+        func t(_ what: String, _ f: () -> Void) { let a = CACurrentMediaTime(); f(); let d = (CACurrentMediaTime() - a) * 1000; if d > 0.2 { line.append(String(format: "%@ %.1f", what, d)) } }
+        var hosts: [NSView] = []
+        func walk(_ v: NSView) { if String(describing: type(of: v)).contains("Hosting") { hosts.append(v) }; v.subviews.forEach(walk) }
+        walk(w.contentView!.superview!)
+        func name(_ h: NSView) -> String {
+            var v: NSView? = h.superview
+            while let s = v { if let f = s as? SplitField { return f.parts.first { $0.1 === h.superview }.map { "\($0.0)" } ?? (h === f.outline ? "outline" : h === f.thumbs ? "thumbs" : "?") }; v = s.superview }
+            return String(describing: type(of: h)).prefix(24).description
+        }
+        for h in hosts.reversed() where h.needsLayout { t("host \(name(h)) \(Int(h.frame.width))x\(Int(h.frame.height))") { h.layoutSubtreeIfNeeded() } }
+        t("window layout") { w.layoutIfNeeded() }
+        t("display") { w.displayIfNeeded() }
+        func layers(_ l: CALayer) {
+            if l.needsDisplay() { t("layer \((l.delegate as AnyObject?).map { "\(type(of: $0))" } ?? "\(type(of: l))") \(Int(l.bounds.width))x\(Int(l.bounds.height))") { l.displayIfNeeded() } }
+            l.sublayers?.forEach(layers)
+        }
+        layers(w.contentView!.superview!.layer!)
+        t("commit") { CATransaction.flush() }
+        log("PARTS " + line.joined(separator: " | "))
+    }
     w.displayIfNeeded()
     let disp = ms(startRelease)
     CATransaction.flush()
@@ -178,6 +206,7 @@ import SwiftUI
     let back = shown.allSatisfy { $0.window === w && !$0.presenting && $0.host.frame == $0.bounds }
     let settled = edgePosition()
     log("TIME mouseUp \(up) display \(disp) flush \(flush)")
+    if !watch.gaps.isEmpty { log("     gaps: " + watch.gaps.joined(separator: "; ")) }
     log("     settling: " + stepped.joined(separator: ", "))
     SplitField.steps = nil
     if ProcessInfo.processInfo.environment["SHOT_MID"] != nil {
@@ -231,6 +260,20 @@ let S: String = {
     w.setContentSize(NSSize(width: 1400, height: 900))
     w.setFrameOrigin(NSPoint(x: -6000, y: -6000))
     w.orderFront(nil)
+    // Off the screen, once shown (showing it moves it back onto one), and deaf to the real pointer:
+    // only the check's own events reach it, and nothing shows on the desktop.
+    w.setFrameOrigin(NSPoint(x: -6000, y: -6000))
+    w.ignoresMouseEvents = true
+    log("WINDOW at \(NSStringFromRect(w.frame)) scale \(w.backingScaleFactor)")
+    if ProcessInfo.processInfo.environment["STEP_WHO"] != nil {
+        WhoLays.root = w.contentView
+        let a = class_getInstanceMethod(NSView.self, #selector(setter: NSView.needsLayout))!
+        let b = class_getInstanceMethod(NSView.self, #selector(NSView.whoLays_setNeedsLayout(_:)))!
+        method_exchangeImplementations(a, b)
+        let c = class_getInstanceMethod(NSView.self, #selector(setter: NSView.needsUpdateConstraints))!
+        let d = class_getInstanceMethod(NSView.self, #selector(NSView.whoLays_setNeedsUpdateConstraints(_:)))!
+        method_exchangeImplementations(c, d)
+    }
     Task { @MainActor in
         await wait(0.1)
         guard let slider0 = area(w, "SliderMouse") else { log("FAIL no slider"); exit(1) }
@@ -656,3 +699,23 @@ let S: String = {
 
 
 
+
+
+enum WhoLays { nonisolated(unsafe) static weak var root: NSView? }
+extension NSView {
+    @objc dynamic func whoLays_setNeedsLayout(_ flag: Bool) {
+        if flag, self === WhoLays.root, SplitField.steps != nil {
+            print("ROOT needsLayout ← " + Thread.callStackSymbols.dropFirst(1).prefix(12).map { String($0.dropFirst(40).prefix(90)) }.joined(separator: "\n      "))
+        }
+        whoLays_setNeedsLayout(flag)
+    }
+    @objc dynamic func whoLays_setNeedsUpdateConstraints(_ flag: Bool) {
+        if flag, SplitField.steps != nil {
+            var chain: [String] = []
+            var v: NSView? = self
+            while let s = v, chain.count < 7 { chain.append(String(describing: type(of: s)).prefix(30).description); v = s.superview }
+            print("UPDCONS " + chain.joined(separator: " < ") + "\n      " + Thread.callStackSymbols.dropFirst(1).prefix(5).map { String($0.dropFirst(40).prefix(90)) }.joined(separator: "\n      "))
+        }
+        whoLays_setNeedsUpdateConstraints(flag)
+    }
+}

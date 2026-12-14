@@ -91,10 +91,6 @@ final class NotesView: Baked {
         func height(_ width: CGFloat) -> CGFloat {
             if let wrapped, wrapped.width == width { return wrapped.height }
             let h = ceil(Self.used(made(width)))
-            if ProcessInfo.processInfo.environment["PARA_CHECK"] != nil {
-                let size = CTFramesetterSuggestFrameSizeWithConstraints(setter, CFRange(), nil, CGSize(width: max(1, width), height: .greatestFiniteMagnitude), nil)
-                if ceil(size.height) != h { print("PARA MISMATCH \(size.height) vs \(Self.used(made(width)))") } else { print("PARA ok") }
-            }
             wrapped = (width, h)
             return h
         }

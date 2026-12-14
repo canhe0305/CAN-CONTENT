@@ -81,8 +81,8 @@ private struct SlideColumnView: NSViewRepresentable {
             addTrackingArea(area)
             tracking = area
         }
-        override func mouseEntered(with event: NSEvent) { column?.wake(self) }
-        override func mouseMoved(with event: NSEvent) { if !live { column?.wake(self) } }
+        override func mouseEntered(with event: NSEvent) { column?.hover(self) }
+        override func mouseMoved(with event: NSEvent) { if !live { column?.hover(self) } }
         override func mouseExited(with event: NSEvent) { column?.rest(self) }
 
         // A click that reaches the still card (the pointer came without moving, as when the slides
@@ -200,8 +200,23 @@ private struct SlideColumnView: NSViewRepresentable {
     }
 
     /// The card that edits, in place of the still card.
+    /// While the panes are being laid out after a drag, a card the pointer comes over waits: making
+    /// the card that edits takes longer than a frame. Woken once all is laid out. A click does not wait.
+    var holding = false {
+        didSet {
+            guard oldValue, !holding else { return }
+            for (_, card) in cards where !card.live && card.pointed { wake(card) }
+        }
+    }
+
+    func hover(_ card: Card) {
+        if !holding { wake(card) }
+    }
+
     func wake(_ card: Card) {
         guard !card.live else { return }
+        let tw = CACurrentMediaTime()
+        defer { Self.timing?(String(format: "WAKE card %d %.1f", card.page, (CACurrentMediaTime() - tw) * 1000)) }
         if card.host == nil {
             let host = NSHostingView(rootView: root(card))
             host.sizingOptions = []
@@ -434,7 +449,7 @@ private struct SlideColumnView: NSViewRepresentable {
     @objc private func scrolled() {
         fill()
         // The card that comes under a pointer that did not move.
-        for (_, card) in cards where !card.live && card.pointed { wake(card) }
+        for (_, card) in cards where !card.live && card.pointed { hover(card) }
     }
 
     /// Makes the cards near what is in sight and lets go of those far from it.
