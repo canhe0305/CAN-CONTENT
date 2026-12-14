@@ -27,7 +27,7 @@ CAN CONTENT 是寫論文的 macOS App：同一份文稿，左邊是 Word（分�
 尚未完成、已知的事：
 
 - **正式簽名與公證**：目前是 ad-hoc 簽名，只能在本機開啟；別人從 GitHub 下載會被 Gatekeeper 擋下。需要使用者的 Apple Developer ID 憑證，做法見「六、發布」。
-- **GitHub Actions**：`.github/workflows/release.yml` 打包的是舊的 CAN WORD（`build_desktop.sh`），不是 CAN CONTENT。要用 GitHub 發 CAN CONTENT，得另寫一個工作流程。
+- **GitHub 發布**：`.github/workflows/release-content.yml`（推送 `can-content-*` 標籤時執行）。桌面 App 只有 macOS 版（AppKit）；Linux（x64、ARM64）與 Windows（x64、ARM64）發的是命令列工具 `canword`（同一個 Rust 引擎）。這個流程寫好時還沒在 GitHub 上跑過；Rust 測試在 Linux、Windows 上的結果以第一次執行為準，任何一台失敗就不發布。舊的 `release.yml`（`v*` 標籤）是原 CAN WORD 的，不要動。
 - **拖動檢查**偶爾有一項「偏好設定保存時機」不過（背景寫入時間），改動前就有，重跑會過；其他項目不可放寬。
 - **待辦**（使用者說不急）：批註、修訂追蹤、公式、拼字檢查等，設計寫在 [BACKLOG.md](can-word-m0-m1/docs/can-content/BACKLOG.md)。
 - 資料夾在 iCloud 同步的「文件」裡：同名檔案刪掉又重建時，iCloud 會留下「 2」「 15」之類的副本（`target/` 裡出現過），看到就刪。
@@ -119,8 +119,12 @@ sh tools/content_check_build.sh tools/content_drag_check.swift "$S/drag" && "$S/
 4. 更新 `tools/Preview-CAN-CONTENT.command` 的檔名與 `expected=`（`shasum -a 256`），跑 `sh tools/Preview-CAN-CONTENT.command --check`（要 exit 0）。
 5. 更新版本號：README.md、CLAUDE.md 第一行、can-manifest.json、本檔開頭、HANDOFF.md（標題、狀態行、build、安裝包檔名）。
 6. commit，打標籤 `can-content-版本`。
-7. 開發環境（`target/debug`、`target/release`、`target/slides-check`、`apps/desktop/.build`）不要刪，已在 `.gitignore`；只刪舊安裝包和臨時建置資料夾。
-8. 正常退出舊 App → 刪除 `/Applications/CAN CONTENT.app` → `ditto` 新版進去 → `codesign --verify --deep --strict` 與 PlistBuddy 核對版本 → 刪除舊安裝包與建置資料夾 → `open` 新版。
+7. GitHub Release：
+   - 寫發布說明 `can-word-m0-m1/docs/can-content/releases/版本.md`（給使用者看的，繁體中文；格式照 0.3.51.md）。工作流程找不到這個檔就停下。
+   - 使用者同意後才推送：`git push origin CAN-CONTENT-M3.1` 和 `git push origin can-content-版本`。標籤一推上去，`release-content.yml` 就在 macOS、Linux、Windows 上測試、打包，建立 Release，附上各平台檔案與 `SHA256SUMS.txt`。也可以在 GitHub 的 Actions 頁面手動執行，填入標籤。
+   - 正式簽名：在 GitHub 倉庫 Settings › Secrets 設 `MACOS_CERTIFICATE_P12`（.p12 的 base64）、`MACOS_CERTIFICATE_PASSWORD`、`MACOS_SIGN_IDENTITY`；再加 `APPLE_ID`、`APPLE_TEAM_ID`、`APPLE_APP_PASSWORD` 就會公證。沒設就是 ad-hoc，發布說明要寫明第一次開啟要按右鍵「打開」。
+8. 開發環境（`target/debug`、`target/release`、`target/slides-check`、`apps/desktop/.build`）不要刪，已在 `.gitignore`；只刪舊安裝包和臨時建置資料夾。
+9. 正常退出舊 App → 刪除 `/Applications/CAN CONTENT.app` → `ditto` 新版進去 → `codesign --verify --deep --strict` 與 PlistBuddy 核對版本 → 刪除舊安裝包與建置資料夾 → `open` 新版。
 
 ## 七、其他文件
 

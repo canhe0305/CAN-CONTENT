@@ -813,7 +813,9 @@ pub fn table_marks(table: &str) -> Vec<Mark> {
                     continue;
                 }
                 let lead = inner.len() - inner.trim_start().len();
-                let from = table[..line_start + pair[0] + 1 + lead].encode_utf16().count();
+                let from = table[..line_start + pair[0] + 1 + lead]
+                    .encode_utf16()
+                    .count();
                 out.extend(marks(content).into_iter().map(|mut m| {
                     m.at += from;
                     m
@@ -2091,7 +2093,9 @@ mod tests {
         let m = table_marks(src);
         let units: Vec<u16> = src.encode_utf16().collect();
         let text = |m: &Mark| String::from_utf16(&units[m.at..m.at + m.len]).unwrap();
-        assert!(m.iter().any(|m| m.style.color == Some(0xC0392B) && text(m) == "甲乙"));
+        assert!(m
+            .iter()
+            .any(|m| m.style.color == Some(0xC0392B) && text(m) == "甲乙"));
         assert!(m.iter().any(|m| m.style.bold && text(m) == "12"));
         assert!(!m.iter().any(|m| text(m).contains("丙丁")));
     }

@@ -1,0 +1,216 @@
+name: CAN CONTENT release
+
+# Pushing a tag can-content-X.Y.Z (or running this by hand with that tag) builds:
+#   - the macOS app (Apple silicon), signed with a Developer ID and notarized when the secrets
+#     below are set, ad hoc otherwise;
+#   - the canword command-line tool for macOS, Linux (x64, ARM64) and Windows (x64, ARM64);
+# tests each on its own system, and publishes them as a GitHub release whose notes are
+# can-word-m0-m1/docs/can-content/releases/X.Y.Z.md.
+#
+# Optional secrets for signing the macOS app:
+#   MACOS_CERTIFICATE_P12       base64 of the "Developer ID Application" certificate (.p12)
+#   MACOS_CERTIFICATE_PASSWORD  its password
+#   MACOS_SIGN_IDENTITY         e.g. "Developer ID Application: NAME (TEAMID)"
+# and, to notarize as well:
+#   APPLE_ID, APPLE_TEAM_ID, APPLE_APP_PASSWORD (an app-specific password)
+
+on:
+  push:
+    tags:
+      - 'can-content-*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'The tag to release, e.g. can-content-0.3.51'
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+  RUST: '1.96.0'
+
+jobs:
+  macos:
+    runs-on: macos-26
+    defaults:
+      run:
+        shell: bash
+        working-directory: can-word-m0-m1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Version
+        run: |
+          version="${TAG#can-content-}"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          grep -q "CFBundleShortVersionString $version'" tools/build_content_demo.sh \
+            || { echo "tools/build_content_demo.sh does not build $version"; exit 1; }
+          test -f "docs/can-content/releases/$version.md" \
+            || { echo "No release notes docs/can-content/releases/$version.md"; exit 1; }
+
+      - name: Rust
+        run: rustup toolchain install "$RUST" --profile minimal && rustup default "$RUST"
+
+      - name: Signing keychain (only with the secrets)
+        env:
+          P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          P12_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          if [ -z "$P12" ] || [ -z "$IDENTITY" ]; then
+            echo "No signing certificate: the app is signed ad hoc."
+            exit 0
+          fi
+          keychain="$RUNNER_TEMP/sign.keychain-db"
+          password=$(uuidgen)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          printf '%s' "$P12" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security import "$RUNNER_TEMP/certificate.p12" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
+          rm -f "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple: -k "$password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          security default-keychain -s "$keychain"
+          echo "CAN_SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+          if [ -n "$APPLE_ID" ] && [ -n "$APPLE_TEAM_ID" ] && [ -n "$APPLE_APP_PASSWORD" ]; then
+            xcrun notarytool store-credentials can-notary --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
+              --password "$APPLE_APP_PASSWORD" --keychain "$keychain"
+            echo "CAN_NOTARY_PROFILE=can-notary" >> "$GITHUB_ENV"
+          fi
+
+      - name: Test the engine
+        run: cargo test --workspace --locked
+
+      - name: Build the app
+        run: sh tools/build_content_demo.sh "$RUNNER_TEMP/app/CAN CONTENT.app"
+
+      - name: Package
+        run: |
+          app="$RUNNER_TEMP/app/CAN CONTENT.app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$VERSION"
+          codesign --verify --deep --strict "$app"
+          mkdir -p "$RUNNER_TEMP/dist"
+          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/dist/CAN-CONTENT-$VERSION-macOS-arm64.zip"
+          # The command-line tool on its own, as for the other systems.
+          cli="$RUNNER_TEMP/canword-$VERSION-macos-arm64"
+          mkdir -p "$cli"
+          cp target/release/canword "$cli/canword"
+          cp docs/can-content/releases/CLI.md "$cli/README.md"
+          "$cli/canword" --help >/dev/null
+          tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/dist/canword-$VERSION-macos-arm64.tar.gz" "canword-$VERSION-macos-arm64"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: ${{ runner.temp }}/dist/*
+
+  cli:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, target: x86_64-unknown-linux-gnu, name: linux-x64, exe: canword }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, name: linux-arm64, exe: canword }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, name: windows-x64, exe: canword.exe }
+          - { os: windows-11-arm, target: aarch64-pc-windows-msvc, name: windows-arm64, exe: canword.exe }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: can-word-m0-m1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Version
+        run: echo "VERSION=${TAG#can-content-}" >> "$GITHUB_ENV"
+
+      - name: Rust
+        run: |
+          # The ARM runners may come without rustup.
+          if ! command -v rustup >/dev/null; then
+            if [ "$RUNNER_OS" = Windows ]; then
+              curl -sSfLo "$RUNNER_TEMP/rustup-init.exe" "https://static.rust-lang.org/rustup/dist/${{ matrix.target }}/rustup-init.exe"
+              "$RUNNER_TEMP/rustup-init.exe" -y --profile minimal --default-toolchain none
+            else
+              curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+            fi
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup toolchain install "$RUST" --profile minimal --target ${{ matrix.target }}
+          rustup default "$RUST"
+
+      - name: Test the engine
+        run: cargo test --workspace --locked
+
+      - name: Build
+        run: cargo build --release --locked -p can-cli --target ${{ matrix.target }}
+
+      - name: Try it
+        run: |
+          bin="target/${{ matrix.target }}/release/${{ matrix.exe }}"
+          work="$RUNNER_TEMP/try"
+          mkdir -p "$work"
+          printf '# Title\n\nA paragraph with **bold** words.\n\n- A list item\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n' > "$work/paper.md"
+          "$bin" new "$work/paper.md" --out "$work/paper.docx"
+          "$bin" content slides "$work/paper.md" --out "$work/deck.pptx"
+          "$bin" text "$work/paper.docx" | grep -q "A paragraph with bold words."
+          "$bin" import "$work/paper.docx" --out "$work/project"
+          "$bin" content slides "$work/deck.pptx" --out "$work/deck"
+          test -f "$work/project/document.md" && test -f "$work/deck/document.md"
+
+      - name: Package
+        run: |
+          name="canword-$VERSION-${{ matrix.name }}"
+          dir="$RUNNER_TEMP/$name"
+          mkdir -p "$dir" "$RUNNER_TEMP/dist"
+          cp "target/${{ matrix.target }}/release/${{ matrix.exe }}" "$dir/"
+          cp docs/can-content/releases/CLI.md "$dir/README.md"
+          cd "$RUNNER_TEMP"
+          if [ "${{ runner.os }}" = Windows ]; then
+            pwsh -NoProfile -Command "Compress-Archive -Path '$name' -DestinationPath 'dist/$name.zip'"
+          else
+            tar -czf "dist/$name.tar.gz" "$name"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: ${{ runner.temp }}/dist/*
+
+  release:
+    needs: [macos, cli]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${TAG#can-content-}"
+          (cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          notes="can-word-m0-m1/docs/can-content/releases/$version.md"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+            gh release edit "$TAG" --notes-file "$notes"
+          else
+            gh release create "$TAG" dist/* --verify-tag --title "CAN CONTENT $version" --notes-file "$notes"
+          fi

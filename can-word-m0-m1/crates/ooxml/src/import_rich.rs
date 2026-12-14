@@ -1372,6 +1372,8 @@ fn is_toc_part(sdt: Node<'_, '_>) -> bool {
         .any(|n| n.attribute((W, "val")) == Some("Table of Contents"))
 }
 
+// One paragraph's words, footnotes, captions and fields, each gathered into its own list.
+#[allow(clippy::too_many_arguments)]
 fn extract_paragraph(
     package: &Package,
     para: Node<'_, '_>,
