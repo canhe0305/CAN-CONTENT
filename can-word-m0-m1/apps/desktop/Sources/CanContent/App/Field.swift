@@ -793,7 +793,10 @@ private struct SliderMouse: NSViewRepresentable {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             knob.borderColor = colour.cgColor
-            knob.position = CGPoint(x: CGFloat(1 - share) * bounds.width, y: bounds.midY)
+            // Snapping, the knob shows where the edge will go; without, it follows the mouse all the
+            // way, past where a pane is at its narrowest, and goes back there when let go.
+            let at = PaneChoice.shared.snap ? 1 - share : min(1, max(0, place))
+            knob.position = CGPoint(x: CGFloat(at) * bounds.width, y: bounds.midY)
             CATransaction.commit()
         }
     }
