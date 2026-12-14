@@ -13,6 +13,8 @@ struct RichLabel: NSViewRepresentable {
     var align: String? = nil
     /// View points per slide point, for words in their own size.
     var scale: CGFloat = 1
+    /// The width the words wrap at, in slide points (`SlideWords.wrap`).
+    var wrap: CGFloat? = nil
 
     final class Coordinator { var shown: ([SlideSpan], CGFloat, Bool, SlideTheme, String?, CGFloat)? }
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -25,6 +27,7 @@ struct RichLabel: NSViewRepresentable {
         // Rounded: the size given is the slide's size times the scale, and dividing back is not exact.
         let points = (size / max(0.01, scale) * 100).rounded() / 100
         view.scale = scale
+        view.wrap = wrap
         if let shown = context.coordinator.shown, shown.0 == spans, shown.1 == points, shown.2 == heading, shown.3 == look, shown.4 == align { return }
         context.coordinator.shown = (spans, points, heading, look, align, 1)
         view.text = slideWords(spans, points: points, heading: heading, look: look, align: align)
@@ -103,7 +106,13 @@ final class SlideWords: Baked {
     var scale: CGFloat = 1 {
         didSet { if scale != oldValue { needsDisplay = true } }
     }
-    nonisolated private static let inset: CGFloat = 2
+    /// The width the words wrap at, in slide points, worked out from the box on the slide: then the
+    /// lines break at the same words at every size of the slide, whatever the view's width comes to
+    /// on the pixels. Nil: from the view's width.
+    var wrap: CGFloat? {
+        didSet { if wrap != oldValue { needsDisplay = true } }
+    }
+    nonisolated static let inset: CGFloat = 2
     /// Heights in slide points, by width in slide points: the same at every size of the slide.
     private var heights: [Int: CGFloat] = [:]
 
@@ -111,7 +120,7 @@ final class SlideWords: Baked {
 
     /// The width in slide points the words wrap at, in a view `width` points wide: 2 slide points
     /// in from each side, so at every size of the slide the words wrap the same.
-    private func points(_ width: CGFloat) -> CGFloat { Self.points(width, scale: scale) }
+    private func points(_ width: CGFloat) -> CGFloat { wrap ?? Self.points(width, scale: scale) }
 
     func height(_ width: CGFloat) -> CGFloat {
         let wide = points(width)
@@ -162,6 +171,17 @@ final class SlideWords: Baked {
         let b = text.length == 0 ? 0 : RichLabel.cachedBaseline(of: text)
         baseline = b
         return b * scale
+    }
+
+    /// Where each line starts, as laid out in a view `width` points wide (for the checks: the same
+    /// at every size of the slide).
+    func lineStarts(_ width: CGFloat) -> [Int] {
+        let (manager, container, _) = laid(points(width))
+        var starts: [Int] = []
+        manager.enumerateLineFragments(forGlyphRange: manager.glyphRange(for: container)) { _, _, _, glyphs, _ in
+            starts.append(manager.characterIndexForGlyph(at: glyphs.location))
+        }
+        return starts
     }
 
     override class var drawsInStrips: Bool { false }

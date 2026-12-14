@@ -2,24 +2,42 @@ import AppKit
 import CanContentKit
 import CanContentCore
 
-/// How a text block of a slide is laid at `scale` view points a slide point, in a box `boxWidth`
-/// view points wide: shared by the still card and by `WordsAhead`, so both come to the same words.
+/// How a text block of a slide is laid at `scale` view points a slide point, in a box `boxPoints`
+/// slide points wide: shared by the still card, the card that edits and `WordsAhead`, so all come to
+/// the same words.
+///
+/// Laid out on the slide, in slide points, and only scaled to the card: the words are the size the
+/// user set at every size of the card (no smallest size on screen), the bullet and the gap beside it
+/// are the slide's, and the words wrap at a width given on the slide, so their lines break at the
+/// same words however wide the card is (the user's wish, 2026-12-15).
 struct WordsPlan {
+    /// The paragraph's size, in view points.
+    let size: CGFloat
     let font: NSFont
     let colour: NSColor
+    /// The bullet or number, drawn at the card's size.
     let mark: ListMark?
+    /// From the box's left edge to the words, in view points: the mark and the gap, as on the slide.
+    let indent: CGFloat
     /// The words' width in view points, beside the mark.
     let width: CGFloat
-    /// The words' size in slide points: at least 10 view points, so it grows as the card narrows.
+    /// The words' size in slide points.
     let points: CGFloat
+    /// The width the words wrap at, in slide points.
+    let wrap: CGFloat
 
-    init(_ b: SlideBlock, look: SlideTheme, scale: CGFloat, boxWidth: CGFloat) {
-        let size = max(10, b.size * scale)
+    /// `boxPoints`: the box's width on the slide, in slide points.
+    init(_ b: SlideBlock, look: SlideTheme, scale: CGFloat, boxPoints: CGFloat) {
+        points = (b.size * 100).rounded() / 100
+        size = points * scale
         font = slideFont(b.bold ? look.head : look.font, size: size, bold: b.bold)
         colour = slideColor(b.bold ? look.title : look.ink)
         mark = ListMark(b, font: font, colour: colour)
-        width = max(1, boxWidth - (mark.map { $0.width + 4 } ?? 0))
-        points = (size / max(0.01, scale) * 100).rounded() / 100
+        let onSlide = ListMark(b, font: slideFont(b.bold ? look.head : look.font, size: points, bold: b.bold), colour: colour)
+        let indentPoints = onSlide.map { $0.width + 4 } ?? 0
+        indent = indentPoints * scale
+        width = max(1, (boxPoints - indentPoints) * scale)
+        wrap = max(1, boxPoints - indentPoints - SlideWords.inset * 2)
     }
 }
 
@@ -47,7 +65,8 @@ final class WordsAhead: @unchecked Sendable {
         let block: SlideBlock
         let look: SlideTheme
         let scale: CGFloat
-        let boxWidth: CGFloat
+        /// The box's width on the slide, in slide points.
+        let boxPoints: CGFloat
     }
 
     final class Ready: @unchecked Sendable {
@@ -105,9 +124,8 @@ final class WordsAhead: @unchecked Sendable {
     private static func text(_ job: Job) -> (Key, NSAttributedString)? {
         let b = job.block
         guard b.length > 0 else { return nil }
-        let plan = WordsPlan(b, look: job.look, scale: job.scale, boxWidth: job.boxWidth)
-        let wide = SlideWords.points(plan.width, scale: job.scale)
-        let key = Key(spans: b.runs, points: plan.points, heading: b.bold, look: job.look, align: b.align, wide: wide)
+        let plan = WordsPlan(b, look: job.look, scale: job.scale, boxPoints: job.boxPoints)
+        let key = Key(spans: b.runs, points: plan.points, heading: b.bold, look: job.look, align: b.align, wide: plan.wrap)
         return (key, slideWords(b.runs, points: plan.points, heading: b.bold, look: job.look, align: b.align))
     }
 

@@ -401,9 +401,9 @@ struct SlideCard: View {
                                             .frame(maxWidth: .infinity, maxHeight: .infinity).background(shell)
                                     }
                                 } else if field.role == "table" {
-                                    SlideTable(block: field, scale: scale, model: model, document: document)
+                                    SlideTable(block: field, scale: scale, boxPoints: base.width, model: model, document: document)
                                 } else {
-                                    object(field, scale: scale)
+                                    object(field, scale: scale, boxPoints: base.width)
                                 }
                             }
                         }
@@ -569,16 +569,18 @@ struct SlideCard: View {
             }
     }
 
-    @ViewBuilder private func object(_ b: SlideBlock, scale: CGFloat) -> some View {
-        let size = max(10, b.size * scale)
+    /// A text box, laid out on the slide and scaled (`WordsPlan`): the same words on the same lines
+    /// at every size of the card. `boxPoints`: its width on the slide.
+    @ViewBuilder private func object(_ b: SlideBlock, scale: CGFloat, boxPoints: CGFloat) -> some View {
         let look = model.slides.look
-        let nsFont = slideFont(b.bold ? look.head : look.font, size: size, bold: b.bold)
-        let font = Font(nsFont)
-        HStack(alignment: .firstTextBaseline, spacing: 4) {
-            if let mark = ListMark(b, font: nsFont, colour: slideColor(b.bold ? look.title : look.ink)) {
+        let plan = WordsPlan(b, look: look, scale: scale, boxPoints: (boxPoints * 100).rounded() / 100)
+        let size = plan.size
+        let font = Font(plan.font)
+        HStack(alignment: .firstTextBaseline, spacing: 0) {
+            if let mark = plan.mark {
                 Text(AttributedString(mark.text))
                     .fixedSize()
-                    .frame(width: mark.width, alignment: .leading)
+                    .frame(width: plan.indent, alignment: .leading)
                     .alignmentGuide(.firstTextBaseline) { _ in mark.baseline }
             }
             if b.length == 0 {
@@ -600,7 +602,7 @@ struct SlideCard: View {
                 .accessibilityLabel("第 \(page + 1) 頁，\(b.heading ? "標題" : "正文")，只改投影片")
             } else {
                 // Shown as the slide formats it; double-click to edit.
-                RichLabel(spans: b.runs, size: size, heading: b.bold, look: look, align: b.align, scale: scale).lined.allowsHitTesting(false)
+                RichLabel(spans: b.runs, size: size, heading: b.bold, look: look, align: b.align, scale: scale, wrap: plan.wrap).lined.allowsHitTesting(false)
             }
         }
         .font(font)
@@ -1065,6 +1067,9 @@ private struct BodyDrag<G: Gesture>: ViewModifier {
 struct SlideTable: View {
     let block: SlideBlock
     let scale: CGFloat
+    /// The table's width on the slide, in slide points: its words wrap in slide points, at the same
+    /// words at every size of the card, in the size the user set (no smallest size on screen).
+    let boxPoints: CGFloat
     /// Given on the slide being edited; the slide pictures leave it out.
     var model: DemoWorkspace? = nil
     var document: UUID? = nil
@@ -1073,10 +1078,13 @@ struct SlideTable: View {
 
     var body: some View {
         let cols = max(1, block.cells.map(\.count).max() ?? 1)
-        let size = max(8, block.size * scale)
+        let size = Self.points(block) * scale
+        let wrap = Self.wrap(block, boxPoints)
+        let rows = Self.rows(block, boxPoints)
         let now = model?.tableCellEditing.flatMap { $0.line == block.line ? ($0.row, $0.column) : nil }
         VStack(spacing: 0) {
             ForEach(Array(block.cells.enumerated()), id: \.offset) { r, row in
+                // Each row as tall as on the slide, scaled: the rows are where they are at every size.
                 HStack(alignment: .top, spacing: 0) {
                     ForEach(0..<cols, id: \.self) { c in
                         Group {
@@ -1088,7 +1096,7 @@ struct SlideTable: View {
                                               end()
                                           })
                             } else {
-                                RichLabel(spans: c < row.count ? row[c] : [], size: size, heading: false)
+                                RichLabel(spans: c < row.count ? row[c] : [], size: size, heading: false, scale: scale, wrap: wrap)
                             }
                         }
                         .padding(.horizontal, 5 * scale).padding(.vertical, 3 * scale)
@@ -1100,6 +1108,7 @@ struct SlideTable: View {
                         })
                     }
                 }
+                .frame(height: rows.indices.contains(r) ? rows[r] * scale : nil, alignment: .top)
             }
         }
         .coordinateSpace(name: "slideTable")
@@ -1131,6 +1140,35 @@ struct SlideTable: View {
         model.editTableCell(block, row: r, column: c, plain: typing, document: document)
         // The cell's words stay the selection, so the format bar changes them.
         if let words = model.tableCell(block, row: r, column: c) { model.selectionFromSlides = true; model.selection = words }
+    }
+
+    /// The cells' size, in slide points.
+    nonisolated static func points(_ block: SlideBlock) -> CGFloat { (block.size * 100).rounded() / 100 }
+
+    private struct RowsKey: Hashable { let cells: [[[SlideSpan]]]; let points: CGFloat; let wrap: CGFloat }
+    @MainActor private static var rowsKnown: [RowsKey: [CGFloat]] = [:]
+
+    /// Each row's height on the slide, in slide points: its tallest cell's words, and 3 points above
+    /// and below them. Both cards place the rows by these, scaled, so no row is further down at one
+    /// size than at another.
+    @MainActor static func rows(_ block: SlideBlock, _ boxPoints: CGFloat) -> [CGFloat] {
+        let key = RowsKey(cells: block.cells, points: points(block), wrap: wrap(block, boxPoints))
+        if let known = rowsKnown[key] { return known }
+        let cols = max(1, block.cells.map(\.count).max() ?? 1)
+        let rows = block.cells.map { row in
+            (0..<cols).map { c in
+                WordsKit(slideWords(c < row.count ? row[c] : [], points: key.points, heading: false, look: .plain, align: nil)).lay(key.wrap)
+            }.max().map { $0 + 6 } ?? 6
+        }
+        if rowsKnown.count > 500 { rowsKnown = [:] }
+        rowsKnown[key] = rows
+        return rows
+    }
+
+    /// The width a cell's words wrap at, in slide points: the column, less 5 points each side.
+    nonisolated static func wrap(_ block: SlideBlock, _ boxPoints: CGFloat) -> CGFloat {
+        let cols = max(1, block.cells.map(\.count).max() ?? 1)
+        return max(1, ((boxPoints * 100).rounded() / 100) / CGFloat(cols) - 10 - SlideWords.inset * 2)
     }
 
     /// The colour the words of a cell share, if they do.

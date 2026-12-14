@@ -92,7 +92,7 @@ struct SlideRender: View {
                                 Rectangle().fill(shell)
                             }
                         } else if b.role == "table" {
-                            SlideTable(block: b, scale: scale)
+                            SlideTable(block: b, scale: scale, boxPoints: r.width)
                         } else {
                             HStack(alignment: .firstTextBaseline, spacing: 4 * scale) {
                                 if b.role == "list" { Text("•") }

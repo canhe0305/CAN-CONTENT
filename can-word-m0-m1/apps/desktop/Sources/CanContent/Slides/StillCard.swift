@@ -152,7 +152,7 @@ import CanContentCore
         guard let c = content, width > 0 else { return [] }
         let scale = width / 960
         return zip(c.blocks, c.rects).compactMap { b, r in
-            b.length > 0 && b.shape == nil && b.role != "image" && b.role != "table" ? WordsAhead.Job(block: b, look: c.look, scale: scale, boxWidth: r.width * scale) : nil
+            b.length > 0 && b.shape == nil && b.role != "image" && b.role != "table" ? WordsAhead.Job(block: b, look: c.look, scale: scale, boxPoints: r.width) : nil
         }
     }
 
@@ -298,23 +298,23 @@ private final class WordsView: Baked, Scaled {
 
     func lay(scale: CGFloat, in box: CGRect, px: (CGFloat) -> CGFloat) {
         let b = block
-        let plan = WordsPlan(b, look: look, scale: scale, boxWidth: box.width)
+        let plan = WordsPlan(b, look: look, scale: scale, boxPoints: (box.width / max(0.01, scale) * 100).rounded() / 100)
         let font = plan.font
         let marked = plan.mark
         mark = marked?.text
-        let x = marked.map { $0.width + 4 } ?? 0
+        let x = plan.indent
         let top = 3 * scale
         let width = plan.width
         if b.length > 0 {
             let points = plan.points
             if shownPoints != points {
                 shownPoints = points
-                let key = WordsAhead.Key(spans: b.runs, points: points, heading: b.bold, look: look, align: b.align,
-                                         wide: SlideWords.points(width, scale: scale))
+                let key = WordsAhead.Key(spans: b.runs, points: points, heading: b.bold, look: look, align: b.align, wide: plan.wrap)
                 if let ready = WordsAhead.shared.take(key) { words.take(ready) }
                 else { words.text = slideWords(b.runs, points: points, heading: b.bold, look: look, align: b.align) }
             }
             words.scale = scale
+            words.wrap = plan.wrap
             let h = words.height(width)
             // Lined up on the first baseline, as the card that edits lines them up.
             let own = words.firstBaseline(), its = marked.map { max(own, $0.baseline) } ?? own
@@ -460,7 +460,6 @@ private final class TableView: Baked, Scaled {
             var made: [SlideWords] = []
             for _ in 0..<cols {
                 let w = SlideWords()
-                w.scale = 1
                 made.append(w)
                 addSubview(w)
             }
@@ -473,7 +472,11 @@ private final class TableView: Baked, Scaled {
 
     func lay(scale: CGFloat, in box: CGRect, px: (CGFloat) -> CGFloat) {
         let cols = max(1, block.cells.map(\.count).max() ?? 1)
-        let size = max(8, block.size * scale)
+        // In slide points, scaled: as `SlideTable` lays it out.
+        let size = SlideTable.points(block)
+        let boxPoints = box.width / max(0.01, scale)
+        let wrap = SlideTable.wrap(block, boxPoints)
+        let rows = SlideTable.rows(block, boxPoints)
         if size != self.size {
             self.size = size
             for (r, row) in block.cells.enumerated() {
@@ -488,21 +491,22 @@ private final class TableView: Baked, Scaled {
         }
         boxes = []
         let colWidth = box.width / CGFloat(cols)
+        // Down the slide, in slide points.
         var y: CGFloat = 0
         for (r, row) in cells.enumerated() {
-            var tallest: CGFloat = 0
             for (c, words) in row.enumerated() {
                 let x0 = CGFloat(c) * colWidth
                 let inner = max(1, colWidth - 10 * scale)
+                words.scale = scale
+                words.wrap = wrap
                 let h = words.height(inner)
-                var f = local(CGRect(x: box.minX + x0 + 5 * scale, y: box.minY + y + 3 * scale, width: inner, height: h), in: box, px)
+                var f = local(CGRect(x: box.minX + x0 + 5 * scale, y: box.minY + (y + 3) * scale, width: inner, height: h), in: box, px)
                 f.size.height = h
                 words.frame = f
                 let cell = h + 6 * scale
-                boxes.append((local(CGRect(x: box.minX + x0, y: box.minY + y, width: colWidth, height: cell), in: box, px), r == 0))
-                tallest = max(tallest, cell)
+                boxes.append((local(CGRect(x: box.minX + x0, y: box.minY + y * scale, width: colWidth, height: cell), in: box, px), r == 0))
             }
-            y += tallest
+            y += rows.indices.contains(r) ? rows[r] : 0
         }
         needsDisplay = true
     }
