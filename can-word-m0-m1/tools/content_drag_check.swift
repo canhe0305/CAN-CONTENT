@@ -1,7 +1,8 @@
 // The view slider and the document strip, driven with real mouse events in an offscreen window. Each
 // press must land on the control; while dragging, the panes' own parts must be shown, moved and scaled
-// as they were drawn, with the edge where it will be laid out; on release the panes must be laid out
-// and the parts put back in the same turn, and the view and width be right. A step of a drag must take
+// as they were drawn, with the edge where it will be laid out; on release the edge must stay where it
+// was dragged to, every part must be laid out at its new width and put back within 0.6 s (one part, or
+// a few slide cards, a frame), and the view and width be right. A step of a drag must take
 // less than 4 ms on average and less than a frame at 120 Hz (8.3 ms) at worst, and the main thread must
 // never go a frame without answering while dragging or releasing; the window must not move, and the slider must not
 // move while the paper loads. If the view changes, or the window moves, other than by a drag, it says
@@ -158,20 +159,26 @@ import SwiftUI
            "\(what): the panes' own parts are moved while dragging (\(shown.filter(\.presenting).count) of \(shown.count))")
     let during = edgePosition()
     let dragging = watch.stop()
+    var stepped: [String] = []
+    SplitField.steps = { what, ms in stepped.append(String(format: "%@ %.1f", what, ms)) }
     watch.start()
     let startRelease = CACurrentMediaTime()
     mouse(w, .leftMouseUp, b)
     let up = ms(startRelease)
-    // In the same turn, before anything is drawn: laid out at the new widths, and put back.
+    // In the same turn, before anything is drawn: the edge stays where it was dragged to.
     let landed = edgePosition()
-    let back = shown.allSatisfy { $0.window === w && !$0.presenting && $0.host.frame == $0.bounds }
     w.displayIfNeeded()
     let disp = ms(startRelease)
     CATransaction.flush()
     let flush = ms(startRelease)
     await wait(0.6)
     let letGo = watch.stop()
+    // Each part laid out at its new width and put back, within the 0.6 s watched.
+    let back = shown.allSatisfy { $0.window === w && !$0.presenting && $0.host.frame == $0.bounds }
+    let settled = edgePosition()
     log("TIME mouseUp \(up) display \(disp) flush \(flush)")
+    log("     settling: " + stepped.joined(separator: ", "))
+    SplitField.steps = nil
     if ProcessInfo.processInfo.environment["SHOT_MID"] != nil {
         shot(w, S + "/end-\(what.replacingOccurrences(of: " ", with: "-")).png")
     }
@@ -181,8 +188,9 @@ import SwiftUI
     if let paper, let topBefore, layoutNow().0 != "Slides" {
         expect(abs(topBefore - paper.documentVisibleRect.minY) < 2, "\(what): first visible line stays put (\(topBefore) → \(paper.documentVisibleRect.minY))")
     }
-    expect(back, "\(what): the parts are put back as they are laid out, in the same frame")
-    expect(abs((during ?? -1) - (landed ?? -9)) < 2, "\(what): the edge while dragging is where it is laid out at once (\(during ?? -1) → \(landed ?? -1))")
+    expect(back, "\(what): every part is laid out at its new width and put back within 0.6 s")
+    expect(abs((during ?? -1) - (landed ?? -9)) < 2 && abs((during ?? -1) - (settled ?? -9)) < 2,
+           "\(what): the edge stays where it was dragged to, on letting go and once laid out (\(during ?? -1) → \(landed ?? -1) → \(settled ?? -1))")
     expect(total / 20 < 4 && worst < 8.3, String(format: "\(what): drag steps avg %.1f ms, worst %.1f ms (a frame at 120 Hz is 8.3)", total / 20, worst))
     expect(dragging < 8.3, String(format: "\(what): while dragging the main thread always answers within a frame (longest %.1f ms)", dragging))
 }
@@ -307,6 +315,104 @@ let S: String = {
                 if let clip = v as? NSClipView, let doc = clip.documentView {
                     log("PREPARED \(String(describing: type(of: doc))) visible \(doc.visibleRect) prepared \(doc.preparedContentRect) frame \(doc.frame.size) clip \(clip.frame) insets \((clip.superview as? NSScrollView)?.contentInsets.bottom ?? -1) scroll \(clip.superview?.frame ?? .zero) docVisible \((clip.superview as? NSScrollView)?.documentVisibleRect ?? .zero)")
                 }
+            }
+            exit(0)
+        }
+        if ProcessInfo.processInfo.environment["CARD_COST"] != nil {
+            // One slide card in a hosting view of its own, at a new width: measured, laid out, drawn.
+            func time(_ f: () -> Void) -> Double { let t = CACurrentMediaTime(); f(); return (CACurrentMediaTime() - t) * 1000 }
+            let side = NSWindow(contentRect: NSRect(x: -9000, y: -6000, width: 1100, height: 900), styleMask: [.borderless], backing: .buffered, defer: false)
+            side.contentView = NSView(frame: NSRect(x: 0, y: 0, width: 1100, height: 900))
+            side.contentView!.wantsLayer = true
+            side.orderFront(nil)
+            for page in 0..<min(6, model.slides.pages.count) {
+                let controller = NSHostingController(rootView: AnyView(SlideCard(model: model, page: page, document: model.document, active: false, picked: []).preferredColorScheme(.light)))
+                controller.sizingOptions = []
+                let host = controller.view
+                side.contentView!.addSubview(host)
+                var out: [String] = []
+                for wd in [600, 480, 640, 400, 600] as [CGFloat] {
+                    var h: CGFloat = 0
+                    let m = time { h = controller.sizeThatFits(in: NSSize(width: wd, height: 10000)).height }
+                    let l = time { host.frame = NSRect(x: 0, y: 0, width: wd, height: h); host.layoutSubtreeIfNeeded() }
+                    let d = time { side.displayIfNeeded(); CATransaction.flush() }
+                    out.append(String(format: "%.0f: h%.0f measure %.1f layout %.1f draw %.1f", wd, h, m, l, d))
+                    await wait(0.05)
+                }
+                log("CARD \(page) notes \(model.slides.notes(page).count): " + out.joined(separator: " | "))
+                if let only = ProcessInfo.processInfo.environment["CARD_SAMPLE"].flatMap(Int.init), page == only {
+                    let prof = Process()
+                    prof.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
+                    prof.arguments = [String(ProcessInfo.processInfo.processIdentifier), "5", "1", "-f", S + "/sample-card.txt"]
+                    try? prof.run(); await wait(0.4)
+                    for k in 0..<200 {
+                        let wd: CGFloat = k % 2 == 0 ? 480 : 600
+                        let h = controller.sizeThatFits(in: NSSize(width: wd, height: 10000)).height
+                        host.frame = NSRect(x: 0, y: 0, width: wd, height: h); host.layoutSubtreeIfNeeded()
+                        side.displayIfNeeded(); CATransaction.flush()
+                        await wait(0.003)
+                    }
+                    prof.waitUntilExit()
+                    exit(0)
+                }
+                host.removeFromSuperview()
+                // The same card laid out once at 960 and shown at other widths by scaling its bounds.
+                let box = NSView(frame: NSRect(x: 0, y: 0, width: 600, height: 600))
+                box.wantsLayer = true
+                side.contentView!.addSubview(box)
+                let h960 = controller.sizeThatFits(in: NSSize(width: 960, height: 10000)).height
+                host.frame = NSRect(x: 0, y: 0, width: 960, height: h960)
+                box.addSubview(host)
+                box.setBoundsSize(NSSize(width: 960, height: h960 * 960 / 600))
+                host.layoutSubtreeIfNeeded(); side.displayIfNeeded(); CATransaction.flush()
+                await wait(0.1)
+                var scaled: [String] = []
+                for wd in [480, 640, 400, 600] as [CGFloat] {
+                    let l = time {
+                        box.frame = NSRect(x: 0, y: 0, width: wd, height: h960 * wd / 960)
+                        box.setBoundsSize(NSSize(width: 960, height: h960))
+                        box.layoutSubtreeIfNeeded()
+                    }
+                    let d = time { side.displayIfNeeded(); CATransaction.flush() }
+                    scaled.append(String(format: "%.0f: layout %.1f draw %.1f", wd, l, d))
+                    await wait(0.05)
+                }
+                log("CARD \(page) scaled: " + scaled.joined(separator: " | "))
+                box.removeFromSuperview()
+            }
+            exit(0)
+        }
+        if ProcessInfo.processInfo.environment["PART_COST"] != nil {
+            // Each part of the split field alone at a new width, in the real window: layout, drawing
+            // and commit, the way a release would do it one part per frame.
+            func time(_ f: () -> Void) -> Double { let t = CACurrentMediaTime(); f(); return (CACurrentMediaTime() - t) * 1000 }
+            guard let field = all(w.contentView!).first(where: { $0 is SplitField }) as? SplitField else { log("no field"); exit(1) }
+            for (part, view) in field.parts {
+                var out: [String] = []
+                let f0 = view.frame
+                for scale in [0.8, 1.0, 0.6, 1.0, 1.25, 1.0] as [CGFloat] {
+                    let a = time { view.frame = NSRect(x: f0.minX, y: f0.minY, width: (f0.width * scale).rounded(), height: f0.height); view.layoutSubtreeIfNeeded() }
+                    let b = time { w.displayIfNeeded() }
+                    let c = time { CATransaction.flush() }
+                    out.append(String(format: "×%.2f %.1f+%.1f+%.1f", scale, a, b, c))
+                    await wait(0.15)
+                }
+                log("PART \(part) \(Int(f0.width)): " + out.joined(separator: "  "))
+            }
+            let idle = (0..<5).map { _ in time { w.displayIfNeeded(); CATransaction.flush() } }
+            log("PART idle display+commit: " + idle.map { String(format: "%.1f", $0) }.joined(separator: " "))
+            if let name = ProcessInfo.processInfo.environment["PART_SAMPLE"], let view = field.parts.first(where: { "\($0.0)" == name })?.1 {
+                let prof = Process()
+                prof.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
+                prof.arguments = [String(ProcessInfo.processInfo.processIdentifier), "4", "1", "-f", S + "/sample-part.txt"]
+                try? prof.run(); await wait(0.4)
+                let f0 = view.frame
+                for k in 0..<200 {
+                    view.frame = NSRect(x: f0.minX, y: f0.minY, width: f0.width * (k % 2 == 0 ? 0.8 : 1), height: f0.height)
+                    view.layoutSubtreeIfNeeded(); w.displayIfNeeded(); CATransaction.flush()
+                    await wait(0.004)
+                }
+                prof.waitUntilExit()
             }
             exit(0)
         }

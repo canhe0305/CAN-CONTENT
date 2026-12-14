@@ -18,10 +18,13 @@ struct RichLabel: NSViewRepresentable {
     func makeNSView(context: Context) -> SlideWords { SlideWords() }
 
     func updateNSView(_ view: SlideWords, context: Context) {
-        // Lay the text out again only when it changed, not on every redraw of the slide.
-        if let shown = context.coordinator.shown, shown.0 == spans, shown.1 == size, shown.2 == heading, shown.3 == look, shown.4 == align, shown.5 == scale { return }
-        context.coordinator.shown = (spans, size, heading, look, align, scale)
-        let text = NSMutableAttributedString(attributedString: richSlideText(spans, size: size, heading: heading, look: look, scale: scale))
+        // The words are laid out in slide points, once; a new width of the slide only scales them
+        // (`SlideWords.scale`). Laid out again only when they change.
+        let points = size / max(0.01, scale)
+        view.scale = scale
+        if let shown = context.coordinator.shown, shown.0 == spans, shown.1 == points, shown.2 == heading, shown.3 == look, shown.4 == align { return }
+        context.coordinator.shown = (spans, points, heading, look, align, 1)
+        let text = NSMutableAttributedString(attributedString: richSlideText(spans, size: points, heading: heading, look: look, scale: 1))
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = slideAlignment(align)
         text.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: text.length))
@@ -38,17 +41,37 @@ struct RichLabel: NSViewRepresentable {
 /// them out, 2 points in from each side). It is drawn whenever its layer is, wherever it is: in
 /// sight or not, so a slide laid out below the pane (`belowFold`) has its words too.
 final class SlideWords: NSView {
+    /// The words in slide points; shown `scale` times as large.
     var text = NSAttributedString() {
-        didSet { if text != oldValue { needsDisplay = true } }
+        didSet { if text != oldValue { heights = [:]; needsDisplay = true } }
+    }
+    /// View points per slide point.
+    var scale: CGFloat = 1 {
+        didSet { if scale != oldValue { needsDisplay = true } }
     }
     private static let inset: CGFloat = 2
+    /// Heights in slide points, by width in slide points: the same at every size of the slide.
+    private var heights: [Int: CGFloat] = [:]
 
     override var isFlipped: Bool { true }
     override var wantsUpdateLayer: Bool { true }
 
+    /// The width in slide points the words wrap at, in a view `width` points wide: 2 slide points
+    /// in from each side, so at every size of the slide the words wrap the same.
+    private func points(_ width: CGFloat) -> CGFloat { max(1, width / max(0.01, scale) - Self.inset * 2) }
+
     func height(_ width: CGFloat) -> CGFloat {
-        ceil(text.boundingRect(with: CGSize(width: max(1, width - Self.inset * 2), height: .greatestFiniteMagnitude),
-                               options: [.usesLineFragmentOrigin, .usesFontLeading]).height)
+        let wide = points(width)
+        // A slide point's width either way is the same wrapping.
+        let key = wide.isFinite ? Int((min(wide, 1e7) * 2).rounded()) : -1
+        let h: CGFloat
+        if let known = heights[key] { h = known } else {
+            h = text.boundingRect(with: CGSize(width: wide, height: .greatestFiniteMagnitude),
+                                  options: [.usesLineFragmentOrigin, .usesFontLeading]).height
+            if heights.count > 16 { heights = [:] }
+            heights[key] = h
+        }
+        return ceil(h * scale)
     }
 
     override func setFrameSize(_ size: NSSize) {
@@ -61,19 +84,25 @@ final class SlideWords: NSView {
         guard let layer else { return }
         let scale = window?.backingScaleFactor ?? 2
         let w = Int((bounds.width * scale).rounded(.up)), h = Int((bounds.height * scale).rounded(.up))
+        // In the window's colours and the pixel order the screen uses, so the picture is shown as it
+        // is, not converted again each time it is drawn.
+        let space = window?.colorSpace?.cgColorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
         guard w > 0, h > 0, text.length > 0,
-              let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+              let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else {
             layer.contents = nil
             return
         }
         context.scaleBy(x: scale, y: scale)
         context.translateBy(x: 0, y: bounds.height)
         context.scaleBy(x: 1, y: -1)
+        // In slide points, scaled to the view.
+        context.scaleBy(x: self.scale, y: self.scale)
+        context.translateBy(x: Self.inset, y: 0)
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            text.draw(with: NSRect(x: Self.inset, y: 0, width: bounds.width - Self.inset * 2, height: bounds.height),
+            text.draw(with: NSRect(x: 0, y: 0, width: points(bounds.width), height: bounds.height / max(0.01, self.scale)),
                       options: [.usesLineFragmentOrigin, .usesFontLeading])
         }
         NSGraphicsContext.restoreGraphicsState()

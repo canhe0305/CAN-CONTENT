@@ -123,7 +123,7 @@ private final class DrawnWidth {
     var value: CGFloat = 960
 }
 
-private struct SlideCard: View {
+struct SlideCard: View {
     @Bindable var model: DemoWorkspace
     let page: Int
     let document: UUID
@@ -190,21 +190,21 @@ private struct SlideCard: View {
                 Text("講者備註").font(mono(10, .medium)).tracking(0.6).foregroundStyle(muted)
             }
             ForEach(condensed) { b in
-                noteRow(b.full.map(\.text).joined(), tag: "全文", block: b) {
-                    Button("投影片顯示全文") { model.setPoint(b, .full, document: document) }
-                    Button("在 Word 中選取") { select(b) }
-                }
+                noteRow(b.full.map(\.text).joined(), tag: "全文", block: b, menu: [
+                    ("投影片顯示全文", { model.setPoint(b, .full, document: document) }),
+                    ("在 Word 中選取", { select(b) }),
+                ])
             }
             ForEach(notes) { b in
                 if b.only {
-                    noteRow(b.text, tag: "提示", block: b) {
-                        Button("刪除提示") { model.pick(page: page, line: b.line, extend: false); model.deleteObject() }
-                    }
+                    noteRow(b.text, tag: "提示", block: b, menu: [
+                        ("刪除提示", { model.pick(page: page, line: b.line, extend: false); model.deleteObject() }),
+                    ])
                 } else {
-                    noteRow(b.runs.map(\.text).joined(), tag: "只在 Word", block: b) {
-                        Button("整段放回投影片") { model.keepInWord(b, false, document: document) }
-                        Button("在 Word 中選取") { select(b) }
-                    }
+                    noteRow(b.runs.map(\.text).joined(), tag: "只在 Word", block: b, menu: [
+                        ("整段放回投影片", { model.keepInWord(b, false, document: document) }),
+                        ("在 Word 中選取", { select(b) }),
+                    ])
                 }
             }
             if addingPrompt {
@@ -254,7 +254,7 @@ private struct SlideCard: View {
         model.selection = NSRange(location: b.start, length: b.length)
     }
 
-    private func noteRow<M: View>(_ text: String, tag: String, block: SlideBlock, @ViewBuilder menu: () -> M) -> some View {
+    private func noteRow(_ text: String, tag: String, block: SlideBlock, menu: [(String, () -> Void)]) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Text(tag).font(mono(9, .medium)).foregroundStyle(tag == "只在 Word" ? muted : signal)
                 .padding(.horizontal, 5).padding(.vertical, 1)
@@ -295,13 +295,15 @@ private struct SlideCard: View {
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
+            // Drawn by SwiftUI, not AppKit controls: a slide has many of these, and AppKit's are
+            // measured again whenever the slide is laid out.
             if noteEditing != block.line {
                 Button { noteEditing = block.line } label: { Image(systemName: "pencil") }
-                    .buttonStyle(.borderless).foregroundStyle(muted).disabled(!model.canEdit)
+                    .buttonStyle(.plain).foregroundStyle(muted).disabled(!model.canEdit)
                     .help(block.only ? "編輯提示" : "編輯這段（改的是論文原文）")
             }
-            Menu { menu() } label: { Image(systemName: "ellipsis") }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            Button { NoteMenu.show(menu) } label: { Image(systemName: "ellipsis").frame(width: 16, height: 16).contentShape(Rectangle()) }
+                .buttonStyle(.plain).foregroundStyle(ink)
         }
         .contentShape(Rectangle())
         .onTapGesture(count: 2) { if model.canWrite { noteEditing = block.line } }
@@ -752,13 +754,34 @@ private struct SentenceRow: View {
             Button(action: add) {
                 Text("+ 放上投影片").font(mono(10, .medium))
             }
-            .buttonStyle(.borderless).foregroundStyle(green)
+            .buttonStyle(.plain).foregroundStyle(green)
             .opacity(hovering && enabled ? 1 : 0).disabled(!enabled)
             .help("把這句做成投影片上的文字框（論文不變）")
         }
         .padding(.horizontal, 4).padding(.vertical, 1)
         .background(RoundedRectangle(cornerRadius: 4).fill(hovering ? green.opacity(0.07) : .clear))
         .onHover { hovering = $0 }
+    }
+}
+
+/// A note's menu, opened under the pointer when its button is clicked.
+@MainActor enum NoteMenu {
+    final class Item: NSMenuItem {
+        var run: () -> Void = {}
+        @objc func fire() { run() }
+    }
+
+    static func show(_ items: [(String, () -> Void)]) {
+        let menu = NSMenu()
+        for (title, run) in items {
+            let item = Item(title: title, action: #selector(Item.fire), keyEquivalent: "")
+            item.target = item
+            item.run = run
+            menu.addItem(item)
+        }
+        guard let window = NSApp.keyWindow ?? NSApp.mainWindow, let view = window.contentView else { return }
+        let at = view.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        menu.popUp(positioning: nil, at: at, in: view)
     }
 }
 
@@ -1135,59 +1158,3 @@ struct SlideStrip: View {
     }
 }
 
-/// The slides one under another, each as wide as the pane allows (and the zoom says).
-struct SlideList: View {
-    static func fit(_ width: CGFloat) -> CGFloat { min(1040, max(240, width - 40)) }
-
-    @Bindable var model: DemoWorkspace
-    @Environment(\.belowFold) private var fold
-    /// The slides' size: 1 fits the pane's width.
-    @AppStorage("CANSlidesZoom") private var zoom = 1.0
-    @State private var pinchFrom: Double?
-
-    var body: some View {
-        let count = max(1, model.slides.pages.count)
-        let active = model.activeSlide
-        let picked = model.pickedObject
-        let pickedLines = model.pickedLines
-        GeometryReader { proxy in
-            let size = proxy.size
-            // Laid out further down than is in sight (`belowFold`): the slides end above it.
-            let below = (size.height * fold / (1 + fold)).rounded()
-            let fit = Self.fit(size.width)
-            let card = max(200, fit * zoom)
-            ScrollViewReader { reader in
-                ScrollView(card + 40 > size.width + 1 ? [.vertical, .horizontal] : .vertical) {
-                    // Room above each slide for the bar of its picked objects.
-                    LazyVStack(spacing: 48) {
-                        ForEach(0..<count, id: \.self) { page in
-                            SlideCard(model: model, page: page, document: model.document, active: page == active,
-                                      picked: picked?.page == page && picked?.document == model.document
-                                        ? pickedLines.union([picked!.line]) : [])
-                                .id(page)
-                        }
-                    }
-                    .frame(width: card)
-                    .padding(.horizontal, 20).padding(.top, 44).padding(.bottom, 20)
-                    .frame(minWidth: size.width)
-                }
-                .contentMargins(.bottom, below, for: .scrollContent)
-                .contentMargins(.bottom, below, for: .scrollIndicators)
-                .onChange(of: model.activeSlide) { _, next in
-                    // Follow the Word caret, not a click on a slide that is already in view.
-                    if model.selectionFromSlides { model.selectionFromSlides = false; return }
-                    reader.scrollTo(next, anchor: .top)
-                }
-                .onChange(of: model.document) { _, _ in reader.scrollTo(model.activeSlide, anchor: .top) }
-            }
-            // Pinch to zoom, as in Word.
-            .simultaneousGesture(MagnifyGesture()
-                .onChanged { value in
-                    let start = pinchFrom ?? zoom
-                    if pinchFrom == nil { pinchFrom = zoom }
-                    zoom = min(3, max(0.3, start * value.magnification))
-                }
-                .onEnded { _ in pinchFrom = nil })
-        }
-    }
-}

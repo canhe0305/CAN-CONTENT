@@ -80,6 +80,14 @@ final class SplitField: NSView {
     required init?(coder: NSCoder) { fatalError() }
     override var isFlipped: Bool { true }
 
+    // SwiftUI asks the field how big it would like to be whenever anything in it is laid out
+    // again; AppKit would answer through Auto Layout, walking every view of both panes. The field
+    // takes the space it is given, so it answers at once.
+    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric) }
+    override var fittingSize: NSSize { .zero }
+    @objc(systemLayoutSizeFittingSize:withHorizontalFittingPriority:verticalFittingPriority:)
+    func fitting(_ size: NSSize, horizontal: Float, vertical: Float) -> NSSize { .zero }
+
     func commit(_ share: CGFloat) {
         var next = mode, fraction = split
         FormSlider.commit(share, layout: &next, split: &fraction)
@@ -89,10 +97,114 @@ final class SplitField: NSView {
     }
 
     func applyPreferences() {
+        readPreferences()
+        arrange()
+    }
+
+    private func readPreferences() {
         let defaults = UserDefaults.standard
         mode = defaults.string(forKey: "CANContentPaneLayout").flatMap(PaneLayout.init(rawValue:)) ?? .both
         split = defaults.object(forKey: "CANContentSplit") as? Double ?? 0.48
+    }
+
+    // MARK: Letting go, one part a frame
+
+    /// Parts still shown as dragged, kept at their frames until their turn (`settle`).
+    private var holding: Set<EdgeDrag.Part> = []
+    private var queue: [EdgeDrag.Part] = []
+    /// A part laid out and drawn last frame, under what is shown of it: put back this frame.
+    private var drawn: EdgeDrag.Part?
+    private var settler: Timer?
+    /// The slides, laid out a few cards a frame after their pane took its new width.
+    private var cards: SlideColumn?
+    var settling: Bool { settler != nil || drawn != nil || !queue.isEmpty || cards != nil }
+
+    /// After a drag: each part is laid out at its new width in a frame of its own, while it is still
+    /// shown as it was dragged (`PaneView.present`); a scaled part is put back a frame later, once
+    /// it is drawn under what is shown, so the switch costs nothing and shows nothing twice.
+    func settle() {
+        readPreferences()
+        holding = Set(parts.filter { $0.1.presenting }.map(\.0))
+        queue = Self.order.filter(holding.contains)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         arrange()
+        outline.layer?.opacity = outline.covered ? 0 : 1
+        thumbs.layer?.opacity = thumbs.covered ? 0 : 1
+        CATransaction.commit()
+        guard settler == nil, !queue.isEmpty else { return }
+        let timer = Timer(timeInterval: 1.0 / 120, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.step() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        settler = timer
+    }
+
+    /// Cheapest first: the strip is only moved; the bars are laid out as they are shown.
+    private static let order: [EdgeDrag.Part] = [.strip, .wordBar, .slidesBar, .wordBody, .slidesBody]
+    private static let scaled: Set<EdgeDrag.Part> = [.wordBody, .slidesBody]
+
+    private func view(_ part: EdgeDrag.Part) -> PaneView { parts.first { $0.0 == part }!.1 }
+
+    /// For measuring: told what each step of letting go did and how long it took, commit included.
+    static var steps: ((String, Double) -> Void)?
+
+    private func step() {
+        if let report = Self.steps {
+            let what = queue.first.map { "\($0)" } ?? "put back"
+            let t = CACurrentMediaTime()
+            step(timed: ())
+            CATransaction.flush()
+            report(what, (CACurrentMediaTime() - t) * 1000)
+            return
+        }
+        step(timed: ())
+    }
+
+    private func step(timed: Void) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        if let part = drawn { view(part).rest(); drawn = nil }
+        if let column = cards {
+            column.settleSome(within: Self.budget)
+            guard column.settled else { return }
+            column.deferring = false
+            cards = nil
+            view(.slidesBody).displayIfNeeded()
+            drawn = .slidesBody
+            return
+        }
+        guard !queue.isEmpty else {
+            settler?.invalidate()
+            settler = nil
+            return
+        }
+        let part = queue.removeFirst()
+        holding.remove(part)
+        let view = view(part)
+        let column = part == .slidesBody ? Self.first(SlideColumn.self, in: view) : nil
+        column?.deferring = true
+        arrange()
+        view.layoutSubtreeIfNeeded()
+        if let column, !column.settled { cards = column; return }
+        column?.deferring = false
+        if Self.scaled.contains(part) { view.displayIfNeeded(); drawn = part }
+        else { view.rest() }
+    }
+
+    /// What one frame of letting go may take, in milliseconds, leaving room for drawing.
+    private static let budget = 4.0
+
+    private static func first<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
+        if let found = view as? T { return found }
+        for sub in view.subviews { if let found = first(type, in: sub) { return found } }
+        return nil
+    }
+
+    /// Everything at once: a new drag began before the last one was laid out.
+    func settleNow() {
+        while settling { step(timed: ()) }
     }
 
     override func layout() {
@@ -132,6 +244,7 @@ final class SplitField: NSView {
         let h = bounds.height, body = h - 32, w = bounds.width
         let c = columns(mode == .word ? 1 : mode == .slides ? 0 : split)
         func set(_ view: NSView, _ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat) {
+            if let part = view as? PaneView, holding.contains(where: { self.view($0) === part }) { return }
             let frame = NSRect(x: x, y: y, width: max(1, width), height: height)
             if view.frame != frame { view.frame = frame }
         }

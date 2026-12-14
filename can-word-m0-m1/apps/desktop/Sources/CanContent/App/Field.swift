@@ -101,8 +101,10 @@ struct ChromeButton: ButtonStyle {
         CATransaction.setDisableActions(true)
         field.outline.layer?.opacity = c.outline == 0 ? 0 : 1
         field.thumbs.layer?.opacity = c.inset == 0 ? 0 : 1
+        if field.settling { field.settleNow() }
         for (part, view) in field.parts {
-            let r = view.frame
+            // Where the part was when the drag began: what it shows was drawn there.
+            let r = view.base ?? view.frame
             // In the part's own coordinates: where it may be seen, and how it is moved and scaled.
             let below = high - r.minY
             switch part {
@@ -133,21 +135,15 @@ struct ChromeButton: ButtonStyle {
         CATransaction.commit()
     }
 
-    /// The drag ended: `commit` lays the panes out at their new widths, at once, and the parts are put
-    /// back as they are laid out, in the same frame, so nothing is shown twice or blinks.
+    /// The drag ended: `commit` sets the new widths, and the panes are laid out at them one part a
+    /// frame (`SplitField.settle`), each shown as it was dragged until it is drawn, so no frame waits
+    /// on all of them, and nothing is shown twice or blinks.
     func finish(_ commit: () -> Void = {}) {
         let was = active
         commit()
         guard was else { return }
         active = false
-        guard let field else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        field.applyPreferences()
-        field.outline.layer?.opacity = field.outline.covered ? 0 : 1
-        field.thumbs.layer?.opacity = field.thumbs.covered ? 0 : 1
-        for (_, view) in field.parts { view.rest() }
-        CATransaction.commit()
+        field?.settle()
     }
 }
 
@@ -171,6 +167,10 @@ final class PaneView: NSView {
     /// Shown moved or scaled now (a drag of the edge), and how far it is moved.
     private(set) var presenting = false
     private(set) var shift: CGFloat = 0
+    /// The frame when the drag began, where what is shown was drawn; the part may be laid out
+    /// elsewhere before it is put back (`SplitField.settle`), and is still shown as it was.
+    private(set) var base: CGRect?
+    private var shown: (k: CGFloat, tx: CGFloat, visible: CGRect?, ground: CGColor?, groundHeight: CGFloat, still: Bool)?
     /// Laid out below the part, out of sight, as a share of its height (`PaneView.fold`).
     var fold: CGFloat = 0 {
         didSet { if fold != oldValue { needsLayout = true } }
@@ -197,6 +197,21 @@ final class PaneView: NSView {
     override func setFrameSize(_ size: NSSize) {
         super.setFrameSize(size)
         if host.frame != bounds { host.frame = bounds }
+        reshow()
+    }
+
+    override func setFrameOrigin(_ origin: NSPoint) {
+        super.setFrameOrigin(origin)
+        reshow()
+    }
+
+    /// Laid out anew while still shown as dragged: shown where it was.
+    private func reshow() {
+        guard presenting, let s = shown else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        present(k: s.k, tx: s.tx, visible: s.visible, ground: s.ground, groundHeight: s.groundHeight, still: s.still)
+        CATransaction.commit()
     }
 
     override func layout() {
@@ -231,10 +246,16 @@ final class PaneView: NSView {
     /// `groundHeight` where the part does not reach. AppKit draws its views again whenever their
     /// scale changes, so a part that is scaled (`still`) is shown as a copy of its layers, which
     /// share what was drawn and are never drawn again; one that is only moved is moved as it is.
-    func present(k: CGFloat, tx: CGFloat, visible: CGRect?, ground colour: CGColor?, groundHeight: CGFloat, still: Bool = false) {
+    func present(k: CGFloat, tx given: CGFloat, visible seen: CGRect?, ground colour: CGColor?, groundHeight: CGFloat, still: Bool = false) {
         guard let layer else { return }
+        if base == nil { base = frame }
+        shown = (k, given, seen, colour, groundHeight, still)
+        // Given as at the drag's start (`base`); the part may have been laid out elsewhere since.
+        let moved = frame.minX - (base?.minX ?? frame.minX)
+        let tx = given - moved
+        let visible = seen?.offsetBy(dx: -moved, dy: 0)
         presenting = true
-        shift = tx
+        shift = given
         layer.opacity = 1
         var target = layer
         if still, let hostLayer = host.layer {
@@ -302,6 +323,8 @@ final class PaneView: NSView {
     func rest() {
         guard let layer else { return }
         presenting = false
+        base = nil
+        shown = nil
         layer.opacity = covered ? 0 : 1
         shift = 0
         layer.sublayerTransform = CATransform3DIdentity
