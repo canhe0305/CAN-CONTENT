@@ -744,12 +744,11 @@ private struct StatusBar: View {
 
 private struct PaneSelector: View {
     let drag: EdgeDrag
-    @AppStorage("CANContentPaneLayout") private var layout = PaneLayout.both
-    @AppStorage("CANContentSplit") private var split = 0.48
+    @Bindable private var choice = PaneChoice.shared
     var body: some View {
-        FormSlider(layout: $layout, split: $split, drag: drag)
-            .onChange(of: layout) { drag.field?.applyPreferences() }
-            .onChange(of: split) { drag.field?.applyPreferences() }
+        FormSlider(layout: $choice.layout, split: $choice.split, drag: drag)
+            .onChange(of: choice.layout) { drag.field?.applyPreferences() }
+            .onChange(of: choice.split) { drag.field?.applyPreferences() }
     }
 }
 
@@ -758,10 +757,9 @@ private struct PaneSelector: View {
 /// its controls were taken out and put back at every change of the view, 8 ms in one frame.
 private struct FormatRows: NSViewRepresentable {
     let model: DemoWorkspace
-    @AppStorage("CANContentPaneLayout") private var layout = PaneLayout.both
 
     func makeNSView(context: Context) -> FormatHosts { FormatHosts(model: model) }
-    func updateNSView(_ view: FormatHosts, context: Context) { view.slides = layout == .slides }
+    func updateNSView(_ view: FormatHosts, context: Context) {}
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: FormatHosts, context: Context) -> CGSize? {
         CGSize(width: proposal.width ?? 800, height: FormatHosts.height)
     }
@@ -799,6 +797,14 @@ final class FormatHosts: NSView {
             addSubview(host)
         }
         slidesRow.off = true
+        follow()
+    }
+
+    /// Shows the row of the view chosen, and again whenever it changes.
+    private func follow() {
+        slides = withObservationTracking { PaneChoice.shared.layout == .slides } onChange: { [weak self] in
+            DispatchQueue.main.async { self?.follow() }
+        }
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -807,7 +813,7 @@ final class FormatHosts: NSView {
 
 private struct FormNotice: View {
     let model: DemoWorkspace
-    @AppStorage("CANContentPaneLayout") private var layout = PaneLayout.both
+    private var layout: PaneLayout { PaneChoice.shared.layout }
     @State private var flash: Date?
     @State private var flashLabel = ""
     var body: some View {

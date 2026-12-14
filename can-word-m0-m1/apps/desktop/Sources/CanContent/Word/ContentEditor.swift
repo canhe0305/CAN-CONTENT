@@ -15,7 +15,7 @@ struct ContentEditor: NSViewRepresentable {
     /// (`PageScroll.catchUp`). Read, not watched: watched, every change of the view would compare
     /// the whole text again in the frame the slider is let go.
     private var behindSlides: Bool {
-        UserDefaults.standard.string(forKey: "CANContentPaneLayout") == PaneLayout.slides.rawValue
+        PaneChoice.shared.layoutNow == .slides
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -605,13 +605,14 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
             drawPageWords(k, sheet: sheet)
             if forPaper { continue }
             // The number as a tag in Word's colour, sitting on the sheet's top edge; the measure beside it.
-            let label = NSAttributedString(string: String(format: "%02d / %02d", k + 1, pages), attributes: tag)
-            let box = NSRect(x: sheet.minX, y: sheet.minY - 15, width: label.size().width + 10, height: 15)
+            // Set once and kept, as the other small words (`label`).
+            let label = self.label(String(format: "%02d / %02d", k + 1, pages), tag)
+            let box = NSRect(x: sheet.minX, y: sheet.minY - 15, width: label.size.width + 10, height: 15)
             colour.setFill()
             box.fill()
-            label.draw(at: NSPoint(x: box.minX + 5, y: box.minY + (15 - label.size().height) / 2))
-            let measure = NSAttributedString(string: size, attributes: caption)
-            measure.draw(at: NSPoint(x: sheet.maxX - measure.size().width, y: sheet.minY - 13))
+            drawLabel(label, at: NSPoint(x: box.minX + 5, y: box.minY + (15 - label.size.height) / 2))
+            let measure = self.label(size, caption)
+            drawLabel(measure, at: NSPoint(x: sheet.maxX - measure.size.width, y: sheet.minY - 13))
         }
         _ = number
     }
@@ -623,17 +624,17 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
         let style: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 9 * A4.scale),
                                                     .foregroundColor: NSColor(white: 0.25, alpha: 1)]
         if let header = words.header {
-            let text = NSAttributedString(string: header, attributes: style)
-            text.draw(at: NSPoint(x: sheet.midX - text.size().width / 2, y: sheet.minY + A4.marginTop / 2 - text.size().height / 2))
+            let text = label(header, style)
+            drawLabel(text, at: NSPoint(x: sheet.midX - text.size.width / 2, y: sheet.minY + A4.marginTop / 2 - text.size.height / 2))
         }
         var foot = words.footer ?? ""
         if A4.numbers { foot += (foot.isEmpty ? "" : "  ·  ") + words.number(k, of: pages) }
         guard !foot.isEmpty else { return }
-        let text = NSAttributedString(string: foot, attributes: style)
-        let w = text.size().width
+        let text = label(foot, style)
+        let w = text.size.width
         let x = words.align == "left" ? sheet.minX + A4.marginLeft
             : words.align == "right" && A4.numbers ? sheet.maxX - A4.marginRight - w : sheet.midX - w / 2
-        text.draw(at: NSPoint(x: x, y: sheet.maxY - A4.marginBottom / 2 - text.size().height / 2))
+        drawLabel(text, at: NSPoint(x: x, y: sheet.maxY - A4.marginBottom / 2 - text.size.height / 2))
     }
 
     var figures: [(NSRange, String)] = []
@@ -658,6 +659,10 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
     /// and kept: setting a line of type is most of what a redraw of the page costs.
     private var labels: [String: (line: CTLine, size: CGSize, ascent: CGFloat)] = [:]
     private var labelsLook: NSAppearance.Name?
+
+    private func label(_ text: String, _ attributes: [NSAttributedString.Key: Any]) -> (line: CTLine, size: CGSize, ascent: CGFloat) {
+        label(text, attributes[.font] as? NSFont ?? .systemFont(ofSize: 12), attributes[.foregroundColor] as? NSColor ?? .textColor)
+    }
 
     private func label(_ text: String, _ font: NSFont, _ color: NSColor) -> (line: CTLine, size: CGSize, ascent: CGFloat) {
         let look = effectiveAppearance.name

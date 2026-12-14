@@ -279,6 +279,8 @@ private struct SlideColumnView: NSViewRepresentable {
             stale = cards.keys.sorted { distance($0) < distance($1) }
             unbaked = []
             place()
+            // Their words are made meanwhile on another thread, nearest first.
+            WordsAhead.shared.prepare(stale.flatMap { cards[$0]?.still.wordsAhead(width) ?? [] })
         } else {
             stale = []
             for (_, card) in cards { lay(card) }

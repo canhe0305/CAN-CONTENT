@@ -111,11 +111,11 @@ final class SplitField: NSView {
     func fitting(_ size: NSSize, horizontal: Float, vertical: Float) -> NSSize { .zero }
 
     func commit(_ share: CGFloat) {
-        var next = mode, fraction = split
+        let choice = PaneChoice.shared
+        var next = choice.layout, fraction = choice.split
         FormSlider.commit(share, layout: &next, split: &fraction)
-        let defaults = UserDefaults.standard
-        if fraction != split { defaults.set(fraction, forKey: "CANContentSplit") }
-        if next != mode { defaults.set(next.rawValue, forKey: "CANContentPaneLayout") }
+        if fraction != choice.split { choice.split = fraction }
+        if next != choice.layout { choice.layout = next }
     }
 
     func applyPreferences() {
@@ -127,14 +127,14 @@ final class SplitField: NSView {
     private var wordBehind = false
 
     private func readPreferences() {
-        let defaults = UserDefaults.standard
+        let choice = PaneChoice.shared
         let was = mode
-        mode = defaults.string(forKey: "CANContentPaneLayout").flatMap(PaneLayout.init(rawValue:)) ?? .both
+        mode = choice.layoutNow
         if was == .slides, mode != .slides {
             if holding.contains(.wordBody) || parts.first(where: { $0.0 == .wordBody })?.1.presenting == true { wordBehind = true }
             else { catchUpWord() }
         }
-        split = defaults.object(forKey: "CANContentSplit") as? Double ?? 0.48
+        split = choice.split
     }
 
     // MARK: Letting go, one part a frame
@@ -146,10 +146,12 @@ final class SplitField: NSView {
     private var drawn: EdgeDrag.Part?
     /// A part laid out while hidden, to be shown (and drawn) next frame.
     private var unveil: EdgeDrag.Part?
+    /// The cards are all laid out: the Slides body is drawn in the next frame.
+    private var slidesLast = false
     private var settler: Timer?
     /// The slides, laid out a few cards a frame after their pane took its new width.
     private var cards: SlideColumn?
-    var settling: Bool { settler != nil || drawn != nil || unveil != nil || !queue.isEmpty || cards != nil }
+    var settling: Bool { settler != nil || drawn != nil || unveil != nil || slidesLast || !queue.isEmpty || cards != nil }
 
     /// After a drag: each part is laid out at its new width in a frame of its own, while it is still
     /// shown as it was dragged (`PaneView.present`); a scaled part is put back a frame later, once
@@ -192,7 +194,6 @@ final class SplitField: NSView {
         if let report = Self.steps {
             let t = CACurrentMediaTime()
             let what = step(timed: ())
-            let tf = CACurrentMediaTime()
             CATransaction.flush()
             report(what, (CACurrentMediaTime() - t) * 1000)
             return
@@ -223,9 +224,15 @@ final class SplitField: NSView {
             guard column.settled else { return did + "cards" }
             column.deferring = false
             cards = nil
+            // Shown drawn in a frame of its own.
+            slidesLast = true
+            return did + "cards, last"
+        }
+        if slidesLast {
+            slidesLast = false
             view(.slidesBody).displayIfNeeded()
             drawn = .slidesBody
-            return did + "cards, last"
+            return did + "draw slidesBody"
         }
         guard !queue.isEmpty else {
             settler?.invalidate()

@@ -31,6 +31,8 @@ final class ContentDesktopDelegate: NSObject, NSApplicationDelegate, NSMenuItemV
         }
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool{true}
+    /// The view and split are written to the preferences on another thread: kept before quitting.
+    func applicationWillTerminate(_ notification:Notification){PaneChoice.written()}
     func applicationShouldTerminate(_ sender:NSApplication)->NSApplication.TerminateReply{
         guard !reviewing,!ContentWorkspaceWindow.isBusy else{return .terminateCancel}
         guard ContentWorkspaceWindow.hasDraft else{return .terminateNow}
@@ -95,7 +97,7 @@ final class ContentDesktopDelegate: NSObject, NSApplicationDelegate, NSMenuItemV
     @objc private func bigger(){model?.changeSize(2,by:1)}
     @objc private func smaller(){model?.changeSize(2,by:-1)}
     @objc private func showView(_ item:NSMenuItem){
-        UserDefaults.standard.set(PaneLayout.allCases[item.tag].rawValue,forKey:"CANContentPaneLayout")
+        PaneChoice.shared.layout = PaneLayout.allCases[item.tag]
     }
 
     // Edit commands: text being typed (Word, a slide text box, a dialog) keeps the standard

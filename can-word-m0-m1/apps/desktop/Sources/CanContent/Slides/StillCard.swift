@@ -66,11 +66,9 @@ import SwiftUI
 
     /// Reads the slide from the model, and reads it again whenever what it read changes.
     func refresh() {
-        let tr = CACurrentMediaTime()
         let next = withObservationTracking { read() } onChange: { [weak self] in
             DispatchQueue.main.async { self?.refresh() }
         }
-        defer { if window != nil { SlideColumn.timing?(String(format: "REFRESH card %d %.1f", page, (CACurrentMediaTime() - tr) * 1000)) } }
         guard next.0 != content else { return }
         content = next.0
         build(next.0, next.1)
@@ -145,6 +143,15 @@ import SwiftUI
     private func px(_ v: CGFloat) -> CGFloat {
         let s = window?.backingScaleFactor ?? 2
         return (v * s).rounded() / s
+    }
+
+    /// The words this card's text blocks show at a card `width` wide, to be made ahead.
+    func wordsAhead(_ width: CGFloat) -> [WordsAhead.Job] {
+        guard let c = content, width > 0 else { return [] }
+        let scale = width / 960
+        return zip(c.blocks, c.rects).compactMap { b, r in
+            b.length > 0 && b.shape == nil && b.role != "image" && b.role != "table" ? WordsAhead.Job(block: b, look: c.look, scale: scale, boxWidth: r.width * scale) : nil
+        }
     }
 
     override func layout() {
@@ -289,20 +296,21 @@ private final class WordsView: Baked, Scaled {
 
     func lay(scale: CGFloat, in box: CGRect, px: (CGFloat) -> CGFloat) {
         let b = block
-        let size = max(10, b.size * scale)
-        let font = slideFont(b.bold ? look.head : look.font, size: size, bold: b.bold)
-        let colour = slideColor(b.bold ? look.title : look.ink)
-        var x: CGFloat = 0
-        let marked = ListMark(b, font: font, colour: colour)
+        let plan = WordsPlan(b, look: look, scale: scale, boxWidth: box.width)
+        let font = plan.font
+        let marked = plan.mark
         mark = marked?.text
-        if let marked { x = marked.width + 4 }
+        let x = marked.map { $0.width + 4 } ?? 0
         let top = 3 * scale
-        let width = max(1, box.width - x)
+        let width = plan.width
         if b.length > 0 {
-            let points = (size / max(0.01, scale) * 100).rounded() / 100
+            let points = plan.points
             if shownPoints != points {
                 shownPoints = points
-                words.text = slideWords(b.runs, points: points, heading: b.bold, look: look, align: b.align)
+                let key = WordsAhead.Key(spans: b.runs, points: points, heading: b.bold, look: look, align: b.align,
+                                         wide: SlideWords.points(width, scale: scale))
+                if let ready = WordsAhead.shared.take(key) { words.take(ready) }
+                else { words.text = slideWords(b.runs, points: points, heading: b.bold, look: look, align: b.align) }
             }
             words.scale = scale
             let h = words.height(width)

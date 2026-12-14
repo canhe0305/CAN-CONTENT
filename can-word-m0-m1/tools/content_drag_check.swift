@@ -108,7 +108,7 @@ import SwiftUI
     all(w.contentView!).first { String(reflecting: type(of: $0)).contains(name + ".Area") }
 }
 @MainActor func layoutNow() -> (String, Double) {
-    (UserDefaults.standard.string(forKey: "CANContentPaneLayout") ?? "-", UserDefaults.standard.double(forKey: "CANContentSplit"))
+    (PaneChoice.shared.layout.rawValue, PaneChoice.shared.split)
 }
 /// Each part of the panes is drawn by its own hosting view.
 @MainActor func parts(_ w: NSWindow) -> [PaneView] { all(w.contentView!).compactMap { $0 as? PaneView } }
@@ -248,8 +248,8 @@ let S: String = {
     let home = FileManager.default.temporaryDirectory.appendingPathComponent("can-drag-check-\(ProcessInfo.processInfo.processIdentifier)")
     try? FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
     setenv("CAN_CONTENT_DEMO_HOME", home.path, 1)
-    UserDefaults.standard.set("兩者", forKey: "CANContentPaneLayout")
-    UserDefaults.standard.set(0.5, forKey: "CANContentSplit")
+    PaneChoice.shared.layout = .both
+    PaneChoice.shared.split = 0.5
     UserDefaults.standard.set(true, forKey: "CANContentPaged")
     UserDefaults.standard.set(true, forKey: "CANContentOutline")
     UserDefaults.standard.set("print", forKey: "CANTheme")
@@ -288,14 +288,12 @@ let S: String = {
         let origin = w.frame.origin
         // Who changes the view, if it is not the drag: written down with where it came from.
         var lastView = layoutNow().0
-        NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: nil) { _ in
-            MainActor.assumeIsolated {
-                let now = layoutNow().0
-                if now != lastView && !sendingEvent {
-                    log("VIEW \(lastView) → \(now)\n" + Thread.callStackSymbols.prefix(30).joined(separator: "\n"))
-                }
-                lastView = now
+        PaneChoice.changed = { next in
+            let now = next.rawValue
+            if now != lastView && !sendingEvent {
+                log("VIEW \(lastView) → \(now)\n" + Thread.callStackSymbols.prefix(30).joined(separator: "\n"))
             }
+            lastView = now
         }
         NotificationCenter.default.addObserver(forName: NSWindow.didMoveNotification, object: w, queue: nil) { _ in
             MainActor.assumeIsolated {
@@ -307,6 +305,11 @@ let S: String = {
             let now = layoutNow()
             let ok = now.0 == want.0 && (want.1 == nil || abs(now.1 - want.1!) < 0.001)
             expect(ok, "\(what): \(now.0) \(String(format: "%.2f", now.1))")
+            // Kept in the preferences too, for the next launch.
+            PaneChoice.written()
+            let kept = (UserDefaults.standard.string(forKey: "CANContentPaneLayout") ?? "-", UserDefaults.standard.double(forKey: "CANContentSplit"))
+            expect(kept.0 == now.0 && abs(kept.1 - now.1) < 0.0001,
+                   "\(what): the preferences keep it (\(kept.0) \(String(format: "%.2f", kept.1)))")
             if !ok { shot(w, S + "/fail-\(failures.count).png") }
         }
         if ProcessInfo.processInfo.environment["STRIP_FIRST"] != nil {
