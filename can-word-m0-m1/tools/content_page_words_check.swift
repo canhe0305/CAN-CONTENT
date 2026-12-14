@@ -240,6 +240,30 @@ struct PageWordsCheck {
                 expect(got == ["left", "center", "right", "both"], "Word paragraphs \(got)")
             }
         }
+        // A coloured table cell: the colour reaches the Word file's cell, and the Word view hides the tag.
+        do {
+            model.draft = "# 表\n\n| 名稱 | 數值 |\n| --- | --- |\n| 甲乙 | 12 |\n"
+            model.selection = (model.draft as NSString).range(of: "甲乙")
+            model.setColor("C0392B")
+            print("== table cell colour")
+            let table = model.slidePlan.pages.joined().first { $0.role == "table" }
+            let mark = table?.marks.first { $0.style.color == 0xC0392B }
+            let marked = mark.map { (model.draft as NSString).substring(with: NSRange(location: table!.start + $0.at, length: $0.len)) }
+            expect(model.draft.contains("| <span style=\"color:#C0392B\">甲乙</span> | 12 |") && marked == "甲乙",
+                   "the cell's colour is marked on its words for the Word view (\(marked ?? "no mark"))")
+            if await model.save(), let revision = model.snapshot?.revision.id {
+                let docx = folder.appendingPathComponent("table.docx")
+                try? model.engine.exportDOCX(revision: revision, to: docx)
+                let p = Process()
+                p.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
+                p.arguments = ["-p", docx.path, "word/document.xml"]
+                let pipe = Pipe(); p.standardOutput = pipe; p.standardError = Pipe()
+                try? p.run(); p.waitUntilExit()
+                let xml = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+                let cell = xml.range(of: "甲乙").map { String(xml[xml[..<$0.lowerBound].range(of: "<w:tc>", options: .backwards)!.lowerBound..<$0.upperBound]) } ?? ""
+                expect(cell.contains("<w:color w:val=\"C0392B\"/>") && !xml.contains("span style"), "Word file: the cell's words in C0392B")
+            }
+        }
         print(failed.isEmpty ? "RESULT PASS" : "RESULT FAIL \(failed.count)")
         if !failed.isEmpty { exit(1) }
     }

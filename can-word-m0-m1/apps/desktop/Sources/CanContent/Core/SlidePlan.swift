@@ -1202,7 +1202,37 @@ extension DemoWorkspace {
     /// a box with words of its own (rewritten, condensed, or only on the slide) keeps the format
     /// itself. `word` is the same command for the paper. False when the command is for the paper.
     func slideFormat(_ style: SlideStyle, word: () -> Void, _ change: (String, NSRange) -> (String, NSRange)) -> Bool {
+        // Typing in a table's cell on a slide: that cell's words, in the paper.
+        if canWrite, !paperFormat, !fanning, let at = tableCellEditing {
+            if let table = slidePlan.pages.joined().first(where: { $0.line == at.line && $0.role == "table" }),
+               let words = tableCell(table, row: at.row, column: at.column), words.length > 0 {
+                onPaper(words, word)
+            }
+            return true
+        }
+        // Picked tables: every cell's words, in the paper, where a table's words live.
+        if canWrite, !paperFormat, !fanning, let tables = pickedTables {
+            let others = slideTargets
+            for line in tables {
+                guard let table = slidePlan.pages.joined().first(where: { $0.line == line && $0.role == "table" }) else { continue }
+                for words in tableCells(table) { onPaper(words, word) }
+            }
+            guard let (page, blocks) = others else { return true }
+            return slideFormat(page, blocks, style, word: word, change)
+        }
         guard canWrite, !paperFormat, let (page, blocks) = slideTargets else { return false }
+        return slideFormat(page, blocks, style, word: word, change)
+    }
+
+    /// The tables picked on a slide (not while typing in a box or cell), the last in the paper first.
+    private var pickedTables: [Int]? {
+        guard !((NSApp as NSApplication?)?.keyWindow?.firstResponder is NSTextView), let (_, first) = liveObject(),
+              selection.location >= first.source, selection.location <= first.end else { return nil }
+        let tables = (pickedBlocks.count > 1 ? pickedBlocks : [first]).filter { $0.role == "table" }.sorted { $0.start > $1.start }
+        return tables.isEmpty ? nil : tables.map(\.line)
+    }
+
+    private func slideFormat(_ page: Int, _ blocks: [SlideBlock], _ style: SlideStyle, word: () -> Void, _ change: (String, NSRange) -> (String, NSRange)) -> Bool {
         // In the box being edited: the selected words, as they are shown.
         if let editor = (NSApp as NSApplication?)?.keyWindow?.firstResponder as? any SlideWordsEditor {
             let picked = editor.selectedRange()

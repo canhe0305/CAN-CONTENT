@@ -768,6 +768,8 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
             .map { (level: $0.role == "h1" ? 1 : $0.role == "h2" ? 2 : 3, text: $0.runs.map(\.text).joined()) }
         storage.beginEditing()
         storage.setAttributes(attributes, range: limit)
+        // Tables with formatted cells, by where they start: styled once laid out as a grid.
+        var tableMarks: [Int: SlideBlock] = [:]
         for page in plan.pages {
             for b in page where b.end <= storage.length {
                 if b.role == "image", let path = b.imagePath { figures.append((NSRange(location: b.start, length: b.length), path)) }
@@ -841,7 +843,7 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
                 }
                 // After the heading font, so formatting inside a heading keeps its size.
                 if !b.marks.isEmpty {
-                    format(storage, b, size: b.bold ? nil : bodySize)
+                    if b.role == "table" { tableMarks[b.start] = b } else { format(storage, b, size: b.bold ? nil : bodySize) }
                 }
             }
         }
@@ -893,7 +895,7 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
                     guard text.substring(with: next).hasPrefix("|") else { break }
                     rows.append(next)
                 }
-                layoutTable(rows, in: storage, size: bodySize)
+                layoutTable(rows, in: storage, size: bodySize, marks: tableMarks[line.location])
                 scan = NSMaxRange(rows.last!)
                 continue
             }
@@ -1007,7 +1009,8 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
 
     /// Every Word mark on the Markdown it comes from, where the conversion module found it, so
     /// the Word view, the slides and DOCX agree. The syntax around the text stays but recedes.
-    private func format(_ storage: NSTextStorage, _ block: SlideBlock, size: CGFloat?) {
+    /// `within`: only there does the syntax recede (a table's formatted cells).
+    func format(_ storage: NSTextStorage, _ block: SlideBlock, size: CGFloat?, within: [NSRange]? = nil) {
         let fonts = NSFontManager.shared
         var covered = IndexSet()
         for mark in block.marks {
@@ -1045,9 +1048,10 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
         let units = Array(block.text.utf16)
         var i = 0
         while i < units.count {
-            guard !covered.contains(i), units[i] != 10, units[i] != 13 else { i += 1; continue }
+            func inside(_ k: Int) -> Bool { within.map { $0.contains { NSLocationInRange(block.start + k, $0) } } ?? true }
+            guard !covered.contains(i), units[i] != 10, units[i] != 13, inside(i) else { i += 1; continue }
             var j = i
-            while j < units.count, !covered.contains(j), units[j] != 10, units[j] != 13 { j += 1 }
+            while j < units.count, !covered.contains(j), units[j] != 10, units[j] != 13, inside(j) { j += 1 }
             let span = NSRange(location: block.start + i, length: j - i)
             if NSMaxRange(span) <= storage.length {
                 let long = j - i > 3
@@ -1314,7 +1318,7 @@ private extension DropEditor {
 private extension DropEditor {
     /// A Markdown table as a grid: borders become tabs to fitted columns, padding and the
     /// outer borders disappear, and the row under the header nearly closes.
-    func layoutTable(_ rows: [NSRange], in storage: NSTextStorage, size: CGFloat) {
+    func layoutTable(_ rows: [NSRange], in storage: NSTextStorage, size: CGFloat, marks: SlideBlock? = nil) {
         let text = storage.string as NSString
         let regular = NSFont.systemFont(ofSize: size)
         let header = NSFont.systemFont(ofSize: size, weight: .semibold)
@@ -1334,7 +1338,11 @@ private extension DropEditor {
                     let content = NSRange(location: inner.location + lead, length: trimmed.utf16.count)
                     rowCells.append((content, inner))
                     guard index != 1 else { continue }
-                    let width = (trimmed as NSString).size(withAttributes: [.font: index == 0 ? header : regular]).width + inset * 2
+                    // As shown: a formatted cell's words, without the syntax around them.
+                    let pieces = (marks?.marks ?? []).map { NSRange(location: marks!.start + $0.at, length: $0.len) }
+                        .filter { NSIntersectionRange($0, content).length > 0 }.sorted { $0.location < $1.location }
+                    let shown = pieces.isEmpty ? trimmed : pieces.map { text.substring(with: $0) }.joined()
+                    let width = (shown as NSString).size(withAttributes: [.font: index == 0 ? header : regular]).width + inset * 2
                     if widths.count <= k { widths.append(56) }
                     widths[k] = max(widths[k], width)
                 }
@@ -1388,6 +1396,14 @@ private extension DropEditor {
                     storage.addAttribute(.canGrid, value: true, range: NSRange(location: NSMaxRange(content), length: NSMaxRange(inner) - NSMaxRange(content)))
                 }
             }
+        }
+        // Colour, bold and the other marks on the cells' words, as in a paragraph; the syntax around
+        // them recedes inside those cells only, so the borders stay the grid's.
+        if let marks {
+            let formatted = cells.flatMap { $0 }.map(\.0).filter { cell in
+                marks.marks.contains { NSIntersectionRange(cell, NSRange(location: marks.start + $0.at, length: $0.len)).length > 0 }
+            }
+            format(storage, marks, size: nil, within: formatted)
         }
         tables.append((rows, edges))
     }

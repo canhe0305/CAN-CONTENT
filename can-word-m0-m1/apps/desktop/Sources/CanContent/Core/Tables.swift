@@ -170,4 +170,57 @@ extension DemoWorkspace {
         if let c = cell(t.rows, row, column) { selection = c }
         return true
     }
+
+    // MARK: Cells edited on a slide
+
+    /// The row lines of the table starting at `start` (a slide's table block).
+    private func rowsOfTable(at start: Int) -> [NSRange]? { table(at: start).map(\.rows) }
+
+    /// The words of a cell, as the slide counts rows (0 the header, the border row left out).
+    package func tableCell(_ table: SlideBlock, row: Int, column: Int) -> NSRange? {
+        guard let rows = rowsOfTable(at: table.start) else { return nil }
+        return cell(rows, row == 0 ? 0 : row + 1, column)
+    }
+
+    /// Every cell's words of a table, the last first, so earlier offsets hold while they change.
+    func tableCells(_ table: SlideBlock) -> [NSRange] {
+        guard let rows = rowsOfTable(at: table.start) else { return [] }
+        let text = draft as NSString
+        var out: [NSRange] = []
+        for r in rows.indices where r != 1 {
+            let columns = Self.pipes(text.substring(with: rows[r])).count - 1
+            for c in 0..<max(0, columns) { if let words = cell(rows, r, c), words.length > 0 { out.append(words) } }
+        }
+        return out.sorted { $0.location > $1.location }
+    }
+
+    /// Words typed into a table cell on a slide. A table belongs to the paper, so they replace the
+    /// cell's words there (Word shows them too); formatting stays on the words that stay, and words
+    /// typed at the end of a formatted piece take its format.
+    package func editTableCell(_ table: SlideBlock, row: Int, column: Int, plain: String, document: UUID) {
+        let live = slidePlan.pages.joined().first { $0.line == table.line && $0.role == "table" } ?? table
+        guard canWrite, document == self.document, let words = tableCell(live, row: row, column: column) else { return }
+        let text = draft as NSString
+        // The formatted pieces in this cell; the characters between them are syntax.
+        let pieces = live.marks.map { NSRange(location: live.start + $0.at, length: $0.len) }
+            .filter { $0.length > 0 && NSLocationInRange($0.location, words) }.sorted { $0.location < $1.location }
+        let where_: [Int] = pieces.isEmpty ? Array(words.location..<NSMaxRange(words)) : pieces.flatMap { Array($0.location..<NSMaxRange($0)) }
+        let old = Array((pieces.isEmpty ? text.substring(with: words) : pieces.map { text.substring(with: $0) }.joined()).utf16)
+        // One line, and a `|` is a character in the cell, not a border.
+        let typed = plain.replacingOccurrences(of: "\r", with: "").replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\\|", with: "|").replacingOccurrences(of: "|", with: "\\|")
+        let new = Array(typed.utf16)
+        var p = 0
+        while p < old.count, p < new.count, old[p] == new[p] { p += 1 }
+        var s = 0
+        while s < old.count - p, s < new.count - p, old[old.count - 1 - s] == new[new.count - 1 - s] { s += 1 }
+        let oldEnd = old.count - s
+        guard p < oldEnd || p < new.count - s else { return }
+        let from: Int, to: Int
+        if old.isEmpty { (from, to) = (words.location, words.location) }
+        else if oldEnd > p { (from, to) = (where_[p], where_[oldEnd - 1] + 1) }
+        else { from = p > 0 ? where_[p - 1] + 1 : where_[0]; to = from }
+        let middle = String(decoding: new[p..<(new.count - s)], as: UTF16.self)
+        draft = text.replacingCharacters(in: NSRange(location: from, length: to - from), with: middle)
+    }
 }

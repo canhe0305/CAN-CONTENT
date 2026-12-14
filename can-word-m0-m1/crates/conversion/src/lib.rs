@@ -790,6 +790,41 @@ pub fn marks(text: &str) -> Vec<Mark> {
         .collect()
 }
 
+/// The marks of a Markdown table's formatted cells, from the table's start, so the Word view can
+/// style the words in its grid as in a paragraph. Cells of plain text have none.
+pub fn table_marks(table: &str) -> Vec<Mark> {
+    let mut out = Vec::new();
+    let mut line_start = 0;
+    for line in table.split_inclusive('\n') {
+        let row = line.trim_end_matches(['\n', '\r']);
+        // The cell borders: `|` not escaped as `\|`.
+        let bytes = row.as_bytes();
+        let pipes: Vec<usize> = (0..bytes.len())
+            .filter(|&i| bytes[i] == b'|' && (i == 0 || bytes[i - 1] != b'\\'))
+            .collect();
+        let delimiter = row
+            .chars()
+            .all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t'));
+        if !delimiter {
+            for pair in pipes.windows(2) {
+                let inner = &row[pair[0] + 1..pair[1]];
+                let content = inner.trim();
+                if content.is_empty() || spans(content) == [Span::plain(content)] {
+                    continue;
+                }
+                let lead = inner.len() - inner.trim_start().len();
+                let from = table[..line_start + pair[0] + 1 + lead].encode_utf16().count();
+                out.extend(marks(content).into_iter().map(|mut m| {
+                    m.at += from;
+                    m
+                }));
+            }
+        }
+        line_start += line.len();
+    }
+    out
+}
+
 /// A picture: Markdown `![alt](path)` or a Word `::image[alt]{src=…}` directive.
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct Picture {
@@ -1415,6 +1450,7 @@ impl<'a> Builder<'a> {
             .iter()
             .map(|row| row.iter().map(|c| from_inlines(&c.content)).collect())
             .collect();
+        b.marks = table_marks(b.text);
         self.pager.push(b);
     }
 }
@@ -2049,6 +2085,17 @@ mod tests {
             assert_eq!(text, b.text);
         }
     }
+    #[test]
+    fn table_marks_locate_formatted_cells() {
+        let src = "| 名稱 | 數值 |\n| --- | --- |\n| <span style=\"color:#C0392B\">甲乙</span> | **12** |\n| 丙丁 | 34 |";
+        let m = table_marks(src);
+        let units: Vec<u16> = src.encode_utf16().collect();
+        let text = |m: &Mark| String::from_utf16(&units[m.at..m.at + m.len]).unwrap();
+        assert!(m.iter().any(|m| m.style.color == Some(0xC0392B) && text(m) == "甲乙"));
+        assert!(m.iter().any(|m| m.style.bold && text(m) == "12"));
+        assert!(!m.iter().any(|m| text(m).contains("丙丁")));
+    }
+
     #[test]
     fn marks_locate_formatted_text_in_the_source() {
         let src = "甲 **粗** [連](https://a.b) \\*";

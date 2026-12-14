@@ -401,7 +401,7 @@ struct SlideCard: View {
                                             .frame(maxWidth: .infinity, maxHeight: .infinity).background(shell)
                                     }
                                 } else if field.role == "table" {
-                                    SlideTable(block: field, scale: scale)
+                                    SlideTable(block: field, scale: scale, model: model, document: document)
                                 } else {
                                     object(field, scale: scale)
                                 }
@@ -910,6 +910,7 @@ private struct FreeObject<Content: View>: View {
             .onChange(of: base) { _, _ in live = nil }
             .contextMenu {
                 if block.fixed {
+                    if block.role == "table" { Text("雙擊儲存格即可改字") }
                     Button("在 Word 中編輯") { model.selection = NSRange(location: block.start, length: block.length) }
                 } else if shape {
                     Button("上移一層") { model.shiftLayer(block, by: 1, page: page, document: document) }
@@ -1059,29 +1060,179 @@ private struct BodyDrag<G: Gesture>: ViewModifier {
     }
 }
 
-/// A Word table on the slide: thin rules, the header row on a light fill.
+/// A Word table on the slide: thin rules, the header row on a light fill. A double-click types into
+/// a cell (`FreeObject`); the words go to the paper's table, so Word shows them too.
 struct SlideTable: View {
     let block: SlideBlock
     let scale: CGFloat
+    /// Given on the slide being edited; the slide pictures leave it out.
+    var model: DemoWorkspace? = nil
+    var document: UUID? = nil
+    /// Where each cell is, in the table's own points, for finding the cell under a double-click.
+    @MainActor static var cellFrames: [Int: [CellFrame]] = [:]
 
     var body: some View {
         let cols = max(1, block.cells.map(\.count).max() ?? 1)
         let size = max(8, block.size * scale)
+        let now = model?.tableCellEditing.flatMap { $0.line == block.line ? ($0.row, $0.column) : nil }
         VStack(spacing: 0) {
             ForEach(Array(block.cells.enumerated()), id: \.offset) { r, row in
                 HStack(alignment: .top, spacing: 0) {
                     ForEach(0..<cols, id: \.self) { c in
-                        RichLabel(spans: c < row.count ? row[c] : [], size: size, heading: false)
-                            .padding(.horizontal, 5 * scale).padding(.vertical, 3 * scale)
-                            .frame(maxWidth: .infinity, alignment: .topLeading)
-                            .background(r == 0 ? Color(white: 0.937) : Color.white)
-                            .overlay(Rectangle().stroke(Color(white: 0.8), lineWidth: 0.5))
+                        Group {
+                            if let now, now == (r, c) {
+                                CellField(start: c < row.count ? row[c].map(\.text).joined() : "", size: size,
+                                          colour: c < row.count ? Self.colour(row[c]) : nil,
+                                          done: { words in
+                                              if let words { commit(r, c, words) }
+                                              end()
+                                          })
+                            } else {
+                                RichLabel(spans: c < row.count ? row[c] : [], size: size, heading: false)
+                            }
+                        }
+                        .padding(.horizontal, 5 * scale).padding(.vertical, 3 * scale)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                        .background(r == 0 ? Color(white: 0.937) : Color.white)
+                        .overlay(Rectangle().stroke(Color(white: 0.8), lineWidth: 0.5))
+                        .background(GeometryReader { g in
+                            Color.clear.preference(key: CellFrames.self, value: [CellFrame(row: r, column: c, frame: g.frame(in: .named("slideTable")))])
+                        })
                     }
                 }
             }
         }
-        .allowsHitTesting(false)
+        .coordinateSpace(name: "slideTable")
+        .onPreferenceChange(CellFrames.self) { [line = block.line, live = model != nil] frames in
+            // Only the slide being edited; its pictures (the strip) are other sizes.
+            if live { MainActor.assumeIsolated { Self.cellFrames[line] = frames } }
+        }
+        .allowsHitTesting(now != nil)
+        // Behind the table, where it is never in the way of a click: it only watches them.
+        .background {
+            if let model, let document, model.canWrite {
+                SecondClick { at in
+                    guard let cell = Self.cellFrames[block.line]?.first(where: { $0.frame.contains(at) }) else { return }
+                    if let now = model.tableCellEditing, now.line == block.line, now.row == cell.row, now.column == cell.column { return }
+                    guard document == model.document else { return }
+                    model.tableCellEditing = (block.line, cell.row, cell.column)
+                    if let words = model.tableCell(block, row: cell.row, column: cell.column) {
+                        model.selectionFromSlides = true
+                        model.selection = words
+                    }
+                }
+                .allowsHitTesting(false)
+            }
+        }
     }
+
+    private func commit(_ r: Int, _ c: Int, _ typing: String) {
+        guard let model, let document, model.tableCellEditing.map({ $0.line == block.line && $0.row == r && $0.column == c }) == true else { return }
+        model.editTableCell(block, row: r, column: c, plain: typing, document: document)
+        // The cell's words stay the selection, so the format bar changes them.
+        if let words = model.tableCell(block, row: r, column: c) { model.selectionFromSlides = true; model.selection = words }
+    }
+
+    /// The colour the words of a cell share, if they do.
+    static func colour(_ spans: [SlideSpan]) -> NSColor? {
+        let colours = Set(spans.filter { !$0.text.isEmpty }.map(\.color))
+        guard colours.count == 1, let rgb = colours.first ?? nil else { return nil }
+        return NSColor(srgbRed: CGFloat((rgb >> 16) & 255) / 255, green: CGFloat((rgb >> 8) & 255) / 255, blue: CGFloat(rgb & 255) / 255, alpha: 1)
+    }
+
+    private func end() {
+        if let model, model.tableCellEditing?.line == block.line { model.tableCellEditing = nil }
+    }
+}
+
+/// Typing in a table cell on a slide: the caret after the words, Return or a click elsewhere keeps
+/// them (`done` with the words), Esc leaves the cell as it was (`done` with nil).
+private struct CellField: NSViewRepresentable {
+    let start: String
+    let size: CGFloat
+    /// The cell's words' colour, when they share one: they keep it while typed.
+    let colour: NSColor?
+    let done: (String?) -> Void
+
+    final class Field: NSTextField, NSTextFieldDelegate {
+        var done: ((String?) -> Void)?
+        private var finished = false
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window, !finished else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.window === window, window.makeFirstResponder(self) else { return }
+                self.currentEditor()?.selectedRange = NSRange(location: (self.stringValue as NSString).length, length: 0)
+            }
+        }
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            if selector == #selector(NSResponder.cancelOperation(_:)) { finish(nil); return true }
+            if selector == #selector(NSResponder.insertNewline(_:)) { finish(stringValue); return true }
+            return false
+        }
+        func controlTextDidEndEditing(_ note: Notification) { finish(stringValue) }
+        private func finish(_ words: String?) {
+            guard !finished else { return }
+            finished = true
+            done?(words)
+        }
+    }
+
+    func makeNSView(context: Context) -> Field {
+        let field = Field(string: start)
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.font = .systemFont(ofSize: size)
+        field.textColor = colour ?? .black
+        field.lineBreakMode = .byClipping
+        field.cell?.isScrollable = true
+        field.delegate = field
+        return field
+    }
+    func updateNSView(_ field: Field, context: Context) {
+        field.done = done
+        if field.font?.pointSize != size { field.font = .systemFont(ofSize: size) }
+    }
+}
+
+/// Takes the second click of a double-click on the table and lets every other click through to the
+/// object's own gestures (pick, move, menu). Watched in AppKit, before the window routes it: the
+/// first click picks the table, and AppKit sends the second where the first went, and the view
+/// drawn again for the pick would lose a SwiftUI double-tap half way.
+private struct SecondClick: NSViewRepresentable {
+    let action: (CGPoint) -> Void
+    final class Catcher: NSView {
+        var action: ((CGPoint) -> Void)?
+        nonisolated(unsafe) private var monitor: Any?
+        override var isFlipped: Bool { true }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            // Taken off the window (the view goes): the watching ends with it.
+            if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+                guard let self, event.clickCount == 2, event.window === self.window, !self.isHiddenOrHasHiddenAncestor else { return event }
+                let at = self.convert(event.locationInWindow, from: nil)
+                guard self.bounds.contains(at) else { return event }
+                // A double-click in the cell being typed in selects a word there.
+                if let editor = self.window?.firstResponder as? NSView, editor.isDescendant(of: self.superview ?? self) { return event }
+                self.action?(at)
+                return nil
+            }
+        }
+    }
+    func makeNSView(context: Context) -> Catcher { Catcher() }
+    func updateNSView(_ view: Catcher, context: Context) { view.action = action }
+}
+
+struct CellFrame: Equatable { let row: Int; let column: Int; let frame: CGRect }
+
+struct CellFrames: PreferenceKey {
+    static let defaultValue: [CellFrame] = []
+    static func reduce(value: inout [CellFrame], nextValue: () -> [CellFrame]) { value += nextValue() }
 }
 
 /// Line up the picked objects with each other (one picked: with the slide), or spread three or

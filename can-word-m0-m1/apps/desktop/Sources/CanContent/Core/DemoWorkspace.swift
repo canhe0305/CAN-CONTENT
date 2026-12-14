@@ -128,6 +128,8 @@ package final class DemoWorkspace {
     }()
     /// The slide object selected in Slides, for copy, cut, paste and delete.
     package var pickedObject: PickedObject?
+    /// The table cell being typed into on a slide: the table's line, its row (0 the header) and column.
+    package var tableCellEditing: (line: Int, row: Int, column: Int)? = nil
     /// Every object picked on that slide (Shift- or ⌘-click, or a drag around them); holds
     /// pickedObject's line too.
     package var pickedLines: Set<Int> = []
