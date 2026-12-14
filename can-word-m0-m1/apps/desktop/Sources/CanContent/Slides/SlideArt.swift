@@ -95,7 +95,7 @@ struct SlideRender: View {
                             HStack(alignment: .firstTextBaseline, spacing: 4 * scale) {
                                 if b.role == "list" { Text("•") }
                                 if b.role == "number" { Text("\(b.number).").monospacedDigit() }
-                                RichLabel(spans: b.runs, size: b.size * scale, heading: b.bold, look: look, align: b.align, scale: scale)
+                                RichLabel(spans: b.runs, size: b.size * scale, heading: b.bold, look: look, align: b.align, scale: scale).lined
                             }
                             .font(Font(slideFont(b.bold ? look.head : look.font, size: max(1, b.size * scale), bold: b.bold)))
                             .foregroundStyle(Color(nsColor: slideColor(b.bold ? look.title : look.ink)))

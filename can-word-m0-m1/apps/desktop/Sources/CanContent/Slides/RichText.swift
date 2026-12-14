@@ -25,17 +25,58 @@ struct RichLabel: NSViewRepresentable {
         view.scale = scale
         if let shown = context.coordinator.shown, shown.0 == spans, shown.1 == points, shown.2 == heading, shown.3 == look, shown.4 == align { return }
         context.coordinator.shown = (spans, points, heading, look, align, 1)
-        let text = NSMutableAttributedString(attributedString: richSlideText(spans, size: points, heading: heading, look: look, scale: 1))
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.alignment = slideAlignment(align)
-        text.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: text.length))
-        view.text = text
+        view.text = slideWords(spans, points: points, heading: heading, look: look, align: align)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView view: SlideWords, context: Context) -> CGSize? {
         let width = proposal.width ?? 400
         return CGSize(width: width, height: view.height(width))
     }
+
+    /// The words with their first baseline where it is, so a bullet or a number beside them sits on
+    /// it (SwiftUI does not ask an AppKit view where its baseline is).
+    var lined: some View {
+        let points = (size / max(0.01, scale) * 100).rounded() / 100
+        let base = RichLabel.baseline(spans, points, heading, look, align) * scale
+        return alignmentGuide(.firstTextBaseline) { _ in base }
+    }
+
+    private struct Key: Hashable { let spans: [SlideSpan]; let points: CGFloat; let heading: Bool; let look: SlideTheme; let align: String? }
+    @MainActor private static var baselines: [Key: CGFloat] = [:]
+
+    /// The first baseline of the words, in slide points.
+    @MainActor static func baseline(_ spans: [SlideSpan], _ points: CGFloat, _ heading: Bool, _ look: SlideTheme, _ align: String?) -> CGFloat {
+        let key = Key(spans: spans, points: points, heading: heading, look: look, align: align)
+        if let known = baselines[key] { return known }
+        let text = slideWords(spans, points: points, heading: heading, look: look, align: align)
+        let b = slideFirstBaseline(of: text)
+        if baselines.count > 2000 { baselines = [:] }
+        baselines[key] = b
+        return b
+    }
+}
+
+/// Slide words in slide points, laid out as a slide shows them.
+func slideWords(_ spans: [SlideSpan], points: CGFloat, heading: Bool, look: SlideTheme, align: String?) -> NSAttributedString {
+    let text = NSMutableAttributedString(attributedString: richSlideText(spans, size: points, heading: heading, look: look, scale: 1))
+    let paragraph = NSMutableParagraphStyle()
+    paragraph.alignment = slideAlignment(align)
+    text.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: text.length))
+    return text
+}
+
+/// Where the first line of `text` has its baseline, from the top.
+func slideFirstBaseline(of text: NSAttributedString) -> CGFloat {
+    guard text.length > 0 else { return 0 }
+    let storage = NSTextStorage(attributedString: text)
+    let manager = NSLayoutManager()
+    let container = NSTextContainer(size: CGSize(width: 1e6, height: 1e6))
+    container.lineFragmentPadding = 0
+    manager.addTextContainer(container)
+    storage.addLayoutManager(manager)
+    let line = manager.lineFragmentRect(forGlyphAt: 0, effectiveRange: nil)
+    // The typesetter gives the baseline from the bottom of the line.
+    return line.maxY - manager.typesetter.baselineOffset(in: manager, glyphIndex: 0)
 }
 
 /// A slide's words, drawn into the view's layer as a picture of them (as a wrapping label lays
@@ -44,7 +85,7 @@ struct RichLabel: NSViewRepresentable {
 final class SlideWords: NSView {
     /// The words in slide points; shown `scale` times as large.
     var text = NSAttributedString() {
-        didSet { if text != oldValue { heights = [:]; needsDisplay = true } }
+        didSet { if text != oldValue { heights = [:]; baseline = nil; needsDisplay = true } }
     }
     /// View points per slide point.
     var scale: CGFloat = 1 {
@@ -79,6 +120,15 @@ final class SlideWords: NSView {
         let changed = size != frame.size
         super.setFrameSize(size)
         if changed { needsDisplay = true }
+    }
+
+    /// The first line's baseline, in view points: a bullet or a number beside the words sits on it.
+    private var baseline: CGFloat?
+    func firstBaseline() -> CGFloat {
+        if let baseline { return baseline * scale }
+        let b = slideFirstBaseline(of: text)
+        baseline = b
+        return b * scale
     }
 
     override func updateLayer() {
@@ -414,5 +464,28 @@ struct SlideEditor: NSViewRepresentable {
 
     private func configure(_ view: SlideTextView) {
         (view.size, view.heading, view.look, view.align, view.scale) = (size, heading, look, slideAlignment(align), scale)
+    }
+}
+
+/// A list item's bullet or an ordered item's number, beside its words: in the font of the words,
+/// numbers all as wide. Its width (on the pixels, rounded up) and baseline are given here, so the
+/// card that edits and the card at rest put it, and the words after it, in the same place.
+struct ListMark {
+    let text: NSAttributedString
+    let width: CGFloat
+    let baseline: CGFloat
+
+    init?(_ b: SlideBlock, font: NSFont, colour: NSColor) {
+        guard b.role == "list" || b.role == "number" else { return nil }
+        var f = font
+        if b.role == "number" {
+            f = NSFont(descriptor: font.fontDescriptor.addingAttributes([.featureSettings: [[
+                NSFontDescriptor.FeatureKey.typeIdentifier: kNumberSpacingType,
+                NSFontDescriptor.FeatureKey.selectorIdentifier: kMonospacedNumbersSelector,
+            ]]]), size: font.pointSize) ?? font
+        }
+        text = NSAttributedString(string: b.role == "list" ? "•" : "\(b.number).", attributes: [.font: f, .foregroundColor: colour])
+        width = (text.size().width * 2).rounded(.up) / 2
+        baseline = f.ascender
     }
 }

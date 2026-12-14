@@ -163,8 +163,36 @@ struct SlideCard: View {
         let condensed = model.slides.fields(page).filter(\.condensed)
         VStack(alignment: .leading, spacing: 0) {
             slide.overlay(alignment: .topLeading) { objectBar }
-            notesArea(notes, condensed)
+            if noteEditing == nil && !addingPrompt {
+                drawnNotes(notes, condensed)
+            } else {
+                notesArea(notes, condensed)
+            }
         }
+    }
+
+    /// The notes as AppKit draws them, while none of them is being written in.
+    private func drawnNotes(_ notes: [SlideBlock], _ condensed: [SlideBlock]) -> some View {
+        let lines = NoteLine.lines(model, page)
+        var blocks: [Int: SlideBlock] = [:]
+        for b in condensed + notes { blocks[b.line] = b }
+        let condensedLines = Set(condensed.map(\.line))
+        var actions = NotesView.Actions()
+        actions.put = { sentence in model.noteToSlide(sentence, page: page, document: document) }
+        actions.edit = { line in noteEditing = line }
+        actions.addPrompt = { addingPrompt = true }
+        actions.menu = { line in
+            guard let b = blocks[line] else { return [] }
+            if condensedLines.contains(line) {
+                return [("投影片顯示全文", { model.setPoint(b, .full, document: document) }), ("在 Word 中選取", { select(b) })]
+            }
+            if b.only {
+                return [("刪除提示", { model.pick(page: page, line: b.line, extend: false); model.deleteObject() })]
+            }
+            return [("整段放回投影片", { model.keepInWord(b, false, document: document) }), ("在 Word 中選取", { select(b) })]
+        }
+        return NotesArea(lines: lines, prompt: model.canWrite && document == model.document,
+                         canWrite: model.canWrite, canEdit: model.canEdit, actions: actions)
     }
 
     /// The buttons for the picked objects, just above the slide (never over its content), lined up
@@ -541,10 +569,15 @@ struct SlideCard: View {
     @ViewBuilder private func object(_ b: SlideBlock, scale: CGFloat) -> some View {
         let size = max(10, b.size * scale)
         let look = model.slides.look
-        let font = Font(slideFont(b.bold ? look.head : look.font, size: size, bold: b.bold))
+        let nsFont = slideFont(b.bold ? look.head : look.font, size: size, bold: b.bold)
+        let font = Font(nsFont)
         HStack(alignment: .firstTextBaseline, spacing: 4) {
-            if b.role == "list" { Text("•") }
-            if b.role == "number" { Text("\(b.number).").monospacedDigit() }
+            if let mark = ListMark(b, font: nsFont, colour: slideColor(b.bold ? look.title : look.ink)) {
+                Text(AttributedString(mark.text))
+                    .fixedSize()
+                    .frame(width: mark.width, alignment: .leading)
+                    .alignmentGuide(.firstTextBaseline) { _ in mark.baseline }
+            }
             if b.length == 0 {
                 TextField(b.bold ? "輸入標題" : "輸入正文", text: Binding(
                     get: { model.slides.fields(page).first(where: { $0.line == b.line })?.text ?? b.text },
@@ -564,7 +597,7 @@ struct SlideCard: View {
                 .accessibilityLabel("第 \(page + 1) 頁，\(b.heading ? "標題" : "正文")，只改投影片")
             } else {
                 // Shown as the slide formats it; double-click to edit.
-                RichLabel(spans: b.runs, size: size, heading: b.bold, look: look, align: b.align, scale: scale).allowsHitTesting(false)
+                RichLabel(spans: b.runs, size: size, heading: b.bold, look: look, align: b.align, scale: scale).lined.allowsHitTesting(false)
             }
         }
         .font(font)

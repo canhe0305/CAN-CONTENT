@@ -174,7 +174,7 @@ struct SlidePoint: Decodable, Equatable {
     }
 }
 
-struct SlideBlock: Decodable, Identifiable {
+struct SlideBlock: Decodable, Identifiable, Equatable {
     let line, source, start, length: Int
     let role, text: String
     let x, y, width, height, size: CGFloat

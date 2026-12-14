@@ -1,0 +1,302 @@
+import AppKit
+import SwiftUI
+
+/// One paragraph of a slide's speaker notes, as the notes show it.
+struct NoteLine: Equatable {
+    /// "全文", "提示" or "只在 Word".
+    let tag: String
+    let text: String
+    /// The sentences, each of which can be put on the slide; nil: shown as one text (a prompt).
+    let sentences: [String]?
+    let line: Int
+    let help: String
+}
+
+/// A slide's speaker notes, drawn by AppKit: a new width only wraps the words again, which takes a
+/// fraction of a millisecond, where SwiftUI laid out a row and a button for every sentence. Pointing
+/// at a sentence offers to put it on the slide; the pencil edits the paragraph, the dots open its
+/// menu, a double-click edits it too.
+struct NotesArea: NSViewRepresentable {
+    let lines: [NoteLine]
+    /// "+ 講者提示" is offered.
+    let prompt: Bool
+    let canWrite: Bool
+    let canEdit: Bool
+    let actions: NotesView.Actions
+
+    func makeNSView(context: Context) -> NotesView { NotesView() }
+
+    func updateNSView(_ view: NotesView, context: Context) {
+        view.actions = actions
+        view.set(lines: lines, prompt: prompt, canWrite: canWrite, canEdit: canEdit)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView view: NotesView, context: Context) -> CGSize? {
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? 400
+        return CGSize(width: width, height: view.height(width))
+    }
+}
+
+final class NotesView: NSView {
+    struct Actions {
+        var put: (String) -> Void = { _ in }
+        var edit: (Int) -> Void = { _ in }
+        var menu: (Int) -> [(String, () -> Void)] = { _ in [] }
+        var addPrompt: () -> Void = {}
+    }
+    var actions = Actions()
+    /// False on a card at rest: it is drawn only, and the card that edits answers the pointer.
+    var interactive = true { didSet { updateTrackingAreas() } }
+
+    private(set) var lines: [NoteLine] = []
+    private var prompt = false, canWrite = false, canEdit = false
+    private var empty: Bool { lines.isEmpty }
+
+    override var isFlipped: Bool { true }
+
+    func set(lines: [NoteLine], prompt: Bool, canWrite: Bool, canEdit: Bool) {
+        guard lines != self.lines || prompt != self.prompt || canWrite != self.canWrite || canEdit != self.canEdit else { return }
+        self.lines = lines
+        self.prompt = prompt
+        self.canWrite = canWrite
+        self.canEdit = canEdit
+        heights = [:]
+        laidFor = nil
+        needsDisplay = true
+    }
+
+    // MARK: Fonts and colours, as the notes had them
+
+    private static func mono(_ size: CGFloat, _ weight: NSFont.Weight) -> NSFont {
+        ThemeStore.shared.palette.theme.mono ? .monospacedSystemFont(ofSize: size, weight: weight) : .systemFont(ofSize: size, weight: weight)
+    }
+    private var palette: Palette { ThemeStore.shared.palette }
+    private var words: [NSAttributedString.Key: Any] {
+        [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: palette.inkNS.withAlphaComponent(0.75)]
+    }
+    private func tagWords(_ tag: String) -> NSAttributedString {
+        NSAttributedString(string: tag, attributes: [.font: Self.mono(9, .medium), .foregroundColor: tag == "只在 Word" ? palette.mutedNS : palette.accentNS])
+    }
+    private var header: NSAttributedString {
+        NSAttributedString(string: "講者備註", attributes: [.font: Self.mono(10, .medium), .kern: 0.6, .foregroundColor: palette.mutedNS])
+    }
+    private var link: NSAttributedString {
+        NSAttributedString(string: "+ 放上投影片", attributes: [.font: Self.mono(10, .medium), .foregroundColor: palette.accentNS])
+    }
+    private var promptWords: NSAttributedString {
+        NSAttributedString(string: "+ 講者提示", attributes: [.font: Self.mono(10.5, .regular), .foregroundColor: palette.mutedNS])
+    }
+    private static func symbol(_ name: String, _ colour: NSColor) -> NSImage? {
+        NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
+                .applying(NSImage.SymbolConfiguration(paletteColors: [colour])))
+    }
+
+    // MARK: Layout
+
+    private struct Placed {
+        var tag: CGRect = .zero, tagText: CGRect = .zero
+        var text: CGRect = .zero
+        /// Each sentence's row, its words and its "put on the slide".
+        var rows: [(row: CGRect, text: CGRect, link: CGRect)] = []
+        var pencil: CGRect = .zero, dots: CGRect = .zero
+        var whole: CGRect = .zero
+    }
+    private struct Layout {
+        var header: CGRect?
+        var lines: [Placed] = []
+        var prompt: CGRect?
+        var height: CGFloat = 0
+    }
+    private var laid: Layout?
+    private var laidFor: CGFloat?
+    private var heights: [CGFloat: CGFloat] = [:]
+
+    private static func size(_ s: NSAttributedString, _ width: CGFloat) -> CGSize {
+        let r = s.boundingRect(with: CGSize(width: max(1, width), height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading])
+        return CGSize(width: ceil(r.width), height: ceil(r.height))
+    }
+
+    private func layout(_ width: CGFloat) -> Layout {
+        var out = Layout()
+        let pad: CGFloat = 14
+        let vertical: CGFloat = empty ? 6 : 10
+        var y = vertical
+        var first = true
+        func gap() { if !first { y += 8 }; first = false }
+        if !empty {
+            gap()
+            let s = Self.size(header, .greatestFiniteMagnitude)
+            out.header = CGRect(x: pad, y: y, width: s.width, height: s.height)
+            y += s.height
+        }
+        let pencil = Self.symbol("pencil", palette.mutedNS)?.size ?? CGSize(width: 13, height: 13)
+        let linkSize = Self.size(link, .greatestFiniteMagnitude)
+        for line in lines {
+            gap()
+            var p = Placed()
+            let t = Self.size(tagWords(line.tag), .greatestFiniteMagnitude)
+            p.tag = CGRect(x: pad, y: y + 2, width: t.width + 10, height: t.height + 2)
+            p.tagText = CGRect(x: pad + 5, y: y + 3, width: t.width, height: t.height)
+            p.dots = CGRect(x: width - pad - 16, y: y, width: 16, height: 16)
+            p.pencil = CGRect(x: p.dots.minX - 8 - pencil.width, y: y, width: pencil.width, height: pencil.height)
+            let x = p.tag.maxX + 8
+            let w = max(20, p.pencil.minX - 8 - x)
+            var h: CGFloat = 0
+            if let sentences = line.sentences {
+                var sy = y
+                for (k, sentence) in sentences.enumerated() {
+                    if k > 0 { sy += 2 }
+                    let s = Self.size(NSAttributedString(string: sentence, attributes: words), w - 8 - 6 - linkSize.width)
+                    let text = CGRect(x: x + 4, y: sy + 1, width: w - 8 - 6 - linkSize.width, height: s.height)
+                    let row = CGRect(x: x, y: sy, width: w, height: s.height + 2)
+                    let first = NSFont.systemFont(ofSize: 12).ascender, own = Self.mono(10, .medium).ascender
+                    let linkRect = CGRect(x: x + w - 4 - linkSize.width, y: text.minY + first - own, width: linkSize.width, height: linkSize.height)
+                    p.rows.append((row, text, linkRect))
+                    sy = row.maxY
+                }
+                h = sy - y
+            } else {
+                let s = Self.size(NSAttributedString(string: line.text, attributes: words), w)
+                p.text = CGRect(x: x, y: y, width: w, height: s.height)
+                h = s.height
+            }
+            let tall = max(p.tag.maxY - y, h, max(pencil.height, 16))
+            p.whole = CGRect(x: pad, y: y, width: width - pad * 2, height: tall)
+            out.lines.append(p)
+            y += tall
+        }
+        if prompt {
+            gap()
+            let s = Self.size(promptWords, .greatestFiniteMagnitude)
+            out.prompt = CGRect(x: pad, y: y, width: s.width, height: s.height)
+            y += s.height
+        }
+        out.height = ceil(y + vertical)
+        return out
+    }
+
+    func height(_ width: CGFloat) -> CGFloat {
+        if let known = heights[width] { return known }
+        let h = layout(width).height
+        if heights.count > 8 { heights = [:] }
+        heights[width] = h
+        return h
+    }
+
+    private func current() -> Layout {
+        if let laid, laidFor == bounds.width { return laid }
+        let l = layout(bounds.width)
+        laid = l
+        laidFor = bounds.width
+        return l
+    }
+
+    override func setFrameSize(_ size: NSSize) {
+        let wider = size.width != frame.width
+        super.setFrameSize(size)
+        if wider { needsDisplay = true; updateTrackingAreas() }
+    }
+
+    // MARK: Drawing
+
+    override func draw(_ dirtyRect: NSRect) {
+        let l = current()
+        palette.planeNS.withAlphaComponent(empty ? 0.6 : 0.92).setFill()
+        bounds.fill()
+        if let h = l.header { header.draw(with: h, options: [.usesLineFragmentOrigin, .usesFontLeading]) }
+        let pencil = Self.symbol("pencil", palette.mutedNS.withAlphaComponent(canEdit ? 1 : 0.4))
+        let dots = Self.symbol("ellipsis", palette.inkNS)
+        for (k, p) in l.lines.enumerated() where lines.indices.contains(k) {
+            let line = lines[k]
+            let tag = tagWords(line.tag)
+            (line.tag == "只在 Word" ? palette.mutedNS.withAlphaComponent(0.5) : palette.accentNS.withAlphaComponent(0.6)).setStroke()
+            let box = NSBezierPath(rect: p.tag)
+            box.lineWidth = 0.8
+            box.stroke()
+            tag.draw(with: p.tagText, options: [.usesLineFragmentOrigin, .usesFontLeading])
+            if let sentences = line.sentences {
+                for (j, r) in p.rows.enumerated() where sentences.indices.contains(j) {
+                    if let h = hovered, h == (k, j) {
+                        palette.accentNS.withAlphaComponent(0.07).setFill()
+                        NSBezierPath(roundedRect: r.row, xRadius: 4, yRadius: 4).fill()
+                        if canWrite { link.draw(with: r.link, options: [.usesLineFragmentOrigin, .usesFontLeading]) }
+                    }
+                    NSAttributedString(string: sentences[j], attributes: words).draw(with: r.text, options: [.usesLineFragmentOrigin, .usesFontLeading])
+                }
+            } else {
+                NSAttributedString(string: line.text, attributes: words).draw(with: p.text, options: [.usesLineFragmentOrigin, .usesFontLeading])
+            }
+            pencil?.draw(in: p.pencil)
+            if let dots {
+                let s = dots.size
+                dots.draw(in: CGRect(x: p.dots.midX - s.width / 2, y: p.dots.midY - s.height / 2, width: s.width, height: s.height))
+            }
+        }
+        if let r = l.prompt { promptWords.draw(with: r, options: [.usesLineFragmentOrigin, .usesFontLeading]) }
+    }
+
+    // MARK: Pointing and clicking
+
+    private var hovered: (Int, Int)? {
+        didSet { if hovered?.0 != oldValue?.0 || hovered?.1 != oldValue?.1 { needsDisplay = true } }
+    }
+    private var tracking: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        tracking = nil
+        removeAllToolTips()
+        guard interactive else { return }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        tracking = area
+        let l = current()
+        for (k, p) in l.lines.enumerated() where lines.indices.contains(k) {
+            addToolTip(p.pencil, owner: lines[k].help as NSString, userData: nil)
+            for r in p.rows { addToolTip(r.link, owner: "把這句做成投影片上的文字框（論文不變）" as NSString, userData: nil) }
+        }
+        if let r = l.prompt { addToolTip(r, owner: "寫一句只給自己看的提示，匯出時放進 PowerPoint／Keynote 的講者備註" as NSString, userData: nil) }
+    }
+
+    private func sentence(at point: NSPoint) -> (Int, Int)? {
+        for (k, p) in current().lines.enumerated() {
+            for (j, r) in p.rows.enumerated() where r.row.contains(point) { return (k, j) }
+        }
+        return nil
+    }
+
+    override func mouseMoved(with event: NSEvent) { hovered = sentence(at: convert(event.locationInWindow, from: nil)) }
+    override func mouseExited(with event: NSEvent) { hovered = nil }
+
+    override func mouseDown(with event: NSEvent) {
+        let at = convert(event.locationInWindow, from: nil)
+        let l = current()
+        if let r = l.prompt, r.insetBy(dx: -4, dy: -4).contains(at) { actions.addPrompt(); return }
+        for (k, p) in l.lines.enumerated() where lines.indices.contains(k) {
+            let line = lines[k]
+            if p.dots.insetBy(dx: -4, dy: -4).contains(at) {
+                NoteMenu.show(actions.menu(line.line))
+                return
+            }
+            if p.pencil.insetBy(dx: -4, dy: -4).contains(at) {
+                if canEdit { actions.edit(line.line) }
+                return
+            }
+            if let sentences = line.sentences {
+                for (j, r) in p.rows.enumerated() where r.link.insetBy(dx: -4, dy: -2).contains(at) && sentences.indices.contains(j) {
+                    if canWrite { actions.put(sentences[j]) }
+                    return
+                }
+            }
+            if p.whole.contains(at), event.clickCount == 2, canWrite {
+                actions.edit(line.line)
+                return
+            }
+        }
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { interactive ? super.hitTest(point) : nil }
+}

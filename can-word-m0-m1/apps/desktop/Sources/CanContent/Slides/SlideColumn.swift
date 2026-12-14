@@ -129,14 +129,20 @@ private struct SlideColumnView: NSViewRepresentable {
         let now = inputs(page)
         guard card.inputs != now else { return }
         card.inputs = now
-        card.rootView = AnyView(
-            SlideCard(model: model, page: page, document: now.document, active: now.active, picked: now.picked)
+        card.rootView = Self.root(model: model, page: page, document: now.document, active: now.active, picked: now.picked) { [weak self, weak card] height in
+            guard let self, let card else { return }
+            self.reported(page, card, height)
+        }
+    }
+
+    /// The card that edits, told its height (without the room above it).
+    static func root(model: DemoWorkspace, page: Int, document: UUID, active: Bool, picked: Set<Int>,
+                     height: @escaping (CGFloat) -> Void) -> AnyView {
+        AnyView(
+            SlideCard(model: model, page: page, document: document, active: active, picked: picked)
                 .fixedSize(horizontal: false, vertical: true)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [weak self, weak card] height in
-                    guard let self, let card else { return }
-                    self.reported(page, card, height)
-                }
-                .padding(.top, Self.barRoom)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height($0) }
+                .padding(.top, barRoom)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .foregroundStyle(ink).tint(signal))
     }
