@@ -60,6 +60,32 @@ import SwiftUI
     return s
 }
 
+/// How long the main thread went without answering: a timer every 2 ms, and the longest gap between
+/// two of its turns. More than a frame at 120 Hz (8.3 ms) is a frame not drawn.
+@MainActor final class Watch {
+    private var timer: Timer?
+    private var last = CFAbsoluteTimeGetCurrent()
+    private(set) var worst = 0.0
+    func start() {
+        worst = 0; last = CFAbsoluteTimeGetCurrent()
+        let t = Timer(timeInterval: 0.002, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                let now = CFAbsoluteTimeGetCurrent()
+                self.worst = max(self.worst, (now - self.last) * 1000)
+                self.last = now
+            }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+    }
+    func stop() -> Double {
+        timer?.invalidate(); timer = nil
+        worst = max(worst, (CFAbsoluteTimeGetCurrent() - last) * 1000)
+        return worst
+    }
+}
+@MainActor let watch = Watch()
+
 @MainActor var failures: [String] = []
 @MainActor func expect(_ ok: Bool, _ what: String) { log((ok ? "ok   " : "FAIL ") + what); if !ok { failures.append(what) } }
 @MainActor func mouse(_ w: NSWindow, _ type: NSEvent.EventType, _ p: NSPoint, clicks: Int = 1) {
@@ -79,11 +105,14 @@ import SwiftUI
     if let handle = view as? EdgeHandle, ProcessInfo.processInfo.environment["NO_HOVER"] == nil,
        let enter = NSEvent.enterExitEvent(with: .mouseEntered, location: a, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                           windowNumber: w.windowNumber, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil) {
+        watch.start()
         handle.mouseEntered(with: enter)
         await wait(0.6)
+        log(String(format: "     resting: longest wait %.1f ms", watch.stop()))
     }
     let hit = w.contentView!.superview!.hitTest(a)
     expect(hit === view, "\(what): the press lands on \(String(describing: type(of: view))) (hit \(hit.map { String(describing: type(of: $0)) } ?? "nil"))")
+    watch.start()
     mouse(w, .leftMouseDown, a)
     var worst = 0.0, total = 0.0
     var steps: [String] = []
@@ -119,8 +148,12 @@ import SwiftUI
            && [pictures!.word, pictures!.slides].compactMap { $0 }.allSatisfy { $0.body.contents != nil },
            "\(what): the panes are shown as they were drawn while dragging")
     let during = pictures?.edgeInWindow ?? area(w, "StripClicks")?.convert(NSPoint.zero, to: nil).x
+    let dragging = watch.stop()
+    watch.start()
     mouse(w, .leftMouseUp, b)
     await wait(0.6)
+    let letGo = watch.stop()
+    log(String(format: "     dragging: longest wait %.1f ms; letting go: %.1f ms", dragging, letGo))
     expect(!all(w.contentView!.superview!).contains { $0 is EdgePictures }, "\(what): the pictures are gone after letting go")
     let after = area(w, "StripClicks")?.convert(NSPoint.zero, to: nil).x
     // Slides alone hides the outline beside Word, so the strip sits further left once let go.
