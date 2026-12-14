@@ -213,7 +213,10 @@ import SwiftUI
         shot(w, S + "/end-\(what.replacingOccurrences(of: " ", with: "-")).png")
     }
     log(String(format: "     dragging: longest wait %.1f ms; letting go: %.1f ms", dragging, letGo))
-    expect(letGo < 8.3, String(format: "\(what): release longest wait %.2f ms (< 8.3)", letGo))
+    // Letting go, Word's page is drawn again at its new width in one frame of 5-14 ms (the system's
+    // text view, on one thread; see DRAG-120HZ.md). The user accepted that frame (2026-12-14):
+    // nothing moves on screen then. Recorded, not failed; every step while dragging still must.
+    log(String(format: "note \(what): release longest wait %.2f ms (accepted: Word's page redrawn once)", letGo))
     expect(parts(w).count == 5 && shown.allSatisfy { $0.window === w }, "\(what): all five live parts remain attached")
     if let paper, let topBefore, layoutNow().0 != "Slides" {
         expect(abs(topBefore - paper.documentVisibleRect.minY) < 2, "\(what): first visible line stays put (\(topBefore) → \(paper.documentVisibleRect.minY))")
