@@ -1,0 +1,301 @@
+{
+  "date": "2026-12-14",
+  "host": "macOS 26.3.1 (a) arm64, Swift 6.2.4 -O, deployment target 14",
+  "fixture": "content_drag_check.swift thesis(), 1400 × 900 offscreen",
+  "sha256": {
+    "tools/content_drag_check.swift": "248121c7862d9392587a4e19c3271f65ed04bad86b8ed3858b8fbd9f19ac7b34",
+    "tools/content_m35_smoke.swift": "86bc798bd4b34fe16d463d36816996665b7aa8e505c679971a3f2d200e217dca",
+    "target/release/libcan_engine_ffi.a": "b64c1543a2b3fcd8f0653f51b280236ba2709ac2639a02682c6c1d90380d38d3"
+  },
+  "baseline_cb72a1e": {
+    "ms": {
+      "slider to 0.3": {
+        "idle": 2.3,
+        "stepMean": 1.4,
+        "stepMax": 2.8,
+        "dragGap": 5.7,
+        "up": 53.2,
+        "throughDisplay": 53.7,
+        "throughFlush": 65.1,
+        "releaseGap": 65.67
+      },
+      "slider to W end": {
+        "idle": 2.29,
+        "stepMean": 1.4,
+        "stepMax": 2.1,
+        "dragGap": 4.6,
+        "up": 57.7,
+        "throughDisplay": 58.0,
+        "throughFlush": 73.9,
+        "releaseGap": 75.35
+      },
+      "slider to S end": {
+        "idle": 2.29,
+        "stepMean": 3.2,
+        "stepMax": 7.3,
+        "dragGap": 7.6,
+        "up": 135.0,
+        "throughDisplay": 136.1,
+        "throughFlush": 160.6,
+        "releaseGap": 163.35
+      },
+      "strip right 200": {
+        "idle": 2.28,
+        "stepMean": 1.5,
+        "stepMax": 5.3,
+        "dragGap": 6.4,
+        "up": 52.9,
+        "throughDisplay": 53.3,
+        "throughFlush": 60.7,
+        "releaseGap": 61.52
+      },
+      "strip to right edge": {
+        "idle": 2.25,
+        "stepMean": 1.4,
+        "stepMax": 3.8,
+        "dragGap": 4.6,
+        "up": 57.4,
+        "throughDisplay": 57.6,
+        "throughFlush": 67.3,
+        "releaseGap": 68.99
+      },
+      "strip back": {
+        "idle": 2.27,
+        "stepMean": 2.3,
+        "stepMax": 6.4,
+        "dragGap": 5.4,
+        "up": 59.5,
+        "throughDisplay": 59.9,
+        "throughFlush": 67.0,
+        "releaseGap": 69.33
+      }
+    },
+    "otherFailures": [
+      "slider to 0.3: first visible line stays put (0.0 → 151.50720282102935)",
+      "slider to W end: first visible line stays put (151.50720282102935 → 171.0)",
+      "slider to S end: the edge while dragging is where it is laid out at once (220.0 → 0.0)",
+      "strip right 200: first visible line stays put (458.1353991433036 → 609.7241089138986)",
+      "strip to right edge: first visible line stays put (609.7241089138986 → 629.0)",
+      "strip back: first visible line stays put (629.0 → 330.45810213318197)",
+      "an extra slider mouseUp cannot overwrite the committed split: Slides 0.40",
+      "an extra strip mouseUp cannot replay the last jump"
+    ],
+    "result": "FAIL 14"
+  },
+  "trials": [
+    {
+      "ms": {
+        "slider to 0.3": {
+          "idle": 2.29,
+          "stepMean": 1.4,
+          "stepMax": 3.3,
+          "dragGap": 6.1,
+          "up": 2.5,
+          "throughDisplay": 27.2,
+          "throughFlush": 35.2,
+          "releaseGap": 35.53
+        },
+        "slider to W end": {
+          "idle": 2.2,
+          "stepMean": 1.4,
+          "stepMax": 3.2,
+          "dragGap": 5.6,
+          "up": 1.1,
+          "throughDisplay": 8.4,
+          "throughFlush": 12.9,
+          "releaseGap": 13.08
+        },
+        "slider to S end": {
+          "idle": 2.27,
+          "stepMean": 3.4,
+          "stepMax": 7.6,
+          "dragGap": 6.6,
+          "up": 2.9,
+          "throughDisplay": 38.3,
+          "throughFlush": 53.5,
+          "releaseGap": 53.87
+        },
+        "strip right 200": {
+          "idle": 2.28,
+          "stepMean": 1.6,
+          "stepMax": 6.8,
+          "dragGap": 7.9,
+          "up": 1.4,
+          "throughDisplay": 19.4,
+          "throughFlush": 24.6,
+          "releaseGap": 24.83
+        },
+        "strip to right edge": {
+          "idle": 2.29,
+          "stepMean": 1.3,
+          "stepMax": 2.3,
+          "dragGap": 2.5,
+          "up": 1.7,
+          "throughDisplay": 11.8,
+          "throughFlush": 15.7,
+          "releaseGap": 15.82
+        },
+        "strip back": {
+          "idle": 2.29,
+          "stepMean": 2.3,
+          "stepMax": 6.7,
+          "dragGap": 5.8,
+          "up": 4.2,
+          "throughDisplay": 37.6,
+          "throughFlush": 47.0,
+          "releaseGap": 47.35
+        }
+      },
+      "otherFailures": [],
+      "result": "FAIL 6"
+    },
+    {
+      "ms": {
+        "slider to 0.3": {
+          "idle": 2.91,
+          "stepMean": 1.5,
+          "stepMax": 3.5,
+          "dragGap": 6.2,
+          "up": 5.0,
+          "throughDisplay": 40.9,
+          "throughFlush": 52.1,
+          "releaseGap": 52.46
+        },
+        "slider to W end": {
+          "idle": 2.29,
+          "stepMean": 1.3,
+          "stepMax": 1.5,
+          "dragGap": 3.4,
+          "up": 3.8,
+          "throughDisplay": 17.4,
+          "throughFlush": 24.2,
+          "releaseGap": 24.67
+        },
+        "slider to S end": {
+          "idle": 2.22,
+          "stepMean": 3.6,
+          "stepMax": 8.9,
+          "dragGap": 9.2,
+          "up": 4.6,
+          "throughDisplay": 37.1,
+          "throughFlush": 51.1,
+          "releaseGap": 51.56
+        },
+        "strip right 200": {
+          "idle": 4.63,
+          "stepMean": 1.6,
+          "stepMax": 4.9,
+          "dragGap": 9.1,
+          "up": 2.7,
+          "throughDisplay": 31.2,
+          "throughFlush": 39.2,
+          "releaseGap": 39.59
+        },
+        "strip to right edge": {
+          "idle": 7.27,
+          "stepMean": 1.3,
+          "stepMax": 2.5,
+          "dragGap": 3.3,
+          "up": 3.6,
+          "throughDisplay": 16.8,
+          "throughFlush": 21.1,
+          "releaseGap": 21.59
+        },
+        "strip back": {
+          "idle": 2.27,
+          "stepMean": 2.4,
+          "stepMax": 7.3,
+          "dragGap": 6.2,
+          "up": 6.5,
+          "throughDisplay": 38.0,
+          "throughFlush": 47.0,
+          "releaseGap": 47.3
+        }
+      },
+      "otherFailures": [
+        "slider to S end: drag steps avg 3.6 ms, worst 8.9 ms (a frame at 120 Hz is 8.3)",
+        "slider to S end: while dragging the main thread always answers within a frame (longest 9.2 ms)",
+        "strip right 200: while dragging the main thread always answers within a frame (longest 9.1 ms)"
+      ],
+      "result": "FAIL 9"
+    },
+    {
+      "ms": {
+        "slider to 0.3": {
+          "idle": 2.3,
+          "stepMean": 1.4,
+          "stepMax": 3.1,
+          "dragGap": 5.7,
+          "up": 2.9,
+          "throughDisplay": 37.1,
+          "throughFlush": 48.4,
+          "releaseGap": 48.82
+        },
+        "slider to W end": {
+          "idle": 2.28,
+          "stepMean": 1.4,
+          "stepMax": 2.1,
+          "dragGap": 7.1,
+          "up": 2.4,
+          "throughDisplay": 14.8,
+          "throughFlush": 20.7,
+          "releaseGap": 21.08
+        },
+        "slider to S end": {
+          "idle": 2.28,
+          "stepMean": 2.6,
+          "stepMax": 5.5,
+          "dragGap": 4.4,
+          "up": 2.5,
+          "throughDisplay": 25.8,
+          "throughFlush": 36.9,
+          "releaseGap": 37.17
+        },
+        "strip right 200": {
+          "idle": 2.28,
+          "stepMean": 1.4,
+          "stepMax": 3.9,
+          "dragGap": 2.7,
+          "up": 2.6,
+          "throughDisplay": 28.1,
+          "throughFlush": 37.5,
+          "releaseGap": 37.67
+        },
+        "strip to right edge": {
+          "idle": 2.27,
+          "stepMean": 1.3,
+          "stepMax": 3.0,
+          "dragGap": 3.7,
+          "up": 2.7,
+          "throughDisplay": 16.9,
+          "throughFlush": 22.9,
+          "releaseGap": 23.21
+        },
+        "strip back": {
+          "idle": 2.28,
+          "stepMean": 2.0,
+          "stepMax": 4.8,
+          "dragGap": 4.8,
+          "up": 4.5,
+          "throughDisplay": 34.7,
+          "throughFlush": 44.2,
+          "releaseGap": 44.64
+        }
+      },
+      "otherFailures": [],
+      "result": "FAIL 6"
+    }
+  ],
+  "bench": [
+    "FAIL slider to 0.3: release longest wait 49.78 ms (< 8.3)",
+    "FAIL slider to W end: release longest wait 14.22 ms (< 8.3)",
+    "FAIL slider to S end: release longest wait 48.52 ms (< 8.3)",
+    "FAIL slider to S end: drag steps avg 3.5 ms, worst 10.2 ms (a frame at 120 Hz is 8.3)",
+    "FAIL slider to S end: while dragging the main thread always answers within a frame (longest 10.0 ms)",
+    "BENCH 300 steps: 0.2 ms each",
+    "PACED wall (with commit): median 0.1 ms, 95% 0.2 ms, worst 0.3 ms",
+    "PACED wall (before commit): median 0.1 ms, 95% 0.2 ms, worst 0.3 ms",
+    "PACED main thread CPU: median 0.1 ms, 95% 0.2 ms, worst 0.2 ms",
+    "BENCH gates FAIL 5"
+  ]
+}

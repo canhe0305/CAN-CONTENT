@@ -12,7 +12,7 @@ struct ContentEditor: NSViewRepresentable {
     /// The standalone Word view lays the text out on A4 pages, as CAN WORD does.
     var paged = false
     /// Behind the Slides view: the editor waits, and catches up with text and selection when shown.
-    var hidden = false
+    @AppStorage("CANContentPaneLayout") private var paneLayout = PaneLayout.both
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -68,7 +68,7 @@ struct ContentEditor: NSViewRepresentable {
         let coordinator = context.coordinator
         coordinator.parent = self
         view.isEditable = editable
-        if hidden { return }
+        if paneLayout == .slides { return }
         if view.paged != paged { view.paged = paged }
         let changedPage = coordinator.document != document
         // Updating a SwiftUI binding must not reset an active IME composition.
@@ -182,8 +182,17 @@ struct ContentEditor: NSViewRepresentable {
 /// the paper and margins always show; the continuous view is at full size.
 final class PageScroll: NSScrollView {
     override func setFrameSize(_ size: NSSize) {
+        // The preview scales from the top. AppKit normally zooms about the centre.
+        let top = documentVisibleRect.minY
+        let previous = magnification
         super.setFrameSize(size)
         fitPage()
+        if previous != magnification, let view = documentView as? DropEditor, view.paged {
+            var origin = contentView.bounds.origin
+            origin.y = top
+            contentView.scroll(to: origin)
+            reflectScrolledClipView(contentView)
+        }
     }
 
     func fitPage() {
@@ -1252,7 +1261,10 @@ private extension DropEditor {
             if entries.isEmpty {
                 drawLabel(label("加上標題後，目錄會列在這裡", NSFont.systemFont(ofSize: 13), NSColor.tertiaryLabelColor), at: NSPoint(x: origin.x, y: y))
             }
+            // Each contents row occupies 24 points. Skip rows outside a redrawn strip.
             for entry in entries {
+                if y > dirty.maxY + 4 { break }
+                if y + 28 < dirty.minY { y += 24; continue }
                 let size: CGFloat = entry.level == 1 ? 15 : 14
                 drawLabel(label(entry.text, NSFont.systemFont(ofSize: size, weight: entry.level == 1 ? .medium : .regular), NSColor.labelColor),
                           at: NSPoint(x: origin.x + CGFloat(entry.level - 1) * 22, y: y))

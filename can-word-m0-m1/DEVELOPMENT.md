@@ -1,5 +1,24 @@
 # Can.word 开发记录
 
+## 2026-12-14 · CAN CONTENT 分欄離屏回歸
+
+macOS 26.3.1 (a) arm64，Swift 6.2.4，部署目標 14.0。使用既有 release FFI 與隔離測試文稿。無新依賴、格式或資料變更。[測試記錄](../DRAG-120HZ.md)及[雜湊、基準與三輪數據](docs/can-content/evidence/drag-20261214.json)。
+
+- `swift build --disable-sandbox --package-path apps/desktop -c release --product CanContent` 和下列 M3.5 冒煙測試通過。未打包或替換 App。
+- 離屏測試以相同工具對比 `git archive cb72a1e apps/desktop/Sources/CanContent` 的舊程式。新程式三輪功能檢查通過，120 Hz 和 BENCH 門檻失敗。未量實際螢幕呈現幀率。
+
+```sh
+S=$(mktemp -d /tmp/can-split.XXXXXXXX)
+export MACOSX_DEPLOYMENT_TARGET=14.0 CLANG_MODULE_CACHE_PATH="$PWD/target/slides-check/swiftmodules"
+export SWIFT_MODULECACHE_PATH="$CLANG_MODULE_CACHE_PATH" CAN_DRAG_OUT="$S/frames"
+for suite in m35_smoke drag_check; do
+    swiftc -O -j 8 -parse-as-library -I apps/desktop/Sources/CCanEngine/include $(find apps/desktop/Sources/CanContent -name '*.swift') "tools/content_$suite.swift" -L target/release -lcan_engine_ffi -o "$S/$suite" || break
+done
+"$S/m35_smoke"
+for run in 1 2 3; do "$S/drag_check" >"$S/$run.log" 2>&1; done
+BENCH=1 "$S/drag_check"
+```
+
 ## 2026-12-13 · CAN CONTENT 0.3.5（8）
 
 新增独立 can-conversion 0.1.0，复用 serde，无新外部依赖或数据库迁移。双栏共享草稿、UTF-16 反向编辑、图片分页与基本版式 PPTX 共用计划。见 [工程交接、实测命令和限制](../HANDOFF.md)、[ADR 0007](adr/0007-word-slides.md) 和[机器可读证据](docs/can-content/evidence/desktop-035.json)。

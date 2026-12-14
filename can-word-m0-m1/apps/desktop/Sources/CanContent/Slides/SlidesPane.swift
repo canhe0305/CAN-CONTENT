@@ -7,7 +7,6 @@ struct SlidesPane: View {
     enum Part { case whole, bar, body }
     @Bindable var model: DemoWorkspace
     var part = Part.whole
-    @AppStorage("CANContentPaneLayout") private var layout = PaneLayout.both
     /// The slides' size: 1 fits the pane's width.
     @AppStorage("CANSlidesZoom") private var zoom = 1.0
 
@@ -23,9 +22,10 @@ struct SlidesPane: View {
         let count = max(1, model.slides.pages.count)
         // When the pane is narrower than its commands, they scroll sideways instead of spilling
         // under the document strip and past the window's edge.
-        return ViewThatFits(in: .horizontal) {
-            header(count)
-            ScrollView(.horizontal, showsIndicators: false) { header(count) }
+        return GeometryReader { box in
+            ScrollView(.horizontal, showsIndicators: false) {
+                header(count).frame(minWidth: box.size.width)
+            }
         }
         .frame(height: 32).background(paper)
     }
@@ -36,13 +36,7 @@ struct SlidesPane: View {
                 Label(warning, systemImage: "exclamationmark.triangle").font(.caption)
                     .foregroundStyle(.orange).padding(.top, 10)
             }
-            HStack(spacing: 0) {
-                // Slides alone: the slides in order down the side, to go to, reorder, copy and remove.
-                if layout == .slides && !model.slides.pages.isEmpty {
-                    SlideStrip(model: model, active: model.activeSlide)
-                }
-                SlideList(model: model)
-            }
+            SlideList(model: model)
         }
         .background(FieldGrid(ground: slidesGround))
     }
@@ -1143,6 +1137,8 @@ struct SlideStrip: View {
 
 /// The slides one under another, each as wide as the pane allows (and the zoom says).
 struct SlideList: View {
+    static func fit(_ width: CGFloat) -> CGFloat { min(1040, max(240, width - 40)) }
+
     @Bindable var model: DemoWorkspace
     @Environment(\.belowFold) private var fold
     /// The slides' size: 1 fits the pane's width.
@@ -1158,7 +1154,7 @@ struct SlideList: View {
             let size = proxy.size
             // Laid out further down than is in sight (`belowFold`): the slides end above it.
             let below = (size.height * fold / (1 + fold)).rounded()
-            let fit = min(1040, max(240, size.width - 40))
+            let fit = Self.fit(size.width)
             let card = max(200, fit * zoom)
             ScrollViewReader { reader in
                 ScrollView(card + 40 > size.width + 1 ? [.vertical, .horizontal] : .vertical) {

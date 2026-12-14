@@ -18,89 +18,26 @@ enum PaneLayout: String, CaseIterable {
 
 struct ContentView: View {
     @Bindable var model: DemoWorkspace
-    @AppStorage("CANContentPaneLayout") private var layout = PaneLayout.both
     @State private var tab = InspectorTab.history
     @State private var naming: NamingAction?
     @State private var searchText = ""
     @State private var preview = false
     @State private var showDocuments = false
     @AppStorage("CANContentOutline") private var showOutline = true
-    /// The Word side's share of the 兩者 view.
-    @AppStorage("CANContentSplit") private var split = 0.48
-    /// Where the edge between Word and Slides was when the strip began to move.
-    @State private var edgeFrom: CGFloat?
-    /// While the slider or the strip is dragged: Word's share of the width (0 is Slides alone,
-    /// 1 Word alone). Only the edge moves while dragging; the panes are laid out again once, when
-    /// the mouse is let go, so the drag follows the hand.
     @State private var edgeDrag = EdgeDrag()
     /// Pages (the paper as set, scaled to the pane) or one continuous column, as the writer picks.
     @AppStorage("CANContentPaged") private var editorPaged = true
-    @State private var heldWidth: CGFloat = 0
     @State private var showDetails = false
-    /// A form or a version just appeared: when, and what to call it.
-    @State private var flash: Date?
-    @State private var flashLabel = ""
-
     var body: some View {
         VStack(spacing: 0) {
             // Bars are planes of their own colour; no line between them.
             toolbar
-            FormatBar(model: model, layout: layout)
+            FormatRows(model: model)
             HStack(spacing: 0) {
                 if showDocuments { sidebar }
-                if showOutline && layout != .slides { OutlinePane(model: model) }
-                // One Word editor for every view, so switching never rebuilds or re-lays out the
-                // document: Word shows it as pages, 兩者 beside the slides, Slides covers it.
-                // The document strip stands where Word meets Slides: between them in 兩者, at Word's
-                // right in Word, at the slides' left in Slides. Dragged sideways it moves that edge.
-                GeometryReader { proxy in
-                    let strip: CGFloat = 34
-                    let total = max(0, proxy.size.width - strip)
-                    // Behind Slides the editor keeps the width it had, so it is not laid out again.
-                    let column = min(max(312, total * split), total - 326)
-                    let left = layout == .slides ? (heldWidth > 0 ? heldWidth : total) : layout == .both ? column : total
-                    let rest: CGFloat = layout == .slides ? 0 : left
-                    let right = layout == .slides ? total : max(0, total - left)
-                    let _ = (edgeDrag.moved = { dx, done, window in moveEdge(dx, done: done, from: rest, total: total, window: window) })
-                    let _ = (edgeDrag.geometry = EdgeDrag.Geometry(
-                        area: proxy.frame(in: .global), total: total, strip: strip, edge: rest, paged: editorPaged,
-                        inset: layout == .slides && !model.slides.pages.isEmpty ? SlideStrip.width : 0))
-                    // Each part in a layer of its own (`PaneLayer`), so dragging the edge moves and
-                    // scales them as they are drawn. A pane out of sight stays laid out under the
-                    // other one: Slides under Word at the whole width (at no width every slide would
-                    // fit in its list, and all of them would be made), Word under Slides at its width.
-                    ZStack(alignment: .topLeading) {
-                        Color.clear.onAppear { if layout != .slides { heldWidth = left } }
-                            .onChange(of: left) { _, width in if layout != .slides { heldWidth = width } }
-                        VStack(spacing: 0) {
-                            PaneLayer(edgeDrag, .wordBar) { wordBar(paged: editorPaged) }.frame(height: 32)
-                            PaneLayer(edgeDrag, .wordBody) { wordBody(paged: editorPaged) }
-                        }
-                        .frame(width: left, height: proxy.size.height)
-                        .allowsHitTesting(layout != .slides)
-                        .accessibilityHidden(layout == .slides)
-                        .zIndex(layout == .word ? 1 : 0)
-                        VStack(spacing: 0) {
-                            PaneLayer(edgeDrag, .slidesBar) { SlidesPane(model: model, part: .bar) }.frame(height: 32)
-                            // Laid out further down than the pane, out of sight (`PaneLayer.fold`).
-                            PaneLayer(edgeDrag, .slidesBody, fold: 0.8) { SlidesPane(model: model, part: .body) }
-                                .frame(height: (proxy.size.height - 32) * 1.8, alignment: .top)
-                                .frame(height: proxy.size.height - 32, alignment: .top)
-                        }
-                        .frame(width: layout == .word ? total : right, height: proxy.size.height)
-                        .offset(x: layout == .word ? strip : proxy.size.width - right)
-                        .allowsHitTesting(layout != .word)
-                        .accessibilityHidden(layout == .word)
-                        .zIndex(layout == .word ? 0 : 1)
-                        PaneLayer(edgeDrag, .strip) { Spectrum(model: model, drag: edgeDrag).equatable() }
-                            .frame(width: strip, height: proxy.size.height)
-                            .offset(x: rest)
-                            .zIndex(2)
-                    }
-                    // Not clipped: the parts laid out below the pane hide that themselves
-                    // (`PaneView`), since AppKit does not draw what a view clips away.
-                }
-                .overlay { FormFlash(stamp: flash, label: flashLabel) }
+                PaneField(model: model, drag: edgeDrag, outline: showOutline, paged: editorPaged,
+                          wordBar: wordBar(paged: editorPaged), wordBody: wordBody(paged: editorPaged))
+                    .overlay { FormNotice(model: model) }
                 if showDetails { inspectorPane }
             }
             StatusBar(model: model)
@@ -111,16 +48,6 @@ struct ContentView: View {
         .ignoresSafeArea(.container, edges: .top)
         .frame(minWidth: 940, minHeight: 620)
         .task(id:model.document) { await model.loadThumbnails() }
-        .onChange(of: layout) { _, next in
-            // Keys go to the slides, not the hidden editor.
-            if next == .slides, let window = NSApp.keyWindow, window.firstResponder is NSTextView { window.makeFirstResponder(nil) }
-            let count = model.slides.pages.count
-            show(next == .word ? "→ WORD · \(model.characters) 字" : next == .slides ? "→ SLIDES · \(count) 張" : "→ WORD + SLIDES")
-        }
-        // Only a save writes a version; opening another paper, branch or version is not marked.
-        .onChange(of: model.saves) { _, _ in
-            if let id = model.snapshot?.revision.id { show("版本 \(id.prefix(8)) · 已寫入") }
-        }
         .sheet(item: $naming) { action in
             NamingSheet(action: action) { name in
                 naming = nil
@@ -155,16 +82,6 @@ struct ContentView: View {
             Button("好") { model.error = nil }
         } message: {
             Text(model.error ?? "")
-        }
-    }
-
-    private func show(_ label: String) {
-        let now = Date.now
-        flashLabel = label
-        flash = now
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(1250))
-            if flash == now { flash = nil }
         }
     }
 
@@ -220,7 +137,7 @@ struct ContentView: View {
         // As tall as the title bar, so the window's buttons sit on its line.
         .frame(height: 32)
         // The view slider in the middle of the window, where it stays whatever the paper is called.
-        .overlay { FormSlider(layout: $layout, split: $split, drag: edgeDrag) }
+        .overlay { PaneSelector(drag: edgeDrag) }
         .tint(ink.opacity(0.86))
         .background(DragArea())
         .background(paper)
@@ -319,20 +236,6 @@ struct ContentView: View {
         .background(rail)
     }
 
-    /// The strip dragged sideways: the edge between Word and Slides follows it. Near an end only
-    /// one form is shown, as on the W────S slider.
-    private func moveEdge(_ dx: CGFloat, done: Bool, from edge: CGFloat, total: CGFloat, window: NSWindow?) {
-        let start = edgeFrom ?? edge
-        if edgeFrom == nil { edgeFrom = edge }
-        let share = FormSlider.settle(Double((start + dx) / max(1, total)))
-        if done {
-            edgeFrom = nil
-            edgeDrag.finish { FormSlider.commit(share, layout: &layout, split: &split) }
-        } else {
-            edgeDrag.show(share, in: window)
-        }
-    }
-
     /// Word's own commands: the outline, how the paper is shown, and its page settings.
     private func wordHeader(paged: Bool) -> some View {
         HStack(spacing: 10) {
@@ -368,9 +271,10 @@ struct ContentView: View {
 
     /// Word's bar. When the pane is narrower than its commands, they scroll sideways.
     private func wordBar(paged: Bool) -> some View {
-        ViewThatFits(in: .horizontal) {
-            wordHeader(paged: paged)
-            ScrollView(.horizontal, showsIndicators: false) { wordHeader(paged: paged) }
+        GeometryReader { box in
+            ScrollView(.horizontal, showsIndicators: false) {
+                wordHeader(paged: paged).frame(minWidth: box.size.width)
+            }
         }
         .frame(height: 32).background(paper)
     }
@@ -384,8 +288,7 @@ struct ContentView: View {
                     document: model.document,
                     editable: model.canWrite,
                     model: model,
-                    paged: paged,
-                    hidden: layout == .slides
+                    paged: paged
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay(alignment: paged ? .top : .topLeading) {
@@ -837,4 +740,58 @@ private struct StatusBar: View {
     }
 
     private var seam: some View { Text("/").foregroundStyle(muted.opacity(0.45)) }
+}
+
+private struct PaneSelector: View {
+    let drag: EdgeDrag
+    @AppStorage("CANContentPaneLayout") private var layout = PaneLayout.both
+    @AppStorage("CANContentSplit") private var split = 0.48
+    var body: some View {
+        FormSlider(layout: $layout, split: $split, drag: drag)
+            .onChange(of: layout) { drag.field?.applyPreferences() }
+            .onChange(of: split) { drag.field?.applyPreferences() }
+    }
+}
+
+/// Keep both sets of commands mounted. Word and the split view share their controls.
+private struct FormatRows: View {
+    let model: DemoWorkspace
+    @AppStorage("CANContentPaneLayout") private var layout = PaneLayout.both
+    var body: some View {
+        ZStack {
+            FormatBar(model: model, layout: .both)
+                .opacity(layout == .slides ? 0 : 1).allowsHitTesting(layout != .slides).accessibilityHidden(layout == .slides)
+            FormatBar(model: model, layout: .slides)
+                .opacity(layout == .slides ? 1 : 0).allowsHitTesting(layout == .slides).accessibilityHidden(layout != .slides)
+        }
+    }
+}
+
+private struct FormNotice: View {
+    let model: DemoWorkspace
+    @AppStorage("CANContentPaneLayout") private var layout = PaneLayout.both
+    @State private var flash: Date?
+    @State private var flashLabel = ""
+    var body: some View {
+        FormFlash(stamp: flash, label: flashLabel)
+            .onChange(of: layout) { _, next in
+                // Keys go to the slides, not the hidden editor.
+                if next == .slides, let window = NSApp.keyWindow, window.firstResponder is NSTextView { window.makeFirstResponder(nil) }
+                let count = model.slides.pages.count
+                show(next == .word ? "→ WORD · \(model.characters) 字" : next == .slides ? "→ SLIDES · \(count) 張" : "→ WORD + SLIDES")
+            }
+            // Only a save writes a version; opening another paper, branch or version is not marked.
+            .onChange(of: model.saves) { _, _ in
+                if let id = model.snapshot?.revision.id { show("版本 \(id.prefix(8)) · 已寫入") }
+            }
+    }
+    private func show(_ label: String) {
+        let now = Date.now
+        flashLabel = label
+        flash = now
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(1250))
+            if flash == now { flash = nil }
+        }
+    }
 }

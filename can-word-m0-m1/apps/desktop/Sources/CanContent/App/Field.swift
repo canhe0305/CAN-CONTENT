@@ -74,92 +74,57 @@ struct ChromeButton: ButtonStyle {
 }
 
 /// The edge between Word and Slides while it is dragged, moved as Blender moves an area's edge: each
-/// part of the panes is drawn by a hosting view of its own (`PaneLayer`), and a step of the drag only
-/// moves, scales and clips those parts' layers, already drawn, on the GPU. Nothing is laid out, drawn
-/// or taken as a picture while dragging; on release the panes are laid out once at their new widths.
+/// part of the panes is drawn by a hosting view of its own (`SplitField`), and a step of the drag only
+/// moves, scales and clips those parts' layers, already drawn, on the GPU. Only newly revealed strips of paper
+/// need drawing during a drag. SplitField sets the actual frames on release.
 @MainActor @Observable final class EdgeDrag {
-    enum Part: CaseIterable { case wordBar, wordBody, strip, slidesBar, slidesBody }
+    enum Part { case wordBar, wordBody, strip, slidesBar, slidesBody }
 
-    /// Where the panes are, as ContentView last laid them out.
-    struct Geometry: Equatable {
-        /// The panes' area in the window (SwiftUI's window coordinates, origin at the top left).
-        var area: CGRect = .zero
-        /// The panes' width together; the strip's width; where the strip is.
-        var total: CGFloat = 0, strip: CGFloat = 34, edge: CGFloat = 0
-        var paged = true
-        /// The slides' thumbnails at the left of the list, in Slides alone.
-        var inset: CGFloat = 0
-    }
-
-    /// A drag is under way: set when it begins and when it ends, not at each step.
     private(set) var active = false
-    /// What the document strip does when it is dragged sideways (how far; let go?; its window).
-    @ObservationIgnored var moved: (CGFloat, Bool, NSWindow?) -> Void = { _, _, _ in }
-    @ObservationIgnored var geometry = Geometry()
-    /// Where the edge is while dragging, from the window's left; nil at rest.
-    @ObservationIgnored private(set) var edgeInWindow: CGFloat?
-    @ObservationIgnored private var parts: [Part: Weak] = [:]
-    /// Each part's frame in the panes' area when the drag began.
-    @ObservationIgnored private var rests: [Part: CGRect] = [:]
+    @ObservationIgnored weak var field: SplitField?
 
-    final class Weak { weak var view: PaneView?; init(_ view: PaneView) { self.view = view } }
-
-    func attach(_ view: PaneView, as part: Part) { if parts[part]?.view !== view { parts[part] = Weak(view) } }
-    func part(_ part: Part) -> PaneView? { parts[part]?.view }
-
-    /// Word's width for a share, as `FormSlider.commit` and ContentView will lay it out.
-    static func edge(_ share: Double, _ g: Geometry) -> CGFloat {
-        (share >= 1 ? g.total : share <= 0 ? 0 : min(max(312, g.total * CGFloat(share)), g.total - 326)).rounded()
-    }
-
-    /// The slides' width in a pane of `width` (as SlideList lays them out at zoom 1).
-    static func slideWidth(_ width: CGFloat, inset: CGFloat) -> CGFloat {
-        max(200, min(1040, max(240, width - inset - 40)))
+    func moved(_ dx: CGFloat, _ done: Bool, _ window: NSWindow?) {
+        guard let field else { return }
+        let share = field.share(movingBy: dx)
+        if done { finish { field.commit(share) } }
+        else { show(share, in: window) }
     }
 
     func show(_ share: Double, in window: NSWindow?) {
-        let g = geometry
-        guard let window, let content = window.contentView else { return }
-        if !active {
-            rests = [:]
-            for part in Part.allCases {
-                guard let view = self.part(part), view.window === window else { continue }
-                let r = view.convert(view.bounds, to: nil)
-                rests[part] = CGRect(x: r.minX - g.area.minX, y: content.bounds.height - r.maxY - g.area.minY, width: r.width, height: r.height)
-            }
-            active = true
-        }
-        let edge = Self.edge(share, g)
-        edgeInWindow = g.area.minX + edge
-        let full = g.area.width, high = g.area.height
-        let left = edge + g.strip, right = max(0, full - left)
+        guard let window, let field, field.window === window else { return }
+        if !active { active = true }
+        let c = field.columns(share)
+        let edge = c.word, high = field.bounds.height
+        let left = c.barX + c.inset, right = c.slides
         let palette = ThemeStore.shared.palette
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        for (part, r) in rests {
-            guard let view = self.part(part) else { continue }
+        field.outline.layer?.opacity = c.outline == 0 ? 0 : 1
+        field.thumbs.layer?.opacity = c.inset == 0 ? 0 : 1
+        for (part, view) in field.parts {
+            let r = view.frame
             // In the part's own coordinates: where it may be seen, and how it is moved and scaled.
             let below = high - r.minY
             switch part {
             case .wordBar:
-                view.present(k: 1, tx: 0, visible: CGRect(x: -r.minX, y: -r.minY, width: edge, height: high),
+                view.present(k: 1, tx: c.outline - r.minX, visible: CGRect(x: c.outline - r.minX, y: -r.minY, width: edge, height: high),
                              ground: palette.planeNS.cgColor, groundHeight: r.height)
             case .wordBody:
-                let k = g.paged && r.width > 0 ? PageScroll.fit(width: edge) / PageScroll.fit(width: r.width) : 1
+                let k = field.paged && r.width > 0 ? PageScroll.fit(width: edge) / PageScroll.fit(width: r.width) : 1
                 // Pages scale with the pane and stay in its middle; a continuous column keeps its size.
-                let tx = g.paged ? edge / 2 - r.minX - r.width / 2 * k : 0
-                view.present(k: k, tx: tx, visible: CGRect(x: -r.minX, y: -r.minY, width: edge, height: high),
+                let tx = c.outline - r.minX + (field.paged ? (edge - r.width * k) / 2 : 0)
+                view.present(k: k, tx: tx, visible: CGRect(x: c.outline - r.minX, y: -r.minY, width: edge, height: high),
                              ground: palette.wordGroundNS.cgColor, groundHeight: below, still: true)
                 // Smaller, the pane shows the pages below: drawn as they come into sight.
                 if k < 1 && edge > 1 { view.paperBelow(min(below, r.height) / k - r.height) }
             case .strip:
-                view.present(k: 1, tx: edge - r.minX, visible: nil, ground: nil, groundHeight: 0)
+                view.present(k: 1, tx: c.edge - r.minX, visible: nil, ground: nil, groundHeight: 0)
             case .slidesBar:
-                view.present(k: 1, tx: left - r.minX, visible: CGRect(x: left - r.minX, y: -r.minY, width: right, height: high),
+                view.present(k: 1, tx: c.barX - r.minX, visible: CGRect(x: c.barX - r.minX, y: -r.minY, width: right + c.inset, height: high),
                              ground: palette.planeNS.cgColor, groundHeight: r.height)
             case .slidesBody:
                 // The slides scale with their width, and stay in the middle of the pane.
-                let k = Self.slideWidth(right, inset: g.inset) / Self.slideWidth(r.width, inset: g.inset)
+                let k = SlideList.fit(right) / SlideList.fit(r.width)
                 let tx = left - r.minX + right / 2 - r.width / 2 * k
                 view.present(k: k, tx: tx, visible: CGRect(x: left - r.minX, y: -r.minY, width: right, height: high),
                              ground: palette.slidesGroundNS.cgColor, groundHeight: below, still: true)
@@ -175,56 +140,21 @@ struct ChromeButton: ButtonStyle {
         commit()
         guard was else { return }
         active = false
-        edgeInWindow = nil
-        let views = rests.keys.compactMap { part($0) }
-        rests = [:]
-        let window = views.first?.window
+        guard let field else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        window?.contentView?.layoutSubtreeIfNeeded()
-        for view in views { view.rest() }
-        window?.contentView?.layoutSubtreeIfNeeded()
+        field.applyPreferences()
+        field.outline.layer?.opacity = field.outline.covered ? 0 : 1
+        field.thumbs.layer?.opacity = field.thumbs.covered ? 0 : 1
+        for (_, view) in field.parts { view.rest() }
         CATransaction.commit()
-    }
-}
-
-/// A part of the panes drawn by a hosting view of its own, so its drawn layers can be moved and
-/// scaled while the edge between Word and Slides is dragged (`EdgeDrag`).
-struct PaneLayer<Content: View>: NSViewRepresentable {
-    let drag: EdgeDrag
-    let part: EdgeDrag.Part
-    /// How much is laid out and drawn below the part, out of sight, as a share of its height
-    /// (`belowFold`): what shows below it while it is made smaller by a drag.
-    let fold: CGFloat
-    let content: Content
-
-    init(_ drag: EdgeDrag, _ part: EdgeDrag.Part, fold: CGFloat = 0, @ViewBuilder content: () -> Content) {
-        self.drag = drag
-        self.part = part
-        self.fold = fold
-        self.content = content()
-    }
-
-    private var root: AnyView { AnyView(content.foregroundStyle(ink).tint(signal).environment(\.belowFold, fold)) }
-
-    func makeNSView(context: Context) -> PaneView {
-        let view = PaneView(root: root)
-        view.fold = fold
-        drag.attach(view, as: part)
-        return view
-    }
-
-    func updateNSView(_ view: PaneView, context: Context) {
-        view.host.rootView = root
-        view.fold = fold
-        drag.attach(view, as: part)
     }
 }
 
 private struct BelowFold: EnvironmentKey { static let defaultValue: CGFloat = 0 }
 
 extension EnvironmentValues {
-    /// The share of a part's height laid out below it, out of sight (`PaneLayer.fold`): a scroll
+    /// The share of a part's height laid out below it, out of sight (`PaneView.fold`): a scroll
     /// view in it keeps its content and indicators above that.
     var belowFold: CGFloat {
         get { self[BelowFold.self] }
@@ -232,7 +162,7 @@ extension EnvironmentValues {
     }
 }
 
-/// The view under a `PaneLayer`: its hosting view, and, while dragging, how its layers are shown.
+/// The view under a `SplitField`: its hosting view, and, while dragging, how its layers are shown.
 final class PaneView: NSView {
     let host: NSHostingView<AnyView>
     private let mask = CALayer(), ground = CALayer()
@@ -241,7 +171,7 @@ final class PaneView: NSView {
     /// Shown moved or scaled now (a drag of the edge), and how far it is moved.
     private(set) var presenting = false
     private(set) var shift: CGFloat = 0
-    /// Laid out below the part, out of sight, as a share of its height (`PaneLayer.fold`).
+    /// Laid out below the part, out of sight, as a share of its height (`PaneView.fold`).
     var fold: CGFloat = 0 {
         didSet { if fold != oldValue { needsLayout = true } }
     }
@@ -264,9 +194,14 @@ final class PaneView: NSView {
     required init?(coder: NSCoder) { fatalError() }
     override var isFlipped: Bool { true }
 
+    override func setFrameSize(_ size: NSSize) {
+        super.setFrameSize(size)
+        if host.frame != bounds { host.frame = bounds }
+    }
+
     override func layout() {
         super.layout()
-        host.frame = bounds
+        if host.frame != bounds { host.frame = bounds }
         guard let layer, !presenting else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -275,8 +210,18 @@ final class PaneView: NSView {
         CATransaction.commit()
     }
 
+    // AppKit skips drawing hidden views. Keep the live content ready to reveal.
+    var covered = false {
+        didSet {
+            guard covered != oldValue else { return }
+            if !presenting { layer?.opacity = covered ? 0 : 1 }
+            setAccessibilityHidden(covered)
+        }
+    }
+
     /// Below the fold is out of sight, and takes no clicks.
     override func hitTest(_ point: NSPoint) -> NSView? {
+        guard !covered else { return nil }
         let p = convert(point, from: superview)
         return fold > 0 && p.y > seen ? nil : super.hitTest(point)
     }
@@ -290,6 +235,7 @@ final class PaneView: NSView {
         guard let layer else { return }
         presenting = true
         shift = tx
+        layer.opacity = 1
         var target = layer
         if still, let hostLayer = host.layer {
             if stage == nil {
@@ -356,6 +302,7 @@ final class PaneView: NSView {
     func rest() {
         guard let layer else { return }
         presenting = false
+        layer.opacity = covered ? 0 : 1
         shift = 0
         layer.sublayerTransform = CATransform3DIdentity
         layer.mask = fold > 0 ? restMask : nil
@@ -491,8 +438,14 @@ struct FormSlider: View {
                 .overlay {
                     SliderMouse(moved: { place, done, window in
                                     let share = Self.settle(1 - min(1, max(0, place)))
-                                    if done { drag.finish { Self.commit(share, layout: &layout, split: &split) } }
-                                    else { drag.show(share, in: window) }
+                                    if done {
+                                        drag.finish {
+                                            var next = layout, fraction = split
+                                            Self.commit(share, layout: &next, split: &fraction)
+                                            if fraction != split { split = fraction }
+                                            if next != layout { layout = next }
+                                        }
+                                    } else { drag.show(share, in: window) }
                                 },
                                 twice: { drag.finish { layout = .both; split = 0.5 } })
                 }
@@ -701,8 +654,8 @@ private struct StripClicks: NSViewRepresentable {
     final class Area: NSView {
         var pressed: ((CGFloat, CGFloat) -> Void)?
         var moved: ((CGFloat, Bool, NSWindow?) -> Void)?
-        private enum Drag { case undecided, jumping, moving }
-        private var drag = Drag.undecided
+        private enum Drag { case idle, undecided, jumping, moving }
+        private var drag = Drag.idle
         private var from = NSPoint.zero
         /// Sideways in the window: the strip itself moves while it is dragged.
         private var fromX: CGFloat = 0
@@ -719,16 +672,17 @@ private struct StripClicks: NSViewRepresentable {
             switch drag {
             case .moving: moved?(dx, false, window)
             case .jumping: pressed?(p.y, bounds.height)
-            case .undecided: break
+            case .idle, .undecided: break
             }
         }
         override func mouseUp(with event: NSEvent) {
-            switch drag {
+            let completed = drag
+            drag = .idle
+            switch completed {
             case .moving: moved?(event.locationInWindow.x - fromX, true, window); NSCursor.pop()
             case .undecided: pressed?(from.y, bounds.height)
-            case .jumping: break
+            case .idle, .jumping: break
             }
-            drag = .undecided
         }
         override func resetCursorRects() {
             // The edges say the strip can be moved; the middle, that it can be clicked.
@@ -761,9 +715,21 @@ private struct SliderMouse: NSViewRepresentable {
         private var knob: CALayer?
         override var mouseDownCanMoveWindow: Bool { false }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-        override func mouseDown(with event: NSEvent) { if event.clickCount == 2 { twice?() } else { report(event, done: false) } }
-        override func mouseDragged(with event: NSEvent) { report(event, done: false) }
-        override func mouseUp(with event: NSEvent) { if event.clickCount < 2 { report(event, done: true) } }
+        // A late mouseUp can still be routed here after the drag has committed.
+        // Consume each press once, before invoking any callback that might reenter AppKit.
+        private var tracking = false
+        override func mouseDown(with event: NSEvent) {
+            tracking = event.clickCount != 2
+            if tracking { report(event, done: false) } else { twice?() }
+        }
+        override func mouseDragged(with event: NSEvent) {
+            if tracking { report(event, done: false) }
+        }
+        override func mouseUp(with event: NSEvent) {
+            guard tracking else { return }
+            tracking = false
+            report(event, done: true)
+        }
         override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
         private func report(_ event: NSEvent, done: Bool) {
             let place = Double(convert(event.locationInWindow, from: nil).x / max(1, bounds.width))

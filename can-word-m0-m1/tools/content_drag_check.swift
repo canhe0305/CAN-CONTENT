@@ -3,7 +3,7 @@
 // as they were drawn, with the edge where it will be laid out; on release the panes must be laid out
 // and the parts put back in the same turn, and the view and width be right. A step of a drag must take
 // less than 4 ms on average and less than a frame at 120 Hz (8.3 ms) at worst, and the main thread must
-// never go a frame without answering while dragging; the window must not move, and the slider must not
+// never go a frame without answering while dragging or releasing; the window must not move, and the slider must not
 // move while the paper loads. If the view changes, or the window moves, other than by a drag, it says
 // from where. Prints "RESULT PASS" and exits 0, or lists every failure and exits 1.
 // Build like tools/content_m35_smoke.swift, with this file in its place. BENCH=1 also times 300 steps
@@ -12,6 +12,7 @@
 import AppKit
 import SwiftUI
 
+@MainActor func pump(_ seconds: TimeInterval) { RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds)) }
 @MainActor func all(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(all) }
 @MainActor func wait(_ s: Double) async { await withCheckedContinuation { c in DispatchQueue.main.asyncAfter(deadline: .now() + s) { c.resume() } } }
 @MainActor func click(_ w: NSWindow, _ p: NSPoint, count: Int = 1) {
@@ -43,7 +44,7 @@ import SwiftUI
 
 @MainActor func log(_ s: String) { FileHandle.standardError.write((s + "\n").data(using: .utf8)!) }
 
-@MainActor func ms(_ t: CFAbsoluteTime) -> String { String(format: "%.1f ms", (CFAbsoluteTimeGetCurrent() - t) * 1000) }
+@MainActor func ms(_ t: CFTimeInterval) -> String { String(format: "%.1f ms", (CACurrentMediaTime() - t) * 1000) }
 @MainActor func thesis() -> String {
     var s = "# 城市中的設計實踐\n\n::toc\n\n"
     for c in 1...8 {
@@ -64,13 +65,13 @@ import SwiftUI
 /// two of its turns. More than a frame at 120 Hz (8.3 ms) is a frame not drawn.
 @MainActor final class Watch {
     private var timer: Timer?
-    private var last = CFAbsoluteTimeGetCurrent()
+    private var last = CACurrentMediaTime()
     private(set) var worst = 0.0
     func start() {
-        worst = 0; last = CFAbsoluteTimeGetCurrent()
+        worst = 0; last = CACurrentMediaTime()
         let t = Timer(timeInterval: 0.002, repeats: true) { _ in
             MainActor.assumeIsolated {
-                let now = CFAbsoluteTimeGetCurrent()
+                let now = CACurrentMediaTime()
                 self.worst = max(self.worst, (now - self.last) * 1000)
                 self.last = now
             }
@@ -80,7 +81,7 @@ import SwiftUI
     }
     func stop() -> Double {
         timer?.invalidate(); timer = nil
-        worst = max(worst, (CFAbsoluteTimeGetCurrent() - last) * 1000)
+        worst = max(worst, (CACurrentMediaTime() - last) * 1000)
         return worst
     }
 }
@@ -88,7 +89,10 @@ import SwiftUI
 
 @MainActor var failures: [String] = []
 @MainActor func expect(_ ok: Bool, _ what: String) { log((ok ? "ok   " : "FAIL ") + what); if !ok { failures.append(what) } }
+@MainActor var sendingEvent = false
 @MainActor func mouse(_ w: NSWindow, _ type: NSEvent.EventType, _ p: NSPoint, clicks: Int = 1) {
+    sendingEvent = true
+    defer { sendingEvent = false }
     w.sendEvent(NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                    windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: clicks, pressure: 1)!)
 }
@@ -99,29 +103,39 @@ import SwiftUI
 @MainActor func layoutNow() -> (String, Double) {
     (UserDefaults.standard.string(forKey: "CANContentPaneLayout") ?? "-", UserDefaults.standard.double(forKey: "CANContentSplit"))
 }
-/// The panes' parts, each drawn by a hosting view of its own (`PaneLayer`).
+/// Each part of the panes is drawn by its own hosting view.
 @MainActor func parts(_ w: NSWindow) -> [PaneView] { all(w.contentView!).compactMap { $0 as? PaneView } }
-/// Where the strip is shown, from the window's left: where it is laid out, moved as it is shown.
-@MainActor func stripShown(_ w: NSWindow) -> CGFloat? {
-    guard let strip = area(w, "StripClicks"), let part = parts(w).first(where: { strip.isDescendant(of: $0) }) else { return nil }
-    return part.convert(NSPoint.zero, to: nil).x + part.shift
-}
 /// Press on `view` (checked by hit test), drag to `b`, let go; each step timed, and the longest the
 /// main thread went without answering while dragging and while letting go.
 @MainActor func drag(_ w: NSWindow, on view: NSView, from a: NSPoint, to b: NSPoint, _ what: String) async {
     let hit = w.contentView!.superview!.hitTest(a)
     expect(hit === view, "\(what): the press lands on \(String(describing: type(of: view))) (hit \(hit.map { String(describing: type(of: $0)) } ?? "nil"))")
+    // Keep direct references so measurement includes the actual mouse-up and drawing,
+    // without stringifying every AppKit class in the window during the timed interval.
+    watch.start()
+    await wait(0.12)
+    let idle = watch.stop()
+    expect(idle < 8.3, String(format: "\(what): before press longest wait %.2f ms (< 8.3)", idle))
+    let shown = parts(w)
+    let paper = all(w.contentView!).compactMap { $0 as? PageScroll }.first
+    let topBefore = paper?.documentVisibleRect.minY
+    let strip = area(w, "StripClicks")
+    let holder = shown.first { part in strip?.isDescendant(of: part) == true }
+    func edgePosition() -> CGFloat? {
+        guard let holder, holder.window === w, strip?.isDescendant(of: holder) == true else { return nil }
+        return holder.convert(.zero as NSPoint, to: nil).x + holder.shift
+    }
     watch.start()
     mouse(w, .leftMouseDown, a)
     var worst = 0.0, total = 0.0
     var steps: [String] = []
     for k in 1...20 {
         let t = CGFloat(k) / 20
-        let t0 = CFAbsoluteTimeGetCurrent()
+        let t0 = CACurrentMediaTime()
         mouse(w, .leftMouseDragged, NSPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t))
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.001))
+        pump(0.001)
         w.displayIfNeeded()
-        let d = (CFAbsoluteTimeGetCurrent() - t0) * 1000
+        let d = (CACurrentMediaTime() - t0) * 1000
         worst = max(worst, d); total += d
         steps.append(String(format: "%.0f", d))
         await wait(0.008)
@@ -140,33 +154,54 @@ import SwiftUI
         }
     }
     // While dragging, the parts themselves are shown, moved and scaled as they were drawn.
-    let shown = parts(w)
     expect(shown.count == 5 && shown.allSatisfy { $0.presenting && !$0.host.subviews.isEmpty || $0.presenting && ($0.host.layer?.sublayers?.isEmpty == false) },
            "\(what): the panes' own parts are moved while dragging (\(shown.filter(\.presenting).count) of \(shown.count))")
-    let during = stripShown(w)
+    let during = edgePosition()
     let dragging = watch.stop()
     watch.start()
+    let startRelease = CACurrentMediaTime()
     mouse(w, .leftMouseUp, b)
+    let up = ms(startRelease)
     // In the same turn, before anything is drawn: laid out at the new widths, and put back.
-    let landed = stripShown(w)
-    let back = parts(w).allSatisfy { !$0.presenting }
+    let landed = edgePosition()
+    let back = shown.allSatisfy { $0.window === w && !$0.presenting && $0.host.frame == $0.bounds }
+    w.displayIfNeeded()
+    let disp = ms(startRelease)
+    CATransaction.flush()
+    let flush = ms(startRelease)
     await wait(0.6)
     let letGo = watch.stop()
-    log(String(format: "     dragging: longest wait %.1f ms; letting go: %.1f ms", dragging, letGo))
-    expect(back, "\(what): the parts are put back as they are laid out, in the same frame")
-    // Slides alone hides the outline beside Word, so the strip sits further left once let go.
-    if layoutNow().0 != "Slides" {
-        expect(abs((during ?? -1) - (landed ?? -9)) < 2, "\(what): the edge while dragging is where it is laid out at once (\(during ?? -1) → \(landed ?? -1))")
+    log("TIME mouseUp \(up) display \(disp) flush \(flush)")
+    if ProcessInfo.processInfo.environment["SHOT_MID"] != nil {
+        shot(w, S + "/end-\(what.replacingOccurrences(of: " ", with: "-")).png")
     }
+    log(String(format: "     dragging: longest wait %.1f ms; letting go: %.1f ms", dragging, letGo))
+    expect(letGo < 8.3, String(format: "\(what): release longest wait %.2f ms (< 8.3)", letGo))
+    expect(parts(w).count == 5 && shown.allSatisfy { $0.window === w }, "\(what): all five live parts remain attached")
+    if let paper, let topBefore, layoutNow().0 != "Slides" {
+        expect(abs(topBefore - paper.documentVisibleRect.minY) < 2, "\(what): first visible line stays put (\(topBefore) → \(paper.documentVisibleRect.minY))")
+    }
+    expect(back, "\(what): the parts are put back as they are laid out, in the same frame")
+    expect(abs((during ?? -1) - (landed ?? -9)) < 2, "\(what): the edge while dragging is where it is laid out at once (\(during ?? -1) → \(landed ?? -1))")
     expect(total / 20 < 4 && worst < 8.3, String(format: "\(what): drag steps avg %.1f ms, worst %.1f ms (a frame at 120 Hz is 8.3)", total / 20, worst))
     expect(dragging < 8.3, String(format: "\(what): while dragging the main thread always answers within a frame (longest %.1f ms)", dragging))
 }
 
 let S: String = {
-    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("can-drag-check").path
+    let dir = ProcessInfo.processInfo.environment["CAN_DRAG_OUT"] ?? FileManager.default.temporaryDirectory.appendingPathComponent("can-drag-check").path
     try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
     return dir
 }()
+
+// Report unexpected input in the offscreen window. Do not intercept desktop events.
+@MainActor final class CheckWindow: NSWindow {
+    override func sendEvent(_ event: NSEvent) {
+        if !sendingEvent, [.leftMouseDown, .leftMouseUp, .leftMouseDragged, .scrollWheel].contains(event.type) {
+            log("EXTERNAL \(event.type) t=\(event.timestamp) at \(event.locationInWindow)")
+        }
+        super.sendEvent(event)
+    }
+}
 
 @main struct H { @MainActor static func main() {
     let app = NSApplication.shared
@@ -181,7 +216,7 @@ let S: String = {
     UserDefaults.standard.set(true, forKey: "CANContentOutline")
     UserDefaults.standard.set("print", forKey: "CANTheme")
     let model = DemoWorkspace()
-    let w = NSWindow(contentRect: NSRect(x: -6000, y: -6000, width: 1400, height: 900), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+    let w = CheckWindow(contentRect: NSRect(x: -6000, y: -6000, width: 1400, height: 900), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
     w.dressAsField()
     w.contentViewController = NSHostingController(rootView: ContentView(model: model).preferredColorScheme(.light))
     w.setContentSize(NSSize(width: 1400, height: 900))
@@ -204,7 +239,7 @@ let S: String = {
         NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: nil) { _ in
             MainActor.assumeIsolated {
                 let now = layoutNow().0
-                if now != lastView && !Thread.callStackSymbols.contains(where: { $0.contains("EdgeDrag") || $0.contains("FormSlider") }) {
+                if now != lastView && !sendingEvent {
                     log("VIEW \(lastView) → \(now)\n" + Thread.callStackSymbols.prefix(30).joined(separator: "\n"))
                 }
                 lastView = now
@@ -279,7 +314,7 @@ let S: String = {
             // What laying out one pane at a new width costs, alone: the slides in a hosting view of
             // their own, and Word's paper scroll view resized in place.
             func time(_ f: () -> Void) -> Double {
-                let t = CFAbsoluteTimeGetCurrent(); f(); return (CFAbsoluteTimeGetCurrent() - t) * 1000
+                let t = CACurrentMediaTime(); f(); return (CACurrentMediaTime() - t) * 1000
             }
             let side = NSWindow(contentRect: NSRect(x: -9000, y: -6000, width: 700, height: 800), styleMask: [.borderless], backing: .buffered, defer: false)
             let host = NSHostingView(rootView: SlideList(model: model).preferredColorScheme(.light))
@@ -382,15 +417,15 @@ let S: String = {
             // Many steps back and forth, nothing else: what one step of a drag costs.
             let p0 = at(strip, 0.5, 0.3)
             mouse(w, .leftMouseDown, p0)
-            let t0 = CFAbsoluteTimeGetCurrent()
+            let t0 = CACurrentMediaTime()
             for k in 0..<300 {
                 let dx = CGFloat(k % 100) * 3 - 150
                 mouse(w, .leftMouseDragged, NSPoint(x: p0.x + dx, y: p0.y))
-                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.0001))
+                pump(0.0001)
                 w.displayIfNeeded()
                 CATransaction.flush()
             }
-            log(String(format: "BENCH 300 steps: %.1f ms each", (CFAbsoluteTimeGetCurrent() - t0) * 1000 / 300))
+            log(String(format: "BENCH 300 steps: %.1f ms each", (CACurrentMediaTime() - t0) * 1000 / 300))
             // At a mouse's pace: one step every 16 ms; the event, then everything until the frame is drawn.
             func cpu() -> Double { var t = timespec(); clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t); return Double(t.tv_sec) * 1000 + Double(t.tv_nsec) / 1e6 }
             let pacedSampler = Process()
@@ -400,12 +435,12 @@ let S: String = {
             var wall: [Double] = [], work: [Double] = [], noflush: [Double] = []
             for k in 0..<120 {
                 let dx = CGFloat(k % 60) * 5 - 150
-                let t = CFAbsoluteTimeGetCurrent(), c = cpu()
+                let t = CACurrentMediaTime(), c = cpu()
                 mouse(w, .leftMouseDragged, NSPoint(x: p0.x + dx, y: p0.y))
                 w.displayIfNeeded()
-                noflush.append((CFAbsoluteTimeGetCurrent() - t) * 1000)
+                noflush.append((CACurrentMediaTime() - t) * 1000)
                 CATransaction.flush()
-                wall.append((CFAbsoluteTimeGetCurrent() - t) * 1000)
+                wall.append((CACurrentMediaTime() - t) * 1000)
                 work.append(cpu() - c)
                 await wait(0.016)
             }
@@ -420,7 +455,8 @@ let S: String = {
             }
             mouse(w, .leftMouseUp, p0)
             if sampler.isRunning { sampler.waitUntilExit() }
-            exit(0)
+            log(failures.isEmpty ? "BENCH gates PASS" : "BENCH gates FAIL \(failures.count)")
+            exit(failures.isEmpty ? 0 : 1)
         }
         let x0 = strip.convert(NSPoint.zero, to: nil).x
         let p = at(strip, 0.5, 0.3)
@@ -436,6 +472,20 @@ let S: String = {
         mouse(w, .leftMouseDown, c); mouse(w, .leftMouseUp, c); await wait(0.5)
         expect(model.selection.location != before, "a click on the strip goes to that place (\(before) → \(model.selection.location))")
         check(("兩者", nil), "a click keeps the view")
+        // AppKit can route a second up after the synthetic drag has already completed.
+        // Replay directly on the control, in this offscreen window only.
+        let late = NSEvent.mouseEvent(with: .leftMouseUp, location: at(slider, 1), modifierFlags: [],
+                                      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber,
+                                      context: nil, eventNumber: 0, clickCount: 1, pressure: 0)!
+        let committed = layoutNow()
+        slider.mouseUp(with: late)
+        await wait(0.05)
+        check(committed, "an extra slider mouseUp cannot overwrite the committed split")
+        let afterClick = model.selection
+        model.selection = NSRange(location: 0, length: 0)
+        strip.mouseUp(with: late)
+        expect(model.selection.location == 0, "an extra strip mouseUp cannot replay the last jump")
+        model.selection = afterClick
         expect(w.frame.origin == origin, "the window did not move")
         // The narrowest window: the slider still clear of the paper's name and the buttons.
         w.setContentSize(NSSize(width: 940, height: 700)); await wait(0.8)
