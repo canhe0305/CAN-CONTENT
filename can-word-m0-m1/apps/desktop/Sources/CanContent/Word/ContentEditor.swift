@@ -311,6 +311,15 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
     nonisolated(unsafe) private var revealed = NSRange(location: NSNotFound, length: 0)
 
     func prepare() {
+        // A new theme: the caret, the marks drawn in its accent and the restyled text follow it.
+        NotificationCenter.default.addObserver(forName: ThemeStore.changed, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.insertionPointColor = signalNS
+                if let plan = self.workspace?.slidePlan { self.style(plan) }
+                self.needsDisplay = true
+            }
+        }
         // Pages need every line placed in order; the 兩者 column lays out only what is shown.
         layoutManager?.allowsNonContiguousLayout = !isPaged
         layoutManager?.delegate = self
@@ -550,9 +559,12 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
         let left = textContainerInset.width - A4.marginLeft
         let number: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: NSColor.tertiaryLabelColor]
         // The page is a format the text is poured into, so it says which: no shadow pretending to be
-        // paper on a desk, but crop marks and its measurements, as a proof on the press would show.
+        // paper on a desk and no lines, but a flat sheet and a printed tag of its number and measure.
+        let tag: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedSystemFont(ofSize: 9, weight: .bold),
+                                                  .foregroundColor: NSColor.white]
         let caption: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedSystemFont(ofSize: 9, weight: .regular),
-                                                      .foregroundColor: NSColor.black.withAlphaComponent(0.55)]
+                                                      .foregroundColor: NSColor.black.withAlphaComponent(0.5)]
+        let colour = ThemeStore.shared.palette.wordNS
         let size = "\(Int((A4.paper.width / A4.mm).rounded())) × \(Int((A4.paper.height / A4.mm).rounded())) MM"
         for k in 0..<pages {
             let sheet = NSRect(x: left, y: A4.top + CGFloat(k) * A4.pitch, width: A4.width, height: A4.height)
@@ -561,19 +573,14 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
             sheet.fill()
             drawPageWords(k, sheet: sheet)
             if forPaper { continue }
-            let marks = NSBezierPath()
-            marks.lineWidth = 0.8
-            for (x, y, dx, dy) in [(sheet.minX, sheet.minY, -1.0, -1.0), (sheet.maxX, sheet.minY, 1.0, -1.0),
-                                   (sheet.minX, sheet.maxY, -1.0, 1.0), (sheet.maxX, sheet.maxY, 1.0, 1.0)] {
-                marks.move(to: NSPoint(x: x + dx * 5, y: y)); marks.line(to: NSPoint(x: x + dx * 17, y: y))
-                marks.move(to: NSPoint(x: x, y: y + dy * 5)); marks.line(to: NSPoint(x: x, y: y + dy * 17))
-            }
-            NSColor.black.withAlphaComponent(0.6).setStroke()
-            marks.stroke()
-            NSAttributedString(string: String(format: "%02d / %02d", k + 1, pages), attributes: caption)
-                .draw(at: NSPoint(x: sheet.minX + 22, y: sheet.minY - 15))
+            // The number as a tag in Word's colour, sitting on the sheet's top edge; the measure beside it.
+            let label = NSAttributedString(string: String(format: "%02d / %02d", k + 1, pages), attributes: tag)
+            let box = NSRect(x: sheet.minX, y: sheet.minY - 15, width: label.size().width + 10, height: 15)
+            colour.setFill()
+            box.fill()
+            label.draw(at: NSPoint(x: box.minX + 5, y: box.minY + (15 - label.size().height) / 2))
             let measure = NSAttributedString(string: size, attributes: caption)
-            measure.draw(at: NSPoint(x: sheet.maxX - 22 - measure.size().width, y: sheet.minY - 15))
+            measure.draw(at: NSPoint(x: sheet.maxX - measure.size().width, y: sheet.minY - 13))
         }
         _ = number
     }

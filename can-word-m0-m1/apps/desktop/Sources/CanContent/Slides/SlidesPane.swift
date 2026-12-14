@@ -47,7 +47,7 @@ struct SlidesPane: View {
                 Button("圖片") { chooseImages() }
                     .buttonStyle(ChromeButton()).disabled(!model.canEdit)
                     .help("在目前這頁加入圖片")
-                Rectangle().fill(rule).frame(width: 1, height: 14)
+                Color.clear.frame(width: 8, height: 1)
                 Button("+ 投影片") { model.appendSlide() }
                     .buttonStyle(ChromeButton()).disabled(!model.canEdit)
                     .help("在最後新增一張投影片")
@@ -61,7 +61,6 @@ struct SlidesPane: View {
                 .disabled(model.slides.pages.isEmpty)
                 .help("全螢幕放映；接上第二個螢幕時，這個螢幕顯示講者畫面（目前、下一張、備註、計時）。→ 下一張、← 上一張、B 黑幕、Esc 結束")
             }.padding(.leading, 16).padding(.trailing, 10).frame(height: 32).background(paper)
-            rule.frame(height: 1)
             if let warning = model.slides.warning {
                 Label(warning, systemImage: "exclamationmark.triangle").font(.caption)
                     .foregroundStyle(.orange).padding(.top, 10)
@@ -70,7 +69,6 @@ struct SlidesPane: View {
                 // Slides alone: the slides in order down the side, to go to, reorder, copy and remove.
                 if layout == .slides && !model.slides.pages.isEmpty {
                     SlideStrip(model: model, active: active)
-                    rule.frame(width: 1)
                 }
                 GeometryReader { proxy in
                     let fit = min(1040, max(240, proxy.size.width - 40))
@@ -238,7 +236,6 @@ private struct SlideCard: View {
         .padding(.horizontal, 14).padding(.vertical, empty && !addingPrompt ? 6 : 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(paper.opacity(empty ? 0.6 : 0.92))
-        .overlay(Rectangle().stroke(rule, lineWidth: 1).allowsHitTesting(false))
     }
 
     /// Sentences of a paragraph, ending at 。！？!?；.
@@ -399,7 +396,7 @@ private struct SlideCard: View {
                 Text(String(format: "%02d",page + 1)).font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(muted).padding(10).allowsHitTesting(false)
             }
-            .overlay(Rectangle().stroke(hovering ? green : active ? green.opacity(0.55) : rule,
+            .overlay(Rectangle().stroke(hovering ? green : active ? green.opacity(0.55) : Color.clear,
                                         lineWidth: hovering ? 2 : 1).allowsHitTesting(false))
             .dropDestination(for: URL.self) { urls, location in
                 guard model.canWrite, document == model.document, !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return false }
@@ -652,13 +649,12 @@ private struct ObjectBar: View {
                 .disabled(blocks.allSatisfy { $0.fixed && $0.role != "image" && $0.role != "table" })
         }
         .padding(3)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(paper))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(ink, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: min(corner, 10), style: .continuous).fill(paper2))
         .foregroundStyle(ink)
         .font(mono(10.5, .medium))
     }
 
-    private var divider: some View { Rectangle().fill(rule).frame(width: 1, height: 16).padding(.horizontal, 2) }
+    private var divider: some View { Color.clear.frame(width: 8, height: 16) }
 
     /// Colour, outline, border, opacity and layer of the picked shapes.
     @ViewBuilder private func shapeControls(_ shapes: [SlideBlock]) -> some View {
@@ -1105,7 +1101,7 @@ private struct SlideStrip: View {
                                 .frame(width: 18, alignment: .trailing)
                             SlideRender(model: model, page: page)
                                 .frame(width: 114, height: 114 * 9 / 16)
-                                .overlay(Rectangle().stroke(page == active ? pink : rule, lineWidth: page == active ? 2 : 1))
+                                .overlay(Rectangle().stroke(page == active ? pink : Color.clear, lineWidth: 2))
                                 .overlay(alignment: .top) {
                                     if target == page { Rectangle().fill(pink).frame(height: 3).offset(y: -6) }
                                 }

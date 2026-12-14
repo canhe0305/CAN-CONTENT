@@ -552,7 +552,21 @@ struct SlidesSmoke {
         try check(model.planReady && heard == 1 && model.slidePlan.pages.joined().contains { $0.text == "再打" },"a plan made in the background")
         model.planned = nil
         step { model.draft = model.draft.replacingOccurrences(of: "\n打字中\n\n再打\n", with: "") }
-        // Header, footer and page numbers: hidden lines Word, the page view and the PDF read.
+        // Themes: a theme file reads back as the user's own; a broken one is refused; presets stay.
+do {
+    let store = ThemeStore.shared
+    let mine = ThemeStore.data(.neon).flatMap { store.read($0) }
+    try check(mine != nil, "theme file reads back")
+    if let mine {
+        try check(mine.id != Theme.neon.id && mine.word == Theme.neon.word && !store.isPreset(mine) && store.theme.id == mine.id, "imported theme")
+        var bad = mine; bad.ink = "zz"
+        try check(store.read(ThemeStore.data(bad)!) == nil, "a broken theme is refused")
+        store.delete(mine)
+        try check(store.theme.id == Theme.print.id && !store.all.contains { $0.id == mine.id } && Theme.presets.count == 4, "theme delete")
+    }
+}
+
+// Header, footer and page numbers: hidden lines Word, the page view and the PDF read.
         step { model.setPageWords("header", "我的論文"); model.setPageWords("footer", "學校") }
         step { model.setLayout("numbers", "right"); model.setLayout("numstyle", "page"); model.setLayout("numstart", "3") }
         try check(model.pageWords("header") == "我的論文" && model.draft.contains("<!-- can:header 我的論文 -->")

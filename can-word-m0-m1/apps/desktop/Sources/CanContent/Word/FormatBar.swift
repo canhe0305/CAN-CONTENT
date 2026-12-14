@@ -17,19 +17,20 @@ struct FormatBar: View {
             // Scrolls sideways when the window is narrower than every command.
             ScrollView(.horizontal, showsIndicators: false) { first }.frame(height: 32)
             if layout != .both {
-                rule.frame(height: 1).opacity(0.5)
                 ScrollView(.horizontal, showsIndicators: false) { second }.frame(height: 32)
             }
         }
         .font(.system(size: 12.5))
         .foregroundStyle(ink)
         .tint(ink)
-        .background(paper)
+        // Its plane stays its own height: a background would otherwise reach up over the top bar.
+        .background(paper2, ignoresSafeAreaEdges: [])
         .buttonStyle(.plain)
         .disabled(!model.canEdit)
     }
 
-    private var gap: some View { rule.frame(width: 1, height: 18) }
+    /// Between groups of commands: space, not a line.
+    private var gap: some View { Color.clear.frame(width: 10, height: 18) }
 
     private func menu<Items: View>(_ title: String, help: String, @ViewBuilder _ items: () -> Items) -> some View {
         Menu { items() } label: { Text(title).font(.system(size: 12, weight: .medium)) }

@@ -7,36 +7,42 @@ import SwiftUI
 // keeps. The page and the slide are forms that the material takes when asked; the field is the
 // material.
 
+// The colours come from the chosen theme (Theme.swift); these names are what the views use.
+private var now: Palette { ThemeStore.shared.palette }
 /// The field: a printed grey, not a desk.
-let void = Color(red: 0.835, green: 0.835, blue: 0.82)
-let shell = void
-/// Bars and panels: lighter shapes laid on the field.
-let paper = Color(red: 0.955, green: 0.953, blue: 0.94)
-let rule = Color.black.opacity(0.13)
-let muted = Color(red: 0.40, green: 0.40, blue: 0.39)
-let ink = Color(red: 0.07, green: 0.07, blue: 0.08)
+var void: Color { now.ground }
+var shell: Color { now.ground }
+/// Bars and panels: lighter planes laid on the field.
+var paper: Color { now.plane }
+/// The second plane: the format bar and the status bar, a step towards the field.
+var paper2: Color { now.plane2 }
+var rule: Color { Color.black.opacity(0.13) }
+var muted: Color { now.muted }
+var ink: Color { now.ink }
 // Print colours, at full strength.
-let pink = Color(red: 1.0, green: 0.24, blue: 0.56)
-let blue = Color(red: 0.33, green: 0.45, blue: 0.98)
-let sky = Color(red: 0.55, green: 0.78, blue: 1.0)
-let yellow = Color(red: 0.98, green: 0.88, blue: 0.25)
-let lime = Color(red: 0.86, green: 0.96, blue: 0.28)
-let leaf = Color(red: 0.18, green: 0.70, blue: 0.42)
-let orange = Color(red: 1.0, green: 0.42, blue: 0.17)
+var pink: Color { now.slides }
+var blue: Color { now.word }
+var sky: Color { now.cool }
+var yellow: Color { now.mark }
+var lime: Color { now.bright }
+var leaf: Color { now.both }
+var orange: Color { now.warm }
 /// What is happening now: the caret, the current slide, a version being written.
-let signal = pink
-let signalNS = NSColor(srgbRed: 1.0, green: 0.24, blue: 0.56, alpha: 1)
+var signal: Color { now.accent }
+var signalNS: NSColor { now.accentNS }
 /// The accent everywhere the earlier palette said green.
-let green = signal
-let selected = yellow.opacity(0.55)
+var green: Color { now.accent }
+var selected: Color { now.mark.opacity(0.55) }
 /// Each form of the material keeps its colour: Word blue, both green, Slides pink.
 func formColour(_ layout: PaneLayout) -> Color {
     switch layout { case .word: blue; case .both: leaf; case .slides: pink }
 }
-let heat = LinearGradient(colors: [pink, orange, yellow], startPoint: .leading, endPoint: .trailing)
+var heat: LinearGradient { LinearGradient(colors: [now.accent, now.warm, now.mark], startPoint: .leading, endPoint: .trailing) }
+/// Corner radius of the chrome, from the theme.
+var corner: CGFloat { CGFloat(now.theme.radius) }
 
 func mono(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
-    .system(size: size, weight: weight, design: .monospaced)
+    .system(size: size, weight: weight, design: now.theme.mono ? .monospaced : .default)
 }
 
 /// A command in the chrome: words, not pictures of office supplies.
@@ -48,7 +54,7 @@ struct ChromeButton: ButtonStyle {
     @State private var hovering = false
 
     func makeBody(configuration: Configuration) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
         return configuration.label
             .font(mono(11.5, primary ? .bold : .medium))
             .tracking(0.3)
@@ -57,7 +63,7 @@ struct ChromeButton: ButtonStyle {
             .frame(height: 24)
             // The primary command glows only when there is something for it to do.
             .background {
-                if primary { if enabled { shape.fill(heat) } else { shape.strokeBorder(Color.black.opacity(0.22)) } }
+                if primary { if enabled { shape.fill(heat) } else { shape.fill(Color.black.opacity(0.07)) } }
                 else if on { shape.fill(ink) }
                 else if hovering && enabled { shape.fill(yellow) }
             }
@@ -67,33 +73,83 @@ struct ChromeButton: ButtonStyle {
     }
 }
 
-/// Word, 兩者, Slides: three forms of the same material, numbered as ⌘1–3, each in its colour.
-struct FormSwitch: View {
+/// W────S: one slider for which form is shown and how the width is shared. At the W end only Word,
+/// at the S end only Slides, anywhere between both, Word taking more the nearer the knob is to W.
+/// It stops at the ends, 30, 50 and 70; ⌘1–3 still jump to Word, 兩者 and Slides.
+struct FormSlider: View {
     @Binding var layout: PaneLayout
+    /// Word's share of the width in 兩者.
+    @Binding var split: Double
+    @State private var dragging = false
+
+    static let track: CGFloat = 200
+    /// Within this of an end, the slider shows only that form.
+    static let end = 0.08
+
+    /// Where the knob is, 0 (Word) to 1 (Slides).
+    private var place: Double {
+        switch layout { case .word: 0; case .slides: 1; case .both: 1 - split }
+    }
 
     var body: some View {
-        HStack(spacing: 3) {
-            ForEach(Array(PaneLayout.allCases.enumerated()), id: \.element) { index, form in
-                let on = form == layout
-                let colour = formColour(form)
-                Button { layout = form } label: {
-                    HStack(spacing: 5) {
-                        Text("0\(index + 1)").foregroundStyle(on ? Color.white.opacity(0.75) : colour)
-                        Text(form.rawValue.uppercased()).foregroundStyle(on ? Color.white : ink)
+        HStack(spacing: 8) {
+            Text("W").font(mono(12, .heavy)).foregroundStyle(blue).fixedSize()
+                .onTapGesture { layout = .word }.help("只看 Word（⌘1）")
+            GeometryReader { proxy in
+                let width = proxy.size.width
+                ZStack(alignment: .leading) {
+                    Capsule().fill(LinearGradient(colors: [blue, leaf, pink], startPoint: .leading, endPoint: .trailing))
+                        .frame(height: 6)
+                    // The stops, as dots.
+                    ForEach([0.3, 0.5, 0.7], id: \.self) { stop in
+                        Circle().fill(Color.white.opacity(0.9)).frame(width: 3, height: 3)
+                            .offset(x: width * stop - 1.5)
                     }
-                    .font(mono(11.5, on ? .bold : .medium))
-                    .padding(.horizontal, 10)
-                    .frame(height: 24)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(on ? colour : .clear))
-                    .contentShape(Rectangle())
+                    RoundedRectangle(cornerRadius: min(corner, 8), style: .continuous)
+                        .fill(formColour(layout))
+                        .overlay(RoundedRectangle(cornerRadius: min(corner, 8), style: .continuous).inset(by: 3).fill(Color.white))
+                        .frame(width: dragging ? 18 : 16, height: dragging ? 18 : 16)
+                        .offset(x: width * place - (dragging ? 9 : 8))
                 }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(on ? [.isSelected] : [])
+                .frame(width: width, height: proxy.size.height)
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0)
+                    .onChanged { value in dragging = true; move(to: value.location.x / max(1, width)) }
+                    .onEnded { _ in dragging = false })
+                .onTapGesture(count: 2) { layout = .both; split = 0.5 }
             }
+            .frame(width: Self.track, height: 22)
+            Text("S").font(mono(12, .heavy)).foregroundStyle(pink).fixedSize()
+                .onTapGesture { layout = .slides }.help("只看 Slides（⌘3）")
+            Text(reading).font(mono(10.5, .semibold)).foregroundStyle(muted)
+                .frame(width: 92, alignment: .leading)
         }
-        .padding(2)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.black.opacity(0.06)))
-        .help("Word（⌘1）· 兩者（⌘2）· Slides（⌘3）")
+        .fixedSize()
+        .help("拖動：往 W 是 Word，往 S 是 Slides，中間兩者並排；雙擊回到一半一半")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("視圖")
+        .accessibilityValue(reading)
+        .accessibilityAdjustableAction { direction in
+            move(to: place + (direction == .increment ? 0.1 : -0.1))
+        }
+    }
+
+    private var reading: String {
+        switch layout {
+        case .word: "只看 WORD"
+        case .slides: "只看 SLIDES"
+        case .both: "W \(Int((split * 100).rounded())) · S \(100 - Int((split * 100).rounded()))"
+        }
+    }
+
+    private func move(to raw: Double) {
+        var p = min(1, max(0, raw))
+        for stop in [0.3, 0.5, 0.7] where abs(p - stop) < 0.025 { p = stop }
+        if p < Self.end { if layout != .word { layout = .word }; return }
+        if p > 1 - Self.end { if layout != .slides { layout = .slides }; return }
+        let share = min(0.8, max(0.2, 1 - p))
+        if abs(share - split) > 0.001 { split = share }
+        if layout != .both { layout = .both }
     }
 }
 
@@ -105,17 +161,17 @@ struct FormTag: View {
     init(_ title: String, _ colour: Color, text: Color = .white) { (self.title, self.colour, self.text) = (title, colour, text) }
 
     var body: some View {
-        Text(title).font(mono(10.5, .bold)).tracking(1).foregroundStyle(text)
+        Text(title).font(mono(10.5, .bold)).tracking(1).foregroundStyle(text).fixedSize()
             .padding(.horizontal, 8).frame(height: 18)
-            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(colour))
+            .background(RoundedRectangle(cornerRadius: min(corner, 9), style: .continuous).fill(colour))
     }
 }
 
 
 /// Each form's ground: Word on pale blue, Slides on pale pink. Flat colour and a faint dot grid,
 /// so the page and the slides carry the detail and the ground only says which form this is.
-let wordGround = Color(red: 0.855, green: 0.885, blue: 0.985)
-let slidesGround = Color(red: 0.985, green: 0.875, blue: 0.915)
+var wordGround: Color { now.wordGround }
+var slidesGround: Color { now.slidesGround }
 
 /// The field itself: a ground colour with a faint dot grid, not a desk.
 struct FieldGrid: View {
@@ -123,6 +179,7 @@ struct FieldGrid: View {
     var body: some View {
         ZStack {
             ground
+            if ThemeStore.shared.theme.dots {
             Canvas { g, size in
                 let step: CGFloat = 36
                 var path = Path()
@@ -136,6 +193,7 @@ struct FieldGrid: View {
                     y += step
                 }
                 g.fill(path, with: .color(ink.opacity(0.16)))
+            }
             }
         }
         .allowsHitTesting(false)
@@ -330,6 +388,6 @@ extension NSWindow {
         titlebarAppearsTransparent = true
         titleVisibility = .hidden
         titlebarSeparatorStyle = .none
-        backgroundColor = NSColor(srgbRed: 0.955, green: 0.953, blue: 0.94, alpha: 1)
+        backgroundColor = ThemeStore.shared.palette.planeNS
     }
 }

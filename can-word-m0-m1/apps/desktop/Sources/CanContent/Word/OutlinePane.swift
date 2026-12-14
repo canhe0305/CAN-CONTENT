@@ -16,7 +16,6 @@ struct OutlinePane: View {
                 Text("\(items.count) 節").font(mono(10.5)).foregroundStyle(muted)
             }
             .padding(.horizontal, 14).frame(height: 32)
-            rule.frame(height: 1)
             if items.isEmpty {
                 Text("加上標題（⌥⌘1–3）後，\n文件的結構會列在這裡。")
                     .font(.system(size: 12)).foregroundStyle(muted).lineSpacing(3)
@@ -38,7 +37,6 @@ struct OutlinePane: View {
                     }
                 }
             }
-            rule.frame(height: 1)
             Text("\(words) 字").font(mono(10.5)).foregroundStyle(muted)
                 .padding(.horizontal, 14).frame(height: 26)
         }

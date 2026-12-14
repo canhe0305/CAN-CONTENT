@@ -1,10 +1,12 @@
-# CAN CONTENT 0.3.33 · Claude 工程交接
+# CAN CONTENT 0.3.34 · Claude 工程交接
 
-2026-12-13 ｜ macOS arm64，build 36 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
+2026-12-13 ｜ macOS arm64，build 37 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
 
 **先確認工作目錄。** 這是 CAN-WORD 倉庫的獨立 Git worktree。正式開發入口是下方目錄。不要在相鄰的 CAN-WORD/main 或舊 M2 工作樹上改本版本。M3.1 是分支名，目前功能進度是 M3.5。從本機工作樹繼續，未推送到遠端。
 
 **交接瞬間。** 上次看到測試分支 draft-4bc68b24 有未儲存的兩頁文字與一張測試圖，切回原分支的操作未確認完成。使用者可能已繼續操作。開始前確認畫面，保留任何未儲存變更。原長文稿只讀開啟，測試未寫回。不要為了跑測試重啟使用者的 App 或直接操作其資料庫。以下第一組指令可在不改動草稿的情況下執行。
+
+**0.3.34 更新（2026-12-14）。** 自己設計的主題、W────S 滑桿、介面不再用線。(1) **主題**（`App/Theme.swift`）：`Theme` 是 12 個用途明確的顏色（底色、面板、文字、次要文字、Word／兩者／Slides、正在進行、選取、暖／亮／冷）加底色帶形式色的比例、圓角、點格、等寬字；預設「印刷」「報紙」「螢光」「安靜」。`ThemeStore.shared` 存在 UserDefaults（`CANTheme`、`CANThemes`），換主題時 `palette` 一次算好並發 `ThemeStore.changed`，Word 編輯器據此換游標色並重排樣式。`Field.swift` 的顏色名稱（`paper`、`ink`、`pink`…）改成讀目前主題的計算屬性，其餘程式不用改。主題只管 App 外觀，不影響匯出與投影片配色。(2) **設定視窗**（⌘,，`App/Settings.swift`）：外觀（主題清單、即時縮圖預覽、每個顏色的取色器、比例與圓角滑桿、點格與等寬字開關；改預設主題會自動建立「副本」；匯入／匯出 `.cantheme` JSON，壞檔拒收）、寫作（頁面／連續、大綱）、投影片（預設大小、放映按鍵）。(3) **W────S**（`FormSlider` 取代 `FormSwitch` 與兩欄間的分隔線）：最左只看 Word，最右只看 Slides，中間是兩者，滑塊越靠 W，Word 越寬（20–80%）；30／50／70 吸附，離兩端 8% 內直接切成單一視圖；雙擊回到 50；點 W、S 字母直接切；⌘1–3 照舊。(4) **去線**：工具列、格式列、狀態列、側欄、大綱、投影片列之間的線全部拿掉，改用面板與第二面板（`paper2`）兩種明度分層；群組之間用留白；Word 頁面拿掉裁切記號，頁碼改成頁面左上角外側一塊 Word 色標籤，紙張尺寸放右上；投影片、縮圖、講者提示不再有灰框，只有目前與滑過時有顏色框。注意：格式列的底色要 `ignoresSafeAreaEdges: []`，否則沒有分隔線時它會往上蓋住工具列。
 
 **0.3.33 更新（2026-12-14）。** 速度。以約 3.9 萬字、56 節、41 張投影片的論文量測（離屏視窗）：Word 頁面打字每鍵 533 ms → 約 22 ms（最慢 58 ms）；切到 Slides 430 → 約 115 ms；切到兩者 300 → 約 200 ms。(1) **排版只動有變的地方**：`DropEditor.style` 在複本上算好屬性，再用 `applyChanges`（`CFAttributedStringGetAttributes` + `CFEqual`）只把不同的段寫回；先前每鍵重設全文題注、交互參照屬性，讓分頁版面（不可分段排版）從頭重排。字形 delegate 改用 CF 字典，不再把每段屬性橋接成 Swift 字典。(2) **只畫看得到的**：`shownCharacters`（`glyphRange(forBoundingRectWithoutAdditionalLayout:)`）過濾引言線、表格格線、題注與交互參照編號、圖片、邊欄標記；先前問遠處文字的位置會把整份排到那裡。(3) **投影片計畫在背景做**：打字時 `slidePlan` 標為過期，`Task.detached` 做 Rust 計畫與 JSON 解碼（約 7 + 10 ms），好了呼叫 `planned` 讓編輯器補樣式；任何地方讀 `slidePlan` 時若過期就當場做，結果一定正確。顯示用的讀取（`pickedFontSize`、`activeSlide`、字體名稱）在過期時改用已顯示的 `slides`。(4) **SwiftUI 不再每鍵重算**：`firstLine`、`pageLines`、`draftEmpty`、`characters` 只在值改變時設定，標題、版面列、頁首頁尾、空白提示、狀態列字數不再讀整份 `draft`；大綱與字數以 `slidesEpoch` 快取；左側全貌條拆成可比較的 `StripArt` 與只畫游標的 `StripCaret`，拿掉游標移動的 0.9 秒動畫。(5) **Slides 切換**：縮圖列改 `LazyVStack` 並固定縮圖大小；Word 時投影片欄維持原寬度放在畫面外（寬度 0 時每張卡片高度近 0，Lazy 清單會把全部卡片建立並量測）。(6) 投影片講者備註的全文也把 `[[圖：…]]` 換成編號。
 
@@ -82,7 +84,7 @@ cmp "$demo/new.pptx" "$demo/copy.pptx"
 cat "$demo/readback/document.md"
 ```
 
-無需 Office、模型、API 金鑰或 HUB。未修改的 PPTX 往返應位元組一致。需要開啟視窗時執行 `open "/Applications/CAN CONTENT.app"`。⌘N 新建、⌘O 匯入、⇧⌘I 插圖、⌘S 儲存版本、⌘E 匯出 PPTX。選「匯出」亦可取得 DOCX 或 Markdown 與附件。安裝包位於本機工程的 `target/current/CAN-CONTENT-0.3.33-macOS-arm64.zip`，不在 Git 內。
+無需 Office、模型、API 金鑰或 HUB。未修改的 PPTX 往返應位元組一致。需要開啟視窗時執行 `open "/Applications/CAN CONTENT.app"`。⌘N 新建、⌘O 匯入、⇧⌘I 插圖、⌘S 儲存版本、⌘E 匯出 PPTX。選「匯出」亦可取得 DOCX 或 Markdown 與附件。安裝包位於本機工程的 `target/current/CAN-CONTENT-0.3.34-macOS-arm64.zip`，不在 Git 內。
 
 ## 2. 使用者已定的方向
 

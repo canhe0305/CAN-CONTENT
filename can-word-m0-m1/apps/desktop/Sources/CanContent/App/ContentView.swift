@@ -27,7 +27,6 @@ struct ContentView: View {
     @AppStorage("CANContentOutline") private var showOutline = true
     /// The Word side's share of the 兩者 view.
     @AppStorage("CANContentSplit") private var split = 0.48
-    @State private var splitStart: Double?
     /// Pages (the paper as set, scaled to the pane) or one continuous column, as the writer picks.
     @AppStorage("CANContentPaged") private var editorPaged = true
     @State private var heldWidth: CGFloat = 0
@@ -38,13 +37,12 @@ struct ContentView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            // Bars are planes of their own colour; no line between them.
             toolbar
-            divider
             FormatBar(model: model, layout: layout)
-            divider
             HStack(spacing: 0) {
-                if showDocuments { sidebar; rule.frame(width: 1) }
-                if showOutline && layout != .slides { OutlinePane(model: model); rule.frame(width: 1) }
+                if showDocuments { sidebar }
+                if showOutline && layout != .slides { OutlinePane(model: model) }
                 Spectrum(model: model).frame(width: 34)
                 // One Word editor for every view, so switching never rebuilds or re-lays out the
                 // document: Word shows it as pages, 兩者 beside the slides, Slides covers it.
@@ -53,7 +51,7 @@ struct ContentView: View {
                     // Behind Slides the editor keeps the width it had, so it is not laid out again.
                     let column = min(max(312, total * split), total - 326)
                     let left = layout == .slides ? (heldWidth > 0 ? heldWidth : total) : layout == .both ? column : total
-                    let right = layout == .slides ? total : max(0, total - left - 1)
+                    let right = layout == .slides ? total : max(0, total - left)
                     ZStack(alignment: .topLeading) {
                         Color.clear.onAppear { if layout != .slides { heldWidth = left } }
                             .onChange(of: left) { _, width in if layout != .slides { heldWidth = width } }
@@ -63,7 +61,6 @@ struct ContentView: View {
                                 .opacity(layout == .slides ? 0 : 1)
                                 .allowsHitTesting(layout != .slides)
                                 .accessibilityHidden(layout == .slides)
-                            if layout == .both { splitter(total: total) }
                         }
                         // One slides view too, kept while Word is shown, so 兩者 and Slides open at once.
                         // Behind Word it keeps the Slides width, just outside the view: at no width every
@@ -77,9 +74,8 @@ struct ContentView: View {
                     }
                 }
                 .overlay { FormFlash(stamp: flash, label: flashLabel) }
-                if showDetails { rule.frame(width: 1); inspectorPane }
+                if showDetails { inspectorPane }
             }
-            divider
             StatusBar(model: model)
         }
         .background(void)
@@ -178,7 +174,7 @@ struct ContentView: View {
             Button("新增") { Task { await model.newDocument() } }
                 .buttonStyle(ChromeButton()).help("新增空白文稿（⌘N）").disabled(model.slow)
             tick
-            FormSwitch(layout: $layout)
+            FormSlider(layout: $layout, split: $split)
             Spacer(minLength: 12)
             HStack(spacing: 8) {
                 Text(model.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
@@ -235,9 +231,10 @@ struct ContentView: View {
         .tint(ink.opacity(0.86))
         .background(DragArea())
         .background(paper)
+        .zIndex(1)
     }
 
-    private var tick: some View { Rectangle().fill(rule).frame(width: 1, height: 14).padding(.horizontal, 6) }
+    private var tick: some View { Color.clear.frame(width: 12, height: 1) }
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -291,20 +288,6 @@ struct ContentView: View {
         .background(rail)
     }
 
-    /// The divider between Word and Slides: drag to share the width.
-    private func splitter(total: CGFloat) -> some View {
-        rule.frame(width: 1)
-            .overlay { Color.clear.frame(width: 9).contentShape(Rectangle()) }
-            .onHover { inside in if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
-            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                .onChanged { value in
-                    let start = splitStart ?? split
-                    if splitStart == nil { splitStart = split }
-                    split = min(0.8, max(0.2, start + value.translation.width / max(1, total)))
-                }
-                .onEnded { _ in splitStart = nil })
-    }
-
     private func writingPane(paged: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
@@ -323,7 +306,6 @@ struct ContentView: View {
                 Spacer()
                 reuseMenu
             }.padding(.horizontal, 16).frame(height: 32).background(paper)
-            divider
 
             if model.snapshot != nil {
                 ContentEditor(
@@ -556,7 +538,6 @@ struct ContentView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
         .background(paper, in: RoundedRectangle(cornerRadius: 7))
-        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(rule))
     }
 
     private func statusLabel(_ status: String) -> String {
@@ -667,7 +648,8 @@ struct ContentView: View {
         }
     }
 
-    private var divider: some View { rule.frame(height: 1) }
+    /// Between groups in a panel: space, not a line.
+    private var divider: some View { Color.clear.frame(height: 6) }
 
     private func sectionTitle(_ title: String) -> some View {
         Text(title)
@@ -782,7 +764,7 @@ private struct StatusBar: View {
         .foregroundStyle(muted)
         .padding(.horizontal, 16)
         .frame(height: 26)
-        .background(paper)
+        .background(paper2)
     }
 
     private var seam: some View { Text("/").foregroundStyle(muted.opacity(0.45)) }

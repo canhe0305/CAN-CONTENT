@@ -168,6 +168,8 @@ final class ContentDesktopDelegate: NSObject, NSApplicationDelegate, NSMenuItemV
         }
     }
 
+    @objc private func showSettings(){ SettingsWindow.show() }
+
     private func installMenu(){
         let bar=NSMenu()
         func menu(_ title:String)->NSMenu{
@@ -177,6 +179,8 @@ final class ContentDesktopDelegate: NSObject, NSApplicationDelegate, NSMenuItemV
         }
         let app=menu("CAN CONTENT")
         app.addItem(withTitle:"關於 CAN CONTENT",action:#selector(NSApplication.orderFrontStandardAboutPanel(_:)),keyEquivalent:"")
+        app.addItem(.separator())
+        app.addItem(withTitle:"設定…",action:#selector(showSettings),keyEquivalent:",").target=self
         app.addItem(.separator())
         app.addItem(withTitle:"隱藏 CAN CONTENT",action:#selector(NSApplication.hide(_:)),keyEquivalent:"h")
         app.addItem(withTitle:"結束 CAN CONTENT",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
