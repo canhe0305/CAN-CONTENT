@@ -1,10 +1,12 @@
-# CAN CONTENT 0.3.35 · Claude 工程交接
+# CAN CONTENT 0.3.36 · Claude 工程交接
 
-2026-12-13 ｜ macOS arm64，build 38 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
+2026-12-13 ｜ macOS arm64，build 39 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
 
 **先確認工作目錄。** 這是 CAN-WORD 倉庫的獨立 Git worktree。正式開發入口是下方目錄。不要在相鄰的 CAN-WORD/main 或舊 M2 工作樹上改本版本。M3.1 是分支名，目前功能進度是 M3.5。從本機工作樹繼續，未推送到遠端。
 
 **交接瞬間。** 上次看到測試分支 draft-4bc68b24 有未儲存的兩頁文字與一張測試圖，切回原分支的操作未確認完成。使用者可能已繼續操作。開始前確認畫面，保留任何未儲存變更。原長文稿只讀開啟，測試未寫回。不要為了跑測試重啟使用者的 App 或直接操作其資料庫。以下第一組指令可在不改動草稿的情況下執行。
+
+**0.3.36 更新（2026-12-14）。** W────S 滑桿縮短：軌道 200 → 96 pt，比例文字欄 92 → 84 pt；軌道變短，吸附範圍從 ±2.5% 放寬到 ±4%（約 ±4 pt）。設定預覽裡的滑桿跟著縮。
 
 **0.3.35 更新（2026-12-14）。** (1) **全貌條當分隔**：`Spectrum` 從最左移到 Word 與 Slides 交界（兩者時在兩欄之間，只看 Word 時在右緣，只看 Slides 時在左緣），取代原本的豎線。`StripClicks` 分辨手勢：點一下（放開時）或上下拖動跳到該處；左右拖動（橫移 > 4pt 且大於縱移）移動交界，`ContentView.moveEdge` 依位置換算 `split`（20–80%），離兩端 8% 內切成單一視圖，所以從邊緣把它拖進來就會打開另一邊。橫移用視窗座標算，因為條本身會跟著動。兩側 7pt 游標是左右箭頭。(2) **W────S 可拖**：滑桿在標題列裡，SwiftUI 的 `DragGesture` 會被視窗搶去拖動整個視窗；改由 `SliderMouse`（NSView，`mouseDownCanMoveWindow = false`）自己處理按下、拖動、放開與雙擊。拿掉 30／50／70 的點（吸附仍在）。(3) 投影片欄的工具列在窄欄時改成可左右捲動（`ViewThatFits`），不再兩邊溢出、被全貌條蓋住。離屏測試以合成滑鼠事件驗證：滑桿拖到 0.3 → 兩者 70%、拖到兩端切單一視圖、雙擊回 50%，全貌條右拖 200pt 跟著移動、拖到右緣切成 Word，點擊跳位不改版面，視窗位置都沒動。
 
@@ -86,7 +88,7 @@ cmp "$demo/new.pptx" "$demo/copy.pptx"
 cat "$demo/readback/document.md"
 ```
 
-無需 Office、模型、API 金鑰或 HUB。未修改的 PPTX 往返應位元組一致。需要開啟視窗時執行 `open "/Applications/CAN CONTENT.app"`。⌘N 新建、⌘O 匯入、⇧⌘I 插圖、⌘S 儲存版本、⌘E 匯出 PPTX。選「匯出」亦可取得 DOCX 或 Markdown 與附件。安裝包位於本機工程的 `target/current/CAN-CONTENT-0.3.35-macOS-arm64.zip`，不在 Git 內。
+無需 Office、模型、API 金鑰或 HUB。未修改的 PPTX 往返應位元組一致。需要開啟視窗時執行 `open "/Applications/CAN CONTENT.app"`。⌘N 新建、⌘O 匯入、⇧⌘I 插圖、⌘S 儲存版本、⌘E 匯出 PPTX。選「匯出」亦可取得 DOCX 或 Markdown 與附件。安裝包位於本機工程的 `target/current/CAN-CONTENT-0.3.36-macOS-arm64.zip`，不在 Git 內。
 
 ## 2. 使用者已定的方向
 

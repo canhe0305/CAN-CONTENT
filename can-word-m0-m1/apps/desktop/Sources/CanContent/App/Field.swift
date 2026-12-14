@@ -82,7 +82,7 @@ struct FormSlider: View {
     @Binding var split: Double
     @State private var dragging = false
 
-    static let track: CGFloat = 200
+    static let track: CGFloat = 96
     /// Within this of an end, the slider shows only that form.
     static let end = 0.08
 
@@ -116,7 +116,7 @@ struct FormSlider: View {
             Text("S").font(mono(12, .heavy)).foregroundStyle(pink).fixedSize()
                 .onTapGesture { layout = .slides }.help("只看 Slides（⌘3）")
             Text(reading).font(mono(10.5, .semibold)).foregroundStyle(muted)
-                .frame(width: 92, alignment: .leading)
+                .frame(width: 84, alignment: .leading)
         }
         .fixedSize()
         .help("拖動：往 W 是 Word，往 S 是 Slides，中間兩者並排；雙擊回到一半一半")
@@ -138,7 +138,8 @@ struct FormSlider: View {
 
     private func move(to raw: Double) {
         var p = min(1, max(0, raw))
-        for stop in [0.3, 0.5, 0.7] where abs(p - stop) < 0.025 { p = stop }
+        // On a short track the stops pull from a little further.
+        for stop in [0.3, 0.5, 0.7] where abs(p - stop) < 0.04 { p = stop }
         if p < Self.end { if layout != .word { layout = .word }; return }
         if p > 1 - Self.end { if layout != .slides { layout = .slides }; return }
         let share = min(0.8, max(0.2, 1 - p))
