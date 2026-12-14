@@ -289,7 +289,13 @@ final class PaneView: NSView {
 
     /// The paper below what is in sight, in the part's points, drawn so far this drag.
     private var belowDrawn: CGFloat = 0
+    /// The tallest strip drawn at once, in the part's points.
     static let paperStrip: CGFloat = 180
+    /// What drawing a point of the paper's height cost lately, in milliseconds: a paper of long
+    /// lines, many pictures or a small scale costs many times another, so each strip is as tall as
+    /// `paperBudget` allows. Kept from one drag to the next.
+    private static var costPerPoint = 0.05
+    static let paperBudget = 2.5
 
     /// Draws Word's paper below what is in sight, down to `height` below the part, one strip per
     /// call: AppKit draws nothing past the window, so the pages a smaller pane shows are drawn here,
@@ -303,12 +309,17 @@ final class PaneView: NSView {
         // Each strip starts a little above where the last one ends: scaled, a picture's edge blends
         // with what is beyond it, and the overlap keeps the seam out of sight.
         let top = seen.maxY + (belowDrawn - 3) / k
-        let tall = min(Self.paperStrip / k, paper.bounds.maxY - top)
+        let strip = min(Self.paperStrip, max(12, CGFloat(Self.paperBudget / max(0.0005, Self.costPerPoint))))
+        let tall = min(strip / k, paper.bounds.maxY - top)
         guard tall >= 1 else { belowDrawn = .infinity; return }
         // On whole pixels, so the strips meet without a seam.
         let rect = paper.backingAlignedRect(NSRect(x: seen.minX, y: top, width: seen.width, height: tall), options: .alignAllEdgesOutward)
         guard let rep = paper.bitmapImageRepForCachingDisplay(in: rect) else { return }
+        let started = CACurrentMediaTime()
         paper.cacheDisplay(in: rect, to: rep)
+        let cost = (CACurrentMediaTime() - started) * 1000 / max(1, Double(rect.height * k))
+        // A dearer strip is believed at once; a cheaper one a little at a time.
+        Self.costPerPoint = cost > Self.costPerPoint ? cost : Self.costPerPoint * 0.7 + cost * 0.3
         let piece = Still()
         piece.contents = rep.cgImage
         piece.contentsGravity = .resize
