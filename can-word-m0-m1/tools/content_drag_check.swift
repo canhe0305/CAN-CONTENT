@@ -418,9 +418,26 @@ let S: String = {
         do {
             // 滑桿吸附 off: nothing pulled, only the very end shows one form; on again for the drags.
             PaneChoice.shared.snap = false
-            expect(FormSlider.settle(0.33) == 0.33 && FormSlider.settle(0.52) == 0.52 && FormSlider.settle(0.93) == 0.8
-                   && FormSlider.settle(0.999) == 1 && FormSlider.settle(0.06) == 0.2 && FormSlider.settle(0.001) == 0,
-                   "without snapping the edge stays where it is let go (0.33 → \(FormSlider.settle(0.33)), 0.93 → \(FormSlider.settle(0.93)))")
+            expect(FormSlider.settle(0.33) == 0.33 && FormSlider.settle(0.52) == 0.52 && FormSlider.settle(0.93) == 0.93
+                   && FormSlider.settle(0.999) == 1 && FormSlider.settle(0.06) == 0.06 && FormSlider.settle(0.001) == 0,
+                   "without snapping the edge stays where it is let go, 0–100 (0.33 → \(FormSlider.settle(0.33)), 0.93 → \(FormSlider.settle(0.93)), 0.06 → \(FormSlider.settle(0.06)))")
+            if let field = all(w.contentView!).compactMap({ $0 as? SplitField }).first {
+                let c = field.columns(0.05), d = field.columns(0.97)
+                let total = c.word + c.slides + c.inset
+                expect(abs(c.word - (total * 0.05).rounded()) <= 1 && abs(d.word - (total * 0.97).rounded()) <= 1,
+                       "without snapping a pane is as narrow as the share says (5% → \(c.word) of \(total), 97% → \(d.word))")
+                if ProcessInfo.processInfo.environment["NARROW_SHOTS"] != nil {
+                    for share in [0.03, 0.97] {
+                        PaneChoice.shared.split = share
+                        field.applyPreferences()
+                        await wait(0.8)
+                        shot(w, S + "/narrow-\(Int(share * 100)).png")
+                    }
+                    PaneChoice.shared.split = 0.5
+                    field.applyPreferences()
+                    await wait(0.8)
+                }
+            }
             PaneChoice.shared.snap = true
             expect(FormSlider.settle(0.33) == 0.3 && FormSlider.settle(0.93) == 1 && FormSlider.settle(0.06) == 0,
                    "with snapping the slider pulls to 30 and to the ends")

@@ -440,8 +440,9 @@ struct FormSlider: View {
         let end = snap ? Self.end : 0.005
         if share > 1 - end { return 1 }
         if share < end { return 0 }
+        // Without snapping, anywhere from one end to the other.
+        guard snap else { return min(1, max(0, share)) }
         var s = min(0.8, max(0.2, share))
-        guard snap else { return s }
         // On a short track the stops pull from a little further.
         for stop in [0.3, 0.5, 0.7] where abs(s - stop) < 0.04 { s = stop }
         return s

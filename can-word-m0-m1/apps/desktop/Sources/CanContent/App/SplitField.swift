@@ -303,7 +303,8 @@ final class SplitField: NSView {
         let word: CGFloat
         if share >= 1 { word = total }
         else if share <= 0 { word = 0 }
-        else if total < 638 { word = (total * share).rounded() }
+        // Without snapping, nothing holds a pane wider than the share gives it.
+        else if total < 638 || !PaneChoice.shared.snap { word = (total * share).rounded() }
         else { word = min(max(312, (total * share).rounded()), total - 326) }
         return Columns(outline: x, word: word, inset: inset, slides: max(0, total - word - inset))
     }

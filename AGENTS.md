@@ -1,8 +1,8 @@
 # CAN CONTENT 项目入口
 
-先读 [Claude 交接与可执行示例](HANDOFF.md)。当前开发版本为本地分支 CAN-CONTENT-M3.1 的 0.3.44。
+先读 [Claude 交接与可执行示例](HANDOFF.md)。当前开发版本为本地分支 CAN-CONTENT-M3.1 的 0.3.45。
 
-2026-12-14 · 当前桌面版 0.3.44 只显示 Word 和 Slides 双栏，转换规则位于 can-conversion，表格暂停。[交接与限制](can-word-m0-m1/docs/can-content/M3.5.md)。用户要求每次升级验证通过后删除过时应用与安装包。保留数据和源代码，详见内层 AGENTS.md。下列旧 App 位置只作历史记录。
+2026-12-14 · 当前桌面版 0.3.45 只显示 Word 和 Slides 双栏，转换规则位于 can-conversion，表格暂停。[交接与限制](can-word-m0-m1/docs/can-content/M3.5.md)。用户要求每次升级验证通过后删除过时应用与安装包。保留数据和源代码，详见内层 AGENTS.md。下列旧 App 位置只作历史记录。
 
 可编译的 Cargo workspace 位于 [can-word-m0-m1/](can-word-m0-m1/)。
 进入该目录执行构建和测试。工程约束、阶段验收以及后续任务分别见
