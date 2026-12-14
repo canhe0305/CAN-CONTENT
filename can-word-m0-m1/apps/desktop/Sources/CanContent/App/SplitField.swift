@@ -176,6 +176,7 @@ final class SplitField: NSView {
             let what = queue.first.map { "\($0)" } ?? "put back"
             let t = CACurrentMediaTime()
             step(timed: ())
+            let tf = CACurrentMediaTime()
             CATransaction.flush()
             report(what, (CACurrentMediaTime() - t) * 1000)
             return
@@ -186,7 +187,43 @@ final class SplitField: NSView {
     private func step(timed: Void) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
+        defer {
+            if ProcessInfo.processInfo.environment["STEP_HOSTS"] != nil, let window {
+                var hosts: [NSView] = []
+                func walk(_ v: NSView) { if String(describing: type(of: v)).contains("Hosting") { hosts.append(v) }; v.subviews.forEach(walk) }
+                walk(window.contentView!.superview!)
+                for h in hosts.reversed() where h.needsLayout {
+                    let t0 = CACurrentMediaTime()
+                    h.layoutSubtreeIfNeeded()
+                    Self.steps?("  host \(String(describing: type(of: h)).prefix(30)) \(Int(h.frame.width))x\(Int(h.frame.height))", (CACurrentMediaTime() - t0) * 1000)
+                }
+                func layers(_ l: CALayer, _ d: Int) {
+                    if l.needsDisplay() {
+                        let t0 = CACurrentMediaTime()
+                        l.displayIfNeeded()
+                        let ms = (CACurrentMediaTime() - t0) * 1000
+                        if ms > 0.2 { Self.steps?("  layer \(type(of: l)) \((l.delegate as AnyObject?).map { "\(type(of: $0))" } ?? "-") \(Int(l.bounds.width))x\(Int(l.bounds.height)) async \(l.drawsAsynchronously)", ms) }
+                    }
+                    l.sublayers?.forEach { layers($0, d + 1) }
+                }
+                var t1 = CACurrentMediaTime()
+                window.layoutIfNeeded()
+                Self.steps?("  window layout", (CACurrentMediaTime() - t1) * 1000)
+                t1 = CACurrentMediaTime()
+                window.displayIfNeeded()
+                Self.steps?("  display", (CACurrentMediaTime() - t1) * 1000)
+                if let root = window.contentView?.superview?.layer { layers(root, 0) }
+                t1 = CACurrentMediaTime()
+                window.layoutIfNeeded()
+                Self.steps?("  window layout", (CACurrentMediaTime() - t1) * 1000)
+                t1 = CACurrentMediaTime()
+                window.displayIfNeeded()
+                Self.steps?("  display", (CACurrentMediaTime() - t1) * 1000)
+            }
+            let t = CACurrentMediaTime()
+            CATransaction.commit()
+            Self.steps?("  commit", (CACurrentMediaTime() - t) * 1000)
+        }
         if let part = drawn { view(part).rest(); drawn = nil }
         if let column = cards {
             column.settleSome(within: Self.budget)
@@ -208,8 +245,12 @@ final class SplitField: NSView {
         if let root = pending.removeValue(forKey: part) { view.host.rootView = root }
         let column = part == .slidesBody ? Self.first(SlideColumn.self, in: view) : nil
         column?.deferring = true
+        var tp = CACurrentMediaTime()
         arrange()
+        Self.steps?("  arrange", (CACurrentMediaTime() - tp) * 1000)
+        tp = CACurrentMediaTime()
         view.layoutSubtreeIfNeeded()
+        Self.steps?("  layout", (CACurrentMediaTime() - tp) * 1000)
         if let column, !column.settled { cards = column; return }
         column?.deferring = false
         if Self.scaled.contains(part) { view.displayIfNeeded(); drawn = part }

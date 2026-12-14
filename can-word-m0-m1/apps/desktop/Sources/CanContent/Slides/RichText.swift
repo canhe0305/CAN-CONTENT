@@ -92,7 +92,7 @@ func slideFirstBaseline(of text: NSAttributedString) -> CGFloat {
 /// A slide's words, drawn into the view's layer as a picture of them (as a wrapping label lays
 /// them out, 2 points in from each side). It is drawn whenever its layer is, wherever it is: in
 /// sight or not, so a slide laid out below the pane (`belowFold`) has its words too.
-final class SlideWords: NSView {
+final class SlideWords: Baked {
     /// The words in slide points; shown `scale` times as large.
     var text = NSAttributedString() {
         didSet { if text != oldValue { heights = [:]; baseline = nil; kit = nil; needsDisplay = true } }
@@ -106,7 +106,6 @@ final class SlideWords: NSView {
     private var heights: [Int: CGFloat] = [:]
 
     override var isFlipped: Bool { true }
-    override var wantsUpdateLayer: Bool { true }
 
     /// The width in slide points the words wrap at, in a view `width` points wide: 2 slide points
     /// in from each side, so at every size of the slide the words wrap the same.
@@ -165,20 +164,8 @@ final class SlideWords: NSView {
         return b * scale
     }
 
-    override func updateLayer() {
-        guard let layer else { return }
-        let scale = window?.backingScaleFactor ?? 2
-        let w = Int((bounds.width * scale).rounded(.up)), h = Int((bounds.height * scale).rounded(.up))
-        // In the window's colours and the pixel order the screen uses, so the picture is shown as it
-        // is, not converted again each time it is drawn.
-        let space = window?.colorSpace?.cgColorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
-        guard w > 0, h > 0, text.length > 0,
-              let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space,
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else {
-            layer.contents = nil
-            return
-        }
-        context.scaleBy(x: scale, y: scale)
+    override func render(scale: CGFloat) -> CGImage? {
+        guard text.length > 0, let context = Self.context(bounds.size, scale: scale, space: window?.colorSpace?.cgColorSpace) else { return nil }
         context.translateBy(x: 0, y: bounds.height)
         context.scaleBy(x: 1, y: -1)
         // In slide points, scaled to the view.
@@ -193,9 +180,7 @@ final class SlideWords: NSView {
             manager.drawGlyphs(forGlyphRange: glyphs, at: .zero)
         }
         NSGraphicsContext.restoreGraphicsState()
-        layer.contentsScale = scale
-        layer.contentsGravity = .topLeft
-        layer.contents = context.makeImage()
+        return context.makeImage()
     }
 }
 

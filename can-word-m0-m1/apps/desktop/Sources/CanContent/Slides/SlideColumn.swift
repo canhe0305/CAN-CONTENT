@@ -127,7 +127,9 @@ private struct SlideColumnView: NSViewRepresentable {
     var deferring = false
     /// Cards not yet laid out at the current width, those in sight first.
     private var stale: [Int] = []
-    var settled: Bool { stale.isEmpty }
+    /// Views of cards laid out at the new width, still to be drawn: one or a few a frame.
+    private var unbaked: [Baked] = []
+    var settled: Bool { stale.isEmpty && unbaked.isEmpty }
 
     init(model: DemoWorkspace) {
         self.model = model
@@ -260,6 +262,7 @@ private struct SlideColumnView: NSViewRepresentable {
         for (_, card) in cards { rest(card) }
         if deferring {
             stale = cards.keys.sorted { distance($0) < distance($1) }
+            unbaked = []
             place()
         } else {
             stale = []
@@ -281,22 +284,35 @@ private struct SlideColumnView: NSViewRepresentable {
     /// (at least one).
     func settleSome(within budget: Double) {
         let start = CACurrentMediaTime()
-        var longest = 0.0
-        while let page = stale.first {
+        // The slowest of each kind of work so far: another is begun only if one as slow still fits.
+        var longestLay = 0.0, longestBake = 0.0
+        while true {
             let t = CACurrentMediaTime()
-            stale.removeFirst()
-            if let card = cards[page] { lay(card) }
-            place()
-            let now = CACurrentMediaTime()
-            longest = max(longest, (now - t) * 1000)
-            // Another card only if one as slow as the slowest so far still fits.
-            if (now - start) * 1000 + longest > budget { break }
+            if !unbaked.isEmpty {
+                let view = unbaked.removeFirst()
+                view.bake()
+                longestBake = max(longestBake, (CACurrentMediaTime() - t) * 1000)
+                Self.timing?(String(format: "  bake %@ %.0fx%.0f %.1f", "\(type(of: view))", view.bounds.width, view.bounds.height, (CACurrentMediaTime() - t) * 1000))
+            } else if let page = stale.first {
+                stale.removeFirst()
+                if let card = cards[page] { lay(card, later: true) }
+                place()
+                longestLay = max(longestLay, (CACurrentMediaTime() - t) * 1000)
+            } else { break }
+            let used = (CACurrentMediaTime() - start) * 1000
+            let next = unbaked.isEmpty ? longestLay : max(longestBake, 0.5)
+            if used + next > budget { break }
         }
-        if stale.isEmpty { fill() }
+        if settled {
+            let tf = CACurrentMediaTime()
+            let before = cards.count
+            fill()
+            Self.timing?(String(format: "fill %.1f (%d → %d cards)", (CACurrentMediaTime() - tf) * 1000, before, cards.count))
+        }
     }
 
     /// The card at the current width, measured and drawn.
-    private func lay(_ card: Card) {
+    private func lay(_ card: Card, later: Bool = false) {
         let t0 = CACurrentMediaTime()
         var f = card.frame
         f.size.width = cardWidth
@@ -306,15 +322,29 @@ private struct SlideColumnView: NSViewRepresentable {
         card.still.layoutSubtreeIfNeeded()
         let t1 = CACurrentMediaTime()
         // Drawn now, not when the frame is committed: what a card costs is then counted against the
-        // frame's budget, and the frame holds no more cards than it can draw.
-        Self.drawNow(card.live ? card.host : card.still)
+        // frame's budget, and the frame holds no more cards than it can draw. While the pane is
+        // still shown as dragged, its views are drawn in the frames after, a few a frame.
+        if later { unbaked += Self.baked(in: card.live ? card.host : card.still) }
+        else { Self.drawNow(card.live ? card.host : card.still) }
         let t2 = CACurrentMediaTime()
         Self.timing?(String(format: "card layout %.1f draw %.1f", (t1 - t0) * 1000, (t2 - t1) * 1000))
     }
 
+    private static func baked(in view: NSView?) -> [Baked] {
+        guard let view, !view.isHidden else { return [] }
+        return ((view as? Baked).map { [$0] } ?? []) + view.subviews.flatMap { baked(in: $0) }
+    }
+
     private static func drawNow(_ view: NSView?) {
         guard let view, !view.isHidden else { return }
-        view.layer?.displayIfNeeded()
+        // Baked views keep their picture: drawn here, inside the budget, and only handed over when
+        // AppKit shows their layers at the end of the frame.
+        if let b = view as? Baked {
+            let t = CACurrentMediaTime()
+            b.bake()
+            let ms = (CACurrentMediaTime() - t) * 1000
+            if ms > 0.3 { Self.timing?(String(format: "  bake %@ %.0fx%.0f %.1f", "\(type(of: b))", b.bounds.width, b.bounds.height, ms)) }
+        }
         for sub in view.subviews { drawNow(sub) }
     }
 

@@ -293,6 +293,20 @@ let S: String = {
                 for i in 1...6 { mouse(w, .leftMouseDragged, NSPoint(x: p0.x + (p1.x - p0.x) * CGFloat(i) / 6, y: p0.y)); await wait(0.01) }
                 let t = CACurrentMediaTime()
                 mouse(w, .leftMouseUp, p1)
+                if ProcessInfo.processInfo.environment["VIEW_COUNT"] != nil {
+                    func count(_ v: NSView) -> Int { 1 + v.subviews.map(count).reduce(0, +) }
+                    func areas(_ v: NSView) -> Int { v.trackingAreas.count + v.subviews.map(areas).reduce(0, +) }
+                    func kinds(_ v: NSView, _ into: inout [String: Int]) { into[String(describing: type(of: v)).prefix(40).description, default: 0] += 1; v.subviews.forEach { kinds($0, &into) } }
+                    let root = w.contentView!.superview!
+                    log("VIEWS window \(count(root)) areas \(areas(root))")
+                    func first(_ v: NSView) -> SplitField? { (v as? SplitField) ?? v.subviews.lazy.compactMap(first).first }
+                    if let field = first(root) {
+                        for (part, view) in field.parts { log("VIEWS \(part) \(count(view)) areas \(areas(view))") }
+                        log("VIEWS outline \(count(field.outline)) thumbs \(count(field.thumbs))")
+                    }
+                    var k: [String: Int] = [:]; kinds(root, &k)
+                    log("KINDS " + k.sorted { $0.value > $1.value }.prefix(14).map { "\($0.key) \($0.value)" }.joined(separator: ", "))
+                }
                 if ProcessInfo.processInfo.environment["END_HOSTS"] != nil {
                     // Which hosts are laid out again, and what each takes.
                     var hosts: [NSView] = []

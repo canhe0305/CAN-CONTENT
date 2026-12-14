@@ -37,7 +37,7 @@ struct NotesArea: NSViewRepresentable {
     }
 }
 
-final class NotesView: NSView {
+final class NotesView: Baked {
     struct Actions {
         var put: (String) -> Void = { _ in }
         var edit: (Int) -> Void = { _ in }
@@ -79,25 +79,44 @@ final class NotesView: NSView {
         private var frame: (width: CGFloat, frame: CTFrame)?
         init(_ text: NSAttributedString) { setter = CTFramesetterCreateWithAttributedString(text) }
 
+        /// Lines are broken once a width, for measuring and for drawing alike.
+        private func made(_ width: CGFloat) -> CTFrame {
+            if let frame, frame.width == width { return frame.frame }
+            let made = CTFramesetterCreateFrame(setter, CFRange(), CGPath(rect: CGRect(x: 0, y: 0, width: max(1, width), height: Self.tall), transform: nil), nil)
+            frame = (width, made)
+            return made
+        }
+        private static let tall: CGFloat = 100_000
+
         func height(_ width: CGFloat) -> CGFloat {
             if let wrapped, wrapped.width == width { return wrapped.height }
-            let size = CTFramesetterSuggestFrameSizeWithConstraints(setter, CFRange(), nil, CGSize(width: max(1, width), height: .greatestFiniteMagnitude), nil)
-            let h = ceil(size.height)
+            let h = ceil(Self.used(made(width)))
+            if ProcessInfo.processInfo.environment["PARA_CHECK"] != nil {
+                let size = CTFramesetterSuggestFrameSizeWithConstraints(setter, CFRange(), nil, CGSize(width: max(1, width), height: .greatestFiniteMagnitude), nil)
+                if ceil(size.height) != h { print("PARA MISMATCH \(size.height) vs \(Self.used(made(width)))") } else { print("PARA ok") }
+            }
             wrapped = (width, h)
             return h
         }
 
+        /// How far down the frame its last line reaches.
+        private static func used(_ frame: CTFrame) -> CGFloat {
+            let lines = CTFrameGetLines(frame) as! [CTLine]
+            guard let last = lines.last else { return 0 }
+            var origin = CGPoint.zero
+            CTFrameGetLineOrigins(frame, CFRange(location: lines.count - 1, length: 1), &origin)
+            var descent: CGFloat = 0, leading: CGFloat = 0
+            _ = CTLineGetTypographicBounds(last, nil, &descent, &leading)
+            return tall - origin.y + descent + leading
+        }
+
         func draw(in rect: CGRect) {
             guard let g = NSGraphicsContext.current?.cgContext else { return }
-            let made: CTFrame
-            if let frame, frame.width == rect.width { made = frame.frame } else {
-                made = CTFramesetterCreateFrame(setter, CFRange(), CGPath(rect: CGRect(x: 0, y: 0, width: max(1, rect.width), height: 100_000), transform: nil), nil)
-                frame = (rect.width, made)
-            }
+            let made = made(rect.width)
             g.saveGState()
             g.textMatrix = .identity
             // CoreText draws upwards from the bottom of its 100 000 point tall frame.
-            g.translateBy(x: rect.minX, y: rect.minY + 100_000)
+            g.translateBy(x: rect.minX, y: rect.minY + Self.tall)
             g.scaleBy(x: 1, y: -1)
             CTFrameDraw(made, g)
             g.restoreGState()
@@ -267,10 +286,12 @@ final class NotesView: NSView {
 
     // MARK: Drawing
 
+    /// The plane under the notes: the layer's colour, laid over by the screen, not painted pixel by
+    /// pixel into the picture (two thirds of what drawing tall notes cost).
+    override var ground: NSColor? { palette.planeNS.withAlphaComponent(empty ? 0.6 : 0.92) }
+
     override func draw(_ dirtyRect: NSRect) {
         let l = current()
-        palette.planeNS.withAlphaComponent(empty ? 0.6 : 0.92).setFill()
-        bounds.fill()
         if let h = l.header { header.draw(with: h, options: [.usesLineFragmentOrigin, .usesFontLeading]) }
         let pencil = Self.symbol("pencil", palette.mutedNS.withAlphaComponent(canEdit ? 1 : 0.4))
         let dots = Self.symbol("ellipsis", palette.inkNS)

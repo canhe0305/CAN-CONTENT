@@ -37,6 +37,15 @@ import SwiftUI
         over.card = self
         registerForDraggedTypes([.fileURL])
         refresh()
+        Self.quiet(self)
+    }
+
+    /// Drawn again only when a view says so. By default AppKit draws a layer again whenever the
+    /// view is moved or its card resized, at the end of the frame and outside its budget, even what
+    /// is already drawn; every view here marks itself when what it shows or its size changes.
+    static func quiet(_ view: NSView) {
+        view.layerContentsRedrawPolicy = .never
+        for sub in view.subviews { quiet(sub) }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -94,6 +103,7 @@ import SwiftUI
                 view = WordsView(b, look: c.look)
             }
             face.addSubview(view)
+            Self.quiet(view)
             objects.append(view)
         }
         notes.set(lines: c.lines, prompt: c.prompt, canWrite: c.canWrite, canEdit: c.canEdit)
@@ -195,7 +205,7 @@ import SwiftUI
     }
 
     /// Above the slide: its number and, for the current slide or a drop, its outline.
-    final class Over: NSView {
+    final class Over: Baked {
         weak var card: StillCard?
         override var isFlipped: Bool { true }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -255,7 +265,7 @@ extension NoteLine {
 // MARK: The objects
 
 /// A text object: its bullet or number, and its words, as `SlideCard.object` lays them out.
-private final class WordsView: NSView, Scaled {
+private final class WordsView: Baked, Scaled {
     let block: SlideBlock
     let look: SlideTheme
     private let words = SlideWords()
@@ -316,7 +326,7 @@ private final class WordsView: NSView, Scaled {
 }
 
 /// A coloured shape, drawn as `ShapeArt` draws it.
-private final class ShapeView: NSView, Scaled {
+private final class ShapeView: Baked, Scaled {
     let shape: SlideShape
     let flatH: Bool, flatV: Bool
     private var scale: CGFloat = 1
@@ -392,7 +402,7 @@ private final class ShapeView: NSView, Scaled {
 }
 
 /// A picture stretched to its box, or the sign that it did not load.
-private final class PictureView: NSView, Scaled {
+private final class PictureView: Baked, Scaled {
     let image: NSImage?
     /// The box exactly, in this view (whose frame is on the pixels).
     private var exact = CGRect.zero
@@ -424,7 +434,7 @@ private final class PictureView: NSView, Scaled {
 }
 
 /// A table, cell by cell as `SlideTable` lays it out.
-private final class TableView: NSView, Scaled {
+private final class TableView: Baked, Scaled {
     let block: SlideBlock
     private var cells: [[SlideWords]] = []
     private var boxes: [(CGRect, Bool)] = []
