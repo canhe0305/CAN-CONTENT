@@ -41,6 +41,16 @@ struct RichLabel: NSViewRepresentable {
         return alignmentGuide(.firstTextBaseline) { _ in base }
     }
 
+    @MainActor private static var byText: [NSAttributedString: CGFloat] = [:]
+    /// The first baseline of `text`, kept for the next time the same words come.
+    @MainActor static func cachedBaseline(of text: NSAttributedString) -> CGFloat {
+        if let known = byText[text] { return known }
+        let b = slideFirstBaseline(of: text)
+        if byText.count > 2000 { byText = [:] }
+        byText[text] = b
+        return b
+    }
+
     private struct Key: Hashable { let spans: [SlideSpan]; let points: CGFloat; let heading: Bool; let look: SlideTheme; let align: String? }
     @MainActor private static var baselines: [Key: CGFloat] = [:]
 
@@ -85,7 +95,7 @@ func slideFirstBaseline(of text: NSAttributedString) -> CGFloat {
 final class SlideWords: NSView {
     /// The words in slide points; shown `scale` times as large.
     var text = NSAttributedString() {
-        didSet { if text != oldValue { heights = [:]; baseline = nil; needsDisplay = true } }
+        didSet { if text != oldValue { heights = [:]; baseline = nil; kit = nil; needsDisplay = true } }
     }
     /// View points per slide point.
     var scale: CGFloat = 1 {
@@ -108,12 +118,36 @@ final class SlideWords: NSView {
         let key = wide.isFinite ? Int((min(wide, 1e7) * 2).rounded()) : -1
         let h: CGFloat
         if let known = heights[key] { h = known } else {
-            h = text.boundingRect(with: CGSize(width: wide, height: .greatestFiniteMagnitude),
-                                  options: [.usesLineFragmentOrigin, .usesFontLeading]).height
+            h = laid(wide).height
             if heights.count > 16 { heights = [:] }
             heights[key] = h
         }
         return ceil(h * scale)
+    }
+
+    /// The words laid out by TextKit, kept: the glyphs are made once, and a new width only breaks
+    /// the lines again. Measured and drawn by the same layout.
+    private final class Kit {
+        let storage: NSTextStorage
+        let manager = NSLayoutManager()
+        let container = NSTextContainer(size: CGSize(width: 100, height: CGFloat.greatestFiniteMagnitude))
+        init(_ text: NSAttributedString) {
+            storage = NSTextStorage(attributedString: text)
+            container.lineFragmentPadding = 0
+            manager.addTextContainer(container)
+            storage.addLayoutManager(manager)
+        }
+    }
+    private var kit: Kit?
+
+    /// The layout at `wide` slide points: its manager and the height it takes.
+    private func laid(_ wide: CGFloat) -> (manager: NSLayoutManager, container: NSTextContainer, height: CGFloat) {
+        let k = kit ?? Kit(text)
+        kit = k
+        let w = wide.isFinite ? min(wide, 1e7) : 1e7
+        if k.container.size.width != w { k.container.size = CGSize(width: w, height: .greatestFiniteMagnitude) }
+        k.manager.ensureLayout(for: k.container)
+        return (k.manager, k.container, k.manager.usedRect(for: k.container).height)
     }
 
     override func setFrameSize(_ size: NSSize) {
@@ -126,7 +160,7 @@ final class SlideWords: NSView {
     private var baseline: CGFloat?
     func firstBaseline() -> CGFloat {
         if let baseline { return baseline * scale }
-        let b = slideFirstBaseline(of: text)
+        let b = text.length == 0 ? 0 : RichLabel.cachedBaseline(of: text)
         baseline = b
         return b * scale
     }
@@ -152,9 +186,11 @@ final class SlideWords: NSView {
         context.translateBy(x: Self.inset, y: 0)
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+        let (manager, container, _) = laid(points(bounds.width))
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            text.draw(with: NSRect(x: 0, y: 0, width: points(bounds.width), height: bounds.height / max(0.01, self.scale)),
-                      options: [.usesLineFragmentOrigin, .usesFontLeading])
+            let glyphs = manager.glyphRange(for: container)
+            manager.drawBackground(forGlyphRange: glyphs, at: .zero)
+            manager.drawGlyphs(forGlyphRange: glyphs, at: .zero)
         }
         NSGraphicsContext.restoreGraphicsState()
         layer.contentsScale = scale

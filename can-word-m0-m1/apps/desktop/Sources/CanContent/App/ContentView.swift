@@ -753,18 +753,56 @@ private struct PaneSelector: View {
     }
 }
 
-/// Keep both sets of commands mounted. Word and the split view share their controls.
-private struct FormatRows: View {
+/// Keep both sets of commands mounted. Word and the split view share their controls. Each set is
+/// in a view of its own, and the one not in use is made transparent by AppKit: hidden by SwiftUI,
+/// its controls were taken out and put back at every change of the view, 8 ms in one frame.
+private struct FormatRows: NSViewRepresentable {
     let model: DemoWorkspace
     @AppStorage("CANContentPaneLayout") private var layout = PaneLayout.both
-    var body: some View {
-        ZStack {
-            FormatBar(model: model, layout: .both)
-                .opacity(layout == .slides ? 0 : 1).allowsHitTesting(layout != .slides).accessibilityHidden(layout == .slides)
-            FormatBar(model: model, layout: .slides)
-                .opacity(layout == .slides ? 1 : 0).allowsHitTesting(layout == .slides).accessibilityHidden(layout != .slides)
-        }
+
+    func makeNSView(context: Context) -> FormatHosts { FormatHosts(model: model) }
+    func updateNSView(_ view: FormatHosts, context: Context) { view.slides = layout == .slides }
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: FormatHosts, context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? 800, height: FormatHosts.height)
     }
+}
+
+final class FormatHosts: NSView {
+    /// Two rows of 32 points (`FormatBar`).
+    static let height: CGFloat = 64
+    private let both: FormatHost, slidesRow: FormatHost
+
+    final class FormatHost: NSHostingView<FormatBar> {
+        var off = false {
+            didSet {
+                guard off != oldValue else { return }
+                layer?.opacity = off ? 0 : 1
+                setAccessibilityHidden(off)
+            }
+        }
+        override func hitTest(_ point: NSPoint) -> NSView? { off ? nil : super.hitTest(point) }
+    }
+
+    var slides = false {
+        didSet { both.off = slides; slidesRow.off = !slides }
+    }
+
+    init(model: DemoWorkspace) {
+        both = FormatHost(rootView: FormatBar(model: model, layout: .both))
+        slidesRow = FormatHost(rootView: FormatBar(model: model, layout: .slides))
+        super.init(frame: NSRect(x: 0, y: 0, width: 800, height: Self.height))
+        for host in [both, slidesRow] {
+            host.sizingOptions = []
+            host.wantsLayer = true
+            host.autoresizingMask = [.width, .height]
+            host.frame = bounds
+            addSubview(host)
+        }
+        slidesRow.off = true
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: Self.height) }
 }
 
 private struct FormNotice: View {

@@ -54,16 +54,56 @@ final class NotesView: NSView {
 
     override var isFlipped: Bool { true }
 
+    private var theme = ""
+
     func set(lines: [NoteLine], prompt: Bool, canWrite: Bool, canEdit: Bool) {
-        guard lines != self.lines || prompt != self.prompt || canWrite != self.canWrite || canEdit != self.canEdit else { return }
+        let theme = ThemeStore.shared.theme.id
+        guard lines != self.lines || prompt != self.prompt || canWrite != self.canWrite || canEdit != self.canEdit || theme != self.theme else { return }
         self.lines = lines
         self.prompt = prompt
         self.canWrite = canWrite
         self.canEdit = canEdit
+        self.theme = theme
+        // The words set once; a new width only wraps them again.
+        let words = self.words
+        paras = lines.map { line in (line.sentences ?? [line.text]).map { Para(NSAttributedString(string: $0, attributes: words)) } }
         heights = [:]
         laidFor = nil
         needsDisplay = true
     }
+
+    /// A paragraph's words, shaped once (CoreText keeps the shaping), wrapped at each width asked.
+    final class Para {
+        let setter: CTFramesetter
+        private var wrapped: (width: CGFloat, height: CGFloat)?
+        private var frame: (width: CGFloat, frame: CTFrame)?
+        init(_ text: NSAttributedString) { setter = CTFramesetterCreateWithAttributedString(text) }
+
+        func height(_ width: CGFloat) -> CGFloat {
+            if let wrapped, wrapped.width == width { return wrapped.height }
+            let size = CTFramesetterSuggestFrameSizeWithConstraints(setter, CFRange(), nil, CGSize(width: max(1, width), height: .greatestFiniteMagnitude), nil)
+            let h = ceil(size.height)
+            wrapped = (width, h)
+            return h
+        }
+
+        func draw(in rect: CGRect) {
+            guard let g = NSGraphicsContext.current?.cgContext else { return }
+            let made: CTFrame
+            if let frame, frame.width == rect.width { made = frame.frame } else {
+                made = CTFramesetterCreateFrame(setter, CFRange(), CGPath(rect: CGRect(x: 0, y: 0, width: max(1, rect.width), height: 100_000), transform: nil), nil)
+                frame = (rect.width, made)
+            }
+            g.saveGState()
+            g.textMatrix = .identity
+            // CoreText draws upwards from the bottom of its 100 000 point tall frame.
+            g.translateBy(x: rect.minX, y: rect.minY + 100_000)
+            g.scaleBy(x: 1, y: -1)
+            CTFrameDraw(made, g)
+            g.restoreGState()
+        }
+    }
+    private var paras: [[Para]] = []
 
     // MARK: Fonts and colours, as the notes had them
 
@@ -86,10 +126,29 @@ final class NotesView: NSView {
     private var promptWords: NSAttributedString {
         NSAttributedString(string: "+ 講者提示", attributes: [.font: Self.mono(10.5, .regular), .foregroundColor: palette.mutedNS])
     }
+    /// A symbol in a colour, drawn once into a bitmap: drawing a symbol draws its outlines again
+    /// each time, and every note has two.
+    @MainActor private static var symbols: [String: NSImage] = [:]
     private static func symbol(_ name: String, _ colour: NSColor) -> NSImage? {
-        NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+        let key = "\(name) \(colour)"
+        if let known = symbols[key] { return known }
+        guard let vector = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
-                .applying(NSImage.SymbolConfiguration(paletteColors: [colour])))
+                .applying(NSImage.SymbolConfiguration(paletteColors: [colour]))) else { return nil }
+        let size = vector.size
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(ceil(size.width * 2)), pixelsHigh: Int(ceil(size.height * 2)),
+                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                         colorSpaceName: .calibratedRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return vector }
+        rep.size = size
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        vector.draw(in: CGRect(origin: .zero, size: size))
+        NSGraphicsContext.restoreGraphicsState()
+        let image = NSImage(size: size)
+        image.addRepresentation(rep)
+        if symbols.count > 64 { symbols = [:] }
+        symbols[key] = image
+        return image
     }
 
     // MARK: Layout
@@ -112,7 +171,15 @@ final class NotesView: NSView {
     private var laidFor: CGFloat?
     private var heights: [CGFloat: CGFloat] = [:]
 
+    /// Sizes of the short labels (one line each), measured once.
+    @MainActor private static var sizes: [NSAttributedString: CGSize] = [:]
     private static func size(_ s: NSAttributedString, _ width: CGFloat) -> CGSize {
+        if width == .greatestFiniteMagnitude, let known = sizes[s] { return known }
+        let measured = measure(s, width)
+        if width == .greatestFiniteMagnitude { if sizes.count > 256 { sizes = [:] }; sizes[s] = measured }
+        return measured
+    }
+    private static func measure(_ s: NSAttributedString, _ width: CGFloat) -> CGSize {
         let r = s.boundingRect(with: CGSize(width: max(1, width), height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading])
         return CGSize(width: ceil(r.width), height: ceil(r.height))
     }
@@ -132,7 +199,7 @@ final class NotesView: NSView {
         }
         let pencil = Self.symbol("pencil", palette.mutedNS)?.size ?? CGSize(width: 13, height: 13)
         let linkSize = Self.size(link, .greatestFiniteMagnitude)
-        for line in lines {
+        for (index, line) in lines.enumerated() {
             gap()
             var p = Placed()
             let t = Self.size(tagWords(line.tag), .greatestFiniteMagnitude)
@@ -143,23 +210,23 @@ final class NotesView: NSView {
             let x = p.tag.maxX + 8
             let w = max(20, p.pencil.minX - 8 - x)
             var h: CGFloat = 0
+            let own = paras.indices.contains(index) ? paras[index] : []
             if let sentences = line.sentences {
                 var sy = y
-                for (k, sentence) in sentences.enumerated() {
+                for k in sentences.indices where own.indices.contains(k) {
                     if k > 0 { sy += 2 }
-                    let s = Self.size(NSAttributedString(string: sentence, attributes: words), w - 8 - 6 - linkSize.width)
-                    let text = CGRect(x: x + 4, y: sy + 1, width: w - 8 - 6 - linkSize.width, height: s.height)
-                    let row = CGRect(x: x, y: sy, width: w, height: s.height + 2)
-                    let first = NSFont.systemFont(ofSize: 12).ascender, own = Self.mono(10, .medium).ascender
-                    let linkRect = CGRect(x: x + w - 4 - linkSize.width, y: text.minY + first - own, width: linkSize.width, height: linkSize.height)
+                    let wide = w - 8 - 6 - linkSize.width
+                    let text = CGRect(x: x + 4, y: sy + 1, width: wide, height: own[k].height(wide))
+                    let row = CGRect(x: x, y: sy, width: w, height: text.height + 2)
+                    let first = NSFont.systemFont(ofSize: 12).ascender, linkAscent = Self.mono(10, .medium).ascender
+                    let linkRect = CGRect(x: x + w - 4 - linkSize.width, y: text.minY + first - linkAscent, width: linkSize.width, height: linkSize.height)
                     p.rows.append((row, text, linkRect))
                     sy = row.maxY
                 }
                 h = sy - y
             } else {
-                let s = Self.size(NSAttributedString(string: line.text, attributes: words), w)
-                p.text = CGRect(x: x, y: y, width: w, height: s.height)
-                h = s.height
+                h = own.first?.height(w) ?? 0
+                p.text = CGRect(x: x, y: y, width: w, height: h)
             }
             let tall = max(p.tag.maxY - y, h, max(pencil.height, 16))
             p.whole = CGRect(x: pad, y: y, width: width - pad * 2, height: tall)
@@ -207,7 +274,7 @@ final class NotesView: NSView {
         if let h = l.header { header.draw(with: h, options: [.usesLineFragmentOrigin, .usesFontLeading]) }
         let pencil = Self.symbol("pencil", palette.mutedNS.withAlphaComponent(canEdit ? 1 : 0.4))
         let dots = Self.symbol("ellipsis", palette.inkNS)
-        for (k, p) in l.lines.enumerated() where lines.indices.contains(k) {
+        for (k, p) in l.lines.enumerated() where lines.indices.contains(k) && paras.indices.contains(k) {
             let line = lines[k]
             let tag = tagWords(line.tag)
             (line.tag == "只在 Word" ? palette.mutedNS.withAlphaComponent(0.5) : palette.accentNS.withAlphaComponent(0.6)).setStroke()
@@ -222,10 +289,10 @@ final class NotesView: NSView {
                         NSBezierPath(roundedRect: r.row, xRadius: 4, yRadius: 4).fill()
                         if canWrite { link.draw(with: r.link, options: [.usesLineFragmentOrigin, .usesFontLeading]) }
                     }
-                    NSAttributedString(string: sentences[j], attributes: words).draw(with: r.text, options: [.usesLineFragmentOrigin, .usesFontLeading])
+                    if paras[k].indices.contains(j) { paras[k][j].draw(in: r.text) }
                 }
             } else {
-                NSAttributedString(string: line.text, attributes: words).draw(with: p.text, options: [.usesLineFragmentOrigin, .usesFontLeading])
+                paras[k].first?.draw(in: p.text)
             }
             pencil?.draw(in: p.pencil)
             if let dots {

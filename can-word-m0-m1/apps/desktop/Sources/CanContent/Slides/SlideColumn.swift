@@ -43,10 +43,65 @@ private struct SlideColumnView: NSViewRepresentable {
 
     final class Stack: NSView { override var isFlipped: Bool { true } }
 
-    final class Card: NSHostingView<AnyView> {
+    /// A slide card: drawn by AppKit at rest (`StillCard`), and the card that edits (`SlideCard`,
+    /// SwiftUI) while the pointer is on it or something on it is picked or written in. The two look
+    /// the same to the pixel (tools/content_still_check.swift); a new width lays out only the first.
+    final class Card: NSView {
+        let page: Int
+        let still: StillCard
+        fileprivate(set) var host: NSHostingView<AnyView>?
         fileprivate var inputs: Inputs?
         /// The card width it was last laid out at.
         var laidAt: CGFloat = 0
+        fileprivate weak var column: SlideColumn?
+        var live: Bool { host.map { !$0.isHidden } ?? false }
+
+        override var isFlipped: Bool { true }
+
+        init(model: DemoWorkspace, page: Int) {
+            self.page = page
+            still = StillCard(model: model, page: page)
+            super.init(frame: .zero)
+            addSubview(still)
+        }
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func setFrameSize(_ size: NSSize) {
+            super.setFrameSize(size)
+            // The still card follows at once (it costs little); the card that edits when it shows.
+            still.frame = bounds
+            if live { host?.frame = bounds }
+        }
+
+        private var tracking: NSTrackingArea?
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let tracking { removeTrackingArea(tracking) }
+            let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self)
+            addTrackingArea(area)
+            tracking = area
+        }
+        override func mouseEntered(with event: NSEvent) { column?.wake(self) }
+        override func mouseMoved(with event: NSEvent) { if !live { column?.wake(self) } }
+        override func mouseExited(with event: NSEvent) { column?.rest(self) }
+
+        // A click that reaches the still card (the pointer came without moving, as when the slides
+        // scroll under it): the card that edits is shown and given the click.
+        override func mouseDown(with event: NSEvent) { again(event) }
+        override func rightMouseDown(with event: NSEvent) { again(event) }
+        private func again(_ event: NSEvent) {
+            guard !live else { return }
+            column?.wake(self)
+            if live { window?.postEvent(event, atStart: true) }
+        }
+
+        /// The pointer is on the card, where the slides are in sight.
+        var pointed: Bool {
+            guard let window, let column else { return false }
+            // Where the pointer is on the screen now, not where the last event said it was.
+            let at = window.convertPoint(fromScreen: NSEvent.mouseLocation)
+            return bounds.contains(convert(at, from: nil)) && column.contentView.bounds.contains(column.contentView.convert(at, from: nil))
+        }
     }
 
     static let top: CGFloat = 44, gap: CGFloat = 48, bottom: CGFloat = 20, side: CGFloat = 20
@@ -129,10 +184,50 @@ private struct SlideColumnView: NSViewRepresentable {
         let now = inputs(page)
         guard card.inputs != now else { return }
         card.inputs = now
-        card.rootView = Self.root(model: model, page: page, document: now.document, active: now.active, picked: now.picked) { [weak self, weak card] height in
-            guard let self, let card else { return }
-            self.reported(page, card, height)
+        card.still.active = now.active
+        if let host = card.host { host.rootView = root(card) }
+        if !now.picked.isEmpty { wake(card) } else if card.live { rest(card) }
+    }
+
+    private func root(_ card: Card) -> AnyView {
+        let now = card.inputs ?? inputs(card.page)
+        return Self.root(model: model, page: card.page, document: now.document, active: now.active, picked: now.picked) { [weak self, weak card] height in
+            guard let self, let card, card.live else { return }
+            self.reported(card.page, card, height)
         }
+    }
+
+    /// The card that edits, in place of the still card.
+    func wake(_ card: Card) {
+        guard !card.live else { return }
+        if card.host == nil {
+            let host = NSHostingView(rootView: root(card))
+            host.sizingOptions = []
+            host.isHidden = true
+            card.host = host
+            card.addSubview(host)
+        }
+        guard let host = card.host else { return }
+        if host.frame != card.bounds { host.frame = card.bounds }
+        host.layoutSubtreeIfNeeded()
+        host.isHidden = false
+        card.still.isHidden = true
+    }
+
+    /// The still card again, unless the card is still in use: the pointer on it, something on it
+    /// picked, or words on it being written.
+    func rest(_ card: Card) {
+        guard card.live, !inUse(card) else { return }
+        card.host?.isHidden = true
+        card.still.isHidden = false
+        reported(card.page, card, card.still.height(card.bounds.width))
+    }
+
+    private func inUse(_ card: Card) -> Bool {
+        if card.inputs?.picked.isEmpty == false { return true }
+        if let editing = model.slideEditing, editing.page == card.page { return true }
+        if let host = card.host, let responder = window?.firstResponder as? NSView, responder.isDescendant(of: host) { return true }
+        return card.pointed
     }
 
     /// The card that edits, told its height (without the room above it).
@@ -162,6 +257,7 @@ private struct SlideColumnView: NSViewRepresentable {
         let width = wanted
         guard width != cardWidth else { return }
         cardWidth = width
+        for (_, card) in cards { rest(card) }
         if deferring {
             stale = cards.keys.sorted { distance($0) < distance($1) }
             place()
@@ -206,14 +302,20 @@ private struct SlideColumnView: NSViewRepresentable {
         f.size.width = cardWidth
         card.frame = f
         card.laidAt = cardWidth
-        card.layoutSubtreeIfNeeded()
+        if card.live, let host = card.host { host.layoutSubtreeIfNeeded() }
+        card.still.layoutSubtreeIfNeeded()
         let t1 = CACurrentMediaTime()
-        card.displayIfNeeded()
+        // Drawn now, not when the frame is committed: what a card costs is then counted against the
+        // frame's budget, and the frame holds no more cards than it can draw.
+        Self.drawNow(card.live ? card.host : card.still)
         let t2 = CACurrentMediaTime()
-        if let report = Self.timing {
-            CATransaction.flush()
-            report(String(format: "card layout %.1f display %.1f commit %.1f", (t1 - t0) * 1000, (t2 - t1) * 1000, (CACurrentMediaTime() - t2) * 1000))
-        }
+        Self.timing?(String(format: "card layout %.1f draw %.1f", (t1 - t0) * 1000, (t2 - t1) * 1000))
+    }
+
+    private static func drawNow(_ view: NSView?) {
+        guard let view, !view.isHidden else { return }
+        view.layer?.displayIfNeeded()
+        for sub in view.subviews { drawNow(sub) }
     }
 
     /// For measuring: told what laying out each card took.
@@ -225,16 +327,17 @@ private struct SlideColumnView: NSViewRepresentable {
         guard heights[page] != height || measured[page] != width else { return }
         heights[page] = height
         measured[page] = width
+        // Placed again soon, once for all the cards that changed; not by asking for layout, which
+        // AppKit passes up to the SwiftUI view the column is in, and SwiftUI lays the pane out again.
+        guard !needsPlace else { return }
         needsPlace = true
-        needsLayout = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.needsPlace else { return }
+            self.place()
+        }
     }
 
     private var needsPlace = false
-
-    override func layout() {
-        super.layout()
-        if needsPlace { place() }
-    }
 
     // MARK: Places
 
@@ -298,7 +401,11 @@ private struct SlideColumnView: NSViewRepresentable {
 
     // MARK: Cards near what is in sight
 
-    @objc private func scrolled() { fill() }
+    @objc private func scrolled() {
+        fill()
+        // The card that comes under a pointer that did not move.
+        for (_, card) in cards where !card.live && card.pointed { wake(card) }
+    }
 
     /// Makes the cards near what is in sight and lets go of those far from it.
     private func fill() {
@@ -311,8 +418,12 @@ private struct SlideColumnView: NSViewRepresentable {
             let top = tops[page] - Self.barRoom, bottom = tops[page] + height(page)
             if bottom >= near.minY && top <= near.maxY {
                 if cards[page] == nil {
-                    let card = Card(rootView: AnyView(EmptyView()))
-                    card.sizingOptions = []
+                    let card = Card(model: model, page: page)
+                    card.column = self
+                    card.still.reported = { [weak self, weak card] height in
+                        guard let self, let card, !card.live else { return }
+                        self.reported(page, card, height)
+                    }
                     cards[page] = card
                     dress(card, page)
                     card.laidAt = cardWidth

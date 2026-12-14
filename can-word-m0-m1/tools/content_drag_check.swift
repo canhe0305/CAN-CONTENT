@@ -278,6 +278,42 @@ let S: String = {
             other.makeKeyAndOrderFront(nil); await wait(0.3)
             log("before first drag: window key \(w.isKeyWindow), app active \(NSApp.isActive)")
         }
+        if ProcessInfo.processInfo.environment["END_PROFILE"] != nil {
+            // The slider to one end and the other, again and again, with `sample` watching: letting
+            // go where the view changes (Word only, Slides only).
+            let prof = Process()
+            prof.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
+            prof.arguments = [String(ProcessInfo.processInfo.processIdentifier), "8", "1", "-f", S + "/sample-release.txt"]
+            try? prof.run(); await wait(0.4)
+            var turns: [String] = []
+            for k in 0..<12 {
+                let (a, b) = k % 2 == 0 ? (0.99, 0.01) : (0.01, 0.99)
+                let p0 = at(slider, a), p1 = at(slider, b)
+                mouse(w, .leftMouseDown, p0)
+                for i in 1...6 { mouse(w, .leftMouseDragged, NSPoint(x: p0.x + (p1.x - p0.x) * CGFloat(i) / 6, y: p0.y)); await wait(0.01) }
+                let t = CACurrentMediaTime()
+                mouse(w, .leftMouseUp, p1)
+                if ProcessInfo.processInfo.environment["END_HOSTS"] != nil {
+                    // Which hosts are laid out again, and what each takes.
+                    var hosts: [NSView] = []
+                    func walk(_ v: NSView) { if String(describing: type(of: v)).contains("Hosting") { hosts.append(v) }; v.subviews.forEach(walk) }
+                    walk(w.contentView!.superview!)
+                    var line: [String] = []
+                    for h in hosts.reversed() where h.needsLayout {
+                        let t0 = CACurrentMediaTime()
+                        h.layoutSubtreeIfNeeded()
+                        line.append(String(format: "%@ %@ %.1f", String(describing: type(of: h)).prefix(40) as CVarArg, NSStringFromRect(h.frame), (CACurrentMediaTime() - t0) * 1000))
+                    }
+                    log("HOSTS " + line.joined(separator: " | "))
+                }
+                w.displayIfNeeded(); CATransaction.flush()
+                turns.append(String(format: "%.0f", (CACurrentMediaTime() - t) * 1000))
+                await wait(0.4)
+            }
+            log("END turns: " + turns.joined(separator: " "))
+            if prof.isRunning { prof.waitUntilExit() }
+            exit(0)
+        }
         await drag(w, on: slider, from: at(slider, 0.5), to: at(slider, 0.3), "slider to 0.3"); check(("兩者", 0.7), "slider to 0.3 → 兩者 W 70")
         await drag(w, on: slider, from: at(slider, 0.3), to: at(slider, 0.01), "slider to W end"); check(("Word", nil), "slider to W end → Word")
         await drag(w, on: slider, from: at(slider, 0.0), to: at(slider, 0.99), "slider to S end"); check(("Slides", nil), "slider to S end → Slides")

@@ -16,13 +16,19 @@ struct PaneField<Bar: View, Body: View>: NSViewRepresentable {
         func root<V: View>(_ v: V, fold: CGFloat = 0) -> AnyView {
             AnyView(v.foregroundStyle(ink).tint(signal).environment(\.belowFold, fold))
         }
-        field.wordBar.host.rootView = root(wordBar)
-        field.word.host.rootView = root(wordBody)
-        field.slidesBar.host.rootView = root(SlidesPane(model: model, part: .bar))
-        field.slides.host.rootView = root(SlidesPane(model: model, part: .body), fold: field.slides.fold)
-        field.strip.host.rootView = root(Spectrum(model: model, drag: drag).equatable())
-        field.outline.rootView = root(OutlinePane(model: model))
-        field.thumbs.rootView = root(SlideStrip(model: model, active: model.activeSlide))
+        // The Word parts come from the view around them and are given each time. The others read the
+        // model themselves: given again only when what they are made from changes, since a new root
+        // view makes SwiftUI go through the whole of it, and a change of the view (Word, both,
+        // Slides) would otherwise do that for every part in one frame.
+        let theme = ThemeStore.shared.theme.id
+        field.give(.wordBar, root(wordBar))
+        field.give(.wordBody, root(wordBody))
+        field.giveOnce(.slidesBar, key: theme) { root(SlidesPane(model: model, part: .bar)) }
+        field.giveOnce(.slidesBody, key: "\(theme) \(field.slides.fold)") { root(SlidesPane(model: model, part: .body), fold: field.slides.fold) }
+        field.giveOnce(.strip, key: theme) { root(Spectrum(model: model, drag: drag).equatable()) }
+        if field.sideKeys.outline != theme { field.sideKeys.outline = theme; field.outline.rootView = root(OutlinePane(model: model)) }
+        let thumbs = "\(theme) \(model.activeSlide)"
+        if field.sideKeys.thumbs != thumbs { field.sideKeys.thumbs = thumbs; field.thumbs.rootView = root(SlideStrip(model: model, active: model.activeSlide)) }
         field.showOutline = outline
         field.hasPages = !model.slides.pages.isEmpty
         field.paged = paged
@@ -56,6 +62,22 @@ final class SplitField: NSView {
     let outline = SideHost(rootView: AnyView(EmptyView()))
     let thumbs = SideHost(rootView: AnyView(EmptyView()))
     var showOutline = true, paged = true, hasPages = false
+    var sideKeys: (outline: String?, thumbs: String?) = (nil, nil)
+    private var keys: [EdgeDrag.Part: String] = [:]
+    /// Roots for parts still shown as dragged: given when the part's turn comes (`step`).
+    private var pending: [EdgeDrag.Part: AnyView] = [:]
+
+    /// A part's root view; for a part still shown as dragged, when its turn comes.
+    func give(_ part: EdgeDrag.Part, _ root: AnyView) {
+        if holding.contains(part) { pending[part] = root } else { view(part).host.rootView = root }
+    }
+
+    /// A part's root view, made and given only when `key` changes.
+    func giveOnce(_ part: EdgeDrag.Part, key: String, _ make: () -> AnyView) {
+        guard keys[part] != key else { return }
+        keys[part] = key
+        give(part, make())
+    }
     private var mode = PaneLayout.both
     private var split = 0.48
 
@@ -183,6 +205,7 @@ final class SplitField: NSView {
         let part = queue.removeFirst()
         holding.remove(part)
         let view = view(part)
+        if let root = pending.removeValue(forKey: part) { view.host.rootView = root }
         let column = part == .slidesBody ? Self.first(SlideColumn.self, in: view) : nil
         column?.deferring = true
         arrange()
