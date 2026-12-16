@@ -1,6 +1,8 @@
-# CAN CONTENT 0.3.53 · Claude 工程交接
+# CAN CONTENT 0.3.54 · Claude 工程交接
 
 > 接手請先讀 [AGENTS.md](AGENTS.md)：現況、在哪裡改、紅線、驗證與發布都在那裡。本檔是各版改動的細節，最新的在最上面；下方「進行中」「計畫」等段落是當時的記錄，以 AGENTS.md 為準。
+
+**2026-12-16 · 0.3.54 已發版**（build 57，安裝包 `CAN-CONTENT-0.3.54-macOS-arm64.zip`）：(1) **修復 `+ 講者提示` 縱向拉伸**：`Slides/Baked.swift` 在 `0.3.53` 於 `setFrameSize` 暫設 `layer.contentsGravity = .resize`，但 `StillCard` 將子視圖設為 `layerContentsRedrawPolicy = .never`，導致備註框高度變化時 AppKit 直接拉伸舊點陣圖而不觸發 `updateLayer()`；現已移回 `.topLeft` 並在 `layerContentsRedrawPolicy == .never` 尺寸變動時立即 `bake()`，`StillCard.layout` 於 `notes.frame` 變更時同步補畫。(2) **跨頁拖放改為連續畫布滑移**：`Slides/SlideColumn.swift` 新增 `SlideColumnRef`、`CanvasDragSession`、頂層真實浮動物件（依物件類型畫出 `SlideWords`／`NSImageView`／形狀並附陰影與高亮邊框）及 60 Hz 邊緣自動捲動（距視口上下 52 pt 內自動推進，且 `fill()` 保留來源卡片不被回收）；`Slides/SlidesPane.swift` 在物件越過 `0..540` 邊界 4 pt 時立刻升至 `SlideColumn.stack` 頂層，不再被卡片 `.clipped()` 截斷，並移除原本突兀的粉紅膠囊提示條，拖出最後一張時直接顯示虛線新投影片落區。(3) **精準落位與防重疊**：`Core/SlidePlan.swift` 升級 `moveObjects(_:from:to:placements:avoidOverlap:document:)` 與 `moveObjectsToNewSlide`，拖放跨頁時將物件落在實際放手座標（960×540），同時以當前自動版面座標釘住目標頁原本未定位的自動物件（並追蹤 UTF-16 位移），解決移入物件蓋住頁頂文字的問題；右鍵選單「移到上一張／下一張」則啟用 `avoidOverlap: true` 自動避開既有物件。驗證：54% 縮放零重疊離屏回歸、`notes`、`m35`（含新增精準落點與自動物件釘位不重疊測試）、`m34`、`still`、`sizes`（最大誤差 0.46 pt）、`pagewords` 全過，`drag` 連跑三輪全過（最長等待 ≤ 5.1 ms）；`table` 步驟 1–4 與復原通過，步驟 5 離屏非前景單擊仍偶發 macOS/SwiftUI 已知片狀現象。
 
 **2026-12-16 · 0.3.53 已發版**（build 56，安裝包 `CAN-CONTENT-0.3.53-macOS-arm64.zip`）：(1) **修復縮放偏移與卡片重疊**：`Slides/Baked.swift` 開啟 `layer.masksToBounds = true` 且在 `setFrameSize` 尺寸變動時立刻切換 `.resize` 並標記重繪，杜絕舊 100% 點陣圖從 `.topLeft` 爆出縮小後的卡片；`NotesArea.sizeThatFits` 與 `RichLabel.sizeThatFits` 改為先同步資料與 `scale` 再回報高度；`Slides/SlideColumn.swift` 在 `zoom` 變化時對非輸入中卡片強制切回 `StillCard`（避免 SwiftUI `updateNSView` 一幀延遲），在頁數或 `slidesEpoch` 變化時重置過時 `heights[]` 並同步高度，並讓未選取物件的透明頂部 `room` 透過 `hitTest` 穿透點擊，不擋上一張卡片底部的 `+ 講者提示`。(2) **任意位置插入新投影片**：`Core/SlidePlan.swift` 新增 `insertSlide(after:heading:document:)`，精準插在 `endOfSlide(page)`（不落到文末註腳或版面設定行之後），自動判斷下一張是否需補 `<!-- can:page -->`，預設插入純投影片空白頁而不污染 Word 結構；頂欄 `+ 投影片` 預設插在目前這張後面並附下拉選單（前面／後面／章節投影片／最後），卡片空白處與縮圖列右鍵同步提供。(3) **消除拖拽卡頓與跨頁搬移**：將拖動偏移與參考線從 `SlideCard` 拆進獨立 `@Observable` `SlideDragState` 與 `DragGuides`／`ObjectBarHost`，拖動中不再每像素重算整張卡片與講者備註分句，並透過 `SlideDragGate` 暫鎖相鄰卡片的 `hover`/`rest` 切換；新增 `moveObjects(_:from:to:document:)` 與 `moveObjectsToNewSlide(_:from:document:)`（同時修復原 `moveObject` 錨點落在多行段落首行的問題），支援單選與多選跨多頁上下拖拽（拖出最後一張直開新頁）並顯示即時落頁提示條。驗證：54% 縮放與插頁零重疊離屏回歸通過、`m35`（含新增插頁與多物件跨頁測試）、`notes`、`m34`、`still`、`sizes`、`table`、`pagewords` 全過，`drag` 連跑三輪全過（拖動最長等待 ≤ 4.9 ms）。
 
@@ -13,7 +15,7 @@
 - 放開後 Word 紙張重畫那一格（5–14 ms），使用者決定接受（2026-12-14）。拖放測試只記錄、不算失敗，理由與試過的做法見 DRAG-120HZ.md。
 - 0.3.40 有本地標籤 `can-content-0.3.40`，可隨時退回。
 
-2026-12-16 ｜ macOS arm64，build 56 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
+2026-12-16 ｜ macOS arm64，build 57 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
 
 **先確認工作目錄。** 這是 CAN-WORD 倉庫的獨立 Git worktree。正式開發入口是下方目錄。不要在相鄰的 CAN-WORD/main 或舊 M2 工作樹上改本版本。M3.1 是分支名，目前功能進度是 M3.5。從本機工作樹繼續，未推送到遠端。
 

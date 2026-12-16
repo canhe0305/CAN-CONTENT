@@ -149,9 +149,8 @@ private final class SlideDragState {
     var offset: CGSize?
     var guideX: CGFloat?
     var guideY: CGFloat?
-    /// Destination slide index while dragging past top/bottom edge (`-1` means a new slide after the last).
-    var crossTarget: Int?
-    var crossCount = 0
+    /// True once the objects have lifted onto `SlideColumn`'s top-level continuous canvas layer.
+    var floating = false
 }
 
 struct SlideCard: View {
@@ -163,6 +162,9 @@ struct SlideCard: View {
     /// The objects picked on this slide: passed in so a click elsewhere redraws only the slides
     /// whose selection changes.
     let picked: Set<Int>
+    /// Host column providing the continuous cross-slide floating drag layer.
+    var columnRef: SlideColumnRef? = nil
+    private var column: SlideColumn? { columnRef?.column }
     @State private var hovering = false
     /// How wide the slide is drawn, kept for turning clicks and drags into slide points. Held in a
     /// box, not as state, so a new width does not make the whole card again.
@@ -454,7 +456,7 @@ struct SlideCard: View {
                                 }
                             }
                         }
-                        DragGuides(drag: drag, marquee: marquee, page: page, scale: scale)
+                        DragGuides(drag: drag, marquee: marquee, scale: scale)
                     }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     // Drags are measured on the slide, not on the object that moves under the pointer.
                     .coordinateSpace(name: "slide")
@@ -486,7 +488,7 @@ struct SlideCard: View {
                 return true
             } isTargeted: { hovering = $0 }
             .onExitCommand { editing = nil; focused = nil; model.pick(page: page, line: nil, extend: false) }
-            .onChange(of: placement) { _, _ in drag.moving = []; drag.offset = nil; drag.crossTarget = nil; SlideDragGate.active = false }
+            .onChange(of: placement) { _, _ in drag.moving = []; drag.offset = nil; drag.floating = false; SlideDragGate.active = false }
             .onChange(of: model.formatEpoch) { _, _ in editing = nil; focused = nil }
             .onChange(of: model.slideEditRequest) { _, line in
                 // A new text box: edit it at once, its sample words selected to type over.
@@ -537,8 +539,9 @@ struct SlideCard: View {
     }
 
     /// Move the picked objects with the pointer, snapping their edges and centres to the slide's
-    /// centre and margins and to the other objects; ⌘ held moves freely. Dragging past the top or
-    /// bottom edge previews a cross-slide move (or a new slide past the last).
+    /// centre and margins and to the other objects; ⌘ held moves freely. Once dragged past the top
+    /// or bottom edge of this slide, the objects lift onto `SlideColumn`'s continuous canvas layer
+    /// and glide smoothly across slides.
     private func moveBy(_ t: CGSize, blocks: [SlideBlock], rects: [Int: CGRect]) {
         guard model.canWrite else { return }
         if drag.moving.isEmpty {
@@ -547,68 +550,61 @@ struct SlideCard: View {
             guard !drag.moving.isEmpty else { return }
             SlideDragGate.active = true
         }
+        if drag.floating {
+            column?.updateCanvasDrag()
+            return
+        }
         let group = drag.moving.compactMap { rects[$0] }.reduce(CGRect.null) { $0.union($1) }
         guard !group.isNull else { return }
         var dx = min(max(t.width, -group.minX), 960 - group.maxX), dy = t.height
         drag.guideX = nil; drag.guideY = nil
         let movableBlocks = blocks.filter { drag.moving.contains($0.line) && !$0.heading }
-        let totalPages = model.slides.pages.count
-        let midY = group.midY + dy
-        if !movableBlocks.isEmpty, midY > 540 {
-            let steps = max(1, Int(ceil((midY - 540) / 420)))
-            if page + steps < totalPages {
-                drag.crossTarget = page + steps
-            } else {
-                drag.crossTarget = -1
+        let moved = group.offsetBy(dx: dx, dy: dy)
+        if let column, !movableBlocks.isEmpty, (moved.minY < -4 || moved.maxY > 544) {
+            drag.floating = true
+            drag.guideX = nil; drag.guideY = nil
+            column.beginCanvasDrag(page: page, blocks: movableBlocks, rects: rects, look: model.slides.look, currentShift: CGSize(width: dx, height: dy))
+            return
+        }
+        if !NSEvent.modifierFlags.contains(.command) {
+            let others = blocks.filter { !drag.moving.contains($0.line) }.compactMap { rects[$0.line] }
+            let threshold = 6 / max(0.1, width / 960)
+            func snap(_ edges: [CGFloat], _ targets: [CGFloat]) -> (CGFloat, CGFloat)? {
+                var best: (CGFloat, CGFloat)?
+                for e in edges { for t in targets where abs(t - e) < threshold && abs(t - e) < abs(best?.0 ?? .infinity) { best = (t - e, t) } }
+                return best
             }
-            drag.crossCount = movableBlocks.count
-        } else if !movableBlocks.isEmpty, midY < 0, page > 0 {
-            let steps = max(1, Int(ceil((0 - midY) / 420)))
-            drag.crossTarget = max(0, page - steps)
-            drag.crossCount = movableBlocks.count
-        } else {
-            drag.crossTarget = nil
-            drag.crossCount = 0
-            if !NSEvent.modifierFlags.contains(.command) {
-                let others = blocks.filter { !drag.moving.contains($0.line) }.compactMap { rects[$0.line] }
-                let threshold = 6 / max(0.1, width / 960)
-                func snap(_ edges: [CGFloat], _ targets: [CGFloat]) -> (CGFloat, CGFloat)? {
-                    var best: (CGFloat, CGFloat)?
-                    for e in edges { for t in targets where abs(t - e) < threshold && abs(t - e) < abs(best?.0 ?? .infinity) { best = (t - e, t) } }
-                    return best
-                }
-                let xs: [CGFloat] = [480, 52, 908] + others.flatMap { [$0.minX, $0.midX, $0.maxX] }
-                let ys: [CGFloat] = [270, 44, 496] + others.flatMap { [$0.minY, $0.midY, $0.maxY] }
-                let moved = group.offsetBy(dx: dx, dy: dy)
-                if let (d, at) = snap([moved.minX, moved.midX, moved.maxX], xs) { dx += d; drag.guideX = at }
-                if let (d, at) = snap([moved.minY, moved.midY, moved.maxY], ys) { dy += d; drag.guideY = at }
-            }
+            let xs: [CGFloat] = [480, 52, 908] + others.flatMap { [$0.minX, $0.midX, $0.maxX] }
+            let ys: [CGFloat] = [270, 44, 496] + others.flatMap { [$0.minY, $0.midY, $0.maxY] }
+            if let (d, at) = snap([moved.minX, moved.midX, moved.maxX], xs) { dx += d; drag.guideX = at }
+            if let (d, at) = snap([moved.minY, moved.midY, moved.maxY], ys) { dy += d; drag.guideY = at }
         }
         drag.offset = CGSize(width: dx, height: dy)
     }
 
-    /// Drop: one edit for the whole group (one undo step). Objects dragged past the top or bottom
-    /// edge move together to that slide (or open a new slide past the last).
+    /// Drop: one edit for the whole group (one undo step). A continuous canvas drag places the
+    /// objects exactly where they were dropped on the destination slide (or on a new slide).
     private func finishMove(blocks: [SlideBlock], rects: [Int: CGRect]) {
         SlideDragGate.active = false
-        let target = drag.crossTarget
+        let wasFloating = drag.floating
         let offset = drag.offset
         let movedLines = drag.moving
-        drag.guideX = nil; drag.guideY = nil; drag.crossTarget = nil; drag.crossCount = 0
-        guard let offset, !movedLines.isEmpty else { drag.moving = []; drag.offset = nil; return }
+        drag.guideX = nil; drag.guideY = nil; drag.floating = false
         let group = blocks.filter { movedLines.contains($0.line) }
-        if let target {
+        if wasFloating, let drop = column?.endCanvasDrag() {
             let movable = group.filter { !$0.heading && !$0.fixed }
             drag.moving = []; drag.offset = nil
-            if !movable.isEmpty {
-                if target < 0 {
-                    model.moveObjectsToNewSlide(movable, from: page, document: document)
-                } else {
-                    model.moveObjects(movable, from: page, to: target, document: document)
-                }
-                return
+            guard !movable.isEmpty else { return }
+            if drop.isNewSlide {
+                model.moveObjectsToNewSlide(movable, from: page, placements: drop.placements, document: document)
+            } else if drop.targetPage != page {
+                model.moveObjects(movable, from: page, to: drop.targetPage, placements: drop.placements, document: document)
+            } else {
+                model.placeObjects(movable.compactMap { b in drop.placements[b.line].map { (b, $0) } }, document: document)
             }
+            return
         }
+        guard let offset, !movedLines.isEmpty else { drag.moving = []; drag.offset = nil; return }
         model.placeObjects(group.compactMap { b in rects[b.line].map { (b, $0.offsetBy(dx: offset.width, dy: offset.height)) } },
                            document: document)
         // The new places arrive with the plan (see `placement`); this is the fallback.
@@ -705,12 +701,11 @@ private struct ObjectBarHost: View {
     }
 }
 
-/// Alignment guides, marquee box, and cross-slide drop banner, isolated from `SlideCard.body`
+/// Alignment guides and marquee box, isolated from `SlideCard.body`
 /// so dragging updates only this lightweight overlay.
 private struct DragGuides: View {
     let drag: SlideDragState
     let marquee: CGRect?
-    let page: Int
     let scale: CGFloat
 
     var body: some View {
@@ -725,28 +720,6 @@ private struct DragGuides: View {
             if let m = marquee {
                 Rectangle().fill(green.opacity(0.08)).overlay(Rectangle().stroke(green.opacity(0.7), lineWidth: 1))
                     .frame(width: m.width, height: m.height).offset(x: m.minX, y: m.minY)
-            }
-            if let target = drag.crossTarget {
-                let up = target >= 0 && target < page
-                let count = drag.crossCount
-                let label: String = {
-                    if target < 0 {
-                        return count > 1 ? "↓ 放開將 \(count) 個物件移到新投影片" : "↓ 放開移到新投影片"
-                    }
-                    let arrow = up ? "↑" : "↓"
-                    return count > 1 ? "\(arrow) 放開將 \(count) 個物件移到第 \(target + 1) 頁" : "\(arrow) 放開移到第 \(target + 1) 頁"
-                }()
-                VStack {
-                    if !up { Spacer() }
-                    Text(label)
-                        .font(mono(11, .semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 12).padding(.vertical, 5)
-                        .background(Capsule().fill(pink))
-                        .padding(.vertical, 8)
-                    if up { Spacer() }
-                }
-                .frame(width: 960 * scale, height: 540 * scale)
             }
         }
         .allowsHitTesting(false)
@@ -1031,7 +1004,7 @@ private struct FreeObject<Content: View>: View {
             .overlay {
                 Rectangle()
                     .stroke(green.opacity(active ? 1 : 0.35), lineWidth: active ? 1.5 : 1)
-                    .opacity(real && (active || (hovering && !isEditing)) ? 1 : 0)
+                    .opacity(real && !drag.floating && (active || (hovering && !isEditing)) ? 1 : 0)
                     .allowsHitTesting(false)
             }
             .overlay {
@@ -1135,9 +1108,9 @@ private struct FreeObject<Content: View>: View {
                 let moveGroup: [SlideBlock] = picked && model.pickedLines.count > 1
                     ? model.slides.fields(page).filter { model.pickedLines.contains($0.line) && !$0.heading && !$0.fixed }
                     : (block.heading || block.fixed ? [] : [block])
-                Button("移到上一頁") { model.moveObjects(moveGroup, from: page, to: page - 1, document: document) }
+                Button("移到上一頁") { model.moveObjects(moveGroup, from: page, to: page - 1, avoidOverlap: true, document: document) }
                     .disabled(!real || moveGroup.isEmpty || page == 0)
-                Button("移到下一頁") { model.moveObjects(moveGroup, from: page, to: page + 1, document: document) }
+                Button("移到下一頁") { model.moveObjects(moveGroup, from: page, to: page + 1, avoidOverlap: true, document: document) }
                     .disabled(!real || moveGroup.isEmpty || page + 1 >= model.slides.pages.count)
                 Button("移到新投影片") { model.moveObjectsToNewSlide(moveGroup, from: page, document: document) }
                     .disabled(!real || moveGroup.isEmpty)

@@ -35,6 +35,13 @@ private struct SlideColumnView: NSViewRepresentable {
     }
 }
 
+/// Weak box so `SlideCard` holds a reference to its `SlideColumn` without a retain cycle or a
+/// `weak var` field inside a SwiftUI `View` struct.
+@MainActor final class SlideColumnRef {
+    weak var column: SlideColumn?
+    init(_ column: SlideColumn?) { self.column = column }
+}
+
 /// Blocks `SlideColumn` hover/wake/rest transitions while the user is dragging slide objects, so
 /// dragging an object downward past a card edge never kills the active gesture or stalls on wake.
 @MainActor enum SlideDragGate {
@@ -237,9 +244,250 @@ private struct SlideColumnView: NSViewRepresentable {
         if !now.picked.isEmpty { wake(card) } else if card.live { rest(card) }
     }
 
+    /// Result of dropping objects after a continuous canvas drag across slides.
+    struct CanvasDrop {
+        let targetPage: Int
+        let placements: [Int: CGRect]
+        let isNewSlide: Bool
+    }
+
+    private final class CanvasDragSession {
+        let sourcePage: Int
+        let blocks: [SlideBlock]
+        let rects: [Int: CGRect]
+        let groupOrigin: CGPoint
+        let groupSize: CGSize
+        let grabOffset: CGSize
+        let ghost: NSView
+        let highlight: NSView
+        let newSlideHint: NSView
+        var scrollTimer: Timer?
+        init(sourcePage: Int, blocks: [SlideBlock], rects: [Int: CGRect], groupOrigin: CGPoint,
+             groupSize: CGSize, grabOffset: CGSize, ghost: NSView, highlight: NSView, newSlideHint: NSView) {
+            self.sourcePage = sourcePage
+            self.blocks = blocks
+            self.rects = rects
+            self.groupOrigin = groupOrigin
+            self.groupSize = groupSize
+            self.grabOffset = grabOffset
+            self.ghost = ghost
+            self.highlight = highlight
+            self.newSlideHint = newSlideHint
+        }
+    }
+
+    private var dragSession: CanvasDragSession?
+
+    /// Rect of slide `page`'s white 16:9 canvas in `stack` coordinates.
+    private func slideRect(for page: Int) -> CGRect? {
+        guard tops.indices.contains(page), cardWidth > 0 else { return nil }
+        let docWidth = max(frame.width, cardWidth + Self.side * 2)
+        let x = ((docWidth - cardWidth) / 2).rounded()
+        return CGRect(x: x, y: tops[page], width: cardWidth, height: cardWidth * 9 / 16)
+    }
+
+    /// Lift `blocks` onto a top-level floating layer over the whole slide column so they glide
+    /// freely across slide boundaries like a single continuous canvas.
+    func beginCanvasDrag(page: Int, blocks: [SlideBlock], rects: [Int: CGRect], look: SlideTheme, currentShift: CGSize) {
+        guard dragSession == nil, let window, let srcSlide = slideRect(for: page), !blocks.isEmpty else { return }
+        let group = blocks.compactMap { rects[$0.line] }.reduce(CGRect.null) { $0.union($1) }
+        guard !group.isNull else { return }
+        let scale = cardWidth / 960
+        let ghostSize = CGSize(width: max(8, group.width * scale), height: max(8, group.height * scale))
+        let ghostOrigin = CGPoint(
+            x: srcSlide.minX + (group.minX + currentShift.width) * scale,
+            y: srcSlide.minY + (group.minY + currentShift.height) * scale
+        )
+        let ghost = makeGhostView(blocks: blocks, rects: rects, groupOrigin: group.origin, size: ghostSize, scale: scale, look: look)
+        ghost.frame = CGRect(origin: ghostOrigin, size: ghostSize)
+
+        let highlight = NSView(frame: .zero)
+        highlight.wantsLayer = true
+        highlight.layer?.borderColor = ThemeStore.shared.palette.accentNS.cgColor
+        highlight.layer?.borderWidth = 2.5
+        highlight.layer?.backgroundColor = ThemeStore.shared.palette.accentNS.withAlphaComponent(0.05).cgColor
+        highlight.isHidden = true
+
+        let hint = makeNewSlideHint(width: cardWidth)
+        hint.isHidden = true
+
+        stack.addSubview(highlight)
+        stack.addSubview(hint)
+        stack.addSubview(ghost)
+
+        let pointer = stack.convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
+        let grabOffset = CGSize(width: pointer.x - ghostOrigin.x, height: pointer.y - ghostOrigin.y)
+        let session = CanvasDragSession(sourcePage: page, blocks: blocks, rects: rects, groupOrigin: group.origin,
+                                        groupSize: group.size, grabOffset: grabOffset, ghost: ghost, highlight: highlight, newSlideHint: hint)
+        session.scrollTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tickAutoScroll() }
+        }
+        RunLoop.main.add(session.scrollTimer!, forMode: .common)
+        dragSession = session
+        updateCanvasDrag()
+    }
+
+    private func makeGhostView(blocks: [SlideBlock], rects: [Int: CGRect], groupOrigin: CGPoint,
+                               size: CGSize, scale: CGFloat, look: SlideTheme) -> NSView {
+        let container = Stack()
+        container.wantsLayer = true
+        container.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.92).cgColor
+        container.layer?.borderColor = ThemeStore.shared.palette.accentNS.cgColor
+        container.layer?.borderWidth = 1.5
+        container.layer?.cornerRadius = 3
+        container.layer?.shadowColor = NSColor.black.cgColor
+        container.layer?.shadowOpacity = 0.22
+        container.layer?.shadowRadius = 10
+        container.layer?.shadowOffset = CGSize(width: 0, height: -4)
+        for b in blocks {
+            guard let r = rects[b.line] else { continue }
+            let local = CGRect(x: (r.minX - groupOrigin.x) * scale, y: (r.minY - groupOrigin.y) * scale,
+                               width: max(4, r.width * scale), height: max(4, r.height * scale))
+            if b.role == "image", let img = b.imagePath.flatMap({ model.media.image($0) }) {
+                let iv = NSImageView(frame: local)
+                iv.image = img
+                iv.imageScaling = .scaleAxesIndependently
+                container.addSubview(iv)
+            } else if let shape = b.shape {
+                let sv = NSView(frame: local)
+                sv.wantsLayer = true
+                sv.layer?.backgroundColor = slideColor(shape.fill).withAlphaComponent(CGFloat(shape.alpha) / 100).cgColor
+                if shape.ellipse { sv.layer?.cornerRadius = min(local.width, local.height) / 2 }
+                else if shape.round { sv.layer?.cornerRadius = min(local.width, local.height) * 0.16 }
+                container.addSubview(sv)
+            } else {
+                let plan = WordsPlan(b, look: look, scale: scale, boxPoints: r.width)
+                let wv = SlideWords()
+                wv.text = slideWords(b.runs, points: plan.points, heading: b.bold, look: look, align: b.align)
+                wv.scale = scale
+                wv.wrap = plan.wrap
+                wv.frame = CGRect(x: local.minX + plan.indent, y: local.minY + 3 * scale,
+                                  width: plan.width, height: max(local.height, wv.height(plan.width)))
+                wv.bake()
+                container.addSubview(wv)
+            }
+        }
+        return container
+    }
+
+    private func makeNewSlideHint(width: CGFloat) -> NSView {
+        let h: CGFloat = min(110, width * 9 / 16 * 0.45)
+        let box = Stack()
+        box.frame = CGRect(x: 0, y: 0, width: width, height: h)
+        box.wantsLayer = true
+        box.layer?.backgroundColor = ThemeStore.shared.palette.accentNS.withAlphaComponent(0.08).cgColor
+        box.layer?.borderColor = ThemeStore.shared.palette.accentNS.withAlphaComponent(0.75).cgColor
+        box.layer?.borderWidth = 1.5
+        box.layer?.cornerRadius = 4
+        let label = NSTextField(labelWithString: "+ 放開以建立新投影片")
+        label.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .semibold)
+        label.textColor = ThemeStore.shared.palette.accentNS
+        label.alignment = .center
+        label.frame = CGRect(x: 0, y: (h - 18) / 2, width: width, height: 18)
+        box.addSubview(label)
+        return box
+    }
+
+    private func tickAutoScroll() {
+        guard dragSession != nil, let window else { return }
+        let at = contentView.convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
+        let vis = contentView.bounds
+        let margin: CGFloat = 52
+        var delta: CGFloat = 0
+        if at.y < vis.minY + margin {
+            let t = min(1, max(0, (vis.minY + margin - at.y) / margin))
+            delta = -(4 + 14 * t)
+        } else if at.y > vis.maxY - margin {
+            let t = min(1, max(0, (at.y - (vis.maxY - margin)) / margin))
+            delta = 4 + 14 * t
+        }
+        guard delta != 0 else { return }
+        scrollTo(vis.minY + delta)
+        updateCanvasDrag()
+    }
+
+    /// Move the floating layer with the pointer and highlight the destination slide under it.
+    func updateCanvasDrag() {
+        guard let session = dragSession, let window else { return }
+        let pointer = stack.convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
+        let origin = CGPoint(x: pointer.x - session.grabOffset.width, y: pointer.y - session.grabOffset.height)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        session.ghost.frame = CGRect(origin: origin, size: session.ghost.frame.size)
+        CATransaction.commit()
+        let center = CGPoint(x: session.ghost.frame.midX, y: session.ghost.frame.midY)
+        if let lastSlide = slideRect(for: count - 1), center.y > lastSlide.maxY + 36 {
+            session.highlight.isHidden = true
+            let docWidth = max(frame.width, cardWidth + Self.side * 2)
+            let x = ((docWidth - cardWidth) / 2).rounded()
+            let hintY = min(stack.bounds.height - session.newSlideHint.frame.height - 8, lastSlide.maxY + 24)
+            session.newSlideHint.frame.origin = CGPoint(x: x, y: max(lastSlide.maxY + 12, hintY))
+            session.newSlideHint.isHidden = false
+            return
+        }
+        session.newSlideHint.isHidden = true
+        if let target = bestSlide(for: center), target != session.sourcePage, let r = slideRect(for: target) {
+            session.highlight.frame = r.insetBy(dx: -2, dy: -2)
+            session.highlight.isHidden = false
+        } else {
+            session.highlight.isHidden = true
+        }
+    }
+
+    /// The slide whose 16:9 canvas contains `point`, or the nearest slide within a generous margin.
+    private func bestSlide(for point: CGPoint) -> Int? {
+        for p in 0..<count {
+            if let r = slideRect(for: p), r.insetBy(dx: -40, dy: -24).contains(point) { return p }
+        }
+        return (0..<count).min { a, b in
+            let da = slideRect(for: a).map { abs($0.midY - point.y) } ?? .infinity
+            let db = slideRect(for: b).map { abs($0.midY - point.y) } ?? .infinity
+            return da < db
+        }
+    }
+
+    /// End the continuous canvas drag and compute exact 960 × 540 drop coordinates on the target slide.
+    func endCanvasDrag() -> CanvasDrop? {
+        guard let session = dragSession else { return nil }
+        updateCanvasDrag()
+        session.scrollTimer?.invalidate()
+        let ghostFrame = session.ghost.frame
+        let isNewSlide = !session.newSlideHint.isHidden
+        session.ghost.removeFromSuperview()
+        session.highlight.removeFromSuperview()
+        session.newSlideHint.removeFromSuperview()
+        dragSession = nil
+        let scale = max(0.01, cardWidth / 960)
+        if isNewSlide {
+            var placements: [Int: CGRect] = [:]
+            for b in session.blocks {
+                guard let r = session.rects[b.line] else { continue }
+                let dx = r.minX - session.groupOrigin.x, dy = r.minY - session.groupOrigin.y
+                let x = max(0, min(960 - r.width, 52 + dx))
+                let y = max(0, min(540 - r.height, 44 + dy))
+                placements[b.line] = CGRect(x: x, y: y, width: r.width, height: r.height)
+            }
+            return CanvasDrop(targetPage: count, placements: placements, isNewSlide: true)
+        }
+        let center = CGPoint(x: ghostFrame.midX, y: ghostFrame.midY)
+        guard let target = bestSlide(for: center), let slide = slideRect(for: target) else { return nil }
+        let dropGroupX = (ghostFrame.minX - slide.minX) / scale
+        let dropGroupY = (ghostFrame.minY - slide.minY) / scale
+        var placements: [Int: CGRect] = [:]
+        for b in session.blocks {
+            guard let r = session.rects[b.line] else { continue }
+            let dx = r.minX - session.groupOrigin.x, dy = r.minY - session.groupOrigin.y
+            let w = min(960, max(8, r.width)), h = min(540, max(8, r.height))
+            let x = max(0, min(960 - w, dropGroupX + dx))
+            let y = max(0, min(540 - h, dropGroupY + dy))
+            placements[b.line] = CGRect(x: x, y: y, width: w, height: h)
+        }
+        return CanvasDrop(targetPage: target, placements: placements, isNewSlide: false)
+    }
+
     func root(_ card: Card) -> AnyView {
         let now = card.inputs ?? inputs(card.page)
-        return Self.root(model: model, page: card.page, document: now.document, active: now.active, picked: now.picked) { [weak self, weak card] height in
+        return Self.root(model: model, page: card.page, document: now.document, active: now.active, picked: now.picked, columnRef: SlideColumnRef(self)) { [weak self, weak card] height in
             guard let self, let card, card.live else { return }
             self.reported(card.page, card, height)
         }
@@ -324,10 +572,10 @@ private struct SlideColumnView: NSViewRepresentable {
 
     /// The card that edits, told its height (without the room above it).
     static func root(model: DemoWorkspace, page: Int, document: UUID, active: Bool, picked: Set<Int>,
-                     height: @escaping (CGFloat) -> Void) -> AnyView {
+                     columnRef: SlideColumnRef? = nil, height: @escaping (CGFloat) -> Void) -> AnyView {
         AnyView(
             GeometryReader { box in
-                SlideCard(model: model, page: page, document: document, active: active, picked: picked)
+                SlideCard(model: model, page: page, document: document, active: active, picked: picked, columnRef: columnRef)
                     .fixedSize(horizontal: false, vertical: true)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height($0) }
                     .padding(.top, room(box.size.width))
@@ -596,7 +844,7 @@ private struct SlideColumnView: NSViewRepresentable {
                     make(page)
                     made = true
                 }
-            } else if !reaches(page, far), let card = cards[page] {
+            } else if !reaches(page, far), let card = cards[page], dragSession?.sourcePage != page {
                 card.removeFromSuperview()
                 cards[page] = nil
             }

@@ -91,9 +91,11 @@ class Baked: NSView {
         super.setFrameSize(size)
         guard changed else { return }
         if let p = picture, p.size != size {
-            // Never let a larger cached bitmap spill past the shrunk bounds from topLeft.
-            layer?.contentsGravity = .resize
+            // Never stretch the old bitmap (.resize distorts NotesView when redrawPolicy == .never).
             needsDisplay = true
+            if layerContentsRedrawPolicy == .never, window != nil, size.width > 0, size.height > 0 {
+                bake()
+            }
         }
     }
 

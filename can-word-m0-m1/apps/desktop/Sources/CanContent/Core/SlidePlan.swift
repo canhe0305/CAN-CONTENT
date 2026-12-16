@@ -1295,9 +1295,43 @@ extension DemoWorkspace {
         moveObjects([field], from: page, to: page + delta, document: expected)
     }
 
-    /// Move one or more objects from `page` to the end of `target` slide, preserving their relative
-    /// order and markers in a single undoable edit. Headings and fixed blocks stay.
-    package func moveObjects(_ fields: [SlideBlock], from page: Int, to target: Int, document expected: UUID) {
+    /// Rewrite a single object's raw Markdown text so it sits at `rect` on its destination slide.
+    private func relocatedText(_ field: SlideBlock, raw: String, to rect: CGRect) -> String {
+        let k = min(1, 960 / max(1, rect.width), 540 / max(1, rect.height))
+        let w = Int((rect.width * k).rounded()).clamped(8, 960)
+        let h = Int((rect.height * k).rounded()).clamped(8, 540)
+        let place = [Int(rect.minX.rounded()).clamped(0, 960 - w), Int(rect.minY.rounded()).clamped(0, 540 - h), w, h]
+        if field.role == "image", let parts = DraftImages.parts(field.text) {
+            return DraftImages.line(alt: parts.alt, path: parts.path, place: place)
+        }
+        if let shape = field.shape {
+            let r = Self.storedShapeRect(field, rect)
+            let sw = Int(r.width.rounded()).clamped(1, 960)
+            let sh = Int(r.height.rounded()).clamped(1, 540)
+            let sp = [Int(r.minX.rounded()).clamped(0, 960 - sw), Int(r.minY.rounded()).clamped(0, 540 - sh), sw, sh]
+            return Self.shapeLine(sp, shape)
+        }
+        if field.only {
+            let align = field.align.map { ",\($0)" } ?? ""
+            return Self.onlyPrefix + "\(place[0]),\(place[1]),\(place[2]),\(place[3])\(align) \(field.text) -->"
+        }
+        // Standard Word paragraph / list / quote: strip any old trailing position mark and write the new one.
+        let ns = raw as NSString
+        let bodyEnd = min(ns.length, field.start - field.source + field.length)
+        let head = ns.substring(to: max(0, bodyEnd))
+        let tail = ns.substring(from: max(0, bodyEnd))
+        let kept = Self.alignPart(tail) + Self.pointPart(tail)
+        return head + kept + " <!-- can:\(place[0]),\(place[1]),\(place[2]),\(place[3]) -->"
+    }
+
+    /// Move one or more objects from `page` to `target` slide, preserving their relative order in a
+    /// single undoable edit. When `placements` is given (e.g. from continuous canvas drag), each
+    /// moved object lands at its exact dropped rectangle on `target` while existing objects on
+    /// `target` are pinned where they are so nothing overlaps. When `avoidOverlap` is true without
+    /// explicit placements (menu move), placed objects whose old box would collide on `target` are
+    /// relocated to a free spot.
+    package func moveObjects(_ fields: [SlideBlock], from page: Int, to target: Int,
+                             placements: [Int: CGRect]? = nil, avoidOverlap: Bool = false, document expected: UUID) {
         guard canWrite, expected == document, target != page,
               slidePlan.pages.indices.contains(page), slidePlan.pages.indices.contains(target) else { return }
         let movable = fields
@@ -1313,11 +1347,24 @@ extension DemoWorkspace {
         let source = draft as NSString
         var texts: [String] = []
         var cuts: [NSRange] = []
+        let targetTaken = slidePlan.pages[target]
+            .filter { !$0.notes && !$0.background }
+            .map { drawnRect($0) }
+        var pinTarget = false
         for field in movable {
             var cut = source.lineRange(for: NSRange(location: field.source, length: max(0, field.end - field.source)))
             var text = source.substring(with: cut).trimmingCharacters(in: .newlines)
-            // An automatic picture joining a slide that already has one becomes placed, so both stay together.
-            if field.role == "image", !field.placed, slidePlan.pages[target].contains(where: { $0.role == "image" }),
+            if let drop = placements?[field.line] {
+                text = relocatedText(field, raw: text, to: drop)
+                pinTarget = true
+            } else if avoidOverlap, field.placed {
+                let oldRect = drawnRect(field)
+                if targetTaken.contains(where: { $0.intersects(oldRect) }) {
+                    let spot = freeSpot(page: target, size: oldRect.size, shape: field.shape != nil)
+                    text = relocatedText(field, raw: text, to: spot)
+                    pinTarget = true
+                }
+            } else if field.role == "image", !field.placed, slidePlan.pages[target].contains(where: { $0.role == "image" }),
                let parts = DraftImages.parts(field.text) {
                 let r = fittedRect(field).offsetBy(dx: 30, dy: 30)
                 text = DraftImages.line(alt: parts.alt, path: parts.path,
@@ -1332,26 +1379,64 @@ extension DemoWorkspace {
             cuts.append(cut)
         }
         let insert = "\n\n" + texts.joined(separator: "\n\n")
-        var next = source as String as NSString
+        let next = NSMutableString(string: source as String)
+        var adjustedTargetEnd = targetEnd
+        var adjustedCuts = cuts
+        if pinTarget {
+            // Pin target page's automatic objects before splicing, tracking offset shifts.
+            let targetBlocks = slidePlan.pages[target]
+                .filter { !$0.placed && !$0.fixed && !$0.notes && $0.length > 0 }
+                .sorted { $0.start > $1.start }
+            for b in targetBlocks {
+                guard NSMaxRange(NSRange(location: b.start, length: b.length)) <= next.length,
+                      next.substring(with: NSRange(location: b.start, length: b.length)) == b.text else { continue }
+                let r = fittedRect(b)
+                let k = min(1, 960 / max(1, r.width), 540 / max(1, r.height))
+                let w = Int((r.width * k).rounded()).clamped(8, 960)
+                let h = Int((r.height * k).rounded()).clamped(8, 540)
+                let place = [Int(r.minX.rounded()).clamped(0, 960 - w), Int(r.minY.rounded()).clamped(0, 540 - h), w, h]
+                let editLoc: Int
+                let diff: Int
+                if b.role == "image", let parts = DraftImages.parts(b.text) {
+                    let line = DraftImages.line(alt: parts.alt, path: parts.path, place: place)
+                    let range = NSRange(location: b.start, length: b.length)
+                    editLoc = range.location
+                    diff = line.utf16.count - range.length
+                    next.replaceCharacters(in: range, with: line)
+                } else if let span = Self.trailing(b, in: next) {
+                    let marks = next.substring(with: span)
+                    let marker = Self.alignPart(marks) + Self.pointPart(marks) + " <!-- can:\(place[0]),\(place[1]),\(place[2]),\(place[3]) -->"
+                    editLoc = span.location
+                    diff = marker.utf16.count - span.length
+                    next.replaceCharacters(in: span, with: marker)
+                } else {
+                    continue
+                }
+                if editLoc <= adjustedTargetEnd { adjustedTargetEnd += diff }
+                for i in adjustedCuts.indices where editLoc <= adjustedCuts[i].location {
+                    adjustedCuts[i].location += diff
+                }
+            }
+        }
         var removedBeforeTarget = 0
         let firstFieldOffset = movable[0].start - cuts[0].location
-        if targetEnd > cuts.last!.location {
-            next = next.replacingCharacters(in: NSRange(location: targetEnd, length: 0), with: insert) as NSString
-            for cut in cuts.reversed() {
-                next = next.replacingCharacters(in: cut, with: "") as NSString
+        if adjustedTargetEnd > adjustedCuts.last!.location {
+            next.replaceCharacters(in: NSRange(location: adjustedTargetEnd, length: 0), with: insert)
+            for cut in adjustedCuts.reversed() {
+                next.replaceCharacters(in: cut, with: "")
                 removedBeforeTarget += cut.length
             }
         } else {
-            for cut in cuts.reversed() {
-                next = next.replacingCharacters(in: cut, with: "") as NSString
-                if cut.location < targetEnd { removedBeforeTarget += cut.length }
+            for cut in adjustedCuts.reversed() {
+                next.replaceCharacters(in: cut, with: "")
+                if cut.location < adjustedTargetEnd { removedBeforeTarget += cut.length }
             }
-            let adjusted = max(0, min(next.length, targetEnd - removedBeforeTarget))
-            next = next.replacingCharacters(in: NSRange(location: adjusted, length: 0), with: insert) as NSString
+            let at = max(0, min(next.length, adjustedTargetEnd - removedBeforeTarget))
+            next.replaceCharacters(in: NSRange(location: at, length: 0), with: insert)
         }
         var cleaned = next as String
         while cleaned.contains("\n\n\n") { cleaned = cleaned.replacingOccurrences(of: "\n\n\n", with: "\n\n") }
-        let caret = max(0, min(cleaned.utf16.count, (targetEnd - removedBeforeTarget) + 2 + firstFieldOffset))
+        let caret = max(0, min(cleaned.utf16.count, (adjustedTargetEnd - removedBeforeTarget) + 2 + firstFieldOffset))
         draft = cleaned
         selection = NSRange(location: caret, length: 0)
         tidyPageMarkers()
@@ -1362,7 +1447,8 @@ extension DemoWorkspace {
     }
 
     /// Move one or more objects from `page` onto a brand new slide inserted right after `page`.
-    package func moveObjectsToNewSlide(_ fields: [SlideBlock], from page: Int, document expected: UUID) {
+    package func moveObjectsToNewSlide(_ fields: [SlideBlock], from page: Int,
+                                       placements: [Int: CGRect]? = nil, document expected: UUID) {
         guard canWrite, expected == document, slidePlan.pages.indices.contains(page) else { return }
         let movable = fields
             .filter { b in
@@ -1376,7 +1462,10 @@ extension DemoWorkspace {
         var cuts: [NSRange] = []
         for field in movable {
             var cut = source.lineRange(for: NSRange(location: field.source, length: max(0, field.end - field.source)))
-            let text = source.substring(with: cut).trimmingCharacters(in: .newlines)
+            var text = source.substring(with: cut).trimmingCharacters(in: .newlines)
+            if let drop = placements?[field.line] {
+                text = relocatedText(field, raw: text, to: drop)
+            }
             if NSMaxRange(cut) < source.length {
                 let next = source.lineRange(for: NSRange(location: NSMaxRange(cut), length: 0))
                 if source.substring(with: next).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { cut.length += next.length }

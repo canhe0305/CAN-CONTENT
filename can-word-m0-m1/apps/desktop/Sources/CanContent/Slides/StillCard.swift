@@ -167,7 +167,11 @@ import CanContentCore
         face.frame = slide
         over.frame = slide.insetBy(dx: -2, dy: -2)
         let notesTop = slide.maxY
-        notes.frame = CGRect(x: 0, y: notesTop, width: width, height: notes.height(width))
+        let notesFrame = CGRect(x: 0, y: notesTop, width: width, height: notes.height(width))
+        if notes.frame != notesFrame {
+            notes.frame = notesFrame
+            if window != nil { notes.bake() }
+        }
         let scale = width / 960
         for (k, view) in objects.enumerated() where c.rects.indices.contains(k) {
             // Placed where SwiftUI places it: worked out exactly, then put on the pixels once.

@@ -450,6 +450,16 @@ struct SlidesSmoke {
         let toNew = model.slidePlan.fields(3).filter { $0.text == "乙段" }
         step { model.moveObjectsToNewSlide(toNew, from: 3, document: model.document) }
         try check(model.slidePlan.pages.count == 6 && model.slidePlan.fields(4).map(\.text) == ["乙段"], "move object to a new slide right after")
+        // Continuous canvas drop: dropped object lands at its exact drop coordinate while existing
+        // automatic objects on the destination slide stay pinned without overlap.
+        step { model.draft = "# 第一張\n\n移動塊 <!-- can:52,44,400,50 -->\n\n## 第二張\n\n既有第一行\n" }
+        let movingBlock = model.slidePlan.fields(0).first(where: { $0.text == "移動塊" })!
+        let dropRect = CGRect(x: 200, y: 320, width: 400, height: 50)
+        step { model.moveObjects([movingBlock], from: 0, to: 1, placements: [movingBlock.line: dropRect], document: model.document) }
+        let landed = model.slidePlan.fields(1).first(where: { $0.text == "移動塊" })!
+        let stayed = model.slidePlan.fields(1).first(where: { $0.text == "既有第一行" })!
+        try check(landed.placed && Int(landed.x) == 200 && Int(landed.y) == 320 && stayed.placed && Int(stayed.y) < 300,
+                  "canvas drag drop lands at exact coordinates without overlapping destination text")
         // An old theme line is no longer read: the slides take colours from the text and shapes.
         step { model.draft = "# 題\n\n文\n\n<!-- can:theme bg=173B31 ink=EEF3EF title=F3D27A head=serif font=sans -->\n" }
         try check(model.slidePlan.look == .plain && model.slidePlan.pages.joined().count == 2,"old theme ignored")
