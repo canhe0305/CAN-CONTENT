@@ -317,6 +317,13 @@ private extension Int {
 extension DemoWorkspace {
     package var activeSlide: Int { (planReady ? slidePlan : slides).page(at: selection.location) }
 
+    /// The slide the user is currently looking at in the Slides column, falling back to `activeSlide`.
+    package var currentSlide: Int {
+        let count = (planReady ? slidePlan : slides).pages.count
+        guard count > 0 else { return 0 }
+        return min(max(0, viewedSlide ?? activeSlide), count - 1)
+    }
+
     package func editSlide(_ field: SlideBlock, value: String, plain: String? = nil, page: Int, document expected: UUID) {
         // Word text: the words on the slide change, the paper does not. A change of format only (the
         // same words) has already gone to the paper.
@@ -367,7 +374,7 @@ extension DemoWorkspace {
             let pages = Set(items.compactMap { item in slidePlan.pages.firstIndex { $0.contains { $0.line == item.0.line } } })
             for page in pages.sorted() {
                 for b in slidePlan.pages[page] where !b.placed && !b.fixed && !b.notes && b.length > 0 && !moved.contains(b.line) {
-                    all.append((b, fittedRect(b)))
+                    all.append((b, drawnRect(b)))
                 }
             }
         }
@@ -417,11 +424,22 @@ extension DemoWorkspace {
         }
         guard changed else { return }
         let caret = items[0].0
+        let oldPicked = pickedObject
+        let oldLines = pickedLines
         draft = source as String
-        if let now = slidePlan.pages.joined().first(where: { $0.line == caret.line }) {
-            selection = NSRange(location: now.start, length: now.length)
-        }
         keepPages(before)
+        let now = slidePlan.pages.joined().first(where: { $0.line == caret.line && $0.text == caret.text })
+            ?? slidePlan.pages.joined().first(where: { $0.text == caret.text && abs($0.start - caret.start) <= 40 })
+        if let now {
+            selectionFromSlides = true
+            selection = NSRange(location: now.start, length: now.length)
+            if let oldPicked, oldLines.count == 1, oldPicked.line == caret.line,
+               let newPage = slidePlan.pages.firstIndex(where: { $0.contains { $0.line == now.line } }) {
+                pickedObject = PickedObject(document: document, page: newPage, line: now.line)
+                pickedLines = [now.line]
+                viewedSlide = newPage
+            }
+        }
         message = items.allSatisfy({ $0.1 == nil }) ? "已回到自動版式" : "已移動 · ⌘Z 復原"
     }
 
@@ -653,14 +671,89 @@ extension DemoWorkspace {
         let source = draft as NSString
         let span = Self.trailing(field, in: source) ?? NSRange(location: field.end, length: 0)
         let whole = NSRange(location: field.start, length: NSMaxRange(span) - field.start)
-        let suffix = field.notes ? Self.notesMark : ""
-        let joined = pieces.map { $0 + suffix }.joined(separator: "\n\n")
+        let align = Self.alignPart(source.substring(with: span))
+        let page = slidePlan.pages.firstIndex { $0.contains { $0.line == field.line } } ?? currentSlide
+        let outPieces: [String]
+        if field.notes {
+            outPieces = pieces.map { $0 + Self.notesMark }
+        } else {
+            outPieces = placeSplitPieces(pieces, from: field, align: align, page: page)
+        }
+        let joined = outPieces.joined(separator: "\n\n")
         draft = source.replacingCharacters(in: whole, with: joined)
+        selectionFromSlides = true
         selection = NSRange(location: field.start + joined.utf16.count, length: 0)
+        viewedSlide = page
+        pickedObject = nil
+        pickedLines = []
         message = "已拆成 \(pieces.count) 段 · ⌘Z 復原"
     }
 
     // MARK: Sentence splitting and manual paragraph division
+
+    /// Whether `page` already has manually placed Word/text objects (so newly split or promoted
+    /// paragraphs should receive explicit coordinates instead of colliding at y=44).
+    private func hasPlacedLayout(on page: Int) -> Bool {
+        guard slidePlan.pages.indices.contains(page) else { return false }
+        return slidePlan.pages[page].contains { $0.placed && !$0.notes && !$0.background && $0.shape == nil }
+    }
+
+    /// Format a trailing ` <!-- can:x,y,w,h -->` marker clamped inside 960 × 540.
+    private func placeMarker(for r: CGRect) -> String {
+        let k = min(1, 960 / max(1, r.width), 540 / max(1, r.height))
+        let w = Int((r.width * k).rounded()).clamped(8, 960)
+        let h = Int((r.height * k).rounded()).clamped(8, 540)
+        let x = Int(r.minX.rounded()).clamped(0, 960 - w)
+        let y = Int(r.minY.rounded()).clamped(0, 540 - h)
+        return " <!-- can:\(x),\(y),\(w),\(h) -->"
+    }
+
+    /// Measure a paragraph's rendered height on the slide at `width`.
+    private func boxHeight(for text: String, size: CGFloat, heading: Bool, width: CGFloat) -> CGFloat {
+        let plain = Self.plainApproximation(text)
+        let h = TextHeights.height([SlideSpan(text: plain.isEmpty ? text : plain)], size: size, heading: heading, look: slides.look, width: max(20, width))
+        return min(max(ceil(h) + 8, size * 1.3), 460)
+    }
+
+    /// Assign explicit stacked `<!-- can:x,y,w,h -->` coordinates to split pieces when `field` is
+    /// already placed or sits on a slide with placed objects, so split paragraphs stay in place
+    /// instead of jumping to the top of the slide.
+    private func placeSplitPieces(_ pieces: [String], from field: SlideBlock, align: String, page: Int) -> [String] {
+        guard !field.notes, (field.placed || hasPlacedLayout(on: page)) else {
+            return pieces.enumerated().map { i, p in p + (i == 0 ? align : "") }
+        }
+        let base = drawnRect(field)
+        let width = min(856, max(120, base.width))
+        let x = min(max(0, base.minX), 960 - width)
+        var taken = slidePlan.pages.indices.contains(page)
+            ? slidePlan.pages[page].filter { !$0.notes && !$0.background && $0.shape == nil && $0.line != field.line }.map { drawnRect($0) }
+            : []
+        var curY = base.minY
+        var out: [String] = []
+        for (i, piece) in pieces.enumerated() {
+            let h = boxHeight(for: piece, size: field.size, heading: field.bold, width: width)
+            var rect = CGRect(x: x, y: curY, width: width, height: h)
+            if rect.maxY > 532 || taken.contains(where: { $0.intersects(rect.insetBy(dx: 2, dy: 2)) }) {
+                var found: CGRect?
+                let maxY = max(44, 532 - h)
+                let startY = min(max(44, curY), maxY)
+                let candidates = Array(stride(from: startY, through: maxY, by: 12))
+                    + Array(stride(from: CGFloat(44), through: startY, by: 12))
+                for yTry in candidates {
+                    let cand = CGRect(x: x, y: yTry, width: width, height: h)
+                    if !taken.contains(where: { $0.intersects(cand.insetBy(dx: 2, dy: 2)) }) {
+                        found = cand
+                        break
+                    }
+                }
+                rect = found ?? CGRect(x: x, y: min(max(0, curY), max(0, 540 - h)), width: width, height: h)
+            }
+            taken.append(rect)
+            curY = rect.maxY + 10
+            out.append(piece + (i == 0 ? align : "") + placeMarker(for: rect))
+        }
+        return out
+    }
 
     /// How a paragraph can be split from the slide or speaker notes.
     package enum SplitMode {
@@ -792,6 +885,8 @@ extension DemoWorkspace {
         let source = draft as NSString
         let span = Self.trailing(field, in: source) ?? NSRange(location: field.end, length: 0)
         let whole = NSRange(location: field.start, length: NSMaxRange(span) - field.start)
+        let marks = source.substring(with: span)
+        let align = Self.alignPart(marks)
         let suffix = field.notes ? Self.notesMark : ""
         let pieces: [String]
         let label: String
@@ -801,14 +896,14 @@ extension DemoWorkspace {
                 .map { $0.trimmingCharacters(in: .whitespaces) }
                 .filter { !$0.isEmpty }
             guard rows.count >= 2 else { return }
-            pieces = rows.map { $0 + suffix }
+            pieces = field.notes ? rows.map { $0 + suffix } : placeSplitPieces(rows, from: field, align: align, page: page)
             label = "已按換行拆成 \(pieces.count) 段 · ⌘Z 復原"
         case .sentences:
             let parts = Self.sentenceRanges(in: field.text)
                 .map { String(field.text[$0]).trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty }
             guard parts.count >= 2 else { return }
-            pieces = parts.map { $0 + suffix }
+            pieces = field.notes ? parts.map { $0 + suffix } : placeSplitPieces(parts, from: field, align: align, page: page)
             label = "已按句子拆成 \(pieces.count) 段 · ⌘Z 復原"
         case .restToNotes:
             guard field.condensed, !field.rewritten else { return }
@@ -818,18 +913,22 @@ extension DemoWorkspace {
             let mid = String(field.text[hit]).trimmingCharacters(in: .whitespacesAndNewlines)
             let tail = String(field.text[hit.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !mid.isEmpty, (!head.isEmpty || !tail.isEmpty) else { return }
-            let marks = source.substring(with: span)
             let keepMarks = marks.replacingOccurrences(of: Self.pointPart(marks), with: "")
+            let placedMid = (field.placed || !hasPlacedLayout(on: page)) ? (mid + keepMarks) : (mid + keepMarks + placeMarker(for: drawnRect(field)))
             var out: [String] = []
             if !head.isEmpty { out.append(head + Self.notesMark) }
-            out.append(mid + keepMarks)
+            out.append(placedMid)
             if !tail.isEmpty { out.append(tail + Self.notesMark) }
             pieces = out
             label = "已固定畫布要點，其餘移進講者備註 · ⌘Z 復原"
         }
         let joined = pieces.joined(separator: "\n\n")
         draft = source.replacingCharacters(in: whole, with: joined)
+        selectionFromSlides = true
         selection = NSRange(location: field.start, length: 0)
+        viewedSlide = page
+        pickedObject = nil
+        pickedLines = []
         formatEpoch += 1
         message = label
     }
@@ -850,6 +949,7 @@ extension DemoWorkspace {
         let source = draft as NSString
         let span = Self.trailing(field, in: source) ?? NSRange(location: field.end, length: 0)
         let whole = NSRange(location: field.start, length: NSMaxRange(span) - field.start)
+        let placedSlide = field.placed || hasPlacedLayout(on: page)
 
         // Word-only note: keep pieces before/after in notes, promote only the picked sentence to canvas.
         if field.notes {
@@ -857,13 +957,25 @@ extension DemoWorkspace {
             let mid = String(field.text[target]).trimmingCharacters(in: .whitespacesAndNewlines)
             let tail = String(field.text[target.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !mid.isEmpty else { return }
+            let promoted: String
+            if placedSlide {
+                let h = boxHeight(for: mid, size: slidePlan.style[2], heading: false, width: 720)
+                let spot = freeSpot(page: page, size: CGSize(width: 720, height: h))
+                promoted = mid + placeMarker(for: spot)
+            } else {
+                promoted = mid
+            }
             var out: [String] = []
             if !head.isEmpty { out.append(head + Self.notesMark) }
-            out.append(mid)
+            out.append(promoted)
             if !tail.isEmpty { out.append(tail + Self.notesMark) }
             let joined = out.joined(separator: "\n\n")
             draft = source.replacingCharacters(in: whole, with: joined)
+            selectionFromSlides = true
             selection = NSRange(location: field.start, length: 0)
+            viewedSlide = page
+            pickedObject = nil
+            pickedLines = []
             formatEpoch += 1
             message = "已將這句拆成獨立文字框 · ⌘Z 復原"
             return
@@ -875,9 +987,24 @@ extension DemoWorkspace {
            let shown = Self.locateSentence(field.runs.map(\.text).joined(), in: field.text),
            !shown.overlaps(target) {
             let marks = source.substring(with: span)
-            let keepMarks = marks.replacingOccurrences(of: Self.pointPart(marks), with: "")
-            let first = shown.lowerBound < target.lowerBound ? (shown, keepMarks) : (target, "")
-            let second = shown.lowerBound < target.lowerBound ? (target, "") : (shown, keepMarks)
+            var keepMarks = marks.replacingOccurrences(of: Self.pointPart(marks), with: "")
+            var targetMark = ""
+            if placedSlide {
+                let r = drawnRect(field)
+                if !field.placed { keepMarks += placeMarker(for: r) }
+                let targetText = String(field.text[target]).trimmingCharacters(in: .whitespacesAndNewlines)
+                let h = boxHeight(for: targetText, size: field.size, heading: false, width: min(856, max(120, r.width)))
+                let below = CGRect(x: r.minX, y: r.maxY + 12, width: min(856, max(120, r.width)), height: h)
+                let taken = slidePlan.pages.indices.contains(page)
+                    ? slidePlan.pages[page].filter { !$0.notes && !$0.background && $0.shape == nil }.map { drawnRect($0) }
+                    : []
+                let spot = (below.maxY <= 532 && !taken.contains(where: { $0.intersects(below.insetBy(dx: 2, dy: 2)) }))
+                    ? below
+                    : freeSpot(page: page, size: CGSize(width: below.width, height: h))
+                targetMark = placeMarker(for: spot)
+            }
+            let first = shown.lowerBound < target.lowerBound ? (shown, keepMarks) : (target, targetMark)
+            let second = shown.lowerBound < target.lowerBound ? (target, targetMark) : (shown, keepMarks)
             let a = String(field.text[..<first.0.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
             let b = String(field.text[first.0]).trimmingCharacters(in: .whitespacesAndNewlines)
             let c = String(field.text[first.0.upperBound..<second.0.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -891,7 +1018,11 @@ extension DemoWorkspace {
             if !e.isEmpty { out.append(e + Self.notesMark) }
             let joined = out.joined(separator: "\n\n")
             draft = source.replacingCharacters(in: whole, with: joined)
+            selectionFromSlides = true
             selection = NSRange(location: field.start, length: 0)
+            viewedSlide = page
+            pickedObject = nil
+            pickedLines = []
             formatEpoch += 1
             message = "已將這句拆成獨立文字框 · ⌘Z 復原"
             return
@@ -902,12 +1033,17 @@ extension DemoWorkspace {
         let mid = String(field.text[target]).trimmingCharacters(in: .whitespacesAndNewlines)
         let tail = String(field.text[target.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
         if !head.isEmpty || !tail.isEmpty {
-            var out: [String] = []
-            if !head.isEmpty { out.append(head) }
-            if !mid.isEmpty { out.append(mid) }
-            if !tail.isEmpty { out.append(tail) }
+            var raw: [String] = []
+            if !head.isEmpty { raw.append(head) }
+            if !mid.isEmpty { raw.append(mid) }
+            if !tail.isEmpty { raw.append(tail) }
+            let out = placeSplitPieces(raw, from: field, align: Self.alignPart(source.substring(with: span)), page: page)
             draft = source.replacingCharacters(in: whole, with: out.joined(separator: "\n\n"))
+            selectionFromSlides = true
             selection = NSRange(location: field.start, length: 0)
+            viewedSlide = page
+            pickedObject = nil
+            pickedLines = []
             formatEpoch += 1
             message = "已將這句拆成獨立文字框 · ⌘Z 復原"
         } else {
@@ -928,10 +1064,17 @@ extension DemoWorkspace {
         let source = draft as NSString
         let span = Self.trailing(field, in: source) ?? NSRange(location: field.end, length: 0)
         let whole = NSRange(location: field.start, length: NSMaxRange(span) - field.start)
-        let suffix = field.notes ? Self.notesMark : ""
-        let joined = head + suffix + "\n\n" + tail + suffix
+        let align = Self.alignPart(source.substring(with: span))
+        let outPieces = field.notes
+            ? [head + Self.notesMark, tail + Self.notesMark]
+            : placeSplitPieces([head, tail], from: field, align: align, page: page)
+        let joined = outPieces.joined(separator: "\n\n")
         draft = source.replacingCharacters(in: whole, with: joined)
-        selection = NSRange(location: field.start + (head + suffix).utf16.count + 2, length: 0)
+        selectionFromSlides = true
+        selection = NSRange(location: field.start + outPieces[0].utf16.count + 2, length: 0)
+        viewedSlide = page
+        pickedObject = nil
+        pickedLines = []
         formatEpoch += 1
         message = "已拆成兩段 · ⌘Z 復原"
     }
@@ -951,23 +1094,23 @@ extension DemoWorkspace {
             let whole = NSRange(location: field.start, length: NSMaxRange(span) - field.start)
             let marks = source.substring(with: span)
             let cleanMarks = marks.replacingOccurrences(of: Self.pointPart(marks), with: "")
-            let second: String
+            let joined: String
+            let firstLen: Int
             if restToNotes {
-                second = b + Self.notesMark
-            } else if field.placed {
-                let r = drawnRect(field)
-                let below = CGRect(x: r.minX, y: min(490, r.maxY + 14), width: r.width, height: max(40, r.height / 2))
-                let x = Int(below.minX.rounded()).clamped(0, 960 - Int(below.width.rounded()).clamped(8, 960))
-                let w = Int(below.width.rounded()).clamped(8, 960)
-                let h = Int(below.height.rounded()).clamped(8, 540)
-                let y = Int(below.minY.rounded()).clamped(0, 540 - h)
-                second = b + " <!-- can:\(x),\(y),\(w),\(h) -->"
+                let first = (field.placed || !hasPlacedLayout(on: page)) ? (a + cleanMarks) : (a + cleanMarks + placeMarker(for: drawnRect(field)))
+                joined = first + "\n\n" + b + Self.notesMark
+                firstLen = first.utf16.count
             } else {
-                second = b
+                let out = placeSplitPieces([a, b], from: field, align: Self.alignPart(marks), page: page)
+                joined = out.joined(separator: "\n\n")
+                firstLen = out[0].utf16.count
             }
-            let joined = a + cleanMarks + "\n\n" + second
             draft = source.replacingCharacters(in: whole, with: joined)
-            selection = NSRange(location: field.start + (a + cleanMarks).utf16.count + 2, length: 0)
+            selectionFromSlides = true
+            selection = NSRange(location: field.start + firstLen + 2, length: 0)
+            viewedSlide = page
+            pickedObject = nil
+            pickedLines = []
             formatEpoch += 1
             message = restToNotes ? "已將游標後文字移進講者備註 · ⌘Z 復原" : "已拆成兩個文字框 · ⌘Z 復原"
             return
@@ -1208,6 +1351,7 @@ extension DemoWorkspace {
     /// Pick an object on a slide: alone, or added to (or taken from) the others with Shift or ⌘.
     package func pick(page: Int, line: Int?, extend: Bool) {
         guard let line else {
+            viewedSlide = page
             if pickedObject?.page == page || !extend { pickedObject = nil; pickedLines = [] }
             return
         }
@@ -1227,17 +1371,19 @@ extension DemoWorkspace {
             let range = NSRange(location: b.start, length: b.length)
             if selection != range { selectionFromSlides = true; selection = range }
         }
+        viewedSlide = page
     }
 
     /// Pick several objects at once (a drag around them on the slide).
     package func pick(page: Int, lines: [Int]) {
-        guard let first = lines.first else { pickedObject = nil; pickedLines = []; return }
+        guard let first = lines.first else { viewedSlide = page; pickedObject = nil; pickedLines = []; return }
         pickedLines = Set(lines)
         pickedObject = PickedObject(document: document, page: page, line: first)
         if let b = slidePlan.pages.indices.contains(page) ? slidePlan.pages[page].first(where: { $0.line == first }) : nil, b.length > 0 {
             let range = NSRange(location: b.start, length: b.length)
             if selection != range { selectionFromSlides = true; selection = range }
         }
+        viewedSlide = page
     }
 
     /// Arrow keys: move the picked objects by a point, or ten with Shift.
@@ -1390,7 +1536,7 @@ extension DemoWorkspace {
             for b in targetBlocks {
                 guard NSMaxRange(NSRange(location: b.start, length: b.length)) <= next.length,
                       next.substring(with: NSRange(location: b.start, length: b.length)) == b.text else { continue }
-                let r = fittedRect(b)
+                let r = drawnRect(b)
                 let k = min(1, 960 / max(1, r.width), 540 / max(1, r.height))
                 let w = Int((r.width * k).rounded()).clamped(8, 960)
                 let h = Int((r.height * k).rounded()).clamped(8, 540)
@@ -1438,7 +1584,9 @@ extension DemoWorkspace {
         while cleaned.contains("\n\n\n") { cleaned = cleaned.replacingOccurrences(of: "\n\n\n", with: "\n\n") }
         let caret = max(0, min(cleaned.utf16.count, (adjustedTargetEnd - removedBeforeTarget) + 2 + firstFieldOffset))
         draft = cleaned
+        selectionFromSlides = true
         selection = NSRange(location: caret, length: 0)
+        viewedSlide = target
         tidyPageMarkers()
         pickedObject = nil
         pickedLines = []
@@ -1485,7 +1633,9 @@ extension DemoWorkspace {
         while cleaned.contains("\n\n\n") { cleaned = cleaned.replacingOccurrences(of: "\n\n\n", with: "\n\n") }
         let markerEnd = max(0, min(cleaned.utf16.count, pageEnd - removed + "\n\n<!-- can:page -->\n\n".utf16.count))
         draft = cleaned
+        selectionFromSlides = true
         selection = NSRange(location: markerEnd, length: 0)
+        viewedSlide = min(page + 1, max(0, slidePlan.pages.count - 1))
         tidyPageMarkers()
         pickedObject = nil
         pickedLines = []
@@ -1628,6 +1778,7 @@ extension DemoWorkspace {
         draft = head + body + tail
         // The caret on the slide that was moved or made, so it is the one in view.
         let pages = slidePlan.pages
+        viewedSlide = min(max(0, caretSlide), max(0, pages.count - 1))
         if pages.indices.contains(caretSlide), let first = pages[caretSlide].min(by: { $0.source < $1.source }) {
             selection = NSRange(location: first.start, length: 0)
         } else {
@@ -1670,6 +1821,7 @@ extension DemoWorkspace {
         guard slidePlan.pages.indices.contains(page), let first = slidePlan.pages[page].min(by: { $0.source < $1.source }) else { return }
         pickedObject = nil
         pickedLines = []
+        viewedSlide = page
         selection = NSRange(location: first.start, length: 0)
     }
 
@@ -1697,6 +1849,7 @@ extension DemoWorkspace {
             if !heading, let box = slidePlan.pages.first?.first(where: { $0.only }) {
                 pick(page: 0, line: box.line, extend: false)
             }
+            viewedSlide = 0
             formatEpoch += 1
             message = "已在最前面插入新投影片 · ⌘Z 復原"
             return
@@ -1723,6 +1876,7 @@ extension DemoWorkspace {
             selectionFromSlides = false
             selection = NSRange(location: min(contentStart + content.utf16.count, draft.utf16.count), length: 0)
         }
+        viewedSlide = newPage
         formatEpoch += 1
         message = heading
             ? "已在第 \(newPage + 1) 頁插入章節投影片 · ⌘Z 復原"
@@ -1961,7 +2115,7 @@ extension DemoWorkspace {
     package func pasteObject() {
         guard canWrite else { return }
         let board = pasteboard
-        let page = liveObject()?.page ?? activeSlide
+        let page = liveObject()?.page ?? currentSlide
         if let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
             dropImages(urls, page: page, at: CGPoint(x: 480, y: 270))
             return

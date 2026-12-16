@@ -26,8 +26,8 @@ private struct SlideColumnView: NSViewRepresentable {
 
     func updateNSView(_ column: SlideColumn, context: Context) {
         let picked = model.pickedObject.map { SlideColumn.Picked(page: $0.page, document: $0.document, lines: model.pickedLines.union([$0.line])) }
-        column.update(count: max(1, model.slides.pages.count), active: model.activeSlide, document: model.document,
-                      picked: picked, fold: fold, zoom: zoom, epoch: model.slidesEpoch)
+        column.update(count: max(1, model.slides.pages.count), active: model.activeSlide, current: model.currentSlide,
+                      document: model.document, picked: picked, fold: fold, zoom: zoom, epoch: model.slidesEpoch)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: SlideColumn, context: Context) -> CGSize? {
@@ -110,8 +110,14 @@ private struct SlideColumnView: NSViewRepresentable {
 
         // A click that reaches the still card (the pointer came without moving, as when the slides
         // scroll under it): the card that edits is shown and given the click.
-        override func mouseDown(with event: NSEvent) { again(event) }
-        override func rightMouseDown(with event: NSEvent) { again(event) }
+        override func mouseDown(with event: NSEvent) {
+            column?.selectViewed(page)
+            again(event)
+        }
+        override func rightMouseDown(with event: NSEvent) {
+            column?.selectViewed(page)
+            again(event)
+        }
         private func again(_ event: NSEvent) {
             guard !live else { return }
             column?.wake(self)
@@ -150,7 +156,8 @@ private struct SlideColumnView: NSViewRepresentable {
     /// Each card's height (without the room above it), and the card width it was measured at.
     private var heights: [CGFloat] = [], measured: [CGFloat] = []
     private var tops: [CGFloat] = []
-    private var count = 0, active = 0
+    private var count = 0, active = 0, current = 0
+    private var programmaticScroll = false
     private var document = UUID()
     private var picked: Picked?
     private var fold: CGFloat = 0
@@ -188,12 +195,13 @@ private struct SlideColumnView: NSViewRepresentable {
 
     // MARK: Values from SwiftUI
 
-    func update(count: Int, active: Int, document: UUID, picked: Picked?, fold: CGFloat, zoom: Double, epoch: Int) {
+    func update(count: Int, active: Int, current: Int? = nil, document: UUID, picked: Picked?, fold: CGFloat, zoom: Double, epoch: Int) {
         let follow = started && active != self.active
         let opened = started && document != self.document
         let changedCount = count != self.count
         let changedEpoch = started && epoch != self.epoch
         self.active = active
+        self.current = current ?? active
         self.document = document
         self.picked = picked
         self.epoch = epoch
@@ -224,14 +232,19 @@ private struct SlideColumnView: NSViewRepresentable {
         if opened { scroll(to: active) }
         else if follow {
             // Follow the Word caret, not a click on a slide that is already in view.
-            if model.selectionFromSlides { model.selectionFromSlides = false } else { scroll(to: active) }
+            if !model.selectionFromSlides { scroll(to: active) }
         }
+        if model.selectionFromSlides { model.selectionFromSlides = false }
     }
 
     private func inputs(_ page: Int) -> Inputs {
-        Inputs(active: page == active,
+        Inputs(active: page == current,
                picked: picked.map { $0.page == page && $0.document == document ? $0.lines : [] } ?? [],
                document: document)
+    }
+
+    func selectViewed(_ page: Int) {
+        if model.viewedSlide != page { model.viewedSlide = page }
     }
 
     /// The card's view, given anew only when what it is given changes.
@@ -779,8 +792,33 @@ private struct SlideColumnView: NSViewRepresentable {
 
     private func scrollTo(_ y: CGFloat) {
         let limit = max(0, stack.frame.height - contentView.bounds.height + contentInsets.bottom)
+        programmaticScroll = true
         contentView.scroll(to: NSPoint(x: contentView.bounds.minX, y: min(max(0, y), limit)))
         reflectScrolledClipView(contentView)
+        programmaticScroll = false
+    }
+
+    /// The slide occupying the largest vertical slice of the viewport (tie-broken by viewport centre).
+    private func visibleSlide() -> Int? {
+        guard count > 0, tops.count == count, cardWidth > 0 else { return nil }
+        let vis = contentView.bounds
+        let slideH = cardWidth * 9 / 16
+        let midY = vis.midY
+        var bestPage: Int?
+        var bestOverlap: CGFloat = -1
+        var bestDist: CGFloat = .infinity
+        for p in 0..<count {
+            let top = tops[p]
+            let bottom = top + slideH
+            let overlap = max(0, min(bottom, vis.maxY) - max(top, vis.minY))
+            let dist = abs((top + bottom) * 0.5 - midY)
+            if overlap > bestOverlap + 0.5 || (abs(overlap - bestOverlap) <= 0.5 && dist < bestDist) {
+                bestOverlap = overlap
+                bestDist = dist
+                bestPage = p
+            }
+        }
+        return bestPage
     }
 
     /// The slide `page` at the top of what is in sight.
@@ -794,6 +832,10 @@ private struct SlideColumnView: NSViewRepresentable {
 
     @objc private func scrolled() {
         fill()
+        if !programmaticScroll, !deferring, !holding, dragSession == nil,
+           let vis = visibleSlide(), model.viewedSlide != vis {
+            model.viewedSlide = vis
+        }
         // The card that comes under a pointer that did not move.
         for (_, card) in cards where !card.live && card.pointed { hover(card) }
     }

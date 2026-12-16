@@ -46,33 +46,34 @@ package struct SlidesPane: View {
 
     /// The slides' size: smaller, fit the width, larger (also a pinch on the trackpad).
     private func header(_ count: Int) -> some View {
-        HStack(spacing: 12) {
-            Text(String(format: "%02d / %02d", model.activeSlide + 1, count)).font(mono(10.5)).foregroundStyle(muted)
+        let current = model.currentSlide
+        return HStack(spacing: 12) {
+            Text(String(format: "%02d / %02d", current + 1, count)).font(mono(10.5)).foregroundStyle(muted)
             zoomControls
             Spacer()
             let noSlides = !model.canEdit || model.slides.pages.isEmpty
             Menu {
                 ForEach(shapeColours, id: \.1) { name, rgb in
-                    Button { model.setBackground(page: model.activeSlide, fill: rgb, document: model.document) } label: {
+                    Button { model.setBackground(page: current, fill: rgb, document: model.document) } label: {
                         Label { Text(name) } icon: { Image(nsImage: swatch(String(format: "%06X", rgb))) }
                     }
                 }
                 Divider()
-                Button("移除背景") { model.setBackground(page: model.activeSlide, fill: nil, document: model.document) }
-                    .disabled(!(model.slides.pages.indices.contains(model.activeSlide)
-                                && model.slides.pages[model.activeSlide].contains(where: \.background)))
+                Button("移除背景") { model.setBackground(page: current, fill: nil, document: model.document) }
+                    .disabled(!(model.slides.pages.indices.contains(current)
+                                && model.slides.pages[current].contains(where: \.background)))
             } label: { Text("背景").font(.system(size: 12, weight: .medium)) }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tint(ink).disabled(noSlides)
             .help("這一頁的背景色（只在投影片，論文不受影響）")
             Menu {
                 ForEach(ShapeKind.allCases, id: \.self) { kind in
-                    Button(kind.name) { model.addShape(page: model.activeSlide, kind: kind, document: model.document) }
+                    Button(kind.name) { model.addShape(page: current, kind: kind, document: model.document) }
                 }
             } label: { Text("形狀").font(.system(size: 12, weight: .medium)) }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tint(ink).disabled(noSlides)
             .help("在這一頁加入矩形、圓角矩形、圓形、線條或箭頭，可改顏色、框線、透明度與圖層（只在投影片）")
             Button("文字框") {
-                model.addTextBox(page: model.activeSlide, document: model.document)
+                model.addTextBox(page: current, document: model.document)
             }.buttonStyle(ChromeButton()).disabled(!model.canEdit || model.slides.pages.isEmpty)
                 .help("在目前這頁新增一個只在投影片上的文字框（不進論文）")
             Button("圖片") { chooseImages() }
@@ -81,15 +82,15 @@ package struct SlidesPane: View {
             Color.clear.frame(width: 8, height: 1)
             HStack(spacing: 2) {
                 Button("+ 投影片") {
-                    model.insertSlide(after: model.activeSlide, heading: false, document: model.document)
+                    model.insertSlide(after: current, heading: false, document: model.document)
                 }
                 .buttonStyle(ChromeButton()).disabled(!model.canEdit)
-                .help("在目前這張後面插入一張新投影片（不更動 Word 論文結構）")
+                .help("在第 \(current + 1) 頁後面插入一張新投影片（不更動 Word 論文結構）")
                 Menu {
-                    Button("在這張後面插入空白投影片") { model.insertSlide(after: model.activeSlide, heading: false, document: model.document) }
-                    Button("在這張前面插入空白投影片") { model.insertSlide(after: model.activeSlide - 1, heading: false, document: model.document) }
+                    Button("在第 \(current + 1) 頁後面插入空白投影片") { model.insertSlide(after: current, heading: false, document: model.document) }
+                    Button("在第 \(current + 1) 頁前面插入空白投影片") { model.insertSlide(after: current - 1, heading: false, document: model.document) }
                     Divider()
-                    Button("在這張後面插入章節投影片（加 Word 標題）") { model.insertSlide(after: model.activeSlide, heading: true, document: model.document) }
+                    Button("在第 \(current + 1) 頁後面插入章節投影片（加 Word 標題）") { model.insertSlide(after: current, heading: true, document: model.document) }
                     Button("在最後新增投影片") { model.insertSlide(after: max(0, model.slides.pages.count - 1), heading: false, document: model.document) }
                 } label: {
                     Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).frame(width: 14, height: 20)
@@ -99,9 +100,9 @@ package struct SlidesPane: View {
             }
             Menu {
                 Button("從頭放映") { SlideShow.shared.start(model, from: 0) }
-                Button("從這一張放映") { SlideShow.shared.start(model, from: model.activeSlide) }
+                Button("從這一張放映") { SlideShow.shared.start(model, from: current) }
                 Divider()
-                Button("排練（講者畫面）") { SlideShow.shared.start(model, from: model.activeSlide, rehearse: true) }
+                Button("排練（講者畫面）") { SlideShow.shared.start(model, from: current, rehearse: true) }
             } label: { Label("放映", systemImage: "play.fill").labelStyle(.titleAndIcon).font(.system(size: 12, weight: .semibold)) }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tint(pink)
             .disabled(model.slides.pages.isEmpty)
@@ -132,7 +133,7 @@ package struct SlidesPane: View {
         panel.prompt = "加入投影片"
         guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
         if model.slides.pages.isEmpty { model.insertImages(panel.urls) }
-        else { model.dropImages(panel.urls, page: model.activeSlide, at: CGPoint(x: 480, y: 290)) }
+        else { model.dropImages(panel.urls, page: model.currentSlide, at: CGPoint(x: 480, y: 290)) }
     }
 }
 

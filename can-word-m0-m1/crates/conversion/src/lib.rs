@@ -1182,18 +1182,26 @@ fn layout(page: &mut [Block<'_>]) -> bool {
     let image = pictures > 0;
     let alone =
         page.iter().filter(|b| !b.placed && !b.notes).count() as i64 == pictures + i64::from(title);
+    // Update placed text heights first and remember placed Word text blocks so any newly split or
+    // inserted automatic paragraph on a manually-arranged slide never jumps to y=44 on top of them.
+    let mut placed_text: Vec<(i64, i64, i64, i64)> = Vec::new();
+    for b in page.iter_mut() {
+        if b.notes || !b.placed {
+            continue;
+        }
+        if b.role != "image" && b.role != "shape" {
+            // A placed text box fits its text, as in Keynote: it grows and shrinks with it.
+            let rows = rows(b.weight, b.size, b.width - indent(b.role)) + b.breaks;
+            b.height = (rows * (b.size * 3 / 2) + 10).min(540 - b.y.clamp(0, 539));
+            if !b.only {
+                placed_text.push((b.x, b.y, b.width, b.height));
+            }
+        }
+    }
     let mut y = 44;
     let mut slot = 0;
     for b in page {
-        if b.notes {
-            continue;
-        }
-        if b.placed {
-            if b.role != "image" && b.role != "shape" {
-                // A placed text box fits its text, as in Keynote: it grows and shrinks with it.
-                let rows = rows(b.weight, b.size, b.width - indent(b.role)) + b.breaks;
-                b.height = (rows * (b.size * 3 / 2) + 10).min(540 - b.y.clamp(0, 539));
-            }
+        if b.notes || b.placed {
             continue;
         }
         if b.role == "image" {
@@ -1215,7 +1223,6 @@ fn layout(page: &mut [Block<'_>]) -> bool {
         }
         let heading = b.role.starts_with('h');
         b.width = if image && !heading { 404 } else { 856 };
-        b.y = y;
         b.height = if b.role == "table" {
             // Each row is as tall as its fullest cell.
             let cols = b.cells.iter().map(Vec::len).max().unwrap_or(1).max(1) as i64;
@@ -1234,6 +1241,24 @@ fn layout(page: &mut [Block<'_>]) -> bool {
         } else {
             (rows(b.weight, b.size, b.width - indent(b.role)) + b.breaks) * (b.size * 3 / 2) + 10
         };
+        if !placed_text.is_empty() {
+            let mut cy = y;
+            for _ in 0..placed_text.len() + 1 {
+                let hit = placed_text.iter().copied().find(|&(px, py, pw, ph)| {
+                    52 < px + pw && px < 52 + b.width && cy < py + ph && py < cy + b.height
+                });
+                let Some((_, py, _, ph)) = hit else { break };
+                let next = (py + ph + 10).max(cy + 10);
+                if next + b.height > 500 {
+                    break;
+                }
+                cy = next;
+            }
+            if cy + b.height <= 500 {
+                y = cy;
+            }
+        }
+        b.y = y;
         y += b.height;
         if y > 500 || (heading && image && y > 146) {
             return false;
@@ -1756,7 +1781,12 @@ pub fn plan(md: &str) -> Plan<'_> {
         }
     }
     for (from, end) in hidden {
-        if md[from..end].trim() != PAGE && !builder.pager.full {
+        if builder.pager.full {
+            break;
+        }
+        if md[from..end].trim() == PAGE {
+            builder.pager.flush();
+        } else {
             builder.slide_only(from, end);
         }
     }
@@ -2372,5 +2402,31 @@ mod tests {
         // Word cannot read it: still previewed, with the reason.
         let p = plan("<!-- can:id=x -->\n");
         assert!(p.warning.unwrap().contains("Word"));
+    }
+
+    #[test]
+    fn unplaced_paragraphs_avoid_placed_word_blocks() {
+        let src = format!(
+            "## 標題{}\n\n新拆出的段落\n",
+            marker_text([52, 44, 856, 53])
+        );
+        let p = plan(&src);
+        assert_eq!(p.pages.len(), 1);
+        let (title, body) = (&p.pages[0][0], &p.pages[0][1]);
+        assert!(title.placed);
+        assert!(!body.placed);
+        assert!(
+            body.y >= title.y + title.height,
+            "unplaced paragraph must not jump to y=44 over placed title: title=({}, {}), body.y={}",
+            title.y,
+            title.height,
+            body.y
+        );
+        // Trailing page break followed by a slide-only box must open a new slide (while a bare trailing break does not).
+        let trailing_new = plan("# Last\n\nBody\n\n<!-- can:page -->\n\n<!-- can:only 52,44,856,70 新投影片 -->\n");
+        assert_eq!(trailing_new.pages.len(), 2);
+        assert!(trailing_new.pages[1][0].only);
+        let trailing_bare = plan("# Last\n\nBody\n\n<!-- can:page -->\n");
+        assert_eq!(trailing_bare.pages.len(), 1);
     }
 }

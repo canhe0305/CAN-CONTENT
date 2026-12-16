@@ -693,6 +693,33 @@ do {
         editorView.apply(.bold)
         try check(SlideSpan.markup(editorView.runs) == "一粗<u>二</u>","bold again takes it off")
         try check(SlideSpan.markup([SlideSpan(text: "上\n下")]) == "上\n下","lines stay lines")
+        // Splitting on a placed slide must keep split paragraphs stacked below the title (never jump to y=44),
+        // and moving one of the split pieces must keep every piece at its intended coordinates.
+        step {
+            model.draft = "## 摘要 <!-- can:52,44,856,50 -->\n\n第一句探討既有的媒介分類如何轉化為規則。第二句討論數位辦公環境作為第一個研究對象。 <!-- can:52,160,856,80 -->\n"
+        }
+        let placedSplitTarget = model.slidePlan.pages[0].first { $0.role == "body" }!
+        step { model.splitParagraph(placedSplitTarget, mode: .sentences, page: 0, document: model.document) }
+        let splitBodies = model.slidePlan.pages[0].filter { $0.role == "body" }
+        try check(splitBodies.count == 2 && splitBodies.allSatisfy(\.placed)
+                  && splitBodies[0].y >= 150 && splitBodies[1].y > splitBodies[0].y,
+                  "split paragraphs on a placed slide stay stacked instead of jumping to y=44: \(splitBodies.map { ($0.y, $0.placed) })")
+        let moveSecond = splitBodies[1]
+        let movedTargetRect = CGRect(x: 90, y: 310, width: min(600, moveSecond.width), height: 48)
+        step { model.placeObjects([(moveSecond, movedTargetRect)], document: model.document) }
+        let afterSplitMove = model.slidePlan.pages[0].filter { $0.role == "body" }
+        try check(afterSplitMove.count == 2 && afterSplitMove[0].y >= 150
+                  && abs(afterSplitMove[1].x - 90) <= 2 && abs(afterSplitMove[1].y - 310) <= 2,
+                  "moving a split paragraph keeps it at target coordinates without jumping to top: \(afterSplitMove.map { ($0.x, $0.y) })")
+        // Current slide tracks the viewed slide when scrolling Slides independently of Word caret.
+        step { model.draft = "# P1\n\nA\n\n## P2\n\nB\n\n## P3\n\nC\n\n## P4\n\nD\n\n## P5\n\nE\n"; model.selection = NSRange(location: 14, length: 0) }
+        try check(model.activeSlide == 1 && model.currentSlide == 1,"Word caret starts on slide 2")
+        model.viewedSlide = 4
+        try check(model.activeSlide == 1 && model.currentSlide == 4,"viewedSlide overrides currentSlide to slide 5 without moving Word caret")
+        step { model.insertSlide(after: model.currentSlide, heading: false, document: model.document) }
+        try check(model.slidePlan.pages.count == 6 && model.currentSlide == 5
+                  && model.slidePlan.pages[4].first?.text == "P5" && model.slidePlan.pages[5].first?.only == true,
+                  "inserting after viewed slide 5 adds slide 6 right after P5: count=\(model.slidePlan.pages.count) current=\(model.currentSlide)")
         // Paper files: .cantent packages with content.md, assets/ and history/.
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("cantent-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: home) }

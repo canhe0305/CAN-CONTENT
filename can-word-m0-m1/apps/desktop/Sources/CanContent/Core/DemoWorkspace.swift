@@ -146,12 +146,20 @@ package final class DemoWorkspace {
     @ObservationIgnored var pasteboard = NSPasteboard.general
     /// Set when a slide changed the selection, so the slide list does not scroll under the pointer.
     @ObservationIgnored package var selectionFromSlides = false
+    /// The slide currently viewed/interacted with in the Slides column (updated on scroll or slide click).
+    package var viewedSlide: Int? = nil
     /// Set by the Word editor around a keystroke.
     @ObservationIgnored package var typing = false
     @ObservationIgnored private var restoring = false
     @ObservationIgnored private var lastTyped = Date.distantPast
     @ObservationIgnored private var pendingSlides: Task<Void, Never>?
-    package var selection = NSRange(location: 0, length: 0)
+    package var selection = NSRange(location: 0, length: 0) {
+        didSet {
+            if selection != oldValue, viewedSlide != nil {
+                viewedSlide = nil
+            }
+        }
+    }
     package var quote: Quote?
     package var detail: RevisionDetail?
     package var sources: [SourceRecord] = []
@@ -726,6 +734,7 @@ package final class DemoWorkspace {
         media = DraftImages()
         UserDefaults.standard.set(branch, forKey:activeKey)
         document = UUID()
+        viewedSlide = nil
         draft = snapshot.text
         selection = NSRange(location: 0, length: 0)
         resetUndo()

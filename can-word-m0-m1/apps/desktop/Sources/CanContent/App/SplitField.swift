@@ -31,8 +31,8 @@ struct PaneField<Bar: View, Body: View>: NSViewRepresentable {
         field.giveOnce(.slidesBody, key: "\(theme) \(field.slides.fold)") { root(SlidesPane(model: model, part: .body), fold: field.slides.fold) }
         field.giveOnce(.strip, key: theme) { root(Spectrum(model: model, drag: drag).equatable()) }
         if field.sideKeys.outline != theme { field.sideKeys.outline = theme; field.outline.rootView = root(OutlinePane(model: model)) }
-        let thumbs = "\(theme) \(model.activeSlide)"
-        if field.sideKeys.thumbs != thumbs { field.sideKeys.thumbs = thumbs; field.thumbs.rootView = root(SlideStrip(model: model, active: model.activeSlide)) }
+        let thumbs = "\(theme) \(model.currentSlide)"
+        if field.sideKeys.thumbs != thumbs { field.sideKeys.thumbs = thumbs; field.thumbs.rootView = root(SlideStrip(model: model, active: model.currentSlide)) }
         field.showOutline = outline
         field.hasPages = !model.slides.pages.isEmpty
         field.paged = paged
