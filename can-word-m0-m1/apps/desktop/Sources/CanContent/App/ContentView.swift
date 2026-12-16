@@ -84,12 +84,12 @@ struct ContentView: View {
         }
     }
 
-    /// The top bar: words for what each command does; no folders, pens or palettes.
+    /// The top bar: view slider beside the traffic lights, paper title centred, actions on the right.
     private var toolbar: some View {
         HStack(spacing: 4) {
             // The window's own buttons sit here.
             Color.clear.frame(width: 66, height: 1)
-            documentMenu
+            PaneSelector(drag: edgeDrag).padding(.leading, 8)
             Spacer(minLength: 12)
             if !model.isHead && model.snapshot != nil {
                 Text("歷史版本 · 唯讀").font(mono(10.5)).foregroundStyle(signal).fixedSize()
@@ -135,8 +135,8 @@ struct ContentView: View {
         .padding(.trailing, 10)
         // As tall as the title bar, so the window's buttons sit on its line.
         .frame(height: 32)
-        // The view slider in the middle of the window, where it stays whatever the paper is called.
-        .overlay { PaneSelector(drag: edgeDrag) }
+        // The paper's title centred in the title bar, clear of both the left slider and right actions.
+        .overlay { documentMenu }
         .tint(ink.opacity(0.86))
         .background(DragArea())
         .background(paper)
@@ -166,18 +166,11 @@ struct ContentView: View {
                 Button("在 Finder 中顯示") { model.showInFinder() }
             }
         } label: {
-            HStack(spacing: 6) {
-                Text(model.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                if let revision = model.snapshot?.revision.id {
-                    Text(revision.prefix(7)).font(mono(10.5)).foregroundStyle(muted)
-                }
-            }
+            Text(model.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
         }
         .menuStyle(.borderlessButton)
         .fixedSize(horizontal: false, vertical: true)
-        // Short enough never to reach the slider in the middle, even in the narrowest window.
-        .frame(maxWidth: 240, alignment: .leading)
-        .padding(.leading, 6)
+        .frame(maxWidth: 280)
         .help("這份文件：新增、開啟、最近的文件、文稿與分支、重新命名")
     }
 
@@ -262,8 +255,7 @@ struct ContentView: View {
             if paged {
                 PageMenus(model: model).foregroundStyle(ink).tint(ink).disabled(!model.canEdit)
             }
-            Spacer(minLength: 10)
-            reuseMenu
+            Spacer(minLength: 0)
         }
         .padding(.horizontal, 16).frame(height: 32)
     }
@@ -406,21 +398,6 @@ struct ContentView: View {
         .accessibilityAddTraits(active ? [.isSelected] : [])
     }
 
-    private var reuseMenu: some View {
-        Menu {
-            Button("固定到目前版本") { naming = .reference }
-            Button("跟隨分支更新") { naming = .live }.disabled(!model.isHead)
-            Button("另存獨立副本") { naming = .independent }
-        } label: {
-            Text("重用選區").font(mono(10.5, .medium))
-        }
-        .menuStyle(.borderlessButton)
-        .tint(ink.opacity(0.86))
-        .fixedSize()
-        .disabled(!model.canPin)
-        .help("選取已儲存的文字後可建立引用或獨立副本")
-    }
-
     private var quotesPanel: some View {
         VStack(alignment: .leading, spacing: 12) {
             sectionTitle("引用")
@@ -445,7 +422,7 @@ struct ContentView: View {
                     if let quote = model.quote {
                         quoteCard(quote)
                     } else {
-                        Text("選取已儲存的文字，再從「重用選區」建立引用。")
+                        Text("目前沒有已建立的跨版本引用。")
                             .font(.callout)
                             .foregroundStyle(muted)
                     }

@@ -378,47 +378,39 @@ struct FormSlider: View {
     }
 
     var body: some View {
-        HStack(spacing: 8) {
-            Text("W").font(mono(12, .heavy)).foregroundStyle(blue).fixedSize()
-                .onTapGesture { layout = .word }.help("只看 Word（⌘1）")
-            GeometryReader { proxy in
-                let width = proxy.size.width
-                ZStack(alignment: .leading) {
-                    Capsule().fill(LinearGradient(colors: [blue, leaf, pink], startPoint: .leading, endPoint: .trailing))
-                        .frame(height: 6)
-                    // While dragging, the mouse's own layer draws the knob (SliderMouse).
-                    RoundedRectangle(cornerRadius: min(corner, 8), style: .continuous)
-                        .fill(formColour(layout))
-                        .overlay(RoundedRectangle(cornerRadius: min(corner, 8), style: .continuous).inset(by: 3).fill(Color.white))
-                        .frame(width: 16, height: 16)
-                        .offset(x: width * place - 8)
-                        .opacity(drag.active ? 0 : 1)
-                }
-                .frame(width: width, height: proxy.size.height)
-                .overlay {
-                    SliderMouse(moved: { place, done, window in
-                                    let share = Self.settle(1 - min(1, max(0, place)))
-                                    if done {
-                                        drag.finish {
-                                            var next = layout, fraction = split
-                                            Self.commit(share, layout: &next, split: &fraction)
-                                            if fraction != split { split = fraction }
-                                            if next != layout { layout = next }
-                                        }
-                                    } else { drag.show(share, in: window) }
-                                },
-                                twice: { drag.finish { layout = .both; split = 0.5 } })
-                }
+        GeometryReader { proxy in
+            let width = proxy.size.width
+            ZStack(alignment: .leading) {
+                Capsule().fill(LinearGradient(colors: [blue, leaf, pink], startPoint: .leading, endPoint: .trailing))
+                    .frame(height: 6)
+                // While dragging, the mouse's own layer draws the knob (SliderMouse).
+                RoundedRectangle(cornerRadius: min(corner, 8), style: .continuous)
+                    .fill(formColour(layout))
+                    .overlay(RoundedRectangle(cornerRadius: min(corner, 8), style: .continuous).inset(by: 3).fill(Color.white))
+                    .frame(width: 16, height: 16)
+                    .offset(x: width * place - 8)
+                    .opacity(drag.active ? 0 : 1)
             }
-            .frame(width: Self.track, height: 22)
-            Text("S").font(mono(12, .heavy)).foregroundStyle(pink).fixedSize()
-                .onTapGesture { layout = .slides }.help("只看 Slides（⌘3）")
-            Text(reading).font(mono(10.5, .semibold)).foregroundStyle(muted)
-                .frame(width: 84, alignment: .leading)
-                .opacity(drag.active ? 0 : 1)
+            .frame(width: width, height: proxy.size.height)
+            .overlay {
+                SliderMouse(moved: { place, done, window in
+                                let share = Self.settle(1 - min(1, max(0, place)))
+                                if done {
+                                    drag.finish {
+                                        var next = layout, fraction = split
+                                        Self.commit(share, layout: &next, split: &fraction)
+                                        if fraction != split { split = fraction }
+                                        if next != layout { layout = next }
+                                    }
+                                } else { drag.show(share, in: window) }
+                            },
+                            twice: { drag.finish { layout = .both; split = 0.5 } })
+            }
         }
+        .frame(width: Self.track, height: 22)
+        .padding(.horizontal, 8)
         .fixedSize()
-        .help("拖動：往 W 是 Word，往 S 是 Slides，中間兩者並排；雙擊回到一半一半")
+        .help("\(reading) · 往左是 Word（⌘1），往右是 Slides（⌘3），中間兩者並排；雙擊回到一半一半")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("視圖")
         .accessibilityValue(reading)

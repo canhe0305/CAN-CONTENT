@@ -204,13 +204,12 @@ private struct ThemePreview: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Text("城市中的設計實踐").font(.system(size: 10, weight: .semibold))
-                Spacer()
-                FormSlider(layout: .constant(.both), split: .constant(0.5), drag: EdgeDrag()).scaleEffect(0.7).frame(width: 170, height: 22)
+                FormSlider(layout: .constant(.both), split: .constant(0.5), drag: EdgeDrag()).scaleEffect(0.7).frame(width: 84, height: 22)
                 Spacer()
                 Text("儲存版本").font(mono(9, .bold)).padding(.horizontal, 8).frame(height: 16)
                     .background(RoundedRectangle(cornerRadius: corner * 0.7, style: .continuous).fill(heat))
             }
+            .overlay { Text("城市中的設計實踐").font(.system(size: 10, weight: .semibold)) }
             .padding(.horizontal, 10).frame(height: 30).background(paper)
             HStack(spacing: 8) {
                 ForEach(["B", "I", "U", "螢光", "顏色", "連結"], id: \.self) { Text($0).font(.system(size: 9, weight: .medium)) }
