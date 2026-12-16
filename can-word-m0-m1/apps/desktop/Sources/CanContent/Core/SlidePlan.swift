@@ -630,19 +630,361 @@ extension DemoWorkspace {
     }
 
     /// Edit Word text from the speaker notes: notes show the paper's own words, so this changes the
-    /// paper (the slide follows, as for any Word edit).
+    /// paper (the slide follows, as for any Word edit). Blank lines split the paragraph into
+    /// separate paragraphs (keeping `<!-- can:notes -->` on each piece when editing a Word-only note).
     package func editPaper(_ field: SlideBlock, value: String, document expected: UUID) {
         guard canWrite, expected == document, field.length > 0, !field.only, !field.fixed,
               let range = Range(NSRange(location: field.start, length: field.length), in: draft),
               draft[range].utf8.elementsEqual(field.text.utf8), value != field.text,
               !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         let before = slidePlan
-        // One paragraph stays one paragraph: blank lines would split it.
-        var text = value
-        while text.contains("\n\n") { text = text.replacingOccurrences(of: "\n\n", with: "\n") }
-        draft.replaceSubrange(range, with: text)
-        selection = NSRange(location: field.start + text.utf16.count, length: 0)
-        keepPages(before)
+        let normalized = value.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        let pieces = normalized.components(separatedBy: "\n\n")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard !pieces.isEmpty else { return }
+        if pieces.count == 1 {
+            let text = normalized
+            draft.replaceSubrange(range, with: text)
+            selection = NSRange(location: field.start + text.utf16.count, length: 0)
+            keepPages(before)
+            return
+        }
+        let source = draft as NSString
+        let span = Self.trailing(field, in: source) ?? NSRange(location: field.end, length: 0)
+        let whole = NSRange(location: field.start, length: NSMaxRange(span) - field.start)
+        let suffix = field.notes ? Self.notesMark : ""
+        let joined = pieces.map { $0 + suffix }.joined(separator: "\n\n")
+        draft = source.replacingCharacters(in: whole, with: joined)
+        selection = NSRange(location: field.start + joined.utf16.count, length: 0)
+        message = "已拆成 \(pieces.count) 段 · ⌘Z 復原"
+    }
+
+    // MARK: Sentence splitting and manual paragraph division
+
+    /// How a paragraph can be split from the slide or speaker notes.
+    package enum SplitMode {
+        /// Split at single line breaks (`\n`) into independent paragraphs.
+        case lines
+        /// Split into one independent paragraph per sentence.
+        case sentences
+        /// Keep the sentence currently shown on the slide as its own paragraph, and move the rest
+        /// into Word-only speaker notes (`<!-- can:notes -->`) with no duplication.
+        case restToNotes
+    }
+
+    /// Whether a `.` at `chars[dot]` ends an abbreviation or caption/section number (mirroring
+    /// `can_conversion::is_non_terminal_dot`).
+    private static func isNonTerminalDot(_ chars: [Character], from: Int, dot: Int) -> Bool {
+        guard dot + 1 < chars.count, chars[dot + 1].isWhitespace else { return false }
+        var tokStart = dot
+        while tokStart > from && !chars[tokStart - 1].isWhitespace { tokStart -= 1 }
+        let raw = String(chars[tokStart..<dot])
+        let trimSet = CharacterSet(charactersIn: "([\"'“‘「（")
+        let word = String(raw.unicodeScalars.drop(while: { trimSet.contains($0) }))
+        guard !word.isEmpty else { return false }
+        if word.contains(".") && word.contains(where: { $0.isASCII && $0.isLetter }) { return true }
+        if word.count == 1 && word.allSatisfy({ $0.isASCII && $0.isLetter }) { return true }
+        let lower = word.lowercased()
+        let abbrevs: Set<String> = [
+            "fig", "figs", "tab", "tabs", "no", "nos", "vol", "vols", "ch", "sec", "p", "pp",
+            "ed", "eds", "al", "etc", "vs", "dr", "mr", "mrs", "ms", "prof", "jr", "sr", "st",
+            "inc", "ltd", "co", "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept",
+            "oct", "nov", "dec", "cf", "approx", "est", "dept", "univ",
+        ]
+        if abbrevs.contains(lower) { return true }
+        let isNum = word.allSatisfy({ ($0.isASCII && $0.isNumber) || $0 == "." }) && word.contains(where: { $0.isASCII && $0.isNumber })
+        let isRoman = word.count <= 5 && word.allSatisfy({ "IVXLC".contains($0) })
+        if isNum || isRoman {
+            let lead = String(chars[from..<tokStart]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if lead.isEmpty { return true }
+            let leadLower = lead.hasSuffix(".") ? String(lead.dropLast()).lowercased() : lead.lowercased()
+            let labels: Set<String> = [
+                "figure", "fig", "table", "tab", "section", "sec", "chapter", "ch", "part",
+                "step", "no", "appendix", "exhibit", "plate", "diagram", "chart", "box", "case",
+                "item", "圖", "图", "表",
+            ]
+            if labels.contains(leadLower) { return true }
+        }
+        return false
+    }
+
+    /// Sentence ranges in `text`, matching `can_conversion::sentences` (Chinese & English
+    /// punctuation, line breaks, and abbreviation / caption-number protection).
+    package static func sentenceRanges(in text: String) -> [Range<String.Index>] {
+        let chars = Array(text)
+        let indices = Array(text.indices)
+        var out: [Range<String.Index>] = []
+        var from = 0
+        var i = 0
+        let closers: Set<Character> = ["」", "』", "）", ")", "\"", "”", "’"]
+        while i < chars.count {
+            let c = chars[i]
+            let end: Bool
+            if "。！？!?；\n".contains(c) {
+                end = true
+            } else if c == "." {
+                let nextSpace = (i + 1 >= chars.count) || chars[i + 1].isWhitespace
+                end = nextSpace && !isNonTerminalDot(chars, from: from, dot: i)
+            } else {
+                end = false
+            }
+            i += 1
+            if end {
+                while i < chars.count && closers.contains(chars[i]) { i += 1 }
+                if chars[from..<i].contains(where: { !$0.isWhitespace }) {
+                    let lo = indices[from]
+                    let hi = i < indices.count ? indices[i] : text.endIndex
+                    out.append(lo..<hi)
+                }
+                from = i
+            }
+        }
+        if from < chars.count, chars[from...].contains(where: { !$0.isWhitespace }) {
+            out.append(indices[from]..<text.endIndex)
+        }
+        return out
+    }
+
+    /// Sentences of a paragraph, ready for display and per-sentence actions in the speaker notes.
+    package static func splitSentences(_ text: String) -> [String] {
+        sentenceRanges(in: text)
+            .map { String(text[$0]).trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    /// Strip inline Markdown markers for fuzzy sentence matching when a sentence carries bold/italic/colour spans.
+    private static func plainApproximation(_ md: String) -> String {
+        var s = md
+        let patterns = [
+            "<span[^>]*>", "</span>", "</?u>", "</?sup>", "</?sub>", "</?mark>",
+            "\\[([^\\]]+)\\]\\([^)]+\\)", "\\*\\*\\*|\\*\\*|~~",
+        ]
+        for p in patterns {
+            let rep = p.hasPrefix("\\[") ? "$1" : ""
+            s = s.replacingOccurrences(of: p, with: rep, options: .regularExpression)
+        }
+        return s.replacingOccurrences(of: "*", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Locate a plain-text sentence inside the block's raw Markdown text.
+    private static func locateSentence(_ sentence: String, in raw: String) -> Range<String.Index>? {
+        let needle = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return nil }
+        if let direct = raw.range(of: needle) { return direct }
+        for r in sentenceRanges(in: raw) {
+            let chunk = String(raw[r]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if chunk == needle || plainApproximation(chunk) == needle { return r }
+        }
+        for r in sentenceRanges(in: raw) {
+            let plain = plainApproximation(String(raw[r]))
+            if !plain.isEmpty && (plain.contains(needle) || needle.contains(plain)) { return r }
+        }
+        return nil
+    }
+
+    /// Split a paragraph by line breaks, by sentences, or into "canvas sentence + rest in notes".
+    package func splitParagraph(_ field: SlideBlock, mode: SplitMode, page: Int, document expected: UUID) {
+        guard canWrite, expected == document, field.length > 0, !field.only, !field.fixed,
+              field.role != "image", field.role != "table", !field.bold,
+              let range = Range(NSRange(location: field.start, length: field.length), in: draft),
+              draft[range].utf8.elementsEqual(field.text.utf8) else { return }
+        let source = draft as NSString
+        let span = Self.trailing(field, in: source) ?? NSRange(location: field.end, length: 0)
+        let whole = NSRange(location: field.start, length: NSMaxRange(span) - field.start)
+        let suffix = field.notes ? Self.notesMark : ""
+        let pieces: [String]
+        let label: String
+        switch mode {
+        case .lines:
+            let rows = field.text.components(separatedBy: "\n")
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+            guard rows.count >= 2 else { return }
+            pieces = rows.map { $0 + suffix }
+            label = "已按換行拆成 \(pieces.count) 段 · ⌘Z 復原"
+        case .sentences:
+            let parts = Self.sentenceRanges(in: field.text)
+                .map { String(field.text[$0]).trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            guard parts.count >= 2 else { return }
+            pieces = parts.map { $0 + suffix }
+            label = "已按句子拆成 \(pieces.count) 段 · ⌘Z 復原"
+        case .restToNotes:
+            guard field.condensed, !field.rewritten else { return }
+            let shown = field.runs.map(\.text).joined()
+            guard let hit = Self.locateSentence(shown, in: field.text) else { return }
+            let head = String(field.text[..<hit.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let mid = String(field.text[hit]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let tail = String(field.text[hit.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !mid.isEmpty, (!head.isEmpty || !tail.isEmpty) else { return }
+            let marks = source.substring(with: span)
+            let keepMarks = marks.replacingOccurrences(of: Self.pointPart(marks), with: "")
+            var out: [String] = []
+            if !head.isEmpty { out.append(head + Self.notesMark) }
+            out.append(mid + keepMarks)
+            if !tail.isEmpty { out.append(tail + Self.notesMark) }
+            pieces = out
+            label = "已固定畫布要點，其餘移進講者備註 · ⌘Z 復原"
+        }
+        let joined = pieces.joined(separator: "\n\n")
+        draft = source.replacingCharacters(in: whole, with: joined)
+        selection = NSRange(location: field.start, length: 0)
+        formatEpoch += 1
+        message = label
+    }
+
+    /// Move one sentence out of a speaker-notes paragraph onto the slide as its own paragraph/text
+    /// box without leaving a duplicate copy in the notes.
+    package func splitSentenceToSlide(_ field: SlideBlock, sentence: String, page: Int, document expected: UUID) {
+        guard canWrite, expected == document, field.length > 0, !field.only, !field.fixed,
+              let range = Range(NSRange(location: field.start, length: field.length), in: draft),
+              draft[range].utf8.elementsEqual(field.text.utf8) else {
+            noteToSlide(sentence, page: page, document: expected)
+            return
+        }
+        guard let target = Self.locateSentence(sentence, in: field.text) else {
+            noteToSlide(sentence, page: page, document: expected)
+            return
+        }
+        let source = draft as NSString
+        let span = Self.trailing(field, in: source) ?? NSRange(location: field.end, length: 0)
+        let whole = NSRange(location: field.start, length: NSMaxRange(span) - field.start)
+
+        // Word-only note: keep pieces before/after in notes, promote only the picked sentence to canvas.
+        if field.notes {
+            let head = String(field.text[..<target.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let mid = String(field.text[target]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let tail = String(field.text[target.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !mid.isEmpty else { return }
+            var out: [String] = []
+            if !head.isEmpty { out.append(head + Self.notesMark) }
+            out.append(mid)
+            if !tail.isEmpty { out.append(tail + Self.notesMark) }
+            let joined = out.joined(separator: "\n\n")
+            draft = source.replacingCharacters(in: whole, with: joined)
+            selection = NSRange(location: field.start, length: 0)
+            formatEpoch += 1
+            message = "已將這句拆成獨立文字框 · ⌘Z 復原"
+            return
+        }
+
+        // Condensed paragraph: keep the sentence currently on the slide AND the picked sentence on
+        // the canvas as independent paragraphs, and keep everything else in notes (zero duplication).
+        if field.condensed, !field.rewritten,
+           let shown = Self.locateSentence(field.runs.map(\.text).joined(), in: field.text),
+           !shown.overlaps(target) {
+            let marks = source.substring(with: span)
+            let keepMarks = marks.replacingOccurrences(of: Self.pointPart(marks), with: "")
+            let first = shown.lowerBound < target.lowerBound ? (shown, keepMarks) : (target, "")
+            let second = shown.lowerBound < target.lowerBound ? (target, "") : (shown, keepMarks)
+            let a = String(field.text[..<first.0.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let b = String(field.text[first.0]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let c = String(field.text[first.0.upperBound..<second.0.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let d = String(field.text[second.0]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let e = String(field.text[second.0.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            var out: [String] = []
+            if !a.isEmpty { out.append(a + Self.notesMark) }
+            if !b.isEmpty { out.append(b + first.1) }
+            if !c.isEmpty { out.append(c + Self.notesMark) }
+            if !d.isEmpty { out.append(d + second.1) }
+            if !e.isEmpty { out.append(e + Self.notesMark) }
+            let joined = out.joined(separator: "\n\n")
+            draft = source.replacingCharacters(in: whole, with: joined)
+            selection = NSRange(location: field.start, length: 0)
+            formatEpoch += 1
+            message = "已將這句拆成獨立文字框 · ⌘Z 復原"
+            return
+        }
+
+        // Rewritten or fallback: split around the picked sentence cleanly.
+        let head = String(field.text[..<target.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let mid = String(field.text[target]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let tail = String(field.text[target.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !head.isEmpty || !tail.isEmpty {
+            var out: [String] = []
+            if !head.isEmpty { out.append(head) }
+            if !mid.isEmpty { out.append(mid) }
+            if !tail.isEmpty { out.append(tail) }
+            draft = source.replacingCharacters(in: whole, with: out.joined(separator: "\n\n"))
+            selection = NSRange(location: field.start, length: 0)
+            formatEpoch += 1
+            message = "已將這句拆成獨立文字框 · ⌘Z 復原"
+        } else {
+            noteToSlide(sentence, page: page, document: expected)
+        }
+    }
+
+    /// Split a paragraph right before or right after a specific sentence in the speaker notes.
+    package func splitAtSentence(_ field: SlideBlock, sentence: String, after: Bool, page: Int, document expected: UUID) {
+        guard canWrite, expected == document, field.length > 0, !field.only, !field.fixed,
+              let range = Range(NSRange(location: field.start, length: field.length), in: draft),
+              draft[range].utf8.elementsEqual(field.text.utf8),
+              let hit = Self.locateSentence(sentence, in: field.text) else { return }
+        let cut = after ? hit.upperBound : hit.lowerBound
+        let head = String(field.text[..<cut]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let tail = String(field.text[cut...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !head.isEmpty, !tail.isEmpty else { return }
+        let source = draft as NSString
+        let span = Self.trailing(field, in: source) ?? NSRange(location: field.end, length: 0)
+        let whole = NSRange(location: field.start, length: NSMaxRange(span) - field.start)
+        let suffix = field.notes ? Self.notesMark : ""
+        let joined = head + suffix + "\n\n" + tail + suffix
+        draft = source.replacingCharacters(in: whole, with: joined)
+        selection = NSRange(location: field.start + (head + suffix).utf16.count + 2, length: 0)
+        formatEpoch += 1
+        message = "已拆成兩段 · ⌘Z 復原"
+    }
+
+    /// Split the slide box being edited at the caret: `left` stays in this box, and `right`
+    /// becomes either a new text box below it or a speaker note.
+    package func splitSlideBox(_ field: SlideBlock, left: String, right: String, restToNotes: Bool, page: Int, document expected: UUID) {
+        let a = left.trimmingCharacters(in: .whitespacesAndNewlines)
+        let b = right.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard canWrite, expected == document, !a.isEmpty, !b.isEmpty, !field.fixed, field.role != "image", field.role != "table" else { return }
+        // Plain Word text shown as-is: split the real paper paragraph cleanly into two.
+        if Self.paperWords(field), field.length > 0, !field.bold,
+           let range = Range(NSRange(location: field.start, length: field.length), in: draft),
+           draft[range].utf8.elementsEqual(field.text.utf8) {
+            let source = draft as NSString
+            let span = Self.trailing(field, in: source) ?? NSRange(location: field.end, length: 0)
+            let whole = NSRange(location: field.start, length: NSMaxRange(span) - field.start)
+            let marks = source.substring(with: span)
+            let cleanMarks = marks.replacingOccurrences(of: Self.pointPart(marks), with: "")
+            let second: String
+            if restToNotes {
+                second = b + Self.notesMark
+            } else if field.placed {
+                let r = drawnRect(field)
+                let below = CGRect(x: r.minX, y: min(490, r.maxY + 14), width: r.width, height: max(40, r.height / 2))
+                let x = Int(below.minX.rounded()).clamped(0, 960 - Int(below.width.rounded()).clamped(8, 960))
+                let w = Int(below.width.rounded()).clamped(8, 960)
+                let h = Int(below.height.rounded()).clamped(8, 540)
+                let y = Int(below.minY.rounded()).clamped(0, 540 - h)
+                second = b + " <!-- can:\(x),\(y),\(w),\(h) -->"
+            } else {
+                second = b
+            }
+            let joined = a + cleanMarks + "\n\n" + second
+            draft = source.replacingCharacters(in: whole, with: joined)
+            selection = NSRange(location: field.start + (a + cleanMarks).utf16.count + 2, length: 0)
+            formatEpoch += 1
+            message = restToNotes ? "已將游標後文字移進講者備註 · ⌘Z 復原" : "已拆成兩個文字框 · ⌘Z 復原"
+            return
+        }
+        // Slide-only box, heading, or rewritten/condensed box: keep `a` in place and send `b` to a
+        // new slide box or presenter's note.
+        editSlide(field, value: a, page: page, document: expected)
+        if restToNotes {
+            addPrompt(page: page, text: b, document: expected)
+            message = "已將游標後文字移進講者備註 · ⌘Z 復原"
+        } else {
+            let r = drawnRect(field)
+            let spot = CGRect(x: r.minX, y: min(480, r.maxY + 14), width: min(max(r.width, 200), 856), height: 60)
+            addTextBox(page: page, text: b, at: spot, edit: false, document: expected)
+            message = "已拆成兩個文字框 · ⌘Z 復原"
+        }
+        formatEpoch += 1
     }
 
     /// Put the slide's own words into the paper, on request; the slide then follows Word again.

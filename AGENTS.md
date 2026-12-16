@@ -1,6 +1,6 @@
 # CAN CONTENT · Agent 入口
 
-這是接手 CAN CONTENT 的第一份文件：先讀這裡，再動手。2026-12-15 更新，對應 **0.3.51（build 54）**。
+這是接手 CAN CONTENT 的第一份文件：先讀這裡，再動手。2026-12-16 更新，對應 **0.3.52（build 55）**。
 
 CAN CONTENT 是寫論文的 macOS App：同一份文稿，左邊是 Word（分頁紙張），右邊是 Slides（由段落轉成的投影片），中間用 W────S 滑桿調整兩欄比例。一篇論文是一個 `.cantent` 套件（`content.md`、`assets/`、`history/`），預設放在 `~/Documents/CAN CONTENT/`。
 
@@ -11,7 +11,7 @@ CAN CONTENT 是寫論文的 macOS App：同一份文稿，左邊是 Word（分�
 - 分支名 M3.1 是歷史，功能進度早已超過；以版本號為準。每個發布都有本地標籤 `can-content-0.3.X`，可以退回。
 - 開始前先 `git status`，保留使用者和其他工作階段的改動。
 
-## 二、目前到哪一步（0.3.51）
+## 二、目前到哪一步（0.3.52）
 
 做好、已驗證的：
 
@@ -22,7 +22,8 @@ CAN CONTENT 是寫論文的 macOS App：同一份文稿，左邊是 Word（分�
 - **W────S 滑桿與全貌條**：拖動中看到真實頁面，每一步不超過一幀（120 Hz）；吸附可開關（「顯示 › 滑桿吸附」）。
 - **投影片欄是一張圖**（0.3.49–0.3.50）：分隔線移動時，投影片內容、講者備註、卡片間距都只等比例縮放，不重新換行、不移位。
 - **主題**：介面配色可自訂，只影響 App 外觀，不影響匯出。
-- **圖示**（0.3.51）：使用者給的雕塑圖，原圖縮成 1024 存在 `apps/desktop/Resources/ContentLogo.png`；打包時 `tools/content_icon.swift` 把它放進白色圓角方塊（macOS 圖示規格），產生各尺寸。換 logo 只要換這張圖（雕塑位置寫在腳本裡的 `sculpture`）。
+- **講者備註與段落拆分**（0.3.52）：濃縮段落的畫布句不再重複出現在備註裡（備註改顯示未上畫布的「其餘」句子）；英文分句支援縮寫與編號保護（如 `Figure 2.`、`e.g.`、`Dr.`、`et al.`）並改按視覺字重觸發濃縮；備註編輯允許空行拆段，每句可一鍵「拆成文字框」或右鍵前後拆段；畫布工具列與編輯框游標處支援按換行／按句拆成多個文字框或移進講者備註（`⌘↩`／`⌥⌘↩`）；修復 `NotesView` 提示框 `owner` 未持有強引用導致的閃退。
+- **圖示**（0.3.51–0.3.52）：使用者給的折紙雕塑圖，原圖縮成 1024 存在 `apps/desktop/Resources/ContentLogo.png`；打包時 `tools/content_icon.swift` 以寬軸比例放進白色圓角方塊（macOS 圖示規格），產生各尺寸。換 logo 只要換這張圖（雕塑位置寫在腳本裡的 `sculpture`）。
 
 尚未完成、已知的事：
 
@@ -85,7 +86,7 @@ CAN CONTENT 是寫論文的 macOS App：同一份文稿，左邊是 Word（分�
 | `cli` | `canword` 命令列，打包進 App 為 `canword-engine` |
 | `document-core`、`layout` | CAN WORD 時期的文件核心與分頁引擎 |
 
-改了 crate 要跑 `cargo test --workspace --locked`（0.3.50：136 通過）。
+改了 crate 要跑 `cargo test --workspace --locked`（0.3.52：137 通過）。
 
 ## 五、怎麼驗證
 

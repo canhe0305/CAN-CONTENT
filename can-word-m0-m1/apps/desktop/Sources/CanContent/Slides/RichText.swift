@@ -215,6 +215,8 @@ final class SlideTextView: NSTextView, SlideWordsEditor {
     var align: NSTextAlignment = .natural
     var scale: CGFloat = 1
     var changed: (() -> Void)?
+    /// Split this box at the caret: `(leftMarkdown, rightMarkdown, restToNotes)`.
+    var onSplit: ((String, String, Bool) -> Void)?
 
     /// The size of the words selected (or about to be typed), in slide points; nil when it is the
     /// paragraph's own.
@@ -271,11 +273,67 @@ final class SlideTextView: NSTextView, SlideWordsEditor {
     override func changeColor(_ sender: Any?) {}
     override func changeFont(_ sender: Any?) {}
     override func changeAttributes(_ sender: Any?) {}
+    /// Markdown before and after the caret, when both sides hold non-whitespace text.
+    private func splitParts() -> (String, String)? {
+        guard let storage = textStorage, storage.length > 0 else { return nil }
+        let at = selectedRange().location
+        guard at > 0, at < storage.length else { return nil }
+        var leftRuns: [SlideSpan] = []
+        var rightRuns: [SlideSpan] = []
+        let ns = storage.string as NSString
+        storage.enumerateAttribute(.slideMarks, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            let marks = value as? String ?? ""
+            let end = NSMaxRange(range)
+            if end <= at {
+                leftRuns.append(SlideSpan(text: ns.substring(with: range), marks: marks))
+            } else if range.location >= at {
+                rightRuns.append(SlideSpan(text: ns.substring(with: range), marks: marks))
+            } else {
+                let l = NSRange(location: range.location, length: at - range.location)
+                let r = NSRange(location: at, length: end - at)
+                leftRuns.append(SlideSpan(text: ns.substring(with: l), marks: marks))
+                rightRuns.append(SlideSpan(text: ns.substring(with: r), marks: marks))
+            }
+        }
+        let left = SlideSpan.markup(leftRuns).trimmingCharacters(in: .whitespacesAndNewlines)
+        let right = SlideSpan.markup(rightRuns).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !left.isEmpty, !right.isEmpty else { return nil }
+        return (left, right)
+    }
+
+    @objc private func splitIntoBox() {
+        guard let (left, right) = splitParts() else { return }
+        onSplit?(left, right, false)
+    }
+
+    @objc private func splitToNotes() {
+        guard let (left, right) = splitParts() else { return }
+        onSplit?(left, right, true)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if (event.keyCode == 36 || event.keyCode == 76), flags.contains(.command), !hasMarkedText(), let (left, right) = splitParts() {
+            onSplit?(left, right, flags.contains(.option))
+            return
+        }
+        super.keyDown(with: event)
+    }
+
     override func menu(for event: NSEvent) -> NSMenu? {
         guard let menu = super.menu(for: event) else { return nil }
         let panels: Set<Selector> = [#selector(NSFontManager.orderFrontFontPanel(_:)), #selector(NSApplication.orderFrontColorPanel(_:))]
         for item in menu.items.reversed() {
             if let sub = item.submenu, sub.items.contains(where: { $0.action.map(panels.contains) == true }) { menu.removeItem(item) }
+        }
+        if onSplit != nil, splitParts() != nil {
+            let toBox = NSMenuItem(title: "在此處拆成另一個文字框（⌘↩）", action: #selector(splitIntoBox), keyEquivalent: "")
+            toBox.target = self
+            let toNotes = NSMenuItem(title: "將游標後移進講者備註（⌥⌘↩）", action: #selector(splitToNotes), keyEquivalent: "")
+            toNotes.target = self
+            menu.insertItem(NSMenuItem.separator(), at: 0)
+            menu.insertItem(toNotes, at: 0)
+            menu.insertItem(toBox, at: 0)
         }
         return menu
     }
@@ -292,6 +350,7 @@ struct SlideEditor: NSViewRepresentable {
     /// The box's text as Markdown, and as plain words.
     let save: (String, String) -> Void
     let done: () -> Void
+    var split: ((String, String, Bool) -> Void)? = nil
 
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: SlideEditor
@@ -328,6 +387,7 @@ struct SlideEditor: NSViewRepresentable {
         view.textContainer?.widthTracksTextView = true
         view.isVerticallyResizable = true
         view.delegate = context.coordinator
+        view.onSplit = split
         configure(view)
         let text = NSMutableAttributedString()
         let runs = spans.isEmpty ? [SlideSpan(text: "")] : spans
@@ -345,6 +405,7 @@ struct SlideEditor: NSViewRepresentable {
 
     func updateNSView(_ view: SlideTextView, context: Context) {
         context.coordinator.parent = self
+        view.onSplit = split
         // Alignment changed from the toolbar while editing.
         let next = slideAlignment(align)
         if view.align != next, let storage = view.textStorage {

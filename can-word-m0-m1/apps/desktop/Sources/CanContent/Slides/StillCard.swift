@@ -259,14 +259,16 @@ extension NoteLine {
         var lines: [NoteLine] = []
         for b in model.slides.fields(page).filter(\.condensed) {
             let text = b.full.map(\.text).joined()
-            lines.append(NoteLine(tag: "全文", text: text, sentences: SlideCard.sentences(text), line: b.line, help: "編輯這段（改的是論文原文）"))
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+            let tag = b.rewritten ? "原文" : "其餘"
+            lines.append(NoteLine(tag: tag, text: text, sentences: DemoWorkspace.splitSentences(text), line: b.line, help: "編輯這段（改的是論文原文，空行可拆段）"))
         }
         for b in model.slides.notes(page) {
             if b.only {
                 lines.append(NoteLine(tag: "提示", text: b.text, sentences: nil, line: b.line, help: "編輯提示"))
             } else {
                 let text = b.runs.map(\.text).joined()
-                lines.append(NoteLine(tag: "只在 Word", text: text, sentences: SlideCard.sentences(text), line: b.line, help: "編輯這段（改的是論文原文）"))
+                lines.append(NoteLine(tag: "只在 Word", text: text, sentences: DemoWorkspace.splitSentences(text), line: b.line, help: "編輯這段（改的是論文原文，空行可拆段）"))
             }
         }
         return lines

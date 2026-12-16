@@ -44,8 +44,10 @@ struct NotesArea: NSViewRepresentable {
 final class NotesView: Baked {
     struct Actions {
         var put: (String) -> Void = { _ in }
+        var putFromLine: ((Int, String) -> Void)? = nil
         var edit: (Int) -> Void = { _ in }
         var menu: (Int) -> [(String, () -> Void)] = { _ in [] }
+        var sentenceMenu: (Int, String) -> [(String, () -> Void)] = { _, _ in [] }
         var addPrompt: () -> Void = {}
     }
     var actions = Actions()
@@ -145,7 +147,7 @@ final class NotesView: Baked {
         NSAttributedString(string: "講者備註", attributes: [.font: Self.mono(10, .medium), .kern: 0.6, .foregroundColor: palette.mutedNS])
     }
     private var link: NSAttributedString {
-        NSAttributedString(string: "+ 放上投影片", attributes: [.font: Self.mono(10, .medium), .foregroundColor: palette.accentNS])
+        NSAttributedString(string: "拆成文字框", attributes: [.font: Self.mono(10, .medium), .foregroundColor: palette.accentNS])
     }
     private var promptWords: NSAttributedString {
         NSAttributedString(string: "+ 講者提示", attributes: [.font: Self.mono(10.5, .regular), .foregroundColor: palette.mutedNS])
@@ -341,22 +343,34 @@ final class NotesView: Baked {
         didSet { if hovered?.0 != oldValue?.0 || hovered?.1 != oldValue?.1 { needsDisplay = true } }
     }
     private var tracking: NSTrackingArea?
+    /// Owned by `self` via `NSViewToolTipOwner`: AppKit does not retain tooltip owners.
+    private var tips: [NSView.ToolTipTag: String] = [:]
+
+    @objc func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData: UnsafeMutableRawPointer?) -> String {
+        tips[tag] ?? ""
+    }
+
+    private func addTip(_ rect: CGRect, _ text: String) {
+        guard !text.isEmpty else { return }
+        tips[addToolTip(rect, owner: self, userData: nil)] = text
+    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let tracking { removeTrackingArea(tracking) }
         tracking = nil
         removeAllToolTips()
+        tips = [:]
         guard interactive else { return }
         let area = NSTrackingArea(rect: bounds, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
         addTrackingArea(area)
         tracking = area
         let l = current()
         for (k, p) in l.lines.enumerated() where lines.indices.contains(k) {
-            addToolTip(shown(p.pencil), owner: lines[k].help as NSString, userData: nil)
-            for r in p.rows { addToolTip(shown(r.link), owner: "把這句做成投影片上的文字框（論文不變）" as NSString, userData: nil) }
+            addTip(shown(p.pencil), lines[k].help)
+            for r in p.rows { addTip(shown(r.link), "把這句從這段拆出來成為獨立文字框（右鍵有更多拆分選項）") }
         }
-        if let r = l.prompt { addToolTip(shown(r), owner: "寫一句只給自己看的提示，匯出時放進 PowerPoint／Keynote 的講者備註" as NSString, userData: nil) }
+        if let r = l.prompt { addTip(shown(r), "寫一句只給自己看的提示，匯出時放進 PowerPoint／Keynote 的講者備註") }
     }
 
     private func sentence(at point: NSPoint) -> (Int, Int)? {
@@ -385,7 +399,10 @@ final class NotesView: Baked {
             }
             if let sentences = line.sentences {
                 for (j, r) in p.rows.enumerated() where r.link.insetBy(dx: -4, dy: -2).contains(at) && sentences.indices.contains(j) {
-                    if canWrite { actions.put(sentences[j]) }
+                    if canWrite {
+                        if let putFromLine = actions.putFromLine { putFromLine(line.line, sentences[j]) }
+                        else { actions.put(sentences[j]) }
+                    }
                     return
                 }
             }
@@ -394,6 +411,25 @@ final class NotesView: Baked {
                 return
             }
         }
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        let at = laidOut(event)
+        let l = current()
+        for (k, p) in l.lines.enumerated() where lines.indices.contains(k) {
+            let line = lines[k]
+            if let sentences = line.sentences {
+                for (j, r) in p.rows.enumerated() where r.row.contains(at) && sentences.indices.contains(j) {
+                    let items = actions.sentenceMenu(line.line, sentences[j])
+                    if !items.isEmpty { NoteMenu.show(items); return }
+                }
+            }
+            if p.whole.contains(at) {
+                let items = actions.menu(line.line)
+                if !items.isEmpty { NoteMenu.show(items); return }
+            }
+        }
+        super.rightMouseDown(with: event)
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }

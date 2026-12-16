@@ -182,20 +182,61 @@ struct SlideCard: View {
         let condensedLines = Set(condensed.map(\.line))
         var actions = NotesView.Actions()
         actions.put = { sentence in model.noteToSlide(sentence, page: page, document: document) }
+        actions.putFromLine = { line, sentence in
+            if let b = blocks[line] {
+                model.splitSentenceToSlide(b, sentence: sentence, page: page, document: document)
+            } else {
+                model.noteToSlide(sentence, page: page, document: document)
+            }
+        }
         actions.edit = { line in noteEditing = line }
         actions.addPrompt = { addingPrompt = true }
         actions.menu = { line in
             guard let b = blocks[line] else { return [] }
-            if condensedLines.contains(line) {
-                return [("投影片顯示全文", { model.setPoint(b, .full, document: document) }), ("在 Word 中選取", { select(b) })]
-            }
-            if b.only {
-                return [("刪除提示", { model.pick(page: page, line: b.line, extend: false); model.deleteObject() })]
-            }
-            return [("整段放回投影片", { model.keepInWord(b, false, document: document) }), ("在 Word 中選取", { select(b) })]
+            return noteMenuItems(for: b, isCondensed: condensedLines.contains(line))
+        }
+        actions.sentenceMenu = { line, sentence in
+            guard let b = blocks[line] else { return [] }
+            return [
+                ("把這句拆成獨立文字框", { model.splitSentenceToSlide(b, sentence: sentence, page: page, document: document) }),
+                ("在這句前面拆成兩段", { model.splitAtSentence(b, sentence: sentence, after: false, page: page, document: document) }),
+                ("在這句後面拆成兩段", { model.splitAtSentence(b, sentence: sentence, after: true, page: page, document: document) }),
+                ("編輯這段（改的是論文原文）", { noteEditing = b.line }),
+            ]
         }
         return NotesArea(lines: lines, prompt: model.canWrite && document == model.document,
                          canWrite: model.canWrite, canEdit: model.canEdit, actions: actions)
+    }
+
+    private func noteMenuItems(for b: SlideBlock, isCondensed: Bool) -> [(String, () -> Void)] {
+        if b.only {
+            return [("刪除提示", { model.pick(page: page, line: b.line, extend: false); model.deleteObject() })]
+        }
+        var items: [(String, () -> Void)] = []
+        if isCondensed {
+            items.append(("投影片顯示全文", { model.setPoint(b, .full, document: document) }))
+            if !b.rewritten {
+                items.append(("這句留畫布，其餘進備註", { model.splitParagraph(b, mode: .restToNotes, page: page, document: document) }))
+            }
+            if b.text.contains("\n") {
+                items.append(("按換行拆成多個文字框", { model.splitParagraph(b, mode: .lines, page: page, document: document) }))
+            }
+            if DemoWorkspace.splitSentences(b.text).count >= 2 {
+                items.append(("按句子拆成多個文字框", { model.splitParagraph(b, mode: .sentences, page: page, document: document) }))
+            }
+            items.append(("整段移到講者備註（只在 Word）", { model.keepInWord(b, true, document: document) }))
+            items.append(("在 Word 中選取", { select(b) }))
+            return items
+        }
+        items.append(("整段放回投影片", { model.keepInWord(b, false, document: document) }))
+        if b.text.contains("\n") {
+            items.append(("按換行拆成多段", { model.splitParagraph(b, mode: .lines, page: page, document: document) }))
+        }
+        if DemoWorkspace.splitSentences(b.text).count >= 2 {
+            items.append(("按句子拆成多段", { model.splitParagraph(b, mode: .sentences, page: page, document: document) }))
+        }
+        items.append(("在 Word 中選取", { select(b) }))
+        return items
     }
 
     /// The buttons for the picked objects, just above the slide (never over its content), lined up
@@ -221,21 +262,16 @@ struct SlideCard: View {
                 Text("講者備註").font(mono(10, .medium)).tracking(0.6).foregroundStyle(muted)
             }
             ForEach(condensed) { b in
-                noteRow(b.full.map(\.text).joined(), tag: "全文", block: b, menu: [
-                    ("投影片顯示全文", { model.setPoint(b, .full, document: document) }),
-                    ("在 Word 中選取", { select(b) }),
-                ])
+                let rest = b.full.map(\.text).joined()
+                if !rest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || noteEditing == b.line {
+                    noteRow(rest, tag: b.rewritten ? "原文" : "其餘", block: b, menu: noteMenuItems(for: b, isCondensed: true))
+                }
             }
             ForEach(notes) { b in
                 if b.only {
-                    noteRow(b.text, tag: "提示", block: b, menu: [
-                        ("刪除提示", { model.pick(page: page, line: b.line, extend: false); model.deleteObject() }),
-                    ])
+                    noteRow(b.text, tag: "提示", block: b, menu: noteMenuItems(for: b, isCondensed: false))
                 } else {
-                    noteRow(b.runs.map(\.text).joined(), tag: "只在 Word", block: b, menu: [
-                        ("整段放回投影片", { model.keepInWord(b, false, document: document) }),
-                        ("在 Word 中選取", { select(b) }),
-                    ])
+                    noteRow(b.runs.map(\.text).joined(), tag: "只在 Word", block: b, menu: noteMenuItems(for: b, isCondensed: false))
                 }
             }
             if addingPrompt {
@@ -258,20 +294,9 @@ struct SlideCard: View {
         .background(paper.opacity(empty ? 0.6 : 0.92))
     }
 
-    /// Sentences of a paragraph, ending at 。！？!?；.
+    /// Sentences of a paragraph (shared Chinese & English splitter with abbreviation protection).
     static func sentences(_ text: String) -> [String] {
-        var out: [String] = [], current = ""
-        for c in text {
-            current.append(c)
-            if "。！？!?；".contains(c) {
-                let t = current.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !t.isEmpty { out.append(t) }
-                current = ""
-            }
-        }
-        let t = current.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !t.isEmpty { out.append(t) }
-        return out
+        DemoWorkspace.splitSentences(text)
     }
 
     private func addPrompt() {
@@ -307,7 +332,7 @@ struct SlideCard: View {
                         .overlay(Rectangle().stroke(signal.opacity(0.6)))
                         .onExitCommand { noteEditing = nil }
                     HStack {
-                        Text(block.only ? "只在講者備註" : "改的是論文原文；投影片跟著更新")
+                        Text(block.only ? "只在講者備註" : "改的是論文原文；按兩次 Return 可拆成獨立段落")
                             .font(.system(size: 10)).foregroundStyle(muted)
                         Spacer()
                         Button("完成") { noteEditing = nil }.controlSize(.small)
@@ -317,11 +342,16 @@ struct SlideCard: View {
                 Text(text).font(.system(size: 12)).foregroundStyle(ink.opacity(0.75))
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
-                // A sentence at a time: point at one and put it on the slide.
+                // A sentence at a time: point at one to split it onto the slide without duplication.
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(Array(Self.sentences(text).enumerated()), id: \.offset) { _, sentence in
                         SentenceRow(text: sentence, enabled: model.canWrite) {
-                            model.noteToSlide(sentence, page: page, document: document)
+                            model.splitSentenceToSlide(block, sentence: sentence, page: page, document: document)
+                        }
+                        .contextMenu {
+                            Button("把這句拆成獨立文字框") { model.splitSentenceToSlide(block, sentence: sentence, page: page, document: document) }
+                            Button("在這句前面拆成兩段") { model.splitAtSentence(block, sentence: sentence, after: false, page: page, document: document) }
+                            Button("在這句後面拆成兩段") { model.splitAtSentence(block, sentence: sentence, after: true, page: page, document: document) }
                         }
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
@@ -598,7 +628,11 @@ struct SlideCard: View {
                 // new line; Esc or a click elsewhere ends the edit. Only the slide changes.
                 SlideEditor(spans: b.runs, size: size, heading: b.bold, look: look, align: b.align, scale: scale, save: { value, plain in
                     model.editSlide(model.slides.fields(page).first(where: { $0.line == b.line }) ?? b, value: value, plain: plain, page: page, document: document)
-                }, done: { if editing == b.line { editing = nil } })
+                }, done: { if editing == b.line { editing = nil } }, split: { left, right, toNotes in
+                    let live = model.slides.fields(page).first(where: { $0.line == b.line }) ?? b
+                    editing = nil
+                    model.splitSlideBox(live, left: left, right: right, restToNotes: toNotes, page: page, document: document)
+                })
                 .accessibilityLabel("第 \(page + 1) 頁，\(b.heading ? "標題" : "正文")，只改投影片")
             } else {
                 // Shown as the slide formats it; double-click to edit.
@@ -654,6 +688,25 @@ struct ObjectBar: View {
                     }
                 }
                 if !b.only && !b.bold && b.role != "image" && b.role != "table" && !b.fixed {
+                    let hasLines = b.text.contains("\n")
+                    let multiSentence = DemoWorkspace.splitSentences(b.text).count >= 2
+                    let canRestToNotes = b.condensed && !b.rewritten
+                    if b.role == "body" && (hasLines || multiSentence || canRestToNotes) {
+                        divider
+                        Menu {
+                            if hasLines {
+                                Button("按換行拆成多個文字框") { model.splitParagraph(b, mode: .lines, page: page, document: document) }
+                            }
+                            if multiSentence {
+                                Button("按句子拆成多個文字框") { model.splitParagraph(b, mode: .sentences, page: page, document: document) }
+                            }
+                            if canRestToNotes {
+                                Button("這句留畫布，其餘進備註") { model.splitParagraph(b, mode: .restToNotes, page: page, document: document) }
+                            }
+                        } label: { Text("拆分").font(.system(size: 12, weight: .medium)) }
+                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tint(ink).padding(.horizontal, 4)
+                        .help("把這段拆成多個獨立文字框，或把未上畫布的部分移進講者備註（雙擊編輯時按 ⌘↩ 也可在游標處拆分）")
+                    }
                     divider
                     item("只留在 Word", "text.bubble") { model.keepInWord(b, true, document: document) }
                 }
@@ -779,11 +832,11 @@ private struct SentenceRow: View {
             Text(text).font(.system(size: 12)).foregroundStyle(ink.opacity(0.75))
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button(action: add) {
-                Text("+ 放上投影片").font(mono(10, .medium))
+                Text("拆成文字框").font(mono(10, .medium))
             }
             .buttonStyle(.plain).foregroundStyle(green)
             .opacity(hovering && enabled ? 1 : 0).disabled(!enabled)
-            .help("把這句做成投影片上的文字框（論文不變）")
+            .help("把這句從這段拆出來成為獨立文字框（右鍵有更多拆分選項）")
         }
         .padding(.horizontal, 4).padding(.vertical, 1)
         .background(RoundedRectangle(cornerRadius: 4).fill(hovering ? green.opacity(0.07) : .clear))
@@ -938,6 +991,24 @@ private struct FreeObject<Content: View>: View {
                         }
                     }
                     if !block.bold && !block.only {
+                        if block.role == "body" {
+                            let hasLines = block.text.contains("\n")
+                            let multiSentence = DemoWorkspace.splitSentences(block.text).count >= 2
+                            let canRestToNotes = block.condensed && !block.rewritten
+                            if hasLines || multiSentence || canRestToNotes {
+                                Menu("拆分段落") {
+                                    if hasLines {
+                                        Button("按換行拆成多個文字框") { model.splitParagraph(block, mode: .lines, page: page, document: document) }
+                                    }
+                                    if multiSentence {
+                                        Button("按句子拆成多個文字框") { model.splitParagraph(block, mode: .sentences, page: page, document: document) }
+                                    }
+                                    if canRestToNotes {
+                                        Button("這句留畫布，其餘進備註") { model.splitParagraph(block, mode: .restToNotes, page: page, document: document) }
+                                    }
+                                }.disabled(!real)
+                            }
+                        }
                         Button("只留在 Word（移到講者備註）") { model.keepInWord(block, true, document: document) }
                             .disabled(!real)
                     }

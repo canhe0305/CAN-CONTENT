@@ -256,6 +256,128 @@ pub fn point(line: &str) -> (&str, Option<Choice<'_>>) {
     (&line[..at], Some(choice))
 }
 
+/// Whether a `.` at `chars[dot]` ends an abbreviation or caption/section number (like `Figure 2.`,
+/// `e.g.`, `Dr.`, `et al.`) rather than a sentence.
+fn is_non_terminal_dot(chars: &[char], from: usize, dot: usize) -> bool {
+    // Only protect dots followed by whitespace (a dot at the very end of the paragraph ends it).
+    if chars.get(dot + 1).is_none_or(|n| !n.is_whitespace()) {
+        return false;
+    }
+    let mut tok_start = dot;
+    while tok_start > from && !chars[tok_start - 1].is_whitespace() {
+        tok_start -= 1;
+    }
+    let raw: String = chars[tok_start..dot].iter().collect();
+    let word = raw.trim_start_matches(['(', '[', '"', '\'', '“', '‘', '「', '（']);
+    if word.is_empty() {
+        return false;
+    }
+    // Chained abbreviations such as `e.g.`, `i.e.`, `Ph.D.`, `U.S.`.
+    if word.contains('.') && word.chars().any(|c| c.is_ascii_alphabetic()) {
+        return true;
+    }
+    // Single-letter initials (`J. Smith`, `A. Turing`).
+    if word.chars().count() == 1 && word.chars().all(|c| c.is_ascii_alphabetic()) {
+        return true;
+    }
+    let lower = word.to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        "fig"
+            | "figs"
+            | "tab"
+            | "tabs"
+            | "no"
+            | "nos"
+            | "vol"
+            | "vols"
+            | "ch"
+            | "sec"
+            | "p"
+            | "pp"
+            | "ed"
+            | "eds"
+            | "al"
+            | "etc"
+            | "vs"
+            | "dr"
+            | "mr"
+            | "mrs"
+            | "ms"
+            | "prof"
+            | "jr"
+            | "sr"
+            | "st"
+            | "inc"
+            | "ltd"
+            | "co"
+            | "jan"
+            | "feb"
+            | "mar"
+            | "apr"
+            | "jun"
+            | "jul"
+            | "aug"
+            | "sep"
+            | "sept"
+            | "oct"
+            | "nov"
+            | "dec"
+            | "cf"
+            | "approx"
+            | "est"
+            | "dept"
+            | "univ"
+    ) {
+        return true;
+    }
+    // Leading item/caption numbers such as `Figure 2. ...`, `Table 1. ...`, `Section 3. ...`, `1. ...`,
+    // without catching years at the end of a sentence like `... published in 2023. Next ...`.
+    let is_num = word.chars().all(|c| c.is_ascii_digit() || c == '.')
+        && word.chars().any(|c| c.is_ascii_digit());
+    let is_roman = !word.is_empty()
+        && word.len() <= 5
+        && word
+            .chars()
+            .all(|c| matches!(c, 'I' | 'V' | 'X' | 'L' | 'C'));
+    if is_num || is_roman {
+        let lead: String = chars[from..tok_start].iter().collect();
+        let lead = lead.trim();
+        if lead.is_empty() {
+            return true;
+        }
+        let lead_lower = lead.trim_end_matches('.').to_ascii_lowercase();
+        if matches!(
+            lead_lower.as_str(),
+            "figure"
+                | "fig"
+                | "table"
+                | "tab"
+                | "section"
+                | "sec"
+                | "chapter"
+                | "ch"
+                | "part"
+                | "step"
+                | "no"
+                | "appendix"
+                | "exhibit"
+                | "plate"
+                | "diagram"
+                | "chart"
+                | "box"
+                | "case"
+                | "item"
+                | "圖"
+                | "图"
+                | "表"
+        ) {
+            return true;
+        }
+    }
+    false
+}
+
 /// Where sentences end in a text, as character offsets.
 fn sentences(text: &str) -> Vec<(usize, usize)> {
     let chars: Vec<char> = text.chars().collect();
@@ -266,7 +388,10 @@ fn sentences(text: &str) -> Vec<(usize, usize)> {
         let c = chars[i];
         let end = match c {
             '。' | '！' | '？' | '!' | '?' | '；' => true,
-            '.' => chars.get(i + 1).is_none_or(|n| n.is_whitespace()),
+            '.' => {
+                chars.get(i + 1).is_none_or(|n| n.is_whitespace())
+                    && !is_non_terminal_dot(&chars, from, i)
+            }
             '\n' => true,
             _ => false,
         };
@@ -288,6 +413,46 @@ fn sentences(text: &str) -> Vec<(usize, usize)> {
     }
     // Footnote numbers and other short pieces are not sentences of their own.
     out.retain(|&(a, b)| chars[a..b].iter().filter(|c| !c.is_whitespace()).count() > 3);
+    out
+}
+
+/// Collect the sentences not shown on the slide, in order, preserving paragraph breaks and spaces
+/// between English sentences so speaker notes never repeat the sentence already on the canvas.
+fn rest_sentences(spans: &[Span], joined: &str, found: &[(usize, usize)], shown: usize) -> Vec<Span> {
+    let chars: Vec<char> = joined.chars().collect();
+    let mut out = Vec::new();
+    let mut prev_end: Option<usize> = None;
+    for (idx, &(a, b)) in found.iter().enumerate() {
+        if idx == shown {
+            continue;
+        }
+        let piece = slice(spans, a, b);
+        if piece.is_empty() {
+            continue;
+        }
+        if let Some(pe) = prev_end {
+            let between = &chars[pe.min(chars.len())..a.min(chars.len())];
+            if between.contains(&'\n') {
+                push_span(&mut out, Span::plain("\n"));
+            } else {
+                let last_ascii = out
+                    .last()
+                    .and_then(|s| s.text.chars().last())
+                    .is_some_and(|c| c.is_ascii());
+                let next_ascii = piece
+                    .first()
+                    .and_then(|s| s.text.chars().next())
+                    .is_some_and(|c| c.is_ascii());
+                if last_ascii || next_ascii {
+                    push_span(&mut out, Span::plain(" "));
+                }
+            }
+        }
+        for s in piece {
+            push_span(&mut out, s);
+        }
+        prev_end = Some(b);
+    }
     out
 }
 
@@ -897,12 +1062,14 @@ pub struct Block<'a> {
 
 impl Block<'_> {
     /// Show one sentence of a long paragraph, or the slide's own words for any text, and keep the
-    /// Word text in `full` (the speaker notes; not for headings).
+    /// remaining unshown sentences (or the whole original text when rewritten) in `full` for the
+    /// speaker notes (not for headings).
     fn condense(&mut self, choice: Option<Choice<'_>>) {
         let body = self.role == "body";
         let joined: String = self.spans.iter().map(|s| s.text.as_str()).collect();
         let found = if body { sentences(&joined) } else { Vec::new() };
-        let long = body && joined.chars().count() >= LONG && found.len() >= 2;
+        // Visual weight threshold: 80 CJK characters (880) or ~147 ASCII characters (~25 words).
+        let long = body && weigh(&joined) >= (LONG as i64) * 11 && found.len() >= 2;
         let at = |index| Point {
             index,
             count: found.len(),
@@ -910,9 +1077,10 @@ impl Block<'_> {
             off: false,
             stale: false,
         };
-        let (shown, point) = match choice {
+        let (shown, picked, point) = match choice {
             Some(Choice::Own(own, hash)) => (
                 slide_spans(own),
+                None,
                 Point {
                     own: true,
                     stale: hash.is_some_and(|h| h != text_hash(self.text)),
@@ -925,17 +1093,21 @@ impl Block<'_> {
             }
             Some(Choice::Sentence(k)) if found.len() >= 2 => {
                 let k = k % found.len();
-                (slice(&self.spans, found[k].0, found[k].1), at(k))
+                (slice(&self.spans, found[k].0, found[k].1), Some(k), at(k))
             }
-            _ if long => (slice(&self.spans, found[0].0, found[0].1), at(0)),
+            _ if long => (slice(&self.spans, found[0].0, found[0].1), Some(0), at(0)),
             _ => return,
         };
         if shown.is_empty() {
             return;
         }
-        let word = std::mem::replace(&mut self.spans, shown);
+        let notes = match picked {
+            Some(k) => rest_sentences(&self.spans, &joined, &found, k),
+            None => self.spans.clone(),
+        };
+        self.spans = shown;
         if !self.role.starts_with('h') {
-            self.full = word;
+            self.full = notes;
         }
         self.measure();
         self.point = Some(point);
@@ -1682,12 +1854,13 @@ mod tests {
                 stale: false
             })
         );
+        // Speaker notes keep only the sentences not already shown on the slide (no duplication).
         assert_eq!(
             body.full
                 .iter()
                 .map(|s| s.text.as_str())
                 .collect::<String>(),
-            long
+            "第二句提出本文的主要論點與方法。第三句補充細節與限制，讓論證更完整也更清楚，並說明後續章節如何逐步展開這些問題與材料，最後回到結論。"
         );
         // The block still names the whole paragraph in the draft.
         assert_eq!(body.text, long);
@@ -1706,18 +1879,19 @@ mod tests {
             let p = plan(&md);
             let b = &p.pages[0][0];
             let shown: String = b.spans.iter().map(|s| s.text.as_str()).collect();
-            (
-                shown,
-                b.point.clone().unwrap(),
-                b.full.is_empty(),
-                b.text == long,
-            )
+            let rest: String = b.full.iter().map(|s| s.text.as_str()).collect();
+            (shown, rest, b.point.clone().unwrap(), b.text == long)
         };
-        assert_eq!(pick("=1").0, "第二句提出本文的主要論點與方法。");
+        let s1 = pick("=1");
+        assert_eq!(s1.0, "第二句提出本文的主要論點與方法。");
+        assert!(!s1.1.contains("第二句") && s1.1.contains("第一句") && s1.1.contains("第三句"));
         let full = pick("=full");
-        assert!(full.2 && full.1.off);
+        assert!(full.1.is_empty() && full.2.off);
         let own = pick(":自己的話");
-        assert_eq!((own.0.as_str(), own.1.own, own.3), ("自己的話", true, true));
+        assert_eq!(
+            (own.0.as_str(), own.1.as_str(), own.2.own, own.3),
+            ("自己的話", long, true, true)
+        );
         // Short paragraphs stay whole.
         assert!(plan("短句一。短句二。\n").pages[0][0].point.is_none());
         // A placed paragraph keeps its choice before the position.
@@ -1731,6 +1905,38 @@ mod tests {
             (10, 2)
         );
     }
+    #[test]
+    fn english_abbreviations_and_weight_threshold() {
+        // Caption numbers like `Figure 2.` must not split into a stub sentence.
+        let caption = "Figure 2. CAN CONTENT, an experimental software project investigating the relationship between digital content and its forms of presentation (2026).";
+        let md1 = format!("# Visual\n\n{caption}\n");
+        let p = plan(&md1);
+        let b = &p.pages[0][1];
+        assert!(b.point.is_none());
+        assert_eq!(
+            b.spans.iter().map(|s| s.text.as_str()).collect::<String>(),
+            caption
+        );
+        // Short English (~105 chars, 2 sentences) stays whole instead of triggering a CJK-sized threshold.
+        let short_en = "First sentence introduces the topic clearly. Second sentence adds a brief follow-up note.";
+        let md2 = format!("# T\n\n{short_en}\n");
+        assert!(plan(&md2).pages[0][1].point.is_none());
+        // Long English condenses cleanly, respects abbreviations (e.g., Dr., 2023.), and never repeats the canvas sentence in notes.
+        let long_en = "My early research, e.g. on sound-based virtual jewellery with Dr. Smith, was published in 2023. Studying Art and Science broadened this inquiry from objects to technical systems. Their investigations examine how computational infrastructures shape visibility.";
+        let md3 = format!("# T\n\n{long_en}\n");
+        let p = plan(&md3);
+        let b = &p.pages[0][1];
+        let shown: String = b.spans.iter().map(|s| s.text.as_str()).collect();
+        let rest: String = b.full.iter().map(|s| s.text.as_str()).collect();
+        assert_eq!(
+            shown,
+            "My early research, e.g. on sound-based virtual jewellery with Dr. Smith, was published in 2023."
+        );
+        assert!(!rest.contains("published in 2023"));
+        assert!(rest.contains("Studying Art and Science"));
+        assert!(rest.contains("computational infrastructures"));
+    }
+
     #[test]
     fn slide_words_never_change_the_paper() {
         let h = text_hash("原文標題");

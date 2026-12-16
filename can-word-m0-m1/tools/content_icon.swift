@@ -18,8 +18,8 @@ guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: logoPath) as 
     throw CocoaError(.fileReadNoSuchFile, userInfo: [NSFilePathErrorKey: logoPath])
 }
 // Where the sculpture is in the logo, as fractions of its width and height (top-left origin),
-// measured on the picture: it is set in the middle of the square at `fill` of its height.
-let sculpture = CGRect(x: 380.0 / 2048, y: 296.0 / 2048, width: 1276.0 / 2048, height: 1472.0 / 2048)
+// measured on the 1024 studio shot. A wide sheet uses the narrower axis so the ends stay in frame.
+let sculpture = CGRect(x: 66.0 / 1024, y: 290.0 / 1024, width: 876.0 / 1024, height: 400.0 / 1024)
 let fill: CGFloat = 0.80
 
 func paint(size: Int) -> CGImage {
@@ -46,7 +46,7 @@ func paint(size: Int) -> CGImage {
     context.saveGState()
     context.addPath(shape)
     context.clip()
-    let side = square.height * fill / sculpture.height
+    let side = min(square.width * fill / sculpture.width, square.height * fill / sculpture.height)
     let centre = CGPoint(x: sculpture.midX, y: sculpture.midY)
     // CoreGraphics counts up from the bottom; the picture's fractions count down from the top.
     let drawn = CGRect(x: square.midX - centre.x * side, y: square.midY - (1 - centre.y) * side, width: side, height: side)

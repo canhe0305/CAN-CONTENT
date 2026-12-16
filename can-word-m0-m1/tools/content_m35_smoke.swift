@@ -355,7 +355,7 @@ struct SlidesSmoke {
         let longText = "第一句說明研究問題的背景與重要性。第二句提出本文的主要論點與方法，並交代材料來源。第三句補充細節與限制，讓論證更完整也更清楚，最後回到結論與後續章節的安排，並列出可以繼續研究的方向。"
         step { model.draft = "# 題\n\n\(longText)\n" }
         var cpara = model.slidePlan.pages[0].first(where:{ $0.role == "body" })!
-        try check(cpara.condensed && cpara.runs.map(\.text).joined() == "第一句說明研究問題的背景與重要性。" && cpara.full.map(\.text).joined() == longText,"long paragraph condensed")
+        try check(cpara.condensed && cpara.runs.map(\.text).joined() == "第一句說明研究問題的背景與重要性。" && !cpara.full.map(\.text).joined().contains("第一句") && cpara.full.map(\.text).joined().contains("第二句"),"long paragraph condensed without duplicating canvas sentence in notes")
         step { model.setPoint(cpara, .sentence(1), document: model.document) }
         cpara = model.slidePlan.pages[0].first(where:{ $0.role == "body" })!
         try check(cpara.runs.map(\.text).joined().hasPrefix("第二句") && model.draft.contains(longText + " <!-- can:point=1 -->"),"another sentence")
@@ -402,6 +402,36 @@ struct SlidesSmoke {
         try check(model.slideWords(model.slidePlan.notes(0)[0]) == "提示 ","a space in a prompt stays")
         step { model.editPaper(typed, value: "論文改了。", document: model.document) }
         try check(model.draft.contains("論文改了。 <!-- can:point~") && model.slidePlan.pages[0][1].point?.stale == true,"notes edit the paper")
+        // Speaker-notes splitting, deduplication, English sentences, and caret box split.
+        let enCaption = "Figure 2. CAN CONTENT, an experimental software project investigating digital content (2026)."
+        let enLong = "My early research, e.g. with Dr. Smith, was published in 2023. Studying Art and Science broadened this inquiry into technical systems.\nThe first concerns software and knowledge organisation across documents and slides."
+        step { model.draft = "# Visual\n\n\(enLong)\n\n\(enCaption)\n" }
+        let capBlock = model.slidePlan.pages[0].first(where: { $0.text == enCaption })!
+        try check(!capBlock.condensed && capBlock.runs.map(\.text).joined() == enCaption, "Figure 2. caption is not truncated")
+        let enBlock = model.slidePlan.pages[0].first(where: { $0.text == enLong })!
+        let enShown = enBlock.runs.map(\.text).joined()
+        let enRest = enBlock.full.map(\.text).joined()
+        try check(enBlock.condensed && enShown.hasSuffix("published in 2023.") && !enRest.contains("published in 2023") && DemoWorkspace.splitSentences(enRest).count == 2, "English sentences split cleanly with no canvas/notes duplication")
+        // Promote one sentence from condensed notes onto the slide: zero duplication, order preserved.
+        step { model.splitSentenceToSlide(enBlock, sentence: "The first concerns software and knowledge organisation across documents and slides.", page: 0, document: model.document) }
+        let fieldsAfterSplit = model.slidePlan.fields(0).map { $0.runs.map(\.text).joined() }
+        let notesAfterSplit = model.slidePlan.notes(0).map { $0.runs.map(\.text).joined() }
+        try check(fieldsAfterSplit.contains(where: { $0.hasSuffix("published in 2023.") })
+                  && fieldsAfterSplit.contains(where: { $0.hasPrefix("The first concerns") })
+                  && notesAfterSplit.count == 1 && notesAfterSplit[0].hasPrefix("Studying Art and Science")
+                  && !notesAfterSplit[0].contains("The first concerns"), "split sentence from condensed notes to canvas without duplication")
+        // Blank lines in editPaper split a Word-only note into separate notes.
+        let wordNote = model.slidePlan.notes(0)[0]
+        step { model.editPaper(wordNote, value: "Note part A.\n\nNote part B.", document: model.document) }
+        try check(model.slidePlan.notes(0).map(\.text) == ["Note part A.", "Note part B."], "blank line in notes editor splits into separate notes")
+        // Split multi-line paragraph by line breaks, and split box at caret into two boxes or to notes.
+        step { model.draft = "# Split\n\nLine one.\nLine two.\n" }
+        let twoLine = model.slidePlan.fields(0).first(where: { $0.role == "body" })!
+        step { model.splitParagraph(twoLine, mode: .lines, page: 0, document: model.document) }
+        try check(model.slidePlan.fields(0).filter { $0.role == "body" }.map(\.text) == ["Line one.", "Line two."], "split paragraph by line breaks")
+        let boxOne = model.slidePlan.fields(0).first(where: { $0.text == "Line one." })!
+        step { model.splitSlideBox(boxOne, left: "Line", right: "one.", restToNotes: true, page: 0, document: model.document) }
+        try check(model.slidePlan.fields(0).contains(where: { $0.text == "Line" }) && model.slidePlan.notes(0).map(\.text) == ["one."], "split slide box at caret into canvas + notes")
         // An old theme line is no longer read: the slides take colours from the text and shapes.
         step { model.draft = "# 題\n\n文\n\n<!-- can:theme bg=173B31 ink=EEF3EF title=F3D27A head=serif font=sans -->\n" }
         try check(model.slidePlan.look == .plain && model.slidePlan.pages.joined().count == 2,"old theme ignored")
