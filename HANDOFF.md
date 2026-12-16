@@ -1,6 +1,8 @@
-# CAN CONTENT 0.3.55 · Claude 工程交接
+# CAN CONTENT 0.3.56 · Claude 工程交接
 
 > 接手請先讀 [AGENTS.md](AGENTS.md)：現況、在哪裡改、紅線、驗證與發布都在那裡。本檔是各版改動的細節，最新的在最上面；下方「進行中」「計畫」等段落是當時的記錄，以 AGENTS.md 為準。
+
+**2026-12-16 · 0.3.56 已發版**（build 59，安裝包 `CAN-CONTENT-0.3.56-macOS-arm64.zip`）：**單張投影片停用論文備註（完全自訂模式）**。(1) **格式與引擎**：新增隱藏行標記 `<!-- can:notes=own -->`（`crates/format/src/lib.rs` 與 `Word/ContentEditor.swift` 比照 `<!-- can:page -->` 完全隱藏且不進 DOCX）；`crates/conversion/src/lib.rs` 的 `Pager` 追蹤每頁 `own_notes: Vec<usize>` 並序列化進 `Plan`；`crates/ooxml/src/slides/create.rs` 匯出 PPTX 時對該頁只輸出 `block.only && block.notes` 自訂提示，略過論文來源的 `full` 與 `!only` 備註（無自訂提示時不建 `notesSlide`）。(2) **資料層與介面**：`Core/SlidePlan.swift` 新增 `SlidePlan.ownNotes(_:)`、`hasWordNotes(_:)` 與 `DemoWorkspace.setOwnNotes(_:_:document:)`，`slideRanges()` 亦將尾端 `<!-- can:notes=own -->` 歸屬至該頁以確保換頁／複製／刪除隨動；`StillCard.swift`、`NotesView.swift`、`SlidesPane.swift` 與 `Show.swift` 同步套用過濾並補齊多行 `<br>` 自訂提示解碼；備註列右側提供「不用論文備註」／「已隱藏論文備註 · 恢復」按鈕，投影片空白處與縮圖列右鍵選單亦提供切換。驗證：`cargo test --workspace --locked` 138 項全過（含單頁 `own_notes` 測試）；`m35`（含停用／自訂多行／換頁隨動／恢復測試）、`zoom`、`notes`、`m34`、`still`、`sizes`、`pagewords` 全過，`drag` 連跑三輪全過（最長等待 ≤ 4.0 ms）；`table` 步驟 1–4 與復原通過，步驟 5 離屏非前景單擊仍偶發 macOS/SwiftUI 已知片狀現象。
 
 **2026-12-16 · 0.3.55 已發版**（build 58，安裝包 `CAN-CONTENT-0.3.55-macOS-arm64.zip`）：(1) **修復拆段與挪動後跳回投影片頂部**：`Core/SlidePlan.swift` 新增 `hasPlacedLayout`／`placeSplitPieces`，當投影片已有手動定位物件時，`splitParagraph`、`splitSentenceToSlide`、`splitAtSentence`、`editPaper`、`splitSlideBox` 改為依實際文字高度從原段落位置向下依序定位，不再丟失座標落回 `y = 44`；`placeObjects` 與 `moveObjects` 釘住自動排版文字框時改用 `drawnRect` 取代偏高的 Rust 估算高度 `fittedRect`，並在 `keepPages` 插入隱藏分頁後同步更新 `pickedObject`／`pickedLines`；Rust `crates/conversion/src/lib.rs` 的 `layout()` 亦於混合排版頁自動避開已定位 Word 文字框（不影響形狀與圖片）。(2) **投影片視口頁碼追蹤與文末插頁修復**：`Core/DemoWorkspace.swift` 新增 `viewedSlide`（Word 改變 `selection` 時自動清零）與 `currentSlide`；`Slides/SlideColumn.swift` 在捲動結束時依視口最大重疊面積更新 `viewedSlide`（排除程式捲動與拖曳中狀態），點擊投影片空白處或物件同步更新，且每次 `update` 結束清空 `selectionFromSlides` 避免跨幀殘留；`Slides/SlidesPane.swift` 頂欄頁碼、`+ 投影片`（含下拉前／後／章節選單）、背景、形狀、文字框、圖片、放映及 `App/SplitField.swift` 縮圖列全數改用 `currentSlide`；同時修復 `crates/conversion/src/lib.rs` 尾段 `hidden` 迴圈略過 `<!-- can:page -->` 導致最後一頁點 `+ 投影片` 無法開新頁的缺陷。驗證：`cargo test --workspace --locked` 138 項全過（含新增防頁頂重疊與文末 `can:page` 測試）；`m35`（含新增已定位頁拆段移動與 `viewedSlide` 插頁回歸）、`zoom`、`notes`、`m34`、`still`、`sizes`、`pagewords`、`table` 全過，`drag` 連跑三輪全過（最長等待 ≤ 4.1 ms）。
 
@@ -17,7 +19,7 @@
 - 放開後 Word 紙張重畫那一格（5–14 ms），使用者決定接受（2026-12-14）。拖放測試只記錄、不算失敗，理由與試過的做法見 DRAG-120HZ.md。
 - 0.3.40 有本地標籤 `can-content-0.3.40`，可隨時退回。
 
-2026-12-16 ｜ macOS arm64，build 58 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
+2026-12-16 ｜ macOS arm64，build 59 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
 
 **先確認工作目錄。** 這是 CAN-WORD 倉庫的獨立 Git worktree。正式開發入口是下方目錄。不要在相鄰的 CAN-WORD/main 或舊 M2 工作樹上改本版本。M3.1 是分支名，目前功能進度是 M3.5。從本機工作樹繼續，未推送到遠端。
 

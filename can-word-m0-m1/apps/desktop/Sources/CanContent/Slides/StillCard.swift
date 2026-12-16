@@ -63,6 +63,7 @@ import CanContentCore
         var look: SlideTheme
         var lines: [NoteLine]
         var prompt: Bool, canWrite: Bool, canEdit: Bool
+        var ownNotes: Bool, hasWordNotes: Bool
         var theme: String
     }
 
@@ -86,6 +87,7 @@ import CanContentCore
         return (Content(blocks: layered, rects: layered.map { model.drawnRect($0) }, images: images.map { $0.map(ObjectIdentifier.init) },
                         backdrop: backdrop ?? look.bg, look: look, lines: NoteLine.lines(model, page),
                         prompt: model.canWrite, canWrite: model.canWrite, canEdit: model.canEdit,
+                        ownNotes: model.slides.ownNotes(page), hasWordNotes: model.slides.hasWordNotes(page),
                         theme: ThemeStore.shared.theme.id), images)
     }
 
@@ -108,7 +110,7 @@ import CanContentCore
             Self.quiet(view)
             objects.append(view)
         }
-        notes.set(lines: c.lines, prompt: c.prompt, canWrite: c.canWrite, canEdit: c.canEdit)
+        notes.set(lines: c.lines, prompt: c.prompt, canWrite: c.canWrite, canEdit: c.canEdit, ownNotes: c.ownNotes, hasWordNotes: c.hasWordNotes)
         laidAt = nil
         needsLayout = true
         over.needsDisplay = true
@@ -260,17 +262,20 @@ import CanContentCore
 extension NoteLine {
     /// The notes of slide `page`, as both cards show them.
     @MainActor static func lines(_ model: DemoWorkspace, _ page: Int) -> [NoteLine] {
+        let own = model.slides.ownNotes(page)
         var lines: [NoteLine] = []
-        for b in model.slides.fields(page).filter(\.condensed) {
-            let text = b.full.map(\.text).joined()
-            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
-            let tag = b.rewritten ? "原文" : "其餘"
-            lines.append(NoteLine(tag: tag, text: text, sentences: DemoWorkspace.splitSentences(text), line: b.line, help: "編輯這段（改的是論文原文，空行可拆段）"))
+        if !own {
+            for b in model.slides.fields(page).filter(\.condensed) {
+                let text = b.full.map(\.text).joined()
+                guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+                let tag = b.rewritten ? "原文" : "其餘"
+                lines.append(NoteLine(tag: tag, text: text, sentences: DemoWorkspace.splitSentences(text), line: b.line, help: "編輯這段（改的是論文原文，空行可拆段）"))
+            }
         }
         for b in model.slides.notes(page) {
             if b.only {
-                lines.append(NoteLine(tag: "提示", text: b.text, sentences: nil, line: b.line, help: "編輯提示"))
-            } else {
+                lines.append(NoteLine(tag: "提示", text: DemoWorkspace.commentText(b.text), sentences: nil, line: b.line, help: "編輯提示"))
+            } else if !own {
                 let text = b.runs.map(\.text).joined()
                 lines.append(NoteLine(tag: "只在 Word", text: text, sentences: DemoWorkspace.splitSentences(text), line: b.line, help: "編輯這段（改的是論文原文，空行可拆段）"))
             }

@@ -254,6 +254,7 @@ impl<'a> Document<'a> {
                 || page_text(raw, "header").is_some()
                 || page_text(raw, "footer").is_some()
                 || raw.trim() == "<!-- can:page -->"
+                || raw.trim() == "<!-- can:notes=own -->"
             {
                 continue;
             }

@@ -259,11 +259,31 @@ package struct SlidePlan: Decodable, @unchecked Sendable {
     package let warning: String?
     /// Point sizes for h1, h2 and body text on the slide.
     var sizes: [CGFloat]? = nil
+    /// 0-based slide indices whose Word-derived speaker notes are suppressed.
+    var ownNotesList: [Int]? = nil
     /// The slides' colours and fonts.
     var theme: SlideTheme? = nil
+    private enum CodingKeys: String, CodingKey {
+        case version, pages, warning, sizes, ownNotesList = "own_notes", theme
+    }
     package var look: SlideTheme { theme ?? .plain }
     static let defaultSizes: [CGFloat] = [40, 29, 19]
     package var style: [CGFloat] { sizes?.count == 3 ? sizes! : Self.defaultSizes }
+
+    /// Whether slide `index` hides all Word-derived speaker notes so only custom prompts show.
+    package func ownNotes(_ index: Int) -> Bool {
+        ownNotesList?.contains(index) == true
+    }
+
+    /// Whether slide `index` has any Word-derived speaker notes (condensed/rewritten rest or Word-only paragraphs).
+    package func hasWordNotes(_ index: Int) -> Bool {
+        guard version == 1, pages.indices.contains(index) else { return false }
+        let hasRest = fields(index).contains { b in
+            b.condensed && !b.full.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        if hasRest { return true }
+        return notes(index).contains { !$0.only }
+    }
 
     nonisolated static func read(_ text: String) -> SlidePlan {
         let unavailable = SlidePlan(version: 0, pages: [], warning: "無法預覽，請檢查文稿大小或轉換模組版本")
@@ -622,6 +642,7 @@ extension DemoWorkspace {
 
     static let onlyPrefix = "<!-- can:only "
     static let notePrefix = "<!-- can:note "
+    static let ownNotesLine = "<!-- can:notes=own -->"
 
     /// Text that can live inside a hidden comment: one line, without the comment's end.
     static func commentSafe(_ text: String) -> String {
@@ -1330,7 +1351,55 @@ extension DemoWorkspace {
     package func addPrompt(page: Int, text: String, document expected: UUID) {
         let safe = Self.commentSafe(text).trimmingCharacters(in: .whitespaces)
         guard !safe.isEmpty, insertSlideLine(Self.notePrefix + safe + " -->", page: page, document: expected) != nil else { return }
+        viewedSlide = page
         message = "已加入提示 · 只在講者備註"
+    }
+
+    /// Toggle whether `page` suppresses all Word-derived speaker notes so only custom prompts show
+    /// (without modifying or deleting any Word text).
+    package func setOwnNotes(_ page: Int, _ on: Bool, document expected: UUID) {
+        guard canWrite, expected == document, slidePlan.pages.indices.contains(page) else { return }
+        if on {
+            guard !slidePlan.ownNotes(page) else { return }
+            guard insertSlideLine(Self.ownNotesLine, page: page, document: expected) != nil else { return }
+            viewedSlide = page
+            message = "已隱藏這頁的論文備註（改為自訂文字）· ⌘Z 復原"
+            return
+        }
+        guard slidePlan.ownNotes(page) else { return }
+        let ranges = slideRanges()
+        guard ranges.indices.contains(page) else { return }
+        let source = draft as NSString
+        let stretch = ranges[page]
+        let chunk = source.substring(with: stretch)
+        let lines = chunk.components(separatedBy: "\n")
+        var kept: [String] = []
+        var removed = false
+        var skipBlank = false
+        for line in lines {
+            if line.trimmingCharacters(in: .whitespacesAndNewlines) == Self.ownNotesLine {
+                removed = true
+                skipBlank = true
+                if kept.last?.trimmingCharacters(in: .whitespaces).isEmpty == true {
+                    kept.removeLast()
+                }
+                continue
+            }
+            if skipBlank && line.trimmingCharacters(in: .whitespaces).isEmpty {
+                skipBlank = false
+                continue
+            }
+            skipBlank = false
+            kept.append(line)
+        }
+        guard removed else { return }
+        let replaced = kept.joined(separator: "\n")
+        let next = source.replacingCharacters(in: stretch, with: replaced)
+        draft = next
+        selectionFromSlides = true
+        selection = NSRange(location: min(selection.location, draft.utf16.count), length: 0)
+        viewedSlide = page
+        message = "已恢復這頁的論文備註 · ⌘Z 復原"
     }
 
     /// Put words from the speaker notes on the slide, as a text box of their own.
@@ -1650,7 +1719,7 @@ extension DemoWorkspace {
         while pos < source.length {
             let r = source.lineRange(for: NSRange(location: pos, length: 0))
             let line = source.substring(with: r).trimmingCharacters(in: .whitespacesAndNewlines)
-            if !line.isEmpty && !line.hasPrefix("<!-- can:p ") {
+            if !line.isEmpty && !line.hasPrefix("<!-- can:p ") && line != Self.ownNotesLine {
                 return line.hasPrefix("# ") || line.hasPrefix("## ") || line == "---" || line == "::pagebreak" || line == "<!-- can:page -->"
             }
             pos = NSMaxRange(r)
@@ -1734,6 +1803,24 @@ extension DemoWorkspace {
                   last.end <= source.length else { return [] }
             var end = NSMaxRange(source.lineRange(for: NSRange(location: last.end, length: 0)))
             while end > last.end, let c = Unicode.Scalar(source.character(at: end - 1)), c == "\n" || c == "\r" { end -= 1 }
+            // Keep a trailing `<!-- can:notes=own -->` attached to the slide it belongs to.
+            var scan = NSMaxRange(source.lineRange(for: NSRange(location: min(end, source.length), length: 0)))
+            while scan < source.length {
+                let lr = source.lineRange(for: NSRange(location: scan, length: 0))
+                let trimmed = source.substring(with: lr).trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.isEmpty {
+                    scan = NSMaxRange(lr)
+                    continue
+                }
+                if trimmed == Self.ownNotesLine {
+                    var flagEnd = NSMaxRange(lr)
+                    while flagEnd > lr.location, let c = Unicode.Scalar(source.character(at: flagEnd - 1)), c == "\n" || c == "\r" { flagEnd -= 1 }
+                    end = flagEnd
+                    scan = NSMaxRange(lr)
+                    continue
+                }
+                break
+            }
             let from = i == 0 ? source.lineRange(for: NSRange(location: first.source, length: 0)).location : NSMaxRange(out[i - 1])
             guard end >= from, first.source >= from else { return [] }
             out.append(NSRange(location: from, length: end - from))

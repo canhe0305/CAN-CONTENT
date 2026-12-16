@@ -42,8 +42,11 @@ final class ShowState {
 /// The speaker notes of a slide, as words: whole paragraphs of condensed points, paragraphs kept
 /// in Word only, and the presenter's own prompts.
 @MainActor func speakerNotes(_ model: DemoWorkspace, page: Int) -> [String] {
-    let condensed = model.slides.fields(page).filter(\.condensed).map { $0.full.map(\.text).joined() }
-    let notes = model.slides.notes(page).map { $0.only ? DemoWorkspace.commentText($0.text) : $0.runs.map(\.text).joined() }
+    let own = model.slides.ownNotes(page)
+    let condensed = own ? [] : model.slides.fields(page).filter(\.condensed).map { $0.full.map(\.text).joined() }
+    let notes = model.slides.notes(page)
+        .filter { !own || $0.only }
+        .map { $0.only ? DemoWorkspace.commentText($0.text) : $0.runs.map(\.text).joined() }
     return (condensed + notes).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 }
 

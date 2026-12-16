@@ -26,18 +26,20 @@ struct NotesArea: NSViewRepresentable {
     let prompt: Bool
     let canWrite: Bool
     let canEdit: Bool
+    var ownNotes: Bool = false
+    var hasWordNotes: Bool = false
     let actions: NotesView.Actions
 
     func makeNSView(context: Context) -> NotesView { NotesView() }
 
     func updateNSView(_ view: NotesView, context: Context) {
         view.actions = actions
-        view.set(lines: lines, prompt: prompt, canWrite: canWrite, canEdit: canEdit)
+        view.set(lines: lines, prompt: prompt, canWrite: canWrite, canEdit: canEdit, ownNotes: ownNotes, hasWordNotes: hasWordNotes)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView view: NotesView, context: Context) -> CGSize? {
         // Sync lines before measuring: SwiftUI may query sizeThatFits before updateNSView runs.
-        view.set(lines: lines, prompt: prompt, canWrite: canWrite, canEdit: canEdit)
+        view.set(lines: lines, prompt: prompt, canWrite: canWrite, canEdit: canEdit, ownNotes: ownNotes, hasWordNotes: hasWordNotes)
         let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? 400
         return CGSize(width: width, height: view.height(width))
     }
@@ -51,6 +53,7 @@ final class NotesView: Baked {
         var menu: (Int) -> [(String, () -> Void)] = { _ in [] }
         var sentenceMenu: (Int, String) -> [(String, () -> Void)] = { _, _ in [] }
         var addPrompt: () -> Void = {}
+        var toggleOwnNotes: () -> Void = {}
     }
     var actions = Actions()
     /// False on a card at rest: it is drawn only, and the card that edits answers the pointer.
@@ -63,19 +66,23 @@ final class NotesView: Baked {
 
     private(set) var lines: [NoteLine] = []
     private var prompt = false, canWrite = false, canEdit = false
+    private var ownNotes = false, hasWordNotes = false
     private var empty: Bool { lines.isEmpty }
 
     override var isFlipped: Bool { true }
 
     private var theme = ""
 
-    func set(lines: [NoteLine], prompt: Bool, canWrite: Bool, canEdit: Bool) {
+    func set(lines: [NoteLine], prompt: Bool, canWrite: Bool, canEdit: Bool, ownNotes: Bool = false, hasWordNotes: Bool = false) {
         let theme = ThemeStore.shared.theme.id
-        guard lines != self.lines || prompt != self.prompt || canWrite != self.canWrite || canEdit != self.canEdit || theme != self.theme else { return }
+        guard lines != self.lines || prompt != self.prompt || canWrite != self.canWrite || canEdit != self.canEdit
+                || ownNotes != self.ownNotes || hasWordNotes != self.hasWordNotes || theme != self.theme else { return }
         self.lines = lines
         self.prompt = prompt
         self.canWrite = canWrite
         self.canEdit = canEdit
+        self.ownNotes = ownNotes
+        self.hasWordNotes = hasWordNotes
         self.theme = theme
         // The words set once; a new width only wraps them again.
         let words = self.words
@@ -155,6 +162,10 @@ final class NotesView: Baked {
     private var promptWords: NSAttributedString {
         NSAttributedString(string: "+ 講者提示", attributes: [.font: Self.mono(10.5, .regular), .foregroundColor: palette.mutedNS])
     }
+    private var toggleOwnWords: NSAttributedString {
+        let title = ownNotes ? "已隱藏論文備註 · 恢復" : "不用論文備註"
+        return NSAttributedString(string: title, attributes: [.font: Self.mono(10, .medium), .foregroundColor: palette.mutedNS])
+    }
     /// A symbol in a colour, drawn once into a bitmap: drawing a symbol draws its outlines again
     /// each time, and every note has two.
     @MainActor private static var symbols: [String: NSImage] = [:]
@@ -194,6 +205,7 @@ final class NotesView: Baked {
         var header: CGRect?
         var lines: [Placed] = []
         var prompt: CGRect?
+        var toggleOwn: CGRect?
         var height: CGFloat = 0
     }
     private var laid: Layout?
@@ -220,10 +232,15 @@ final class NotesView: Baked {
         var y = vertical
         var first = true
         func gap() { if !first { y += 8 }; first = false }
+        let showToggle = canWrite && (ownNotes || hasWordNotes)
         if !empty {
             gap()
             let s = Self.size(header, .greatestFiniteMagnitude)
             out.header = CGRect(x: pad, y: y, width: s.width, height: s.height)
+            if showToggle {
+                let ts = Self.size(toggleOwnWords, .greatestFiniteMagnitude)
+                out.toggleOwn = CGRect(x: width - pad - ts.width, y: y, width: ts.width, height: max(s.height, ts.height))
+            }
             y += s.height
         }
         let pencil = Self.symbol("pencil", palette.mutedNS)?.size ?? CGSize(width: 13, height: 13)
@@ -266,7 +283,16 @@ final class NotesView: Baked {
             gap()
             let s = Self.size(promptWords, .greatestFiniteMagnitude)
             out.prompt = CGRect(x: pad, y: y, width: s.width, height: s.height)
+            if empty && showToggle {
+                let ts = Self.size(toggleOwnWords, .greatestFiniteMagnitude)
+                out.toggleOwn = CGRect(x: width - pad - ts.width, y: y, width: ts.width, height: max(s.height, ts.height))
+            }
             y += s.height
+        } else if empty && showToggle {
+            gap()
+            let ts = Self.size(toggleOwnWords, .greatestFiniteMagnitude)
+            out.toggleOwn = CGRect(x: width - pad - ts.width, y: y, width: ts.width, height: ts.height)
+            y += ts.height
         }
         out.height = ceil(y + vertical)
         return out
@@ -338,6 +364,7 @@ final class NotesView: Baked {
             }
         }
         if let r = l.prompt { promptWords.draw(with: r, options: [.usesLineFragmentOrigin, .usesFontLeading]) }
+        if let r = l.toggleOwn { toggleOwnWords.draw(with: r, options: [.usesLineFragmentOrigin, .usesFontLeading]) }
     }
 
     // MARK: Pointing and clicking
@@ -374,6 +401,11 @@ final class NotesView: Baked {
             for r in p.rows { addTip(shown(r.link), "把這句從這段拆出來成為獨立文字框（右鍵有更多拆分選項）") }
         }
         if let r = l.prompt { addTip(shown(r), "寫一句只給自己看的提示，匯出時放進 PowerPoint／Keynote 的講者備註") }
+        if let r = l.toggleOwn {
+            addTip(shown(r), ownNotes
+                   ? "重新顯示這張投影片從論文帶來的備註"
+                   : "隱藏這張投影片所有從論文帶來的備註（不刪 Word 原文），只留自己寫的講者提示")
+        }
     }
 
     private func sentence(at point: NSPoint) -> (Int, Int)? {
@@ -389,6 +421,7 @@ final class NotesView: Baked {
     override func mouseDown(with event: NSEvent) {
         let at = laidOut(event)
         let l = current()
+        if let r = l.toggleOwn, r.insetBy(dx: -4, dy: -4).contains(at) { actions.toggleOwnNotes(); return }
         if let r = l.prompt, r.insetBy(dx: -4, dy: -4).contains(at) { actions.addPrompt(); return }
         for (k, p) in l.lines.enumerated() where lines.indices.contains(k) {
             let line = lines[k]

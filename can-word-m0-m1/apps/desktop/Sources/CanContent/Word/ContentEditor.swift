@@ -971,7 +971,8 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
                     storage.addAttribute(.canHide, value: true, range: NSRange(location: line.location, length: value.trimmingCharacters(in: .newlines).utf16.count))
                 }
             }
-            if value.hasPrefix("<!-- can:style ") || value.hasPrefix("<!-- can:theme ") || value.trimmingCharacters(in: .whitespacesAndNewlines) == "<!-- can:page -->" {
+            let trimmedLine = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            if value.hasPrefix("<!-- can:style ") || value.hasPrefix("<!-- can:theme ") || trimmedLine == "<!-- can:page -->" || trimmedLine == "<!-- can:notes=own -->" {
                 // Settings and slide breaks: hidden, and the line itself nearly closed.
                 storage.addAttributes([.foregroundColor: NSColor.tertiaryLabelColor, .font: NSFont.systemFont(ofSize: 2)], range: line)
                 let body = value.trimmingCharacters(in: .newlines).utf16.count

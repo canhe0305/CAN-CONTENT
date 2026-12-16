@@ -393,7 +393,11 @@ pub fn generate(md: &str, read: impl Fn(&Path) -> Result<Vec<u8>>) -> Result<Vec
     let with_notes: Vec<usize> = pages
         .iter()
         .enumerate()
-        .filter(|(_, page)| page.iter().any(|b| b.notes || !b.full.is_empty()))
+        .filter(|(i, page)| {
+            let own = plan.own_notes.contains(i);
+            page.iter()
+                .any(|b| (b.notes && (!own || b.only)) || (!own && !b.full.is_empty()))
+        })
         .map(|(i, _)| i + 1)
         .collect();
     let look = Look::of(&plan.theme);
@@ -423,6 +427,7 @@ pub fn generate(md: &str, read: impl Fn(&Path) -> Result<Vec<u8>>) -> Result<Vec
         // Drawn in layers: the background, shapes under the text, the text, shapes over it.
         let mut layered: Vec<_> = lines.iter().collect();
         layered.sort_by_key(|b| can_conversion::layer(b));
+        let own_notes = plan.own_notes.contains(&index);
         for (i, block) in layered.into_iter().enumerate() {
             let id = i + 2;
             if let Some(shape) = block.shape {
@@ -430,11 +435,13 @@ pub fn generate(md: &str, read: impl Fn(&Path) -> Result<Vec<u8>>) -> Result<Vec
                 continue;
             }
             if block.notes {
-                notes.push(runs_xml(&block.spans, 12, false, &plain, &mut note_links)?);
+                if !own_notes || block.only {
+                    notes.push(runs_xml(&block.spans, 12, false, &plain, &mut note_links)?);
+                }
                 continue;
             }
             // A condensed paragraph: one sentence on the slide, the whole of it in the notes.
-            if !block.full.is_empty() {
+            if !own_notes && !block.full.is_empty() {
                 notes.push(runs_xml(&block.full, 12, false, &plain, &mut note_links)?);
             }
             if block.role == "table" {

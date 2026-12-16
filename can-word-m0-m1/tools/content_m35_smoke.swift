@@ -720,6 +720,26 @@ do {
         try check(model.slidePlan.pages.count == 6 && model.currentSlide == 5
                   && model.slidePlan.pages[4].first?.text == "P5" && model.slidePlan.pages[5].first?.only == true,
                   "inserting after viewed slide 5 adds slide 6 right after P5: count=\(model.slidePlan.pages.count) current=\(model.currentSlide)")
+        // Per-slide own-notes mode: hides all Word-derived notes on that slide only, keeps custom prompts and Word text, survives slide reorder, and toggles back.
+        let ownLong = "第一句說明研究背景與動機，並交代基本脈絡與歷史條件。第二句補充方法論與案例分析，讓後續論證有具體的參照基礎，並延伸討論數位媒介與知識分類之間的制度關係與實踐差異。"
+        step { model.draft = "# 第一頁\n\n\(ownLong)\n\n只在文稿的一段 <!-- can:notes -->\n\n## 第二頁\n\n\(ownLong)\n" }
+        try check(!model.slides.ownNotes(0) && model.slides.hasWordNotes(0) && NoteLine.lines(model, 0).count == 2,"word-derived notes show before own-notes mode")
+        step { model.setOwnNotes(0, true, document: model.document) }
+        try check(model.slides.ownNotes(0) && !model.slides.ownNotes(1)
+                  && NoteLine.lines(model, 0).isEmpty && speakerNotes(model, page: 0).isEmpty
+                  && !NoteLine.lines(model, 1).isEmpty && model.draft.contains("只在文稿的一段"),
+                  "own-notes hides Word-derived notes on page 0 only without deleting Word text")
+        step { model.addPrompt(page: 0, text: "自己寫的講稿第一行\n第二行", document: model.document) }
+        try check(NoteLine.lines(model, 0).map(\.text) == ["自己寫的講稿第一行\n第二行"]
+                  && speakerNotes(model, page: 0) == ["自己寫的講稿第一行\n第二行"],
+                  "custom prompt shows cleanly in own-notes mode with line breaks")
+        var reordered = false
+        step { reordered = model.moveSlide(0, to: 1) }
+        try check(reordered && !model.slides.ownNotes(0) && model.slides.ownNotes(1),
+                  "own-notes flag moves with its slide when reordering")
+        step { model.setOwnNotes(1, false, document: model.document) }
+        try check(!model.slides.ownNotes(1) && NoteLine.lines(model, 1).count == 3,
+                  "restoring Word notes brings back Word-derived notes alongside custom prompt")
         // Paper files: .cantent packages with content.md, assets/ and history/.
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("cantent-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: home) }

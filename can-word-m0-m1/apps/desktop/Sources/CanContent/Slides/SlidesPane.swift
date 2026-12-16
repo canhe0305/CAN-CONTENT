@@ -218,6 +218,7 @@ struct SlideCard: View {
         }
         actions.edit = { line in noteEditing = line }
         actions.addPrompt = { addingPrompt = true }
+        actions.toggleOwnNotes = { model.setOwnNotes(page, !model.slides.ownNotes(page), document: document) }
         actions.menu = { line in
             guard let b = blocks[line] else { return [] }
             return noteMenuItems(for: b, isCondensed: condensedLines.contains(line))
@@ -232,7 +233,9 @@ struct SlideCard: View {
             ]
         }
         return NotesArea(lines: lines, prompt: model.canWrite && document == model.document,
-                         canWrite: model.canWrite, canEdit: model.canEdit, actions: actions)
+                         canWrite: model.canWrite, canEdit: model.canEdit,
+                         ownNotes: model.slides.ownNotes(page), hasWordNotes: model.slides.hasWordNotes(page),
+                         actions: actions)
     }
 
     private func noteMenuItems(for b: SlideBlock, isCondensed: Bool) -> [(String, () -> Void)] {
@@ -277,20 +280,32 @@ struct SlideCard: View {
     /// The slide's speaker notes: the whole of each condensed paragraph, paragraphs kept in Word
     /// only, and the presenter's own notes. Any of them can be put on the slide as a text box.
     private func notesArea(_ notes: [SlideBlock], _ condensed: [SlideBlock]) -> some View {
-        let empty = notes.isEmpty && condensed.isEmpty
+        let own = model.slides.ownNotes(page)
+        let hasWord = model.slides.hasWordNotes(page)
+        let visibleCondensed = own ? [] : condensed
+        let visibleNotes = own ? notes.filter(\.only) : notes
+        let empty = visibleNotes.isEmpty && visibleCondensed.isEmpty
         return VStack(alignment: .leading, spacing: 8) {
             if !empty {
-                Text("講者備註").font(mono(10, .medium)).tracking(0.6).foregroundStyle(muted)
+                HStack {
+                    Text("講者備註").font(mono(10, .medium)).tracking(0.6).foregroundStyle(muted)
+                    Spacer()
+                    if model.canWrite && document == model.document && (own || hasWord) {
+                        Button(own ? "已隱藏論文備註 · 恢復" : "不用論文備註") {
+                            model.setOwnNotes(page, !own, document: document)
+                        }.buttonStyle(.plain).font(mono(10, .medium)).foregroundStyle(muted)
+                    }
+                }
             }
-            ForEach(condensed) { b in
+            ForEach(visibleCondensed) { b in
                 let rest = b.full.map(\.text).joined()
                 if !rest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || noteEditing == b.line {
                     noteRow(rest, tag: b.rewritten ? "原文" : "其餘", block: b, menu: noteMenuItems(for: b, isCondensed: true))
                 }
             }
-            ForEach(notes) { b in
+            ForEach(visibleNotes) { b in
                 if b.only {
-                    noteRow(b.text, tag: "提示", block: b, menu: noteMenuItems(for: b, isCondensed: false))
+                    noteRow(DemoWorkspace.commentText(b.text), tag: "提示", block: b, menu: noteMenuItems(for: b, isCondensed: false))
                 } else {
                     noteRow(b.runs.map(\.text).joined(), tag: "只在 Word", block: b, menu: noteMenuItems(for: b, isCondensed: false))
                 }
@@ -304,10 +319,18 @@ struct SlideCard: View {
                     Button("取消") { addingPrompt = false; prompt = "" }.buttonStyle(.plain).foregroundStyle(muted)
                 }
             } else if model.canWrite && document == model.document {
-                Button { addingPrompt = true } label: {
-                    Text("+ 講者提示").font(mono(10.5))
-                }.buttonStyle(.plain).foregroundStyle(muted)
-                    .help("寫一句只給自己看的提示，匯出時放進 PowerPoint／Keynote 的講者備註")
+                HStack {
+                    Button { addingPrompt = true } label: {
+                        Text("+ 講者提示").font(mono(10.5))
+                    }.buttonStyle(.plain).foregroundStyle(muted)
+                        .help("寫一句只給自己看的提示，匯出時放進 PowerPoint／Keynote 的講者備註")
+                    Spacer()
+                    if empty && (own || hasWord) {
+                        Button(own ? "已隱藏論文備註 · 恢復" : "不用論文備註") {
+                            model.setOwnNotes(page, !own, document: document)
+                        }.buttonStyle(.plain).font(mono(10, .medium)).foregroundStyle(muted)
+                    }
+                }
             }
         }
         .padding(.horizontal, 14).padding(.vertical, empty && !addingPrompt ? 6 : 10)
@@ -474,6 +497,11 @@ struct SlideCard: View {
                     .disabled(!model.canEdit)
                 Button("整頁回到自動版式") { model.resetSlide(page, document: document) }
                     .disabled(!model.canEdit)
+                Divider()
+                Button(model.slides.ownNotes(page) ? "恢復這頁的論文備註" : "這頁不用論文備註（改為自訂文字）") {
+                    model.setOwnNotes(page, !model.slides.ownNotes(page), document: document)
+                }
+                .disabled(!model.canEdit || model.slides.pages.isEmpty)
             }
             .overlay(alignment: .bottomTrailing) {
                 Text(String(format: "%02d",page + 1)).font(.system(size: 10, design: .monospaced))
@@ -1106,6 +1134,11 @@ private struct FreeObject<Content: View>: View {
                 Button("整頁回到自動版式") { model.resetSlide(page, document: document) }
                     .disabled(!model.canEdit)
                 Divider()
+                Button(model.slides.ownNotes(page) ? "恢復這頁的論文備註" : "這頁不用論文備註（改為自訂文字）") {
+                    model.setOwnNotes(page, !model.slides.ownNotes(page), document: document)
+                }
+                .disabled(!model.canEdit || model.slides.pages.isEmpty)
+                Divider()
                 let moveGroup: [SlideBlock] = picked && model.pickedLines.count > 1
                     ? model.slides.fields(page).filter { model.pickedLines.contains($0.line) && !$0.heading && !$0.fixed }
                     : (block.heading || block.fixed ? [] : [block])
@@ -1514,6 +1547,9 @@ package struct SlideStrip: View {
                             Button("上移") { model.moveSlide(page, to: page - 1) }.disabled(page == 0)
                             Button("下移") { model.moveSlide(page, to: page + 1) }.disabled(page == count - 1)
                             Button("複製這一張") { model.duplicateSlide(page) }
+                            Button(model.slides.ownNotes(page) ? "恢復這頁的論文備註" : "這頁不用論文備註（改為自訂文字）") {
+                                model.setOwnNotes(page, !model.slides.ownNotes(page), document: model.document)
+                            }
                             Divider()
                             Button("刪除這一張（連同 Word 段落）") { model.deleteSlide(page) }
                         }

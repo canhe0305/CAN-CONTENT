@@ -15,6 +15,9 @@ pub const MAX_PICTURES: usize = 4;
 
 /// An explicit slide break that Word and DOCX do not show (`---` is a visible rule in Word).
 pub const PAGE: &str = "<!-- can:page -->";
+/// Per-slide switch hiding all Word-derived speaker notes so only custom `<!-- can:note ... -->`
+/// prompts appear in the slide card, presenter screen and PPTX notesSlide.
+pub const OWN_NOTES: &str = "<!-- can:notes=own -->";
 /// Trailing mark of a paragraph kept in Word only: off the slide, in the speaker notes.
 pub const NOTES: &str = " <!-- can:notes -->";
 /// A text box only on the slide, not in the paper: `<!-- can:only x,y,w,h text -->`.
@@ -570,6 +573,9 @@ pub struct Plan<'a> {
     pub warning: Option<String>,
     /// Point sizes for h1, h2 and body text, shared by the Word view and the slides.
     pub sizes: [i64; 3],
+    /// Slides (0-based) whose Word-derived speaker notes are suppressed in favour of custom prompts.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub own_notes: Vec<usize>,
     /// Colours and fonts of the slides only.
     pub theme: Theme,
 }
@@ -1313,7 +1319,9 @@ impl<'a> Index<'a> {
 /// for a fifth automatic picture, and when the next block no longer fits.
 struct Pager<'a> {
     pages: Vec<Vec<Block<'a>>>,
+    own_notes: Vec<usize>,
     current: Vec<Block<'a>>,
+    current_own_notes: bool,
     warning: Option<String>,
     full: bool,
 }
@@ -1322,21 +1330,38 @@ impl<'a> Pager<'a> {
     fn new() -> Self {
         Self {
             pages: Vec::new(),
+            own_notes: Vec::new(),
             current: Vec::new(),
+            current_own_notes: false,
             warning: None,
             full: false,
         }
+    }
+    fn mark_own_notes(&mut self) {
+        self.current_own_notes = true;
     }
     fn flush(&mut self) {
         if !self.current.is_empty() && self.current.iter().all(|b| b.notes) {
             // Notes with no slide of their own belong to the slide before.
             if let Some(last) = self.pages.last_mut() {
                 last.append(&mut self.current);
+                if self.current_own_notes {
+                    let idx = self.pages.len() - 1;
+                    if !self.own_notes.contains(&idx) {
+                        self.own_notes.push(idx);
+                    }
+                    self.current_own_notes = false;
+                }
                 return;
             }
         }
         if !self.current.is_empty() {
+            let idx = self.pages.len();
             self.pages.push(std::mem::take(&mut self.current));
+            if self.current_own_notes {
+                self.own_notes.push(idx);
+            }
+            self.current_own_notes = false;
             self.full = self.pages.len() >= MAX_SLIDES;
         }
     }
@@ -1691,7 +1716,11 @@ pub fn plan(md: &str) -> Plan<'_> {
         .into_iter()
         .filter(|&(from, end)| {
             let line = &md[from..end];
-            line.trim() == PAGE || slide_line(line).is_some() || shape_line(line).is_some()
+            let trimmed = line.trim();
+            trimmed == PAGE
+                || trimmed == OWN_NOTES
+                || slide_line(line).is_some()
+                || shape_line(line).is_some()
         })
         .collect::<Vec<_>>()
         .into_iter()
@@ -1702,8 +1731,11 @@ pub fn plan(md: &str) -> Plan<'_> {
             numbers = can_format::caption_numbers(&doc.blocks);
             for block in &doc.blocks {
                 while let Some((from, end)) = hidden.next_if(|&(at, _)| at < block.range.start) {
-                    if md[from..end].trim() == PAGE {
+                    let trimmed = md[from..end].trim();
+                    if trimmed == PAGE {
                         builder.pager.flush();
+                    } else if trimmed == OWN_NOTES {
+                        builder.pager.mark_own_notes();
                     } else {
                         builder.slide_only(from, end);
                     }
@@ -1769,6 +1801,8 @@ pub fn plan(md: &str) -> Plan<'_> {
                     builder.slide_only(from, end);
                 } else if line == "---" || line.trim() == PAGE {
                     builder.pager.flush();
+                } else if line.trim() == OWN_NOTES {
+                    builder.pager.mark_own_notes();
                 } else if image(line).is_some() {
                     builder.picture(from, end);
                 } else {
@@ -1784,8 +1818,11 @@ pub fn plan(md: &str) -> Plan<'_> {
         if builder.pager.full {
             break;
         }
-        if md[from..end].trim() == PAGE {
+        let trimmed = md[from..end].trim();
+        if trimmed == PAGE {
             builder.pager.flush();
+        } else if trimmed == OWN_NOTES {
+            builder.pager.mark_own_notes();
         } else {
             builder.slide_only(from, end);
         }
@@ -1812,6 +1849,7 @@ pub fn plan(md: &str) -> Plan<'_> {
         pages: pager.pages,
         warning: pager.warning,
         sizes,
+        own_notes: pager.own_notes,
         // The slides take their colours from the text and from shapes; an old theme line is kept
         // in the draft but no longer read.
         theme: Theme::default(),
@@ -2428,5 +2466,11 @@ mod tests {
         assert!(trailing_new.pages[1][0].only);
         let trailing_bare = plan("# Last\n\nBody\n\n<!-- can:page -->\n");
         assert_eq!(trailing_bare.pages.len(), 1);
+        // Per-slide own-notes flag marks only the slide containing it and stays invisible to Word.
+        let own_md = "# Slide 1\n\nBody 1\n\n<!-- can:notes=own -->\n\n## Slide 2\n\nBody 2\n";
+        assert!(can_format::Document::parse(own_md).is_ok());
+        let own_plan = plan(own_md);
+        assert_eq!(own_plan.pages.len(), 2);
+        assert_eq!(own_plan.own_notes, vec![0]);
     }
 }
