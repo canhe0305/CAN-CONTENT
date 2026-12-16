@@ -124,6 +124,9 @@ private struct DotTiles: NSViewRepresentable {
         }
         view.layer?.backgroundColor = NSColor(patternImage: tile).cgColor
     }
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSView, context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? 400, height: proposal.height ?? 400)
+    }
 }
 
 package struct BarButton: ButtonStyle {

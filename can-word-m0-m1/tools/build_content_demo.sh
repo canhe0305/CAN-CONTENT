@@ -40,8 +40,8 @@ cp apps/desktop/Info.plist "$bundle/Contents/Info.plist"
     -c 'Set :CFBundleExecutable CanContent' \
     -c 'Set :CFBundleIdentifier app.can.content' \
     -c 'Set :CFBundleIconFile ContentIcon' \
-    -c 'Set :CFBundleShortVersionString 0.3.57' \
-    -c 'Set :CFBundleVersion 60' \
+    -c 'Set :CFBundleShortVersionString 0.3.58' \
+    -c 'Set :CFBundleVersion 61' \
     -c 'Set :CFBundleURLTypes:0:CFBundleURLName app.can.content' \
     -c 'Set :CFBundleURLTypes:0:CFBundleURLSchemes:0 cancontent' \
     -c 'Set :CFBundleDocumentTypes:0:LSHandlerRank Alternate' \

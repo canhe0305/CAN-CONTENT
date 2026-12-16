@@ -1,6 +1,6 @@
 <p align="center"><img src="can-word-m0-m1/apps/desktop/Resources/ContentLogo.png" width="160" alt="CAN CONTENT" /></p>
 
-# CAN CONTENT 0.3.57
+# CAN CONTENT 0.3.58
 
 寫論文的 macOS App：同一份文稿，左邊是 Word（分頁紙張），右邊是 Slides（由段落轉成的投影片），兩邊同步編輯。中間的 W────S 滑桿調整兩欄比例，也可以只看其中一邊。
 
@@ -10,7 +10,7 @@
 - **匯出**：DOCX、PPTX、Markdown、PDF。
 - 全部在本機完成，不聯網。
 
-**安裝**：macOS 14 以上，Apple 晶片。安裝包 `CAN-CONTENT-0.3.57-macOS-arm64.zip` 由本機打包（不在 Git 裡），解壓後把 `CAN CONTENT.app` 放進「應用程式」。目前是 ad-hoc 簽名，尚未經 Apple 公證；在別台 Mac 上第一次開啟需要按右鍵選「打開」，或到「系統設定 › 隱私權與安全性」允許。
+**安裝**：macOS 14 以上，Apple 晶片。安裝包 `CAN-CONTENT-0.3.58-macOS-arm64.zip` 由本機打包（不在 Git 裡），解壓後把 `CAN CONTENT.app` 放進「應用程式」。目前是 ad-hoc 簽名，尚未經 Apple 公證；在別台 Mac 上第一次開啟需要按右鍵選「打開」，或到「系統設定 › 隱私權與安全性」允許。
 
 **開發**：程式碼在 [`can-word-m0-m1/`](can-word-m0-m1/)（Swift App 與 Rust 引擎）。接手、修改位置、紅線、驗證與發布步驟見 **[AGENTS.md](AGENTS.md)**；各版改動見 [HANDOFF.md](HANDOFF.md)。
 

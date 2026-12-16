@@ -1,6 +1,6 @@
 # CAN CONTENT · Agent 入口
 
-這是接手 CAN CONTENT 的第一份文件：先讀這裡，再動手。2026-12-16 更新，對應 **0.3.57（build 60）**。
+這是接手 CAN CONTENT 的第一份文件：先讀這裡，再動手。2026-12-16 更新，對應 **0.3.58（build 61）**。
 
 CAN CONTENT 是寫論文的 macOS App：同一份文稿，左邊是 Word（分頁紙張），右邊是 Slides（由段落轉成的投影片），中間用 W────S 滑桿調整兩欄比例。一篇論文是一個 `.cantent` 套件（`content.md`、`assets/`、`history/`），預設放在 `~/Documents/CAN CONTENT/`。
 
@@ -11,7 +11,7 @@ CAN CONTENT 是寫論文的 macOS App：同一份文稿，左邊是 Word（分�
 - 分支名 M3.1 是歷史，功能進度早已超過；以版本號為準。每個發布都有本地標籤 `can-content-0.3.X`，可以退回。
 - 開始前先 `git status`，保留使用者和其他工作階段的改動。
 
-## 二、目前到哪一步（0.3.57）
+## 二、目前到哪一步（0.3.58）
 
 做好、已驗證的：
 
@@ -22,6 +22,7 @@ CAN CONTENT 是寫論文的 macOS App：同一份文稿，左邊是 Word（分�
 - **W────S 滑桿與全貌條**：拖動中看到真實頁面，每一步不超過一幀（120 Hz）；吸附可開關（「顯示 › 滑桿吸附」）。
 - **投影片欄是一張圖**（0.3.49–0.3.50）：分隔線移動時，投影片內容、講者備註、卡片間距都只等比例縮放，不重新換行、不移位。
 - **主題**：介面配色可自訂，只影響 App 外觀，不影響匯出。
+- **Word 欄零溢位、分頁置中與 Slides 捲動條歸位**（0.3.58）：`ContentEditor` 與 `DotTiles` 補上 `sizeThatFits`（並於 `PageScroll` 覆寫 `intrinsicContentSize`/`fittingSize`），修復 Word 欄較窄時向右／向左溢位壓蓋「結構」大綱右側並隱藏捲軸的問題；`PageScroll` 在 `fitPage()` 與捏合縮放後同步 `DropEditor` 寬度至 `max(contentView.bounds.width, A4.width + 24)`，解決無大綱或窄欄下 A4 紙張貼死左側、右側無法對齊或水平平移的問題；移除 `SlideColumn.keepAboveFold()` 對 `scrollerInsets` 重複扣除 `below` 的寫法並統一設 `.overlay`，修復投影片捲動條（水平平移條與垂直捲軸）縮進投影片內容中的錯位。
 - **純標題投影片不掛預設「輸入正文」**（0.3.57）：移除 `SlidePlan.fields` 在單標題頁（如封面頁、章節過場頁）自動補上的虛擬「輸入正文」佔位框，僅在整份文稿完全空白時保留初始輸入提示。
 - **單頁停用論文備註、改為純自訂文字**（0.3.56）：每張投影片可獨立開關 `<!-- can:notes=own -->`（Word 與 DOCX 完全忽略，換頁與複製隨投影片移動），停用該頁所有由論文帶來的「其餘／原文／只在 Word」備註而不刪 Word 內容，只留使用者自己寫的講者提示（支援多行換行），卡片備註、放映講者畫面與 PPTX 匯出三處一致；入口位於備註列右側（「不用論文備註」／「已隱藏論文備註 · 恢復」）、投影片右鍵選單與縮圖列右鍵選單。
 - **拆段零跳頂與投影片視口頁碼追蹤**（0.3.55）：在已有定位物件的投影片上拆段（`splitParagraph`、`splitSentenceToSlide`、`splitAtSentence`、`editPaper`、`splitSlideBox`）時自動沿原位向下堆疊並寫入非重疊座標；`placeObjects`／`moveObjects` 釘住既有自動段落改用實際渲染高度 `drawnRect` 而非偏高的引擎估算值，並於 `keepPages` 補頁後同步更新選取行號；Rust `can_conversion::layout` 亦為未定位段落避開已定位 Word 物件，並修復文末 `<!-- can:page -->` 後接 `<!-- can:only -->` 未開新頁的問題；投影片欄新增 `viewedSlide`／`currentSlide` 追蹤視口可見頁與點擊頁，捲動到第 5 頁時頂欄頁碼、`+ 投影片`、背景／形狀／文字框與縮圖列皆即時對準第 5 頁（不干擾 Word 游標）。

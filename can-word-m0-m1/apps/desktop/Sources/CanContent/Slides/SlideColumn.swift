@@ -185,6 +185,7 @@ private struct SlideColumnView: NSViewRepresentable {
         contentView.drawsBackground = false
         hasVerticalScroller = true
         autohidesScrollers = true
+        scrollerStyle = .overlay
         automaticallyAdjustsContentInsets = false
         documentView = stack
         contentView.postsBoundsChangedNotifications = true
@@ -897,11 +898,13 @@ private struct SlideColumnView: NSViewRepresentable {
     // MARK: Below the fold
 
     /// Laid out further down than is in sight (`belowFold`): the slides end above it.
+    /// AppKit already applies `contentInsets` to the scroller region, so `scrollerInsets` must
+    /// stay zero or the vertical/horizontal scrollers shrink twice by `below` into the slide content.
     private func keepAboveFold() {
         let below = (frame.height * fold / (1 + fold)).rounded()
         guard contentInsets.bottom != below else { return }
         contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: below, right: 0)
-        scrollerInsets = NSEdgeInsets(top: 0, left: 0, bottom: below, right: 0)
+        scrollerInsets = NSEdgeInsets()
     }
 
     // MARK: Pinch to zoom, as in Word

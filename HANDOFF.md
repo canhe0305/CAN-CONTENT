@@ -1,6 +1,8 @@
-# CAN CONTENT 0.3.57 · Claude 工程交接
+# CAN CONTENT 0.3.58 · Claude 工程交接
 
 > 接手請先讀 [AGENTS.md](AGENTS.md)：現況、在哪裡改、紅線、驗證與發布都在那裡。本檔是各版改動的細節，最新的在最上面；下方「進行中」「計畫」等段落是當時的記錄，以 AGENTS.md 為準。
+
+**2026-12-16 · 0.3.58 已發版**（build 61，安裝包 `CAN-CONTENT-0.3.58-macOS-arm64.zip`）：(1) **修復 Word 編輯區溢位壓蓋大綱側欄**：`Word/ContentEditor.swift` 補上 `sizeThatFits(_:nsView:context:)`、`PageScroll` 覆寫 `intrinsicContentSize`/`fittingSize`、`Kit/Look.swift` 的 `DotTiles` 亦補上 `sizeThatFits`，避免 Word 欄低於約 `488 pt` 時拒絕縮小而向左右溢出（不再壓蓋「結構」大綱右側文字與點擊，也不再把 Word 捲軸推到全貌條後方）。(2) **修復分頁紙張貼左與寬度同步**：`PageScroll.fitPage()` 與 `magnify(with:)` 同步調整 `DropEditor` 寬度為 `max(contentView.bounds.width, A4.width + 24)` 並按需開啟水平捲動，修正無大綱或窄欄下 A4 頁面貼死左緣、無法置中或縮放後向右平移的問題。(3) **修復 Slides 捲動條浮入投影片內容**：`Slides/SlideColumn.swift` 的 `keepAboveFold()` 原同時將 `contentInsets.bottom` 與 `scrollerInsets.bottom` 設為 `below`，被 AppKit 重複扣除兩次（導致垂直捲軸僅佔視口高度 20%、水平平移捲動條直接浮在第一張投影片內容中央）；改為只設 `contentInsets.bottom = below`、`scrollerInsets = NSEdgeInsets()` 並統一 `.overlay`。驗證：`cargo test --workspace --locked` 138 項全過；離屏視圖座標與截圖驗證通過；`m34`、`m35`、`still`（0 像素差）、`sizes`（最大誤差 0.46 pt）、`notes`、`pagewords` 全過，`drag` 連跑三輪全過（拖動最長主執行緒等待 ≤ 7.5 ms < 8.3 ms）；`table` 步驟 1–4 與復原通過，步驟 5 離屏非前景單擊仍為既有片狀現象。
 
 **2026-12-16 · 0.3.57 已發版**（build 60，安裝包 `CAN-CONTENT-0.3.57-macOS-arm64.zip`）：移除 `Core/SlidePlan.swift` 的 `SlidePlan.fields(_:)` 在純標題投影片（封面頁、章節過場頁）自動附加的虛擬「輸入正文」佔位框，保留整份空白文稿的初始輸入提示。驗證：`m35`、`still`、`sizes` 與三輪 `drag` 全過。
 
@@ -21,7 +23,7 @@
 - 放開後 Word 紙張重畫那一格（5–14 ms），使用者決定接受（2026-12-14）。拖放測試只記錄、不算失敗，理由與試過的做法見 DRAG-120HZ.md。
 - 0.3.40 有本地標籤 `can-content-0.3.40`，可隨時退回。
 
-2026-12-16 ｜ macOS arm64，build 60 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
+2026-12-16 ｜ macOS arm64，build 61 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
 
 **先確認工作目錄。** 這是 CAN-WORD 倉庫的獨立 Git worktree。正式開發入口是下方目錄。不要在相鄰的 CAN-WORD/main 或舊 M2 工作樹上改本版本。M3.1 是分支名，目前功能進度是 M3.5。從本機工作樹繼續，未推送到遠端。
 

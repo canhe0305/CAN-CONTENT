@@ -88,6 +88,10 @@ package struct ContentEditor: NSViewRepresentable {
         sync(scroll, coordinator)
     }
 
+    package func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? 400, height: proposal.height ?? 400)
+    }
+
     /// The editor brought up to the text, the page and the selection.
     func sync(_ scroll: NSScrollView, _ coordinator: Coordinator) {
         guard let view = scroll.documentView as? DropEditor else { return }
@@ -206,6 +210,9 @@ package final class PageScroll: NSScrollView {
     /// Brings the editor up to date after it waited behind the Slides view.
     package var catchUp: (() -> Void)?
 
+    package override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric) }
+    package override var fittingSize: NSSize { .zero }
+
     package override func setFrameSize(_ size: NSSize) {
         // The preview scales from the top. AppKit normally zooms about the centre.
         let top = documentVisibleRect.minY
@@ -214,16 +221,38 @@ package final class PageScroll: NSScrollView {
         fitPage()
         if previous != magnification, let view = documentView as? DropEditor, view.paged {
             var origin = contentView.bounds.origin
+            origin.x = 0
             origin.y = top
             contentView.scroll(to: origin)
             reflectScrolledClipView(contentView)
         }
     }
 
+    package override func magnify(with event: NSEvent) {
+        super.magnify(with: event)
+        if let view = documentView as? DropEditor { syncDocumentWidth(view) }
+    }
+
     func fitPage() {
         guard let view = documentView as? DropEditor else { return }
         let fit: CGFloat = view.paged ? Self.fit(width: frame.width) : 1
         if abs(magnification - fit) > 0.004 { magnification = fit }
+        syncDocumentWidth(view)
+    }
+
+    /// Keep the document view as wide as the zoomed viewport (and at least the sheet width) so the
+    /// A4 sheet stays centred and the full width remains hittable and horizontally scrollable when zoomed.
+    fileprivate func syncDocumentWidth(_ view: DropEditor) {
+        let clipWidth = contentView.bounds.width
+        guard clipWidth > 1 else { return }
+        let target = view.paged ? max(clipWidth, A4.width + 24) : clipWidth
+        if abs(view.frame.width - target) > 0.5 {
+            view.setFrameSize(NSSize(width: target, height: view.frame.height))
+        } else if view.paged {
+            view.placePages()
+        }
+        let horizontal = view.paged && target > clipWidth + 1
+        if hasHorizontalScroller != horizontal { hasHorizontalScroller = horizontal }
     }
 
     /// The pages' scale in a pane of `width`.
@@ -542,7 +571,7 @@ private final class DropEditor: NSTextView, NSLayoutManagerDelegate {
         (enclosingScrollView as? PageScroll)?.fitPage()
     }
 
-    private func placePages() {
+    func placePages() {
         let inset = NSSize(width: max(A4.marginLeft + 12, (bounds.width - A4.width) / 2 + A4.marginLeft), height: A4.top + A4.marginTop)
         if textContainerInset != inset { textContainerInset = inset }
     }
