@@ -503,8 +503,27 @@ struct SlidesSmoke {
         try check(model.draft.contains(#"<span style="font-size:32pt">大字</span>"#) && !model.draft.contains("28pt"),"one size larger replaces it")
         step { model.setFontSize(nil) }
         try check(model.draft == "# 題\n\n大字與小字\n","paragraph size again")
+        // Slide-side font sizing stays slide-only (`can:size=N`), never distorts Word 12pt text or spawns notes.
+        step { model.draft = "# 題\n\n本研究將日常軟件視為一種具有歷史性與制度性的數字基礎設施。\n\n<span style=\"font-size:18pt\">研究旨在理解日常數字基礎設施的形成條件與影響。</span>\n" }
+        let slideBoxA = model.slidePlan.pages[0][1]
+        let slideBoxB = model.slidePlan.pages[0][2]
+        model.pick(page: 0, lines: [slideBoxA.line])
+        step { model.setFontSize(24) }
+        try check(model.draft.contains("<!-- can:size=24 -->") && !model.draft.contains("<span style=\"font-size:24pt\">")
+                  && !model.draft.contains("can:point") && model.slidePlan.pages[0][1].size == 24
+                  && model.slidePlan.pages[0][1].full.isEmpty && model.pickedFontSize == 24, "slide font size stays slide-only")
+        model.pick(page: 0, lines: [slideBoxB.line])
+        step { model.setFontSize(24) }
+        try check(model.slidePlan.pages[0][2].size == 24 && model.slidePlan.pages[0][2].runs.allSatisfy { $0.size == nil }
+                  && model.pickedFontSize == 24, "slide font size overrides uniform Word size consistently")
+        step { model.placeObject(model.slidePlan.pages[0][1], at: CGRect(x: 40, y: 120, width: 860, height: 60), document: model.document) }
+        try check(model.slidePlan.pages[0][1].size == 24 && model.draft.contains("<!-- can:size=24 -->"), "moving preserves slide font size")
+        // Minor slide wording tweak does not duplicate the full paragraph into speaker notes.
+        step { model.editSlide(model.slidePlan.pages[0][1], value: "本內容將日常軟件視為一種具有歷史性與制度性的數字基礎設施。", page: 0, document: model.document) }
+        try check(model.slidePlan.pages[0][1].rewritten && model.slidePlan.pages[0][1].full.isEmpty, "minor slide wording tweak does not duplicate into notes")
+        model.pick(page: 0, line: nil, extend: false)
         // A typeface and a highlight of their own; the yellow mark is replaced, not nested.
-        step { model.selection = NSRange(location: 5, length: 2); model.setFont("Songti TC") }
+        step { model.draft = "# 題\n\n大字與小字\n"; model.selection = NSRange(location: 5, length: 2); model.setFont("Songti TC") }
         try check(model.draft.contains(#"<span style="font-family:Songti TC">大字</span>"#) && model.slidePlan.pages[0][1].spans.first?.font == "Songti TC","own typeface")
         step { model.setFont(nil) }
         step { model.selection = NSRange(location: 7, length: 1); model.toggleWrap("<mark>", "</mark>") }

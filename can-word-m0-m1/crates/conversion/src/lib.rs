@@ -208,10 +208,23 @@ fn align_mark(line: &str) -> (&str, Option<&'static str>) {
     }
 }
 
+/// Font size on the slide only: a trailing ` <!-- can:size=24 -->` (6–200 slide points).
+fn size_mark(line: &str) -> (&str, Option<i64>) {
+    let found = line.strip_suffix(" -->").and_then(|rest| {
+        let at = rest.rfind(" <!-- can:size=")?;
+        let value: i64 = rest[at + 15..].parse().ok()?;
+        (6..=200).contains(&value).then_some((&line[..at], value))
+    });
+    match found {
+        Some((text, sz)) => (text, Some(sz)),
+        None => (line, None),
+    }
+}
+
 /// The slide-only marks after a text line's words (the position already taken off), in any
-/// order: how it is condensed, and its alignment.
-pub fn slide_marks(line: &str) -> (&str, Option<Choice<'_>>, Option<&'static str>) {
-    let (mut text, mut choice, mut align) = (line, None, None);
+/// order: how it is condensed, its alignment, and its slide-only font size.
+pub fn slide_marks(line: &str) -> (&str, Option<Choice<'_>>, Option<&'static str>, Option<i64>) {
+    let (mut text, mut choice, mut align, mut size) = (line, None, None, None);
     loop {
         if choice.is_none() {
             if let (t, Some(c)) = point(text) {
@@ -225,7 +238,13 @@ pub fn slide_marks(line: &str) -> (&str, Option<Choice<'_>>, Option<&'static str
                 continue;
             }
         }
-        return (text, choice, align);
+        if size.is_none() {
+            if let (t, Some(s)) = size_mark(text) {
+                (text, size) = (t, Some(s));
+                continue;
+            }
+        }
+        return (text, choice, align, size);
     }
 }
 
@@ -1109,7 +1128,16 @@ impl Block<'_> {
         }
         let notes = match picked {
             Some(k) => rest_sentences(&self.spans, &joined, &found, k),
-            None => self.spans.clone(),
+            None => {
+                let shown_joined: String = shown.iter().map(|s| s.text.as_str()).collect();
+                if same_words(&joined, &shown_joined) {
+                    Vec::new()
+                } else if point.stale || !mostly_same(&joined, &shown_joined) {
+                    self.spans.clone()
+                } else {
+                    Vec::new()
+                }
+            }
         };
         self.spans = shown;
         if !self.role.starts_with('h') {
@@ -1138,6 +1166,38 @@ impl Block<'_> {
 
 fn is_zero(v: &u8) -> bool {
     *v == 0
+}
+
+fn same_words(a: &str, b: &str) -> bool {
+    a.chars()
+        .filter(|c| !c.is_whitespace())
+        .eq(b.chars().filter(|c| !c.is_whitespace()))
+}
+
+/// Whether `shown` already carries almost the entire text of `orig` (minor wording tweaks or line
+/// breaks), so repeating `orig` in speaker notes would duplicate the slide canvas.
+fn mostly_same(orig: &str, shown: &str) -> bool {
+    let a: Vec<char> = orig.chars().filter(|c| !c.is_whitespace()).collect();
+    let b: Vec<char> = shown.chars().filter(|c| !c.is_whitespace()).collect();
+    if a.is_empty() || a == b {
+        return true;
+    }
+    if a.len().saturating_mul(b.len()) > 250_000 {
+        return false;
+    }
+    let mut prev = vec![0usize; b.len() + 1];
+    let mut curr = vec![0usize; b.len() + 1];
+    for &ca in &a {
+        for (j, &cb) in b.iter().enumerate() {
+            curr[j + 1] = if ca == cb {
+                prev[j] + 1
+            } else {
+                prev[j + 1].max(curr[j])
+            };
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    prev[b.len()] * 100 >= a.len() * 75
 }
 
 /// Keep a placed object wholly on the 960 × 540 slide, shrinking it (aspect kept) when larger,
@@ -1435,13 +1495,13 @@ impl<'a> Builder<'a> {
         } else {
             marker(raw)
         };
-        let (text, choice, align) = if role == "image" || role == "table" {
-            (text, None, None)
+        let (text, choice, align, size_override) = if role == "image" || role == "table" {
+            (text, None, None, None)
         } else {
             slide_marks(text)
         };
         let [h1, h2, body] = self.sizes;
-        let size = match role {
+        let base_size = match role {
             "h1" => h1,
             "h2" => h2,
             "h3" => (h2 + body) / 2,
@@ -1449,6 +1509,7 @@ impl<'a> Builder<'a> {
             "image" => 0,
             _ => body,
         };
+        let size = size_override.unwrap_or(base_size);
         let mut b = Block {
             line: self.ix.line(from),
             source: self.ix.utf16(from),
@@ -1487,6 +1548,21 @@ impl<'a> Builder<'a> {
             }
             if !notes {
                 b.condense(choice);
+            }
+            if size_override.is_some() {
+                let mut sizes = b
+                    .spans
+                    .iter()
+                    .filter(|s| !s.text.trim().is_empty())
+                    .map(|s| s.size);
+                if let Some(Some(first)) = sizes.next() {
+                    if sizes.all(|s| s == Some(first)) {
+                        for s in &mut b.spans {
+                            s.size = None;
+                        }
+                    }
+                }
+                b.measure();
             }
         }
         if let Some(rect) = place {
@@ -2472,5 +2548,37 @@ mod tests {
         let own_plan = plan(own_md);
         assert_eq!(own_plan.pages.len(), 2);
         assert_eq!(own_plan.own_notes, vec![0]);
+    }
+
+    #[test]
+    fn slide_size_mark_and_notes_dedup() {
+        // Slide-only font size overrides block.size and clears uniform inherited Word span size.
+        let sized = "# 題\n\n<span style=\"font-size:18pt\">一段正文。</span> <!-- can:size=24 --> <!-- can:align=center --> <!-- can:40,80,860,60 -->\n";
+        assert!(can_format::Document::parse(sized).is_ok());
+        let p = plan(sized);
+        let b = &p.pages[0][1];
+        assert_eq!(b.size, 24);
+        assert_eq!(b.align, Some("center"));
+        assert!(b.spans.iter().all(|s| s.size.is_none()));
+        assert!(b.full.is_empty());
+
+        // Minor wording tweak or formatting-only rewrite in can:point~ does not duplicate full text into speaker notes.
+        let orig = "本研究將日常軟件視為一種具有歷史性、物質性與制度性的數字基礎設施，探討既有的媒介分類如何被轉化為計算系統中的技術規則。";
+        let tweaked = "本內容將日常軟件視為一種具有歷史性、物質性與制度性的數字基礎設施，探討既有的媒介分類如何被轉化為計算系統中的技術規則。";
+        let h = text_hash(orig);
+        let md_tweak = format!("# 題\n\n{orig} <!-- can:point~{h:08x}:<span style=\"font-size:24pt\">{tweaked}</span> -->\n");
+        let p_tweak = plan(&md_tweak);
+        assert!(
+            p_tweak.pages[0][1].full.is_empty(),
+            "minor wording/style tweak must not duplicate paragraph into speaker notes"
+        );
+
+        // Genuine condensing into a short slide bullet still keeps the full Word paragraph in speaker notes.
+        let md_short = format!("# 題\n\n{orig} <!-- can:point~{h:08x}:日常軟件作為數字基礎設施 -->\n");
+        let p_short = plan(&md_short);
+        assert!(
+            !p_short.pages[0][1].full.is_empty(),
+            "genuine slide rewrite must keep original Word text in speaker notes"
+        );
     }
 }

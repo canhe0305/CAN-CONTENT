@@ -1,6 +1,8 @@
-# CAN CONTENT 0.3.59 · Claude 工程交接
+# CAN CONTENT 0.3.60 · Claude 工程交接
 
 > 接手請先讀 [AGENTS.md](AGENTS.md)：現況、在哪裡改、紅線、驗證與發布都在那裡。本檔是各版改動的細節，最新的在最上面；下方「進行中」「計畫」等段落是當時的記錄，以 AGENTS.md 為準。
+
+**2026-12-16 · 0.3.60 已發版**（build 63，安裝包 `CAN-CONTENT-0.3.60-macOS-arm64.zip`）：(1) **投影片字號獨立於 Word 且與格式列同步**：`crates/conversion/src/lib.rs` 新增尾端 `<!-- can:size=N -->`（6–200 pt）解析並套用至 `Block.size`（若整段原本只有同一繼承字號 span 則一併清零由 `can:size` 接管並重算框高；Word 與 DOCX 既有註解過濾自動隱藏，PPTX `create.rs` 原樣輸出，`ooxml/src/slides/mod.rs` 補齊 `slide_marks` 四元組比對）；`Core/SlidePlan.swift` 新增 `sizePart`、`styleParts`、`stripWholeSizeSpan`、`setSlideFontSize`、`slideFontSize`，讓在 Slides 修改文字框字號時寫入 `<!-- can:size=N -->` 而不改動 Word 12 pt 正文（也不會誤觸發 `can:point~`），同時在移動、釘位與拆段全程保留字號標記；點選「預設字號」清除時若無 `can:size` 亦會剝除舊檔遺留的整段 `<span style="font-size:...">`；`Core/Formatting.swift` 的 `setFontSize` 改由 `slideFontSize` 分派（涵蓋整框選取與 `SlideWordsEditor` 局部字號編輯），`pickedFontSize` 改為優先讀取目前投影片選取框的實際渲染字號（解決頂欄顯示 `18` 卻因 Word 與 Slides 基準點數分歧而畫面失衡的問題），並修正 Word 游標落在 `<span style="font-size:...">` 開頭 `<` 時讀不到字號的邊界。(2) **去重與畫布高度相近的「原文」講者備註**：`crates/conversion/src/lib.rs` 的 `Block::condense`（`Choice::Own`）新增 `same_words` 與 `mostly_same`（LCS ≥ 75% 非空白字元），當使用者在投影片上僅作換行／排版調整或輕微字詞微調（且未過期）時，不再於下方講者備註重複顯示整段「原文」，真正濃縮／大幅改寫或原文後續改動（`stale`）時仍照常保留。驗證：`cargo test --workspace --locked` 139 項全過（含 `slide_size_mark_and_notes_dedup`）；`m34`、`m35`（含新增 `can:size` 獨立字號、覆寫繼承 `18pt`、移動保留與微調原文去重回歸）、`still`（0 像素差）、`sizes`（最大誤差 0.46 pt）、`notes`、`pagewords` 全過，`drag` 連跑三輪全過（拖動最長主執行緒等待 ≤ 6.2 ms < 8.3 ms）；`table` 步驟 1–4 與復原通過。
 
 **2026-12-16 · 0.3.59 已發版**（build 62，安裝包 `CAN-CONTENT-0.3.59-macOS-arm64.zip`）：(1) **頂欄佈局重排**：`App/ContentView.swift` 與 `App/Field.swift` 將 `FormSlider` 精簡為純藍綠粉漸層滑軌與滑塊（移除 `W`/`S` 與比例讀數文字，保留懸停提示與所有拖動紅線手感）並移至頂欄左側交通燈旁；`documentMenu` 改為正中覆蓋並僅顯示文件標題與下拉箭頭（移除 7 碼版本雜湊），`App/Settings.swift` 的 `ThemePreview` 同步對齊。(2) **移除 Word 紙張列「重用選區」**：刪除 `ContentView.wordHeader` 內的 `reuseMenu` 入口，保留底層資料與相容性並更新右側 `quotesPanel` 空狀態提示。驗證：`1200 pt` 與 `940 pt` 最窄視窗離屏截圖確認零重疊；`m34`、`m35`、`still`（0 像素差）、`sizes`（最大誤差 0.46 pt）、`notes`、`pagewords` 全過，`drag` 連跑三輪全過（拖動最長主執行緒等待 ≤ 5.6 ms < 8.3 ms）；`table` 步驟 1–4 與復原通過。
 
@@ -25,7 +27,7 @@
 - 放開後 Word 紙張重畫那一格（5–14 ms），使用者決定接受（2026-12-14）。拖放測試只記錄、不算失敗，理由與試過的做法見 DRAG-120HZ.md。
 - 0.3.40 有本地標籤 `can-content-0.3.40`，可隨時退回。
 
-2026-12-16 ｜ macOS arm64，build 62 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
+2026-12-16 ｜ macOS arm64，build 63 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
 
 **先確認工作目錄。** 這是 CAN-WORD 倉庫的獨立 Git worktree。正式開發入口是下方目錄。不要在相鄰的 CAN-WORD/main 或舊 M2 工作樹上改本版本。M3.1 是分支名，目前功能進度是 M3.5。從本機工作樹繼續，未推送到遠端。
 

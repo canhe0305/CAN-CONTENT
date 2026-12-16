@@ -888,9 +888,12 @@ pub fn patch(raw: &[u8], md: &str) -> Result<Vec<u8>> {
         // In an imported deck the slide is the original: the slide's own words are its new text.
         let shown = |line: &'_ str| -> std::result::Result<Option<String>, &'static str> {
             match can_conversion::slide_marks(line) {
-                (_, None, None) => Ok(None),
-                (_, _, Some(_)) => Err("slide alignment requires a new presentation"),
-                (_, Some(can_conversion::Choice::Own(own, _)), None) if !own.contains("<br>") => {
+                (_, None, None, None) => Ok(None),
+                (_, _, Some(_), _) => Err("slide alignment requires a new presentation"),
+                (_, _, _, Some(_)) => Err("slide font size requires a new presentation"),
+                (_, Some(can_conversion::Choice::Own(own, _)), None, None)
+                    if !own.contains("<br>") =>
+                {
                     Ok(Some(format!("{}{own}", obj.prefix)))
                 }
                 _ => Err("condensing text requires a new presentation"),

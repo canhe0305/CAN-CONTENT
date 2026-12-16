@@ -430,7 +430,8 @@ extension DemoWorkspace {
                 // The marker sits between the text and the end of its last line (a paragraph may run
                 // over several lines), after the paragraph's condensing choice if it has one.
                 guard let span = Self.trailing(field, in: source) else { continue }
-                let marker = Self.alignPart(source.substring(with: span)) + Self.pointPart(source.substring(with: span))
+                let marks = source.substring(with: span)
+                let marker = Self.styleParts(marks) + Self.pointPart(marks)
                     + (place.map { " <!-- can:\($0[0]),\($0[1]),\($0[2]),\($0[3]) -->" } ?? "")
                 guard source.substring(with: span) != marker else { continue }
                 source.replaceCharacters(in: span, with: marker)
@@ -687,7 +688,7 @@ extension DemoWorkspace {
         let source = draft as NSString
         let span = Self.trailing(field, in: source) ?? NSRange(location: field.end, length: 0)
         let whole = NSRange(location: field.start, length: NSMaxRange(span) - field.start)
-        let align = Self.alignPart(source.substring(with: span))
+        let align = Self.styleParts(source.substring(with: span))
         let page = slidePlan.pages.firstIndex { $0.contains { $0.line == field.line } } ?? currentSlide
         let outPieces: [String]
         if field.notes {
@@ -902,7 +903,7 @@ extension DemoWorkspace {
         let span = Self.trailing(field, in: source) ?? NSRange(location: field.end, length: 0)
         let whole = NSRange(location: field.start, length: NSMaxRange(span) - field.start)
         let marks = source.substring(with: span)
-        let align = Self.alignPart(marks)
+        let align = Self.styleParts(marks)
         let suffix = field.notes ? Self.notesMark : ""
         let pieces: [String]
         let label: String
@@ -1053,7 +1054,7 @@ extension DemoWorkspace {
             if !head.isEmpty { raw.append(head) }
             if !mid.isEmpty { raw.append(mid) }
             if !tail.isEmpty { raw.append(tail) }
-            let out = placeSplitPieces(raw, from: field, align: Self.alignPart(source.substring(with: span)), page: page)
+            let out = placeSplitPieces(raw, from: field, align: Self.styleParts(source.substring(with: span)), page: page)
             draft = source.replacingCharacters(in: whole, with: out.joined(separator: "\n\n"))
             selectionFromSlides = true
             selection = NSRange(location: field.start, length: 0)
@@ -1080,7 +1081,7 @@ extension DemoWorkspace {
         let source = draft as NSString
         let span = Self.trailing(field, in: source) ?? NSRange(location: field.end, length: 0)
         let whole = NSRange(location: field.start, length: NSMaxRange(span) - field.start)
-        let align = Self.alignPart(source.substring(with: span))
+        let align = Self.styleParts(source.substring(with: span))
         let outPieces = field.notes
             ? [head + Self.notesMark, tail + Self.notesMark]
             : placeSplitPieces([head, tail], from: field, align: align, page: page)
@@ -1117,7 +1118,7 @@ extension DemoWorkspace {
                 joined = first + "\n\n" + b + Self.notesMark
                 firstLen = first.utf16.count
             } else {
-                let out = placeSplitPieces([a, b], from: field, align: Self.alignPart(marks), page: page)
+                let out = placeSplitPieces([a, b], from: field, align: Self.styleParts(marks), page: page)
                 joined = out.joined(separator: "\n\n")
                 firstLen = out[0].utf16.count
             }
@@ -1189,6 +1190,106 @@ extension DemoWorkspace {
         return String(marks[from.lowerBound..<close.upperBound])
     }
 
+    /// The slide-only font size among trailing marks (` <!-- can:size=… -->`), or "".
+    static func sizePart(_ marks: String) -> String {
+        guard let from = marks.range(of: " <!-- can:size="),
+              let close = marks.range(of: " -->", range: from.upperBound..<marks.endIndex) else { return "" }
+        return String(marks[from.lowerBound..<close.upperBound])
+    }
+
+    /// Slide-only presentation style marks preserved across moves and splits.
+    static func styleParts(_ marks: String) -> String { alignPart(marks) + sizePart(marks) }
+
+    /// Strip a single outer `<span style="font-size:…pt">…</span>` wrapper if it spans the entire string.
+    private static func stripWholeSizeSpan(_ text: String) -> String {
+        let close = "</span>"
+        guard text.hasSuffix(close),
+              let head = text.range(of: #"^<span style="font-size:[0-9]+(\.[0-9]+)?pt">"#, options: .regularExpression) else { return text }
+        let inner = String(text[head.upperBound...].dropLast(close.count))
+        // Guard against stripping when another span opens/closes inside (`<span>a</span><span>b</span>`).
+        var depth = 0
+        var i = inner.startIndex
+        while i < inner.endIndex {
+            if inner[i...].hasPrefix("<span") { depth += 1 }
+            else if inner[i...].hasPrefix(close) {
+                depth -= 1
+                if depth < 0 { return text }
+            }
+            i = inner.index(after: i)
+        }
+        return depth == 0 ? inner : text
+    }
+
+    /// Set or clear a slide-only font size (` <!-- can:size=N -->`) on picked slide text boxes.
+    /// Keeps Word typography untouched and never creates `can:point~` rewrites or duplicate notes.
+    package func setSlideFontSize(_ blocks: [SlideBlock], _ points: Int?, document expected: UUID) {
+        guard canWrite, expected == document else { return }
+        let before = slidePlan
+        let source = NSMutableString(string: draft)
+        let oldPicked = pickedObject
+        let oldLines = pickedLines
+        var changed = false
+        for field in blocks.sorted(by: { $0.start > $1.start }) where field.role != "image" && field.role != "table" && !field.fixed && field.length > 0 && field.shape == nil {
+            if field.only {
+                let raw = Self.commentText(field.text)
+                let (sized, _) = Self.sizing(raw, NSRange(location: 0, length: (raw as NSString).length), points)
+                let safe = Self.commentSafe(sized)
+                guard safe != field.text,
+                      NSMaxRange(NSRange(location: field.start, length: field.length)) <= source.length,
+                      source.substring(with: NSRange(location: field.start, length: field.length)) == field.text else { continue }
+                source.replaceCharacters(in: NSRange(location: field.start, length: field.length), with: safe)
+                changed = true
+                continue
+            }
+            guard NSMaxRange(NSRange(location: field.start, length: field.length)) <= source.length,
+                  source.substring(with: NSRange(location: field.start, length: field.length)) == field.text,
+                  let span = Self.trailing(field, in: source) else { continue }
+            var marks = source.substring(with: span)
+            let oldSize = Self.sizePart(marks)
+            if !oldSize.isEmpty { marks = marks.replacingOccurrences(of: oldSize, with: "") }
+            // If an existing `can:point~` rewrite wraps the whole text in a font-size span, unwrap it
+            // so the slide-only `can:size=N` marker controls the box cleanly.
+            let oldPoint = Self.pointPart(marks)
+            if !oldPoint.isEmpty, oldPoint.hasPrefix(" <!-- can:point~"),
+               let colon = oldPoint.dropFirst(16).firstIndex(of: ":") {
+                let prefix = String(oldPoint[...colon])
+                let body = Self.commentText(String(oldPoint[oldPoint.index(after: colon)...].dropLast(4)))
+                let unwrapped = Self.stripWholeSizeSpan(body)
+                if unwrapped != body {
+                    let rebuilt = unwrapped == field.text ? "" : prefix + Self.commentSafe(unwrapped) + " -->"
+                    marks = marks.replacingOccurrences(of: oldPoint, with: rebuilt)
+                }
+            }
+            let sizeTag = points.map { " <!-- can:size=\($0) -->" } ?? ""
+            let nextMarks = sizeTag + marks
+            if nextMarks != source.substring(with: span) {
+                source.replaceCharacters(in: span, with: nextMarks)
+                changed = true
+            } else if points == nil {
+                // Clearing size on a box with no `can:size` mark: if the whole Word text had an old
+                // outer font-size wrapper, strip it so the paragraph returns to its default size.
+                let unwrapped = Self.stripWholeSizeSpan(field.text)
+                if unwrapped != field.text {
+                    source.replaceCharacters(in: NSRange(location: field.start, length: field.length), with: unwrapped)
+                    changed = true
+                }
+            }
+        }
+        guard changed else { return }
+        draft = source as String
+        keepPages(before)
+        if let first = blocks.first,
+           let now = slidePlan.pages.joined().first(where: { $0.line == first.line && $0.text == first.text })
+                ?? slidePlan.pages.joined().first(where: { $0.line == first.line }) {
+            selectionFromSlides = true
+            selection = NSRange(location: now.start, length: now.length)
+        } else {
+            selection = NSRange(location: min(selection.location, draft.utf16.count), length: 0)
+        }
+        pickedObject = oldPicked
+        pickedLines = oldLines
+    }
+
     /// Align text on its slide only; the paper keeps its own alignment. nil or "left" is the default.
     /// The text boxes the slide format commands act on: the one being edited, or those picked.
     private var alignTargets: [SlideBlock] {
@@ -1253,6 +1354,42 @@ extension DemoWorkspace {
               selection.location >= first.source, selection.location <= first.end else { return nil }
         let blocks = (pickedBlocks.count > 1 ? pickedBlocks : [first]).filter { $0.slideText || ($0.only && !$0.notes && $0.shape == nil) }
         return blocks.isEmpty ? nil : (page, blocks)
+    }
+
+    /// Apply a font-size change when Slides (a box, inline slide editor, or table) owns the selection.
+    func slideFontSize(_ points: Int?) -> Bool {
+        if canWrite, !paperFormat, !fanning, let at = tableCellEditing {
+            if let table = slidePlan.pages.joined().first(where: { $0.line == at.line && $0.role == "table" }),
+               let words = tableCell(table, row: at.row, column: at.column), words.length > 0 {
+                onPaper(words) { setFontSize(points) }
+            }
+            return true
+        }
+        if canWrite, !paperFormat, !fanning, let tables = pickedTables {
+            let others = slideTargets
+            for line in tables {
+                guard let table = slidePlan.pages.joined().first(where: { $0.line == line && $0.role == "table" }) else { continue }
+                for words in tableCells(table) { onPaper(words) { setFontSize(points) } }
+            }
+            if let (_, blocks) = others { setSlideFontSize(blocks, points, document: document) }
+            return true
+        }
+        guard canWrite, !paperFormat, let (_, blocks) = slideTargets else { return false }
+        if let editor = (NSApp as NSApplication?)?.keyWindow?.firstResponder as? any SlideWordsEditor {
+            let picked = editor.selectedRange()
+            let total = editor.textStorage?.length ?? 0
+            if let live = blocks.first, live.slideText, picked.length == 0 || picked.length >= total {
+                setSlideFontSize([live], points, document: document)
+                return true
+            }
+            // Partial selection inside a slide box: apply on the slide only, never distorting Word's 12pt paper.
+            ownFormat = true
+            editor.apply(.size(points))
+            ownFormat = false
+            return true
+        }
+        setSlideFontSize(blocks, points, document: document)
+        return true
     }
 
     /// The words shown on the slide for a condensed paragraph, as they can be edited.
@@ -1530,7 +1667,7 @@ extension DemoWorkspace {
         let bodyEnd = min(ns.length, field.start - field.source + field.length)
         let head = ns.substring(to: max(0, bodyEnd))
         let tail = ns.substring(from: max(0, bodyEnd))
-        let kept = Self.alignPart(tail) + Self.pointPart(tail)
+        let kept = Self.styleParts(tail) + Self.pointPart(tail)
         return head + kept + " <!-- can:\(place[0]),\(place[1]),\(place[2]),\(place[3]) -->"
     }
 
@@ -1615,7 +1752,7 @@ extension DemoWorkspace {
                     next.replaceCharacters(in: range, with: line)
                 } else if let span = Self.trailing(b, in: next) {
                     let marks = next.substring(with: span)
-                    let marker = Self.alignPart(marks) + Self.pointPart(marks) + " <!-- can:\(place[0]),\(place[1]),\(place[2]),\(place[3]) -->"
+                    let marker = Self.styleParts(marks) + Self.pointPart(marks) + " <!-- can:\(place[0]),\(place[1]),\(place[2]),\(place[3]) -->"
                     editLoc = span.location
                     diff = marker.utf16.count - span.length
                     next.replaceCharacters(in: span, with: marker)

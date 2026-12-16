@@ -202,10 +202,11 @@ extension DemoWorkspace {
     /// Sizes offered for words, in points, as in Word and Keynote.
     package static let fontSizes = [9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 48, 60, 72, 96]
 
-    /// The selected words in their own size (nil: their paragraph's size), in Word and on a slide.
+    /// The selected words in their own size (nil: their paragraph's size). On Slides, text boxes get a
+    /// slide-only size (`<!-- can:size=N -->`) so Word's 12 pt paper typography and speaker notes stay clean.
     package func setFontSize(_ points: Int?) {
         guard canWrite else { return }
-        if slideFormat(.size(points), word: { setFontSize(points) }, { Self.sizing($0, $1, points) }) { return }
+        if slideFontSize(points) { return }
         if fanOut({ setFontSize(points) }) { return }
         formatEpoch += 1
         guard let target = target() else { return }
@@ -222,10 +223,16 @@ extension DemoWorkspace {
     }
 
     /// The size of the selected words, in points: their own, or their paragraph's (on a slide, the
-    /// slide's size for it; in Word, the paper's).
+    /// slide's actual rendered size; in Word, the paper's).
     package var pickedFontSize: Int {
         if let editor = (NSApp as NSApplication?)?.keyWindow?.firstResponder as? any SlideWordsEditor {
             return editor.pickedSize ?? Int((editor.size / max(0.01, editor.scale)).rounded())
+        }
+        // Picked slide box(es): always report what the slide renders, never a shadowed Word mark.
+        if let (_, blocks) = slideTargets, let first = blocks.first {
+            let nonEmpty = first.spans.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            if let own = nonEmpty.first?.size, nonEmpty.allSatisfy({ $0.size == own }) { return own }
+            return Int(first.size.rounded())
         }
         let at = selection.location
         // Shown in the bar: never wait for a plan still being made while typing.
@@ -234,8 +241,10 @@ extension DemoWorkspace {
         if let own = block.marks.first(where: { block.start + $0.at <= at && at <= block.start + $0.at + $0.len && $0.style.size != nil })?.style.size {
             return own
         }
-        if let own = block.spans.compactMap(\.size).first, slideTargets != nil { return own }
-        if slideTargets != nil { return Int(block.size) }
+        if selection.length > 0,
+           let own = block.marks.first(where: { $0.style.size != nil && block.start + $0.at < NSMaxRange(selection) && block.start + $0.at + $0.len > selection.location })?.style.size {
+            return own
+        }
         // The paper's sizes (DOCX headings 17, 16, 15 pt; text 12 pt).
         switch block.role { case "h1": return 17; case "h2": return 16; case "h3": return 15; default: return 12 }
     }
