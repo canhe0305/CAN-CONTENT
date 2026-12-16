@@ -17,8 +17,8 @@ struct SlidesSmoke {
         }
         let blank = model.slidePlan.fields(0)
         model.editSlide(blank[0],value:"森林🌳",page:0,document:id)
-        try check(model.draft == "# 森林🌳","new title")
-        model.editSlide(model.slidePlan.fields(0)[1],value:"邊界",page:0,document:id)
+        try check(model.draft == "# 森林🌳" && model.slidePlan.fields(0).count == 1,"new title stays clean without body placeholder")
+        model.draft += "\n邊界"
         try check(model.draft == "# 森林🌳\n邊界","new body")
         model.draft += "\n\n## 夜間\n\n- 設施\n"
         let list = model.slidePlan.pages[1][1]

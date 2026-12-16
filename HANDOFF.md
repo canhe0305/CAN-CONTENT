@@ -1,6 +1,8 @@
-# CAN CONTENT 0.3.56 · Claude 工程交接
+# CAN CONTENT 0.3.57 · Claude 工程交接
 
 > 接手請先讀 [AGENTS.md](AGENTS.md)：現況、在哪裡改、紅線、驗證與發布都在那裡。本檔是各版改動的細節，最新的在最上面；下方「進行中」「計畫」等段落是當時的記錄，以 AGENTS.md 為準。
+
+**2026-12-16 · 0.3.57 已發版**（build 60，安裝包 `CAN-CONTENT-0.3.57-macOS-arm64.zip`）：移除 `Core/SlidePlan.swift` 的 `SlidePlan.fields(_:)` 在純標題投影片（封面頁、章節過場頁）自動附加的虛擬「輸入正文」佔位框，保留整份空白文稿的初始輸入提示。驗證：`m35`、`still`、`sizes` 與三輪 `drag` 全過。
 
 **2026-12-16 · 0.3.56 已發版**（build 59，安裝包 `CAN-CONTENT-0.3.56-macOS-arm64.zip`）：**單張投影片停用論文備註（完全自訂模式）**。(1) **格式與引擎**：新增隱藏行標記 `<!-- can:notes=own -->`（`crates/format/src/lib.rs` 與 `Word/ContentEditor.swift` 比照 `<!-- can:page -->` 完全隱藏且不進 DOCX）；`crates/conversion/src/lib.rs` 的 `Pager` 追蹤每頁 `own_notes: Vec<usize>` 並序列化進 `Plan`；`crates/ooxml/src/slides/create.rs` 匯出 PPTX 時對該頁只輸出 `block.only && block.notes` 自訂提示，略過論文來源的 `full` 與 `!only` 備註（無自訂提示時不建 `notesSlide`）。(2) **資料層與介面**：`Core/SlidePlan.swift` 新增 `SlidePlan.ownNotes(_:)`、`hasWordNotes(_:)` 與 `DemoWorkspace.setOwnNotes(_:_:document:)`，`slideRanges()` 亦將尾端 `<!-- can:notes=own -->` 歸屬至該頁以確保換頁／複製／刪除隨動；`StillCard.swift`、`NotesView.swift`、`SlidesPane.swift` 與 `Show.swift` 同步套用過濾並補齊多行 `<br>` 自訂提示解碼；備註列右側提供「不用論文備註」／「已隱藏論文備註 · 恢復」按鈕，投影片空白處與縮圖列右鍵選單亦提供切換。驗證：`cargo test --workspace --locked` 138 項全過（含單頁 `own_notes` 測試）；`m35`（含停用／自訂多行／換頁隨動／恢復測試）、`zoom`、`notes`、`m34`、`still`、`sizes`、`pagewords` 全過，`drag` 連跑三輪全過（最長等待 ≤ 4.0 ms）；`table` 步驟 1–4 與復原通過，步驟 5 離屏非前景單擊仍偶發 macOS/SwiftUI 已知片狀現象。
 
@@ -19,7 +21,7 @@
 - 放開後 Word 紙張重畫那一格（5–14 ms），使用者決定接受（2026-12-14）。拖放測試只記錄、不算失敗，理由與試過的做法見 DRAG-120HZ.md。
 - 0.3.40 有本地標籤 `can-content-0.3.40`，可隨時退回。
 
-2026-12-16 ｜ macOS arm64，build 59 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
+2026-12-16 ｜ macOS arm64，build 60 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
 
 **先確認工作目錄。** 這是 CAN-WORD 倉庫的獨立 Git worktree。正式開發入口是下方目錄。不要在相鄰的 CAN-WORD/main 或舊 M2 工作樹上改本版本。M3.1 是分支名，目前功能進度是 M3.5。從本機工作樹繼續，未推送到遠端。
 

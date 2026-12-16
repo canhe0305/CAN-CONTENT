@@ -315,12 +315,7 @@ package struct SlidePlan: Decodable, @unchecked Sendable {
                                x: 52, y: 136, width: 856, height: 50, size: 19)]
         }
         guard pages.indices.contains(index) else { return [] }
-        var result = pages[index].filter { !$0.notes }
-        if result.count == 1, let title = result.first, title.heading, title.y + title.height < 435 {
-            result.append(SlideBlock(line: title.line + 1, source: title.end, start: title.end, length: 0, role: "body", text: "",
-                                     x: 52, y: title.y + title.height + 22, width: 856, height: 50, size: 19))
-        }
-        return result
+        return pages[index].filter { !$0.notes }
     }
 
     /// The slide's speaker notes: paragraphs kept in Word only.
