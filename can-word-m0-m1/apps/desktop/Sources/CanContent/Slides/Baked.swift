@@ -86,10 +86,22 @@ class Baked: NSView {
     /// A colour under the picture, filled by the layer.
     var ground: NSColor? { nil }
 
+    override func setFrameSize(_ size: NSSize) {
+        let changed = size != frame.size
+        super.setFrameSize(size)
+        guard changed else { return }
+        if let p = picture, p.size != size {
+            // Never let a larger cached bitmap spill past the shrunk bounds from topLeft.
+            layer?.contentsGravity = .resize
+            needsDisplay = true
+        }
+    }
+
     private func show(_ image: CGImage?, _ scale: CGFloat) {
         guard let layer else { return }
         var colour: CGColor?
         if let ground { effectiveAppearance.performAsCurrentDrawingAppearance { colour = ground.cgColor } }
+        layer.masksToBounds = true
         layer.backgroundColor = colour
         layer.contentsScale = scale
         layer.contentsGravity = .topLeft

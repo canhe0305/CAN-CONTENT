@@ -1290,48 +1290,133 @@ extension DemoWorkspace {
     /// Same as can_conversion::NOTES.
     static let notesMark = " <!-- can:notes -->"
 
-    /// Move an object's line to the end of the previous or next slide. Headings define slides and stay.
+    /// Move an object to the end of the previous or next slide. Headings define slides and stay.
     package func moveObject(_ field: SlideBlock, from page: Int, by delta: Int, document expected: UUID) {
-        let target = page + delta
-        guard canWrite, expected == document, field.length > 0, !field.heading, !field.fixed,
-              slidePlan.pages.indices.contains(page), slidePlan.pages.indices.contains(target),
-              slidePlan.pages[page].contains(where: { $0.line == field.line && $0.start == field.start }),
-              let anchor = slidePlan.pages[target].last(where: { $0.line != field.line }) else { return }
+        moveObjects([field], from: page, to: page + delta, document: expected)
+    }
+
+    /// Move one or more objects from `page` to the end of `target` slide, preserving their relative
+    /// order and markers in a single undoable edit. Headings and fixed blocks stay.
+    package func moveObjects(_ fields: [SlideBlock], from page: Int, to target: Int, document expected: UUID) {
+        guard canWrite, expected == document, target != page,
+              slidePlan.pages.indices.contains(page), slidePlan.pages.indices.contains(target) else { return }
+        let movable = fields
+            .filter { b in
+                b.length > 0 && !b.heading && !b.fixed
+                    && slidePlan.pages[page].contains(where: { $0.line == b.line && $0.start == b.start })
+            }
+            .sorted { $0.start < $1.start }
+        guard !movable.isEmpty else { return }
+        let movableLines = Set(movable.map(\.line))
+        guard slidePlan.pages[target].contains(where: { !movableLines.contains($0.line) }),
+              let targetEnd = endOfSlide(target) else { return }
         let source = draft as NSString
-        // The whole block, which may run over several lines (one Word paragraph).
-        var cut = source.lineRange(for: NSRange(location: field.source, length: max(0, field.end - field.source)))
-        var text = source.substring(with: cut).trimmingCharacters(in: .newlines)
-        // An automatic picture joining a slide that already has one becomes placed, so both stay together.
-        if field.role == "image", !field.placed, slidePlan.pages[target].contains(where: { $0.role == "image" }),
-           let parts = DraftImages.parts(field.text) {
-            let r = fittedRect(field).offsetBy(dx: 30, dy: 30)
-            text = DraftImages.line(alt: parts.alt, path: parts.path,
-                                    place: [Int(r.minX), Int(r.minY), Int(r.width), Int(r.height)])
+        var texts: [String] = []
+        var cuts: [NSRange] = []
+        for field in movable {
+            var cut = source.lineRange(for: NSRange(location: field.source, length: max(0, field.end - field.source)))
+            var text = source.substring(with: cut).trimmingCharacters(in: .newlines)
+            // An automatic picture joining a slide that already has one becomes placed, so both stay together.
+            if field.role == "image", !field.placed, slidePlan.pages[target].contains(where: { $0.role == "image" }),
+               let parts = DraftImages.parts(field.text) {
+                let r = fittedRect(field).offsetBy(dx: 30, dy: 30)
+                text = DraftImages.line(alt: parts.alt, path: parts.path,
+                                        place: [Int(r.minX), Int(r.minY), Int(r.width), Int(r.height)])
+            }
+            // Take one neighbouring blank line with it so paragraphs stay separated by exactly one.
+            if NSMaxRange(cut) < source.length {
+                let next = source.lineRange(for: NSRange(location: NSMaxRange(cut), length: 0))
+                if source.substring(with: next).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { cut.length += next.length }
+            }
+            texts.append(text)
+            cuts.append(cut)
         }
-        // Take one neighbouring blank line with it so paragraphs stay separated by exactly one.
-        if NSMaxRange(cut) < source.length {
-            let next = source.lineRange(for: NSRange(location: NSMaxRange(cut), length: 0))
-            if source.substring(with: next).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { cut.length += next.length }
-        }
-        var at = NSMaxRange(source.lineRange(for: NSRange(location: anchor.start, length: 0)))
-        while at > anchor.end, let c = Unicode.Scalar(source.character(at: at - 1)), c == "\n" || c == "\r" { at -= 1 }
-        let insert = "\n\n" + text
+        let insert = "\n\n" + texts.joined(separator: "\n\n")
         var next = source as String as NSString
-        var caret: Int
-        if at > cut.location {
-            next = next.replacingCharacters(in: NSRange(location: at, length: 0), with: insert) as NSString
-            next = next.replacingCharacters(in: cut, with: "") as NSString
-            caret = at + 2 - cut.length
+        var removedBeforeTarget = 0
+        let firstFieldOffset = movable[0].start - cuts[0].location
+        if targetEnd > cuts.last!.location {
+            next = next.replacingCharacters(in: NSRange(location: targetEnd, length: 0), with: insert) as NSString
+            for cut in cuts.reversed() {
+                next = next.replacingCharacters(in: cut, with: "") as NSString
+                removedBeforeTarget += cut.length
+            }
         } else {
-            next = next.replacingCharacters(in: cut, with: "") as NSString
-            next = next.replacingCharacters(in: NSRange(location: at, length: 0), with: insert) as NSString
-            caret = at + 2
+            for cut in cuts.reversed() {
+                next = next.replacingCharacters(in: cut, with: "") as NSString
+                if cut.location < targetEnd { removedBeforeTarget += cut.length }
+            }
+            let adjusted = max(0, min(next.length, targetEnd - removedBeforeTarget))
+            next = next.replacingCharacters(in: NSRange(location: adjusted, length: 0), with: insert) as NSString
         }
-        draft = next as String
-        caret += field.start - cut.location
-        selection = NSRange(location: min(caret, draft.utf16.count), length: 0)
+        var cleaned = next as String
+        while cleaned.contains("\n\n\n") { cleaned = cleaned.replacingOccurrences(of: "\n\n\n", with: "\n\n") }
+        let caret = max(0, min(cleaned.utf16.count, (targetEnd - removedBeforeTarget) + 2 + firstFieldOffset))
+        draft = cleaned
+        selection = NSRange(location: caret, length: 0)
         tidyPageMarkers()
-        message = "已移到第 \(target + 1) 頁 · ⌘S 儲存"
+        pickedObject = nil
+        pickedLines = []
+        formatEpoch += 1
+        message = movable.count == 1 ? "已移到第 \(target + 1) 頁 · ⌘Z 復原" : "已將 \(movable.count) 個物件移到第 \(target + 1) 頁 · ⌘Z 復原"
+    }
+
+    /// Move one or more objects from `page` onto a brand new slide inserted right after `page`.
+    package func moveObjectsToNewSlide(_ fields: [SlideBlock], from page: Int, document expected: UUID) {
+        guard canWrite, expected == document, slidePlan.pages.indices.contains(page) else { return }
+        let movable = fields
+            .filter { b in
+                b.length > 0 && !b.heading && !b.fixed
+                    && slidePlan.pages[page].contains(where: { $0.line == b.line && $0.start == b.start })
+            }
+            .sorted { $0.start < $1.start }
+        guard !movable.isEmpty, let pageEnd = endOfSlide(page) else { return }
+        let source = draft as NSString
+        var texts: [String] = []
+        var cuts: [NSRange] = []
+        for field in movable {
+            var cut = source.lineRange(for: NSRange(location: field.source, length: max(0, field.end - field.source)))
+            let text = source.substring(with: cut).trimmingCharacters(in: .newlines)
+            if NSMaxRange(cut) < source.length {
+                let next = source.lineRange(for: NSRange(location: NSMaxRange(cut), length: 0))
+                if source.substring(with: next).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { cut.length += next.length }
+            }
+            texts.append(text)
+            cuts.append(cut)
+        }
+        let needsClosingBreak = page + 1 < slidePlan.pages.count && !nextSlideHasBreak(after: pageEnd, in: source)
+        let insert = "\n\n<!-- can:page -->\n\n" + texts.joined(separator: "\n\n") + (needsClosingBreak ? "\n\n<!-- can:page -->" : "")
+        var next = source.replacingCharacters(in: NSRange(location: pageEnd, length: 0), with: insert) as NSString
+        var removed = 0
+        for cut in cuts.reversed() {
+            next = next.replacingCharacters(in: cut, with: "") as NSString
+            removed += cut.length
+        }
+        var cleaned = next as String
+        while cleaned.contains("\n\n\n") { cleaned = cleaned.replacingOccurrences(of: "\n\n\n", with: "\n\n") }
+        let markerEnd = max(0, min(cleaned.utf16.count, pageEnd - removed + "\n\n<!-- can:page -->\n\n".utf16.count))
+        draft = cleaned
+        selection = NSRange(location: markerEnd, length: 0)
+        tidyPageMarkers()
+        pickedObject = nil
+        pickedLines = []
+        formatEpoch += 1
+        message = "已移到新投影片（第 \(page + 2) 頁）· ⌘Z 復原"
+    }
+
+    /// Whether the next non-empty line after `offset` already starts a slide of its own.
+    private func nextSlideHasBreak(after offset: Int, in source: NSString) -> Bool {
+        guard offset < source.length else { return true }
+        var pos = offset
+        while pos < source.length {
+            let r = source.lineRange(for: NSRange(location: pos, length: 0))
+            let line = source.substring(with: r).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !line.isEmpty && !line.hasPrefix("<!-- can:p ") {
+                return line.hasPrefix("# ") || line.hasPrefix("## ") || line == "---" || line == "::pagebreak" || line == "<!-- can:page -->"
+            }
+            pos = NSMaxRange(r)
+        }
+        return true
     }
 
     /// The picture fitted inside its automatic box, or its placed rectangle, in slide points.
@@ -1499,10 +1584,70 @@ extension DemoWorkspace {
         selection = NSRange(location: first.start, length: 0)
     }
 
+    /// Insert a new slide right after `page` (`page == -1` inserts before the first slide).
+    /// By default (`heading == false`), inserts a slide-only page (`<!-- can:page -->` + slide text
+    /// box) so the paper's Word structure is untouched; `heading == true` inserts a `##` section.
+    package func insertSlide(after page: Int, heading: Bool = false, document expected: UUID) {
+        guard canWrite, expected == document else { return }
+        let count = slidePlan.pages.count
+        if count == 0 || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let body = heading ? "# 新投影片" : "<!-- can:only 52,44,856,70 新投影片 -->"
+            draft = body
+            selection = NSRange(location: draft.utf16.count, length: 0)
+            formatEpoch += 1
+            message = "已新增第 1 張投影片"
+            return
+        }
+        let source = draft as NSString
+        if page < 0 {
+            let content = heading ? "## 新投影片" : "<!-- can:only 52,44,856,70 新投影片 -->"
+            let needsBreak = !nextSlideHasBreak(after: 0, in: source)
+            let prefix = content + (needsBreak ? "\n\n<!-- can:page -->\n\n" : "\n\n")
+            draft = prefix + draft
+            selection = NSRange(location: 0, length: 0)
+            if !heading, let box = slidePlan.pages.first?.first(where: { $0.only }) {
+                pick(page: 0, line: box.line, extend: false)
+            }
+            formatEpoch += 1
+            message = "已在最前面插入新投影片 · ⌘Z 復原"
+            return
+        }
+        let clamped = min(page, count - 1)
+        let at = endOfSlide(clamped) ?? source.length
+        let needsClosingBreak = clamped + 1 < count && !nextSlideHasBreak(after: at, in: source)
+        let content = heading ? "## 新投影片" : "<!-- can:only 52,44,856,70 新投影片 -->"
+        let head = heading ? "\n\n" : "\n\n<!-- can:page -->\n\n"
+        let tail = needsClosingBreak ? "\n\n<!-- can:page -->" : ""
+        let insert = head + content + tail
+        let contentStart = at + head.utf16.count
+        var next = source.replacingCharacters(in: NSRange(location: at, length: 0), with: insert)
+        while next.contains("\n\n\n") { next = next.replacingOccurrences(of: "\n\n\n", with: "\n\n") }
+        draft = next
+        let newPage = min(clamped + 1, max(0, slidePlan.pages.count - 1))
+        if !heading, let box = slidePlan.pages.indices.contains(newPage)
+            ? slidePlan.pages[newPage].first(where: { $0.only && abs($0.source - contentStart) <= 4 })
+            : nil {
+            pick(page: newPage, line: box.line, extend: false)
+            selectionFromSlides = false
+            selection = NSRange(location: box.source, length: 0)
+        } else {
+            selectionFromSlides = false
+            selection = NSRange(location: min(contentStart + content.utf16.count, draft.utf16.count), length: 0)
+        }
+        formatEpoch += 1
+        message = heading
+            ? "已在第 \(newPage + 1) 頁插入章節投影片 · ⌘Z 復原"
+            : "已在第 \(newPage + 1) 頁插入新投影片 · ⌘Z 復原"
+    }
+
     package func appendSlide() {
         guard canWrite else { return }
-        draft += (draft.isEmpty ? "# " : "\n\n## ") + "新投影片"
-        selection = NSRange(location: draft.utf16.count, length: 0)
+        if slidePlan.pages.isEmpty {
+            draft = "# 新投影片"
+            selection = NSRange(location: draft.utf16.count, length: 0)
+            return
+        }
+        insertSlide(after: slidePlan.pages.count - 1, heading: true, document: document)
     }
 
     package func formatParagraph(_ prefix: String) {

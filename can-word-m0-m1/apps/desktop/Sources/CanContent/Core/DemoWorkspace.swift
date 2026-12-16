@@ -41,7 +41,7 @@ package final class DemoWorkspace {
     /// The outline and word count of the last draft they were made for.
     @ObservationIgnored var outlineCache: (epoch: Int, items: [OutlineItem], words: Int)?
     /// Counts each new plan shown, for what is made again only then.
-    @ObservationIgnored var slidesEpoch = 0
+    @ObservationIgnored package var slidesEpoch = 0
     /// A heading the outline asked the Word view to bring to the top: its offset, and a count so
     /// asking for the same heading again still scrolls.
     package var outlineJump: (location: Int, count: Int)? = nil

@@ -432,6 +432,24 @@ struct SlidesSmoke {
         let boxOne = model.slidePlan.fields(0).first(where: { $0.text == "Line one." })!
         step { model.splitSlideBox(boxOne, left: "Line", right: "one.", restToNotes: true, page: 0, document: model.document) }
         try check(model.slidePlan.fields(0).contains(where: { $0.text == "Line" }) && model.slidePlan.notes(0).map(\.text) == ["one."], "split slide box at caret into canvas + notes")
+        // Insert slide at any position (in order, before footer/layout) and multi-object cross-slide move.
+        step { model.draft = "# 第一張\n\n甲段\n\n乙段\n\n## 第二張\n\n丙段\n\n## 第三張\n\n丁段\n\n<!-- can:layout numbers=on -->\n" }
+        try check(model.slidePlan.pages.count == 3, "three initial slides")
+        step { model.insertSlide(after: 0, heading: false, document: model.document) }
+        try check(model.slidePlan.pages.count == 4
+                  && model.slidePlan.fields(1).contains(where: { $0.only && $0.text == "新投影片" })
+                  && model.slidePlan.fields(2).contains(where: { $0.text == "第二張" })
+                  && model.draft.hasSuffix("<!-- can:layout numbers=on -->\n"), "insert new slide after slide 1 in order")
+        step { model.insertSlide(after: -1, heading: false, document: model.document) }
+        try check(model.slidePlan.pages.count == 5 && model.slidePlan.fields(0).contains(where: { $0.only && $0.text == "新投影片" }), "insert new slide before slide 1")
+        let pairMove = model.slidePlan.fields(1).filter { $0.text == "甲段" || $0.text == "乙段" }
+        step { model.moveObjects(pairMove, from: 1, to: 3, document: model.document) }
+        try check(model.slidePlan.fields(3).contains(where: { $0.text == "甲段" })
+                  && model.slidePlan.fields(3).contains(where: { $0.text == "乙段" })
+                  && !model.slidePlan.fields(1).contains(where: { $0.text == "甲段" || $0.text == "乙段" }), "move multiple objects across non-adjacent slides")
+        let toNew = model.slidePlan.fields(3).filter { $0.text == "乙段" }
+        step { model.moveObjectsToNewSlide(toNew, from: 3, document: model.document) }
+        try check(model.slidePlan.pages.count == 6 && model.slidePlan.fields(4).map(\.text) == ["乙段"], "move object to a new slide right after")
         // An old theme line is no longer read: the slides take colours from the text and shapes.
         step { model.draft = "# 題\n\n文\n\n<!-- can:theme bg=173B31 ink=EEF3EF title=F3D27A head=serif font=sans -->\n" }
         try check(model.slidePlan.look == .plain && model.slidePlan.pages.joined().count == 2,"old theme ignored")

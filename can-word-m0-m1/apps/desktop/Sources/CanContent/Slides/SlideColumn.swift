@@ -27,12 +27,18 @@ private struct SlideColumnView: NSViewRepresentable {
     func updateNSView(_ column: SlideColumn, context: Context) {
         let picked = model.pickedObject.map { SlideColumn.Picked(page: $0.page, document: $0.document, lines: model.pickedLines.union([$0.line])) }
         column.update(count: max(1, model.slides.pages.count), active: model.activeSlide, document: model.document,
-                      picked: picked, fold: fold, zoom: zoom)
+                      picked: picked, fold: fold, zoom: zoom, epoch: model.slidesEpoch)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: SlideColumn, context: Context) -> CGSize? {
         CGSize(width: proposal.width ?? 400, height: proposal.height ?? 400)
     }
+}
+
+/// Blocks `SlideColumn` hover/wake/rest transitions while the user is dragging slide objects, so
+/// dragging an object downward past a card edge never kills the active gesture or stalls on wake.
+@MainActor enum SlideDragGate {
+    static var active = false
 }
 
 /// The slides, placed by AppKit, each card in a hosting view of its own: a new width lays each card
@@ -73,6 +79,14 @@ private struct SlideColumnView: NSViewRepresentable {
             // The still card follows at once (it costs little); the card that edits when it shows.
             still.frame = bounds
             if live { host?.frame = bounds }
+        }
+
+        // The room above the slide holds ObjectBar only when objects are picked; at narrow zoom
+        // levels it can overlap the bottom gap of the card above, so pass clicks through when empty.
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            let local = convert(point, from: superview)
+            if local.y < SlideColumn.room(bounds.width), inputs?.picked.isEmpty != false { return nil }
+            return super.hitTest(point)
         }
 
         private var tracking: NSTrackingArea?
@@ -134,6 +148,7 @@ private struct SlideColumnView: NSViewRepresentable {
     private var picked: Picked?
     private var fold: CGFloat = 0
     private var zoom = 1.0
+    private var epoch = -1
     private(set) var cardWidth: CGFloat = 0
     /// The card width the cards were last placed at.
     private var placedWidth: CGFloat = 0
@@ -166,24 +181,37 @@ private struct SlideColumnView: NSViewRepresentable {
 
     // MARK: Values from SwiftUI
 
-    func update(count: Int, active: Int, document: UUID, picked: Picked?, fold: CGFloat, zoom: Double) {
+    func update(count: Int, active: Int, document: UUID, picked: Picked?, fold: CGFloat, zoom: Double, epoch: Int) {
         let follow = started && active != self.active
         let opened = started && document != self.document
         let changedCount = count != self.count
+        let changedEpoch = started && epoch != self.epoch
         self.active = active
         self.document = document
         self.picked = picked
+        self.epoch = epoch
         if fold != self.fold { self.fold = fold; keepAboveFold() }
-        if changedCount {
+        if changedCount || opened {
             self.count = count
-            heights = Array(heights.prefix(count)) + Array(repeating: 0, count: max(0, count - heights.count))
-            measured = Array(measured.prefix(count)) + Array(repeating: 0, count: max(0, count - measured.count))
+            // Reset stale heights when slides are inserted, removed, or reordered so a slide never
+            // inherits a previous page's height and overlaps its neighbour.
+            heights = Array(repeating: 0, count: count)
+            measured = Array(repeating: 0, count: count)
             for (page, card) in cards where page >= count { card.removeFromSuperview(); cards[page] = nil }
         }
         started = true
-        if zoom != self.zoom { self.zoom = zoom; widthChanged() }
-        else if cardWidth == 0 { widthChanged() }
+        if zoom != self.zoom { self.zoom = zoom; widthChanged(forceRest: true) }
+        else if cardWidth == 0 { widthChanged(forceRest: false) }
         for (page, card) in cards { dress(card, page) }
+        if changedEpoch || changedCount || opened {
+            for (page, card) in cards where heights.indices.contains(page) {
+                card.still.refresh()
+                if !card.live || changedCount || opened {
+                    heights[page] = card.still.height(cardWidth)
+                    measured[page] = cardWidth
+                }
+            }
+        }
         place()
         fill()
         if opened { scroll(to: active) }
@@ -232,7 +260,7 @@ private struct SlideColumnView: NSViewRepresentable {
     /// slides have been still a moment: then nothing on the screen is moving to be held up. A click
     /// does not wait (`Card.again`).
     func hover(_ card: Card) {
-        guard !holding else { return }
+        guard !holding, !SlideDragGate.active else { return }
         dwelling = card
         dwell?.invalidate()
         let timer = Timer(timeInterval: Self.dwellTime, repeats: false) { [weak self] _ in
@@ -248,7 +276,7 @@ private struct SlideColumnView: NSViewRepresentable {
 
     private func dwelt() {
         dwell = nil
-        guard let card = dwelling, !holding, !card.live, card.pointed else { return }
+        guard let card = dwelling, !holding, !SlideDragGate.active, !card.live, card.pointed else { return }
         wake(card)
     }
 
@@ -271,12 +299,20 @@ private struct SlideColumnView: NSViewRepresentable {
     }
 
     /// The still card again, unless the card is still in use: the pointer on it, something on it
-    /// picked, or words on it being written.
-    func rest(_ card: Card) {
-        guard card.live, !inUse(card) else { return }
+    /// picked, or words on it being written. `force` is used during zoom changes so every non-typing
+    /// card lays out cleanly at the new scale via AppKit without SwiftUI one-frame scale lag.
+    func rest(_ card: Card, force: Bool = false) {
+        guard card.live else { return }
+        if SlideDragGate.active { return }
+        if force {
+            if let editing = model.slideEditing, editing.page == card.page { return }
+            if let host = card.host, let responder = window?.firstResponder as? NSView, responder.isDescendant(of: host) { return }
+        } else if inUse(card) {
+            return
+        }
         card.host?.isHidden = true
         card.still.isHidden = false
-        reported(card.page, card, card.still.height(card.bounds.width))
+        reported(card.page, card, card.still.height(cardWidth > 0 ? cardWidth : card.bounds.width))
     }
 
     private func inUse(_ card: Card) -> Bool {
@@ -311,11 +347,11 @@ private struct SlideColumnView: NSViewRepresentable {
         if wider && started { widthChanged() }
     }
 
-    private func widthChanged() {
+    private func widthChanged(forceRest: Bool = false) {
         let width = wanted
         guard width != cardWidth else { return }
         cardWidth = width
-        for (_, card) in cards { rest(card) }
+        for (_, card) in cards { rest(card, force: forceRest) }
         if deferring {
             stale = cards.keys.sorted { distance($0) < distance($1) }
             unbaked = []
@@ -439,7 +475,16 @@ private struct SlideColumnView: NSViewRepresentable {
     /// notes both scale with the width, `NotesView.reference`).
     private func height(_ page: Int) -> CGFloat {
         let slide = cardWidth * 9 / 16
-        guard heights.indices.contains(page), measured[page] > 0 else { return slide + 48 * cardWidth / NotesView.reference }
+        guard heights.indices.contains(page) else { return slide + 48 * cardWidth / NotesView.reference }
+        if measured[page] <= 0 {
+            if let card = cards[page] {
+                let h = card.still.height(cardWidth)
+                heights[page] = h
+                measured[page] = cardWidth
+                return h
+            }
+            return slide + 48 * cardWidth / NotesView.reference
+        }
         if measured[page] == cardWidth { return heights[page] }
         let notes = max(0, heights[page] - measured[page] * 9 / 16)
         return slide + notes * cardWidth / measured[page]

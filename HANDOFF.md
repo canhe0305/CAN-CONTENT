@@ -1,6 +1,8 @@
-# CAN CONTENT 0.3.52 · Claude 工程交接
+# CAN CONTENT 0.3.53 · Claude 工程交接
 
 > 接手請先讀 [AGENTS.md](AGENTS.md)：現況、在哪裡改、紅線、驗證與發布都在那裡。本檔是各版改動的細節，最新的在最上面；下方「進行中」「計畫」等段落是當時的記錄，以 AGENTS.md 為準。
+
+**2026-12-16 · 0.3.53 已發版**（build 56，安裝包 `CAN-CONTENT-0.3.53-macOS-arm64.zip`）：(1) **修復縮放偏移與卡片重疊**：`Slides/Baked.swift` 開啟 `layer.masksToBounds = true` 且在 `setFrameSize` 尺寸變動時立刻切換 `.resize` 並標記重繪，杜絕舊 100% 點陣圖從 `.topLeft` 爆出縮小後的卡片；`NotesArea.sizeThatFits` 與 `RichLabel.sizeThatFits` 改為先同步資料與 `scale` 再回報高度；`Slides/SlideColumn.swift` 在 `zoom` 變化時對非輸入中卡片強制切回 `StillCard`（避免 SwiftUI `updateNSView` 一幀延遲），在頁數或 `slidesEpoch` 變化時重置過時 `heights[]` 並同步高度，並讓未選取物件的透明頂部 `room` 透過 `hitTest` 穿透點擊，不擋上一張卡片底部的 `+ 講者提示`。(2) **任意位置插入新投影片**：`Core/SlidePlan.swift` 新增 `insertSlide(after:heading:document:)`，精準插在 `endOfSlide(page)`（不落到文末註腳或版面設定行之後），自動判斷下一張是否需補 `<!-- can:page -->`，預設插入純投影片空白頁而不污染 Word 結構；頂欄 `+ 投影片` 預設插在目前這張後面並附下拉選單（前面／後面／章節投影片／最後），卡片空白處與縮圖列右鍵同步提供。(3) **消除拖拽卡頓與跨頁搬移**：將拖動偏移與參考線從 `SlideCard` 拆進獨立 `@Observable` `SlideDragState` 與 `DragGuides`／`ObjectBarHost`，拖動中不再每像素重算整張卡片與講者備註分句，並透過 `SlideDragGate` 暫鎖相鄰卡片的 `hover`/`rest` 切換；新增 `moveObjects(_:from:to:document:)` 與 `moveObjectsToNewSlide(_:from:document:)`（同時修復原 `moveObject` 錨點落在多行段落首行的問題），支援單選與多選跨多頁上下拖拽（拖出最後一張直開新頁）並顯示即時落頁提示條。驗證：54% 縮放與插頁零重疊離屏回歸通過、`m35`（含新增插頁與多物件跨頁測試）、`notes`、`m34`、`still`、`sizes`、`table`、`pagewords` 全過，`drag` 連跑三輪全過（拖動最長等待 ≤ 4.9 ms）。
 
 **2026-12-16 · 0.3.52 已發版**（build 55，安裝包 `CAN-CONTENT-0.3.52-macOS-arm64.zip`）：(1) **修復講者備註閃退**：`Slides/NotesView.swift` 的 `addToolTip(_:owner:userData:)` 原本傳入臨時橋接的 `NSString`（AppKit 不強引用 `owner`），滑鼠停留觸發 `-[NSToolTipManager displayToolTip:]` 時存取已釋放記憶體導致 PAC trap 閃退（見 `CanContent-2026-12-15-122426.ips`）；改為 `owner: self` 並實作 `NSViewToolTipOwner` 持有提示字典。(2) **畫布與講者備註零重複、英文分句與門檻修正**：`crates/conversion/src/lib.rs` 濃縮門檻由裸字元 80 改為視覺字重 `weigh >= 880`（中文仍 80 字、英文約 147 字元）；分句器新增縮寫與編號保護（`Figure 2.`、`Table 1.`、`e.g.`、`Dr.`、`et al.` 不誤切，句尾年份如 `2023.` 照常斷句）；濃縮段落的 `Block.full` 不再重複包含已在畫布顯示的那句，只留未上畫布的其餘句子（改寫版仍保留「原文」），卡片備註、放映講者畫面與 PPTX 匯出三處一致；`StillCard` 與 `SlidesPane` 的備註標籤改為「其餘」（濃縮）或「原文」（改寫），並補齊 Swift 端英文 `.` 與 `\n` 分句（`DemoWorkspace.splitSentences`）。(3) **手動段落拆分與移入備註**：`Core/SlidePlan.swift` 的 `editPaper` 取消強制合併 `\n\n`，在備註裡按空行即可拆成多段（`只在 Word` 各段保留 `<!-- can:notes -->`）；備註每句按鈕「拆成文字框」（`splitSentenceToSlide`）改為真正切出為獨立文字框並從備註移除（零重複），右鍵支援「在這句前面／後面拆成兩段」；畫布物件列與右鍵新增「拆分」選單（按換行拆成多個文字框、按句子拆成多個文字框、這句留畫布其餘進備註）；畫布雙擊編輯文字框（`RichText.swift`）支援游標處右鍵與快捷鍵 `⌘↩` 拆成另一個文字框、`⌥⌘↩` 將游標後移進講者備註。(4) **納入 12-15 折紙圖示更新**：一併提交 `ContentLogo.png` 與 `content_icon.swift` 寬幅裁切調整。驗證：`cargo test --workspace --locked` 137 通過；`notes`、`m35`（新增去重／英文分句／拆分檢查）、`m34`、`still`、`sizes`、`table`、`pagewords` 全過；`drag` 連跑三輪全過（拖動最長主執行緒等待 ≤ 4.8 ms）。
 
@@ -11,7 +13,7 @@
 - 放開後 Word 紙張重畫那一格（5–14 ms），使用者決定接受（2026-12-14）。拖放測試只記錄、不算失敗，理由與試過的做法見 DRAG-120HZ.md。
 - 0.3.40 有本地標籤 `can-content-0.3.40`，可隨時退回。
 
-2026-12-16 ｜ macOS arm64，build 55 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
+2026-12-16 ｜ macOS arm64，build 56 ｜ 本機已安裝，開發分支 CAN-CONTENT-M3.1
 
 **先確認工作目錄。** 這是 CAN-WORD 倉庫的獨立 Git worktree。正式開發入口是下方目錄。不要在相鄰的 CAN-WORD/main 或舊 M2 工作樹上改本版本。M3.1 是分支名，目前功能進度是 M3.5。從本機工作樹繼續，未推送到遠端。
 

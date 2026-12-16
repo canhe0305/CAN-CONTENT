@@ -36,6 +36,8 @@ struct NotesArea: NSViewRepresentable {
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView view: NotesView, context: Context) -> CGSize? {
+        // Sync lines before measuring: SwiftUI may query sizeThatFits before updateNSView runs.
+        view.set(lines: lines, prompt: prompt, canWrite: canWrite, canEdit: canEdit)
         let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? 400
         return CGSize(width: width, height: view.height(width))
     }
@@ -80,6 +82,7 @@ final class NotesView: Baked {
         paras = lines.map { line in (line.sentences ?? [line.text]).map { Para(NSAttributedString(string: $0, attributes: words)) } }
         heights = [:]
         laidFor = nil
+        invalidateIntrinsicContentSize()
         needsDisplay = true
     }
 

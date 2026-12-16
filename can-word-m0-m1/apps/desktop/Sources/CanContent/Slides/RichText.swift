@@ -22,6 +22,10 @@ struct RichLabel: NSViewRepresentable {
     func makeNSView(context: Context) -> SlideWords { SlideWords() }
 
     func updateNSView(_ view: SlideWords, context: Context) {
+        sync(view, context)
+    }
+
+    private func sync(_ view: SlideWords, _ context: Context) {
         // The words are laid out in slide points, once; a new width of the slide only scales them
         // (`SlideWords.scale`). Laid out again only when they change.
         // Rounded: the size given is the slide's size times the scale, and dividing back is not exact.
@@ -34,6 +38,7 @@ struct RichLabel: NSViewRepresentable {
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView view: SlideWords, context: Context) -> CGSize? {
+        sync(view, context)
         let width = proposal.width ?? 400
         return CGSize(width: width, height: view.height(width))
     }
