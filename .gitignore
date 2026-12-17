@@ -1,2 +1,56 @@
+# macOS
 .DS_Store
+.AppleDouble
+.LSOverride
+._*
+.Spotlight-V100
+.Trashes
+
+# 編輯器與本機代理設定
+.idea/
+.vscode/
+*.swp
+*~
+.claude/
+
+# 憑證與密鑰。簽名用的憑證只放 GitHub Secrets，不進倉庫。
+.env
+.env.*
+!.env.example
+*.p12
+*.pem
+*.key
+*.mobileprovision
+*.cer
+*.cert
+
+# Rust 建置（含 can-word-m0-m1/target 與 apps/target）
+target/
+
+# Swift / Xcode 建置
+.build/
+DerivedData/
+*.swiftmodule
+*.swiftdoc
+*.swiftsourceinfo
+*.pcm
+*.dSYM/
+xcuserdata/
+*.xcuserstate
+*.xcscmblueprint
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# 本機打包產物
 /dist/
+*.app/
+
+# 使用者的論文套件，不進倉庫
+*.cantent

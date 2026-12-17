@@ -1,7 +1,13 @@
-/target/
+# 任何一層的 Cargo / Swift 建置目錄。開頭加 / 只會擋本層，apps/target 會漏進去。
+target/
 .build/
 /.venv/
 __pycache__/
 .DS_Store
 /tools/OpenXmlCheck/bin/
 /tools/OpenXmlCheck/obj/
+*.swiftmodule
+*.swiftdoc
+*.swiftsourceinfo
+*.pcm
+*.dSYM/
