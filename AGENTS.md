@@ -6,7 +6,7 @@ CAN CONTENT 是寫論文的 macOS App：同一份文稿，左邊是 Word（分�
 
 ## 一、先確認在哪裡
 
-- 這個資料夾是 GitHub 倉庫 `canhe0305/CAN-CONTENT` 的一個 **Git worktree**（2026-12-17 由 `CAN-WORD` 改名，舊網址會轉過來）。**`main` 就是 CAN CONTENT**，不再用遠端分支 `CAN-CONTENT-M3.1`。本機這個工作副本的分支名仍是 `CAN-CONTENT-M3.1`（因為 `main` 簽在另一個工作副本），但追蹤 `origin/main`。另一個工作副本的資料夾仍是 `~/Documents/GitHub/CAN-WORD`，也是同一條 `main`。
+- 這個資料夾就是 GitHub 倉庫 `canhe0305/CAN-CONTENT` 的工作副本，分支是 **`main`**（2026-12-17 倉庫由 `CAN-WORD` 改名，舊網址會轉過來）。不要再另開工作副本或本地分支去追同一條 `origin/main`，否則編輯器會出現好幾個 pull。`~/Documents/GitHub/CAN-WORD` 是同一個倉庫的主目錄，目前沒有簽在分支上，不要在那裡提交。
 - 程式碼都在 `can-word-m0-m1/`；本檔、README、CLAUDE.md、HANDOFF.md、can-manifest.json 在倉庫根目錄。
 - 分支名 M3.1 是歷史，功能進度早已超過；以版本號為準。每個發布都有本地標籤 `can-content-0.3.X`，可以退回。
 - 開始前先 `git status`，保留使用者和其他工作階段的改動。
@@ -130,7 +130,7 @@ sh tools/content_check_build.sh tools/content_drag_check.swift "$S/drag" && "$S/
 6. commit，打標籤 `can-content-版本`。
 7. GitHub Release：
    - 寫發布說明 `can-word-m0-m1/docs/can-content/releases/版本.md`（給使用者看的，繁體中文；格式照 0.3.51.md）。工作流程找不到這個檔就停下。
-   - 使用者同意後才推送：`git push origin CAN-CONTENT-M3.1` 和 `git push origin can-content-版本`。標籤一推上去，`release-content.yml` 就在 macOS、Linux、Windows 上測試、打包，建立 Release，附上各平台檔案與 `SHA256SUMS.txt`。也可以在 GitHub 的 Actions 頁面手動執行，填入標籤。
+   - 使用者同意後才推送：`git push origin HEAD:main` 和 `git push origin can-content-版本`。標籤一推上去，`release-content.yml` 就在 macOS、Linux、Windows 上測試、打包，建立 Release，附上各平台檔案與 `SHA256SUMS.txt`。也可以在 GitHub 的 Actions 頁面手動執行，填入標籤。
    - 正式簽名：在 GitHub 倉庫 Settings › Secrets 設 `MACOS_CERTIFICATE_P12`（.p12 的 base64）、`MACOS_CERTIFICATE_PASSWORD`、`MACOS_SIGN_IDENTITY`；再加 `APPLE_ID`、`APPLE_TEAM_ID`、`APPLE_APP_PASSWORD` 就會公證。沒設就是 ad-hoc，發布說明要寫明第一次開啟要按右鍵「打開」。
 8. 開發環境（`target/debug`、`target/release`、`target/slides-check`、`apps/desktop/.build`）不要刪，已在 `.gitignore`；只刪舊安裝包和臨時建置資料夾。
 9. 正常退出舊 App → 刪除 `/Applications/CAN CONTENT.app` → `ditto` 新版進去 → `codesign --verify --deep --strict` 與 PlistBuddy 核對版本 → 刪除舊安裝包與建置資料夾 → `open` 新版。
