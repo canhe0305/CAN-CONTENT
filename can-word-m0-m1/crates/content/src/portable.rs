@@ -351,7 +351,11 @@ fn import_pack(input: &Path, stage: &Path) -> Result<PackReport> {
         ));
     }
     drop(store);
-    File::open(stage.join(DB))?.sync_all()?;
+    // Windows returns access denied when flushing a read-only handle.
+    fs::OpenOptions::new()
+        .write(true)
+        .open(stage.join(DB))?
+        .sync_all()?;
     Ok(PackReport {
         workspace: workspace.workspace,
         records,
