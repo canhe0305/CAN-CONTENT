@@ -4,8 +4,9 @@ import ImageIO
 import UniformTypeIdentifiers
 
 // CAN CONTENT's app icon, at every size an .iconset needs: the logo
-// (apps/desktop/Resources/ContentLogo.png, a sculpture on white) on a white rounded square, as macOS
-// icons are drawn: an 824-point square in a 1024-point canvas, with a soft shadow below.
+// (apps/desktop/Resources/ContentLogo.png, the sculpture with its backdrop removed)
+// on a white rounded square, as macOS icons are drawn: an 824-point square in a
+// 1024-point canvas, with a soft shadow below.
 //
 //   swift tools/content_icon.swift OUT.iconset [LOGO.png]
 
