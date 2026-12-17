@@ -2,7 +2,7 @@
 
 # CAN CONTENT 0.3.60
 
-這個倉庫原來是 CAN WORD，主線已經更新為 CAN CONTENT。
+這個倉庫原來是 CAN WORD，主線已經更新為 CAN CONTENT。原來的 CAN WORD 0.0.1 仍可在 [Releases](https://github.com/canhe0305/CAN-CONTENT/releases/tag/v0.0.1) 下載。
 
 Claude 在提交紀錄裡只把自己寫成共同作者。Grok、Gemini、GPT 也參與了這份程式。
 
