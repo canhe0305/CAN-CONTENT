@@ -437,6 +437,8 @@ pub(crate) fn check_head(conn: &Connection, branch: &str, expected: RevisionId) 
 }
 
 pub(crate) fn create_workspace_dir(directory: &Path) -> std::io::Result<()> {
+    // `mode` exists only on Unix, so Windows clippy rejects the unused `mut`.
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {
