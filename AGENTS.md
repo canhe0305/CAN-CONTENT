@@ -6,7 +6,7 @@ CAN CONTENT 是寫論文的 macOS App：同一份文稿，左邊是 Word（分�
 
 ## 一、先確認在哪裡
 
-- 這個資料夾是 GitHub 倉庫 `canhe0305/CAN-WORD` 的一個 **Git worktree**。2026-12-17 起 **`main` 就是 CAN CONTENT**，不再用遠端分支 `CAN-CONTENT-M3.1`。本機這個工作副本的分支名仍是 `CAN-CONTENT-M3.1`（因為 `main` 簽在另一個工作副本），但追蹤 `origin/main`。另一個工作副本 `~/Documents/GitHub/CAN-WORD` 也是同一條 `main`。
+- 這個資料夾是 GitHub 倉庫 `canhe0305/CAN-CONTENT` 的一個 **Git worktree**（2026-12-17 由 `CAN-WORD` 改名，舊網址會轉過來）。**`main` 就是 CAN CONTENT**，不再用遠端分支 `CAN-CONTENT-M3.1`。本機這個工作副本的分支名仍是 `CAN-CONTENT-M3.1`（因為 `main` 簽在另一個工作副本），但追蹤 `origin/main`。另一個工作副本的資料夾仍是 `~/Documents/GitHub/CAN-WORD`，也是同一條 `main`。
 - 程式碼都在 `can-word-m0-m1/`；本檔、README、CLAUDE.md、HANDOFF.md、can-manifest.json 在倉庫根目錄。
 - 分支名 M3.1 是歷史，功能進度早已超過；以版本號為準。每個發布都有本地標籤 `can-content-0.3.X`，可以退回。
 - 開始前先 `git status`，保留使用者和其他工作階段的改動。

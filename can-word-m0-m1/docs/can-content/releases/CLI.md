@@ -17,4 +17,4 @@ canword content --help                            # 版本化工作空間
 
 輸出一律寫到新的路徑，不會覆蓋原檔。報告是 JSON（`text` 預設印純文字）。
 
-桌面 App（Word 與 Slides 雙欄編輯）目前只有 macOS 版：https://github.com/canhe0305/CAN-WORD/releases
+桌面 App（Word 與 Slides 雙欄編輯）目前只有 macOS 版：https://github.com/canhe0305/CAN-CONTENT/releases
