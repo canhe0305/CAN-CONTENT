@@ -440,7 +440,12 @@ fn sentences(text: &str) -> Vec<(usize, usize)> {
 
 /// Collect the sentences not shown on the slide, in order, preserving paragraph breaks and spaces
 /// between English sentences so speaker notes never repeat the sentence already on the canvas.
-fn rest_sentences(spans: &[Span], joined: &str, found: &[(usize, usize)], shown: usize) -> Vec<Span> {
+fn rest_sentences(
+    spans: &[Span],
+    joined: &str,
+    found: &[(usize, usize)],
+    shown: usize,
+) -> Vec<Span> {
     let chars: Vec<char> = joined.chars().collect();
     let mut out = Vec::new();
     let mut prev_end: Option<usize> = None;
@@ -2537,7 +2542,9 @@ mod tests {
             body.y
         );
         // Trailing page break followed by a slide-only box must open a new slide (while a bare trailing break does not).
-        let trailing_new = plan("# Last\n\nBody\n\n<!-- can:page -->\n\n<!-- can:only 52,44,856,70 新投影片 -->\n");
+        let trailing_new = plan(
+            "# Last\n\nBody\n\n<!-- can:page -->\n\n<!-- can:only 52,44,856,70 新投影片 -->\n",
+        );
         assert_eq!(trailing_new.pages.len(), 2);
         assert!(trailing_new.pages[1][0].only);
         let trailing_bare = plan("# Last\n\nBody\n\n<!-- can:page -->\n");
@@ -2574,7 +2581,8 @@ mod tests {
         );
 
         // Genuine condensing into a short slide bullet still keeps the full Word paragraph in speaker notes.
-        let md_short = format!("# 題\n\n{orig} <!-- can:point~{h:08x}:日常軟件作為數字基礎設施 -->\n");
+        let md_short =
+            format!("# 題\n\n{orig} <!-- can:point~{h:08x}:日常軟件作為數字基礎設施 -->\n");
         let p_short = plan(&md_short);
         assert!(
             !p_short.pages[0][1].full.is_empty(),

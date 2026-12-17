@@ -6,7 +6,7 @@ CAN CONTENT 是寫論文的 macOS App：同一份文稿，左邊是 Word（分�
 
 ## 一、先確認在哪裡
 
-- 這個資料夾是 GitHub 倉庫 `canhe0305/CAN-WORD` 的一個 **Git worktree**，分支 `CAN-CONTENT-M3.1`。主 checkout 在 `~/Documents/GitHub/CAN-WORD`（`main`，原 CAN WORD 產品），不要在那裡改 CAN CONTENT。
+- 這個資料夾是 GitHub 倉庫 `canhe0305/CAN-WORD` 的一個 **Git worktree**。2026-12-17 起 **`main` 就是 CAN CONTENT**，不再用遠端分支 `CAN-CONTENT-M3.1`。本機這個工作副本的分支名仍是 `CAN-CONTENT-M3.1`（因為 `main` 簽在另一個工作副本），但追蹤 `origin/main`。另一個工作副本 `~/Documents/GitHub/CAN-WORD` 也是同一條 `main`。
 - 程式碼都在 `can-word-m0-m1/`；本檔、README、CLAUDE.md、HANDOFF.md、can-manifest.json 在倉庫根目錄。
 - 分支名 M3.1 是歷史，功能進度早已超過；以版本號為準。每個發布都有本地標籤 `can-content-0.3.X`，可以退回。
 - 開始前先 `git status`，保留使用者和其他工作階段的改動。
@@ -54,7 +54,7 @@ CAN CONTENT 是寫論文的 macOS App：同一份文稿，左邊是 Word（分�
 4. **模組化**（0.3.46 起）：依賴只往下走，見下一節。新功能先決定放哪一層。
 5. **使用者資料**：不刪、不覆蓋使用者的論文、圖片原件、備份和設定。測試用複本或暫存資料夾。可以唯讀開啟使用者的論文做比對。
 6. **操作規矩**：
-   - 只 commit 到本機，**不要 push**（除非使用者當下明說）。commit 訊息結尾 `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`。
+   - 只 commit 到本機，**不要 push**（除非使用者當下明說）。要推就推 `origin/main`，不要再開遠端功能分支。標籤 `can-content-*` 會啟動發布，沒有當下說明就不要推。commit 訊息結尾 `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`。
    - 結束 App 只能正常退出：`osascript -e 'tell application id "app.can.content" to quit'`，不准強制結束。
    - 不准在使用者桌面上注入滑鼠、鍵盤事件；互動測試一律用離屏視窗（見 tools 裡的檢查程式）。被動的 `sample` 可以。
    - 每次升級驗證通過後，刪除過時的 App 和安裝包，只留目前版本。

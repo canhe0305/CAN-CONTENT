@@ -1,4 +1,4 @@
-name: CAN WORD checks
+name: CAN CONTENT checks
 
 on: [push, pull_request]
 
