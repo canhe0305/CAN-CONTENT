@@ -4,7 +4,7 @@
 
 這個倉庫原來是 CAN WORD，主線已經更新為 CAN CONTENT。
 
-Claude、Grok、Gemini、GPT 都參與了這份程式。
+Claude 在提交紀錄裡只把自己寫成共同作者。Grok、Gemini、GPT 也參與了這份程式。
 
 寫論文的 macOS App：同一份文稿，左邊是 Word（分頁紙張），右邊是 Slides（由段落轉成的投影片），兩邊同步編輯。中間的 W────S 滑桿調整兩欄比例，也可以只看其中一邊。
 
