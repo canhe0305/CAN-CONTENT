@@ -2349,9 +2349,8 @@ final class WritingDocument: NSDocument, NSTextViewDelegate, NSToolbarDelegate, 
 
     private func insertImage(from url: URL) {
         let baseDir = (linkedAssetBaseURL ?? fileURL)?.deletingLastPathComponent()
-        Task.detached(priority: .userInitiated) {
-            let decoded = await MainActor.run { RichMarkdownCodec.decodeFastImage(from: url) }
-            guard let image = decoded else { return }
+        Task { @MainActor in
+            guard let image = RichMarkdownCodec.decodeFastImage(from: url) else { return }
             let alt = url.deletingPathExtension().lastPathComponent
             let storedPath: String
             if let baseDir {
@@ -2362,7 +2361,7 @@ final class WritingDocument: NSDocument, NSTextViewDelegate, NSToolbarDelegate, 
                     storedPath = "assets/\(url.lastPathComponent)"
                 } else { storedPath = url.path }
             } else { storedPath = url.path }
-            await MainActor.run { self.insertAttachment(image: image, alt: alt, sourcePath: storedPath) }
+            self.insertAttachment(image: image, alt: alt, sourcePath: storedPath)
         }
     }
 
