@@ -54,7 +54,7 @@ CAN CONTENT 是寫論文的 macOS App：同一份文稿，左邊是 Word（分�
 4. **模組化**（0.3.46 起）：依賴只往下走，見下一節。新功能先決定放哪一層。
 5. **使用者資料**：不刪、不覆蓋使用者的論文、圖片原件、備份和設定。測試用複本或暫存資料夾。可以唯讀開啟使用者的論文做比對。
 6. **操作規矩**：
-   - 只 commit 到本機，**不要 push**（除非使用者當下明說）。要推就推 `origin/main`，不要再開遠端功能分支。標籤 `can-content-*` 會啟動發布，沒有當下說明就不要推。commit 訊息結尾 `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`。
+   - 只 commit 到本機，**不要 push**（除非使用者當下明說）。要推就推 `origin/main`，不要再開遠端功能分支。標籤 `can-content-*` 會啟動發布，沒有當下說明就不要推。commit 訊息結尾依序寫上這四行，不要只留 Claude：`Co-Authored-By: Claude <noreply@anthropic.com>`、`Co-Authored-By: Grok <noreply@x.ai>`、`Co-Authored-By: Gemini <noreply@google.com>`、`Co-Authored-By: GPT <noreply@openai.com>`。
    - 結束 App 只能正常退出：`osascript -e 'tell application id "app.can.content" to quit'`，不准強制結束。
    - 不准在使用者桌面上注入滑鼠、鍵盤事件；互動測試一律用離屏視窗（見 tools 裡的檢查程式）。被動的 `sample` 可以。
    - 每次升級驗證通過後，刪除過時的 App 和安裝包，只留目前版本。
