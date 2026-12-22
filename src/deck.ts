@@ -1,10 +1,13 @@
 import type { Token, Tokens } from "marked";
-import type { Analysis, Block } from "./api";
-import { tokenize } from "./render";
+import type { Analysis, Block, Row } from "./api";
+import { plainText, tokenize } from "./render";
 import type { Buffer } from "./session";
 
 export const LAYOUTS = ["cover", "text", "split", "grid", "quote"] as const;
 export type Layout = (typeof LAYOUTS)[number];
+export const LAYOUT_NAME: Record<Layout, string> = { cover: "封面", text: "文字", split: "圖文", grid: "卡片", quote: "引言" };
+export const ALIGN_NAME = { left: "靠左", center: "置中", right: "靠右" } as const;
+export const VALIGN_NAME = { top: "靠上", middle: "置中", bottom: "靠下" } as const;
 export type Density = "auto" | "L" | "M" | "S";
 export type Source = {
   heading_path: string[];
@@ -354,4 +357,31 @@ export function draftOf(slides: Slide[]): string {
     return [s.title && `${level} ${s.title}`, contentOf(s), ...media].map((x) => x.trim()).filter(Boolean).join("\n\n");
   };
   return slides.map(page).filter(Boolean).join("\n\n") + "\n";
+}
+
+/** 兩份投影清單逐頁對照。以頁的 id 配對，因此調過順序仍對得上。 */
+export function compareDecks(now: string, then: string): Row[] {
+  const [a, b] = [now, then].map((json) => (json ? parse(json).slides : []));
+  const show = (s: Slide) =>
+    [
+      s.title,
+      plainText(contentOf(s)),
+      mediaOf(s).length && `圖片：${mediaOf(s).join("、")}`,
+      s.notes && `備註：${s.notes}`,
+      `${LAYOUT_NAME[s.layout]}，水平${ALIGN_NAME[s.align]}，垂直${VALIGN_NAME[s.valign]}，字號${s.density === "auto" ? "自動" : s.density}`,
+    ]
+      .filter(Boolean)
+      .join("\n");
+  const row = (l?: Slide, r?: Slide): Row => {
+    const [left, right] = [l, r].map((s) => (s ? { text: show(s) } : null));
+    return { left, right, same: !!l && !!r && left!.text === right!.text, moved: false, plain: true };
+  };
+  const old = new Map(b.map((s) => [s.id, s]));
+  const rows = a.map((s) => ({ id: s.id, row: row(s, old.get(s.id)) }));
+  b.forEach((s, i) => {
+    if (a.some((x) => x.id === s.id)) return;
+    const before = i ? rows.findIndex((r) => r.id === b[i - 1].id) : -1;
+    rows.splice(before + 1, 0, { id: s.id, row: row(undefined, s) });
+  });
+  return rows.map((r) => r.row);
 }

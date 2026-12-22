@@ -1,7 +1,9 @@
 import { open as pickFiles } from "@tauri-apps/plugin-dialog";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, type Dropped, type ImportPlan, type Incoming, type Parsed, type Piece, type Snapshot, type Target } from "./api";
+import { api, type Dropped, type ImportPlan, type Incoming, type Pair, type Parsed, type Piece, type Snapshot, type Target } from "./api";
+import { Passage } from "./Compare";
 import { parsePdf } from "./pdf";
+import type { Asset } from "./render";
 
 const isPdf = (path: string) => /\.pdf$/i.test(path);
 const nameOf = (path: string) => path.split(/[\\/]/).pop()!;
@@ -12,69 +14,44 @@ const OPTIONS: Record<string, [Target, string][]> = {
   pptx: [["slides", "轉成投影片"], ["main", "併入正文（失去分頁）"], ["skip", "略過"]],
 };
 
-/** 逐字比對，標出兩段各自獨有的部分；過長時不標 */
-function marks(a: string, b: string): [boolean[], boolean[]] {
-  const [x, y] = [[...a], [...b]];
-  const only: [boolean[], boolean[]] = [x.map(() => false), y.map(() => false)];
-  if (x.length * y.length > 4e6) return only;
-  const w = y.length + 1;
-  const t = new Uint16Array((x.length + 1) * w);
-  for (let i = x.length - 1; i >= 0; i--)
-    for (let j = y.length - 1; j >= 0; j--)
-      t[i * w + j] = x[i] === y[j] ? t[(i + 1) * w + j + 1] + 1 : Math.max(t[(i + 1) * w + j], t[i * w + j + 1]);
-  let [i, j] = [0, 0];
-  while (i < x.length || j < y.length) {
-    if (i < x.length && j < y.length && x[i] === y[j]) i++, j++;
-    else if (j >= y.length || (i < x.length && t[(i + 1) * w + j] >= t[i * w + j + 1])) only[0][i++] = true;
-    else only[1][j++] = true;
+const key = (p: Piece) => (p.id ? p.id.join("-") : `main:${p.text}`);
+
+/** 互相相似的段落歸成一組；第一段是最先出現的，放在左欄 */
+export function groupPairs(pairs: Pair[]): Piece[][] {
+  const groups: Piece[][] = [];
+  for (const { old, new: fresh } of pairs) {
+    const group = groups.find((g) => g.some((p) => key(p) === key(old)));
+    if (group) group.push(fresh);
+    else groups.push([old, fresh]);
   }
-  return only;
+  return groups;
 }
 
-function Marked({ piece, only, className, gone }: { piece: Piece; only: boolean[]; className: string; gone: boolean }) {
-  const parts: { text: string; mark: boolean }[] = [];
-  [...piece.text].forEach((c, i) => {
-    const last = parts.at(-1);
-    if (last && last.mark === only[i]) last.text += c;
-    else parts.push({ text: c, mark: only[i] });
-  });
-  return (
-    <div className="version" data-gone={gone || undefined}>
-      <small>{piece.file}</small>
-      <p>{parts.map((p, i) => (p.mark ? <mark key={i} className={className}>{p.text}</mark> : p.text))}</p>
-    </div>
-  );
-}
+type GroupProps = { pieces: Piece[]; dropped: Set<string>; toggle: (p: Piece) => void; asset: Asset };
 
-const key = (id: Piece["id"]) => id?.join("-") ?? "";
-
-function Pair({ old, fresh, dropped, choose }: { old: Piece; fresh: Piece; dropped: Dropped; choose: (d: Dropped) => void }) {
-  const only = useMemo(() => marks(old.text, fresh.text), [old.text, fresh.text]);
-  const gone = (p: Piece) => p.id !== null && dropped.some((d) => key(d) === key(p.id));
-  const value = gone(fresh) ? "old" : gone(old) ? "new" : "both";
-  const set = (v: "both" | "old" | "new") => {
-    const rest = dropped.filter((d) => key(d) !== key(old.id) && key(d) !== key(fresh.id));
-    choose(v === "both" ? rest : [...rest, (v === "old" ? fresh : old).id!]);
+function Group({ pieces: [first, ...rest], dropped, toggle, asset }: GroupProps) {
+  const kept = [first, ...rest].filter((p) => !dropped.has(key(p))).length;
+  const cell = (p: Piece, side: "left" | "right", other: string) => {
+    const gone = dropped.has(key(p));
+    return (
+      <div key={key(p)} className={side} data-gone={gone || undefined}>
+        <small>{p.file}</small>
+        <Passage text={p.text} other={other} side={side} asset={asset} />
+        {p.id ? (
+          <button className="outlined" disabled={!gone && kept === 1} onClick={() => toggle(p)}>
+            {gone ? "留下這段" : "不要這段"}
+          </button>
+        ) : (
+          <small>已在正文裡，不會改動</small>
+        )}
+      </div>
+    );
   };
   return (
-    <li>
-      <div className="versions">
-        <Marked piece={old} only={only[0]} className="del" gone={value === "new"} />
-        <Marked piece={fresh} only={only[1]} className="add" gone={value === "old"} />
-      </div>
-      <div className="tabs" role="group" aria-label="保留哪一段">
-        <button aria-pressed={value === "both"} onClick={() => set("both")}>都保留</button>
-        <button aria-pressed={value === "old"} onClick={() => set("old")}>只留左邊</button>
-        <button
-          aria-pressed={value === "new"}
-          disabled={old.id === null}
-          title={old.id === null ? "左邊已在 main.md 裡，匯入不會改動既有正文" : undefined}
-          onClick={() => set("new")}
-        >
-          只留右邊
-        </button>
-      </div>
-    </li>
+    <div className="pair">
+      {cell(first, "left", rest[0].text)}
+      <div className="stack">{rest.map((p) => cell(p, "right", first.text))}</div>
+    </div>
   );
 }
 
@@ -82,11 +59,12 @@ type Props = {
   paths: string[];
   /** 首次開啟雜亂資料夾時自動出現 */
   first: boolean;
+  asset: Asset;
   close: () => void;
   done: (snap: Snapshot) => void;
 };
 
-export function Import({ paths, first, close, done }: Props) {
+export function Import({ paths, first, asset, close, done }: Props) {
   const box = useRef<HTMLDialogElement>(null);
   const [files, setFiles] = useState(paths);
   const [parsed, setParsed] = useState<Parsed[]>([]);
@@ -161,6 +139,10 @@ export function Import({ paths, first, close, done }: Props) {
       setBusy("");
     }
   };
+  const groups = useMemo(() => groupPairs(plan?.similar ?? []), [plan]);
+  const gone = useMemo(() => new Set(dropped.map((d) => d.join("-"))), [dropped]);
+  const toggle = (p: Piece) =>
+    setDropped(gone.has(key(p)) ? dropped.filter((d) => d.join("-") !== key(p)) : [...dropped, p.id!]);
   const nothing = !plan || (!plan.added && !plan.slides);
 
   return (
@@ -211,25 +193,42 @@ export function Import({ paths, first, close, done }: Props) {
         {plan && plan.same_slides > 0 && <p className="note">{plan.same_slides} 頁投影片已經匯入過，不再重複加入</p>}
         {plan && plan.duplicates.length > 0 && (
           <details>
-            <summary>{plan.duplicates.length} 段與其他檔案完全相同，只留一份</summary>
-            <ul className="same">
-              {plan.duplicates.map((d, i) => (
-                <li key={i}>
-                  <small>{d.file}</small>
-                  <p>{d.text}</p>
-                </li>
+            <summary>{plan.duplicates.length} 段完全相同，只留左邊那份</summary>
+            <div className="rows">
+              {plan.duplicates.map((d) => (
+                <div key={key(d.new)} className="pair" data-same>
+                  <div>
+                    <small>{d.old.file}</small>
+                    <Passage text={d.old.text} side="left" asset={asset} />
+                  </div>
+                  <div data-gone>
+                    <small>{d.new.file}</small>
+                    <Passage text={d.new.text} side="right" asset={asset} />
+                  </div>
+                </div>
               ))}
-            </ul>
+            </div>
           </details>
         )}
-        {plan && plan.similar.length > 0 && (
+        {groups.length > 0 && (
           <section>
-            <h3>{plan.similar.length} 組內容很像，要留哪一段？</h3>
-            <ul className="pairs">
-              {plan.similar.map((s) => (
-                <Pair key={key(s.new.id)} old={s.old} fresh={s.new} dropped={dropped} choose={setDropped} />
+            <div className="heading">
+              <h3>{groups.length} 處內容相似，要留哪些？</h3>
+              <button aria-pressed={!dropped.length} onClick={() => setDropped([])}>
+                全部保留
+              </button>
+              <button
+                aria-pressed={groups.every(([l, ...r]) => !gone.has(key(l)) && r.every((p) => gone.has(key(p))))}
+                onClick={() => setDropped(groups.flatMap(([, ...r]) => r.map((p) => p.id!)))}
+              >
+                都只留左邊
+              </button>
+            </div>
+            <div className="rows">
+              {groups.map((g) => (
+                <Group key={key(g[0])} pieces={g} dropped={gone} toggle={toggle} asset={asset} />
               ))}
-            </ul>
+            </div>
           </section>
         )}
       </div>

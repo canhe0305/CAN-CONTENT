@@ -2,7 +2,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as pickFolder } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { api, assetUrl, type Analysis, type Block, type External, type Snapshot } from "./api";
+import { api, assetUrl, type Analysis, type Block, type External, type HistoryItem, type Snapshot } from "./api";
 import { DeckStore, draftOf, pageFor, slugOf } from "./deck";
 import { Editor } from "./editor";
 import { ExportMenu } from "./ExportMenu";
@@ -13,6 +13,7 @@ import { langOf, renderMarkdown } from "./render";
 import { Session } from "./session";
 import { Settings } from "./Settings";
 import { Slides } from "./Slides";
+import { Version } from "./Version";
 
 const LAST = "last-project";
 const ASKED = "import-asked:";
@@ -36,6 +37,7 @@ export function App() {
   const [importing, setImporting] = useState<{ paths: string[]; first: boolean } | null>(null);
   const [revision, bump] = useReducer(tick, 0);
   const [assetRevision, bumpAssets] = useReducer((_: number) => Date.now(), 0);
+  const [version, setVersion] = useState<HistoryItem | null>(null);
   const [ready, setReady] = useState(false);
   const [view, setView] = useState<View>("doc");
   const [current, setCurrent] = useState<string | null>(null);
@@ -103,6 +105,7 @@ export function App() {
         setNotice("");
         setCurrent(null);
         setPeek(null);
+        setVersion(null);
         // 只有投影片、沒有正文的專案直接進投影片
         setView(snap.main.text === null && snap.slides.text !== null ? "slides" : "doc");
         bumpAssets();
@@ -242,6 +245,7 @@ export function App() {
     [fail, settle],
   );
 
+  const closeVersion = useCallback(() => setVersion(null), []);
   const startImport = async () => {
     if (!(await settle())) return;
     try {
@@ -270,7 +274,7 @@ export function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (importing) return;
+      if (importing || version) return;
       if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
       const key = e.key.toLowerCase();
       if (key === "s" && !e.shiftKey) void settle();
@@ -282,7 +286,7 @@ export function App() {
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
-  }, [choose, settle, view, importing]);
+  }, [choose, settle, view, importing, version]);
 
   useEffect(() => {
     if (!peek) return;
@@ -313,10 +317,10 @@ export function App() {
             {p.name}
           </button>
           <div className="tabs" role="group" aria-label="視圖">
-            <button aria-pressed={view === "doc"} onClick={() => setView("doc")}>
+            <button aria-pressed={!version && view === "doc"} onClick={() => (setVersion(null), setView("doc"))}>
               文檔
             </button>
-            <button aria-pressed={view === "slides"} onClick={() => setView("slides")}>
+            <button aria-pressed={!version && view === "slides"} onClick={() => (setVersion(null), setView("slides"))}>
               投影片
             </button>
           </div>
@@ -334,10 +338,10 @@ export function App() {
             notify={setNotice}
             exported={setExported}
           />
-          <button aria-pressed={drawer === "history"} onClick={() => setDrawer(drawer === "history" ? null : "history")}>
+          <button aria-pressed={drawer === "history"} onClick={() => (setVersion(null), setDrawer(drawer === "history" ? null : "history"))}>
             版本歷史
           </button>
-          <button aria-pressed={drawer === "settings"} onClick={() => setDrawer(drawer === "settings" ? null : "settings")}>
+          <button aria-pressed={drawer === "settings"} onClick={() => (setVersion(null), setDrawer(drawer === "settings" ? null : "settings"))}>
             設置
           </button>
         </header>
@@ -379,8 +383,11 @@ export function App() {
         </div>
       )}
       <main lang={lang}>
-        <div className="editor" ref={host} hidden={!p || view !== "doc"} />
-        {p && view === "slides" && (
+        <div className="editor" ref={host} hidden={!p || !!version || view !== "doc"} />
+        {p && version && (
+          <Version key={version.id} item={version} {...{ revision, asset, restore, fail }} close={closeVersion} />
+        )}
+        {p && !version && view === "slides" && (
           <Slides
             key={p.root}
             store={store.current!}
@@ -417,10 +424,10 @@ export function App() {
             notify={setNotice}
           />
         )}
-        {p && drawer === "history" && <History key={p.root} revision={revision} save={save} restore={restore} fail={fail} />}
+        {p && drawer === "history" && <History key={p.root} revision={revision} save={save} open={version?.id ?? null} select={setVersion} fail={fail} />}
       </main>
       {p && importing && (
-        <Import key={p.root} {...importing} close={() => setImporting(null)} done={imported} />
+        <Import key={p.root} {...importing} asset={asset} close={() => setImporting(null)} done={imported} />
       )}
       {presenting && (
         <Present

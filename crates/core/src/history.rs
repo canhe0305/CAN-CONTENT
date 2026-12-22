@@ -67,13 +67,6 @@ pub struct Replayed {
     pub state: Option<State>,
 }
 
-#[derive(Debug, Clone, Serialize)]
-pub struct DiffLine {
-    /// "+" 新增、"-" 刪除、" " 上下文、"@" 區段分隔
-    pub tag: char,
-    pub text: String,
-}
-
 fn diff_groups(old: &str, new: &str) -> Vec<(String, Vec<(char, String)>)> {
     let a: Vec<&str> = old.split_inclusive('\n').collect();
     let b: Vec<&str> = new.split_inclusive('\n').collect();
@@ -100,18 +93,6 @@ fn diff_groups(old: &str, new: &str) -> Vec<(String, Vec<(char, String)>)> {
             })
             .collect();
         out.push((header, lines));
-    }
-    out
-}
-
-pub fn diff_lines(old: &str, new: &str) -> Vec<DiffLine> {
-    let mut out = Vec::new();
-    for (header, lines) in diff_groups(old, new) {
-        out.push(DiffLine { tag: '@', text: header });
-        out.extend(lines.into_iter().map(|(tag, t)| DiffLine {
-            tag,
-            text: t.trim_end_matches(['\n', '\r']).to_string(),
-        }));
     }
     out
 }

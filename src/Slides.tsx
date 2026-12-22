@@ -1,17 +1,14 @@
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { useEffect, useRef, useState } from "react";
-import { api, type Analysis, type Block, type DiffLine, type Link } from "./api";
+import { api, type Analysis, type Block, type Link } from "./api";
+import { CompareTexts } from "./Compare";
 import {
-  adoptSource, detach, distillCard, halve, mediaOf, pickCard, repinSource, sliceInfo, sourceOf,
-  type DeckStore, type Density, type Layout, type Slide,
+  ALIGN_NAME, LAYOUT_NAME, VALIGN_NAME, adoptSource, detach, distillCard, halve, mediaOf, pickCard, repinSource, sliceInfo, sourceOf,
+  type DeckStore, type Density, type Slide,
 } from "./deck";
-import { Diff } from "./Diff";
 import { SlideView } from "./SlideView";
 import { plainText, type Asset } from "./render";
 
-const LAYOUT: Record<Layout, string> = { cover: "封面", text: "文字", split: "圖文", grid: "卡片", quote: "引言" };
-const ALIGN = { left: "靠左", center: "置中", right: "靠右" } as const;
-const VALIGN = { top: "靠上", middle: "居中", bottom: "靠下" } as const;
 const DENSITY: Record<Density, string> = { auto: "自動", L: "大", M: "中", S: "小" };
 const TYPE: Partial<Record<Block["block_type"], string>> = {
   heading: "標題", paragraph: "段落", list: "列表", code: "程式碼", table: "表格", quote: "引用", image: "圖片",
@@ -243,9 +240,9 @@ function Workspace(p: WorkspaceProps) {
   return (
     <section className="workspace">
       <div className="tools">
-        <Choice label="布局" value={slide.layout} options={LAYOUT} onChange={(layout) => set({ layout })} />
-        <Choice label="水平" value={slide.align} options={ALIGN} onChange={(align) => set({ align })} />
-        <Choice label="垂直" value={slide.valign} options={VALIGN} onChange={(valign) => set({ valign })} />
+        <Choice label="布局" value={slide.layout} options={LAYOUT_NAME} onChange={(layout) => set({ layout })} />
+        <Choice label="水平" value={slide.align} options={ALIGN_NAME} onChange={(align) => set({ align })} />
+        <Choice label="垂直" value={slide.valign} options={VALIGN_NAME} onChange={(valign) => set({ valign })} />
         <Choice label="字號" value={slide.density} options={DENSITY} onChange={(density) => set({ density })} />
         <span className="position">{p.position}</span>
         <button onClick={() => (p.removed(), store.remove(slide.id))}>刪除</button>
@@ -355,13 +352,13 @@ function Slice(p: { info: NonNullable<ReturnType<typeof sliceInfo>>; apply: (s: 
   );
 }
 
-function Drift({ store, slide, link, blocks, relink, fail }: WorkspaceProps) {
-  const [lines, setLines] = useState<DiffLine[] | null>(null);
+function Drift({ store, slide, asset, link, blocks, relink, fail }: WorkspaceProps) {
+  const [comparing, setComparing] = useState(false);
   const badge = link && BADGE[link.status];
   const block = link?.block != null ? blocks[link.block] : undefined;
   const second = link?.status === "split" ? blocks[link.block! + 1] : undefined;
   const now = [block?.source, second?.source].filter(Boolean).join("\n\n");
-  useEffect(() => setLines(null), [now, link?.status]);
+  useEffect(() => setComparing(false), [slide.id, link?.status]);
   if (!badge) return null;
   const update = (patch: Partial<Slide>) => store.update(slide.id, patch);
 
@@ -376,13 +373,7 @@ function Drift({ store, slide, link, blocks, relink, fail }: WorkspaceProps) {
           </>
         )}
         {block && (
-          <button
-            onClick={() =>
-              lines ? setLines(null) : void api.diff(slide.snapshot + "\n", now + "\n").then(setLines, fail)
-            }
-          >
-            {lines ? "收起對照" : "對照"}
-          </button>
+          <button onClick={() => setComparing(!comparing)}>{comparing ? "收起對照" : "對照"}</button>
         )}
         {link.status === "modified" && block && (
           <button onClick={() => update(adoptSource(slide, block))}>採用新原文</button>
@@ -401,9 +392,9 @@ function Drift({ store, slide, link, blocks, relink, fail }: WorkspaceProps) {
         )}
         {block && <button onClick={() => update(repinSource(slide, block))}>保留目前卡片</button>}
       </div>
-      {lines && (
+      {comparing && block && (
         <div className="drift-diff">
-          <Diff name="原文改動" lines={lines} />
+          <CompareTexts left={now} right={slide.snapshot} names={["現在的正文", "這頁採用的原文"]} asset={asset} fail={fail} />
         </div>
       )}
     </>

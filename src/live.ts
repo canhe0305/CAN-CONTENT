@@ -36,6 +36,53 @@ class Html extends WidgetType {
   }
 }
 
+/** 圖片是一個整體：點擊選取整張，游標一步跨過，刪除鍵整張移除 */
+class Picture extends WidgetType {
+  constructor(
+    private html: string,
+    private length: number,
+    private selected: boolean,
+  ) {
+    super();
+  }
+  eq(o: Picture) {
+    return o.html === this.html && o.length === this.length && o.selected === this.selected;
+  }
+  toDOM(view: EditorView) {
+    const el = document.createElement("span");
+    el.className = "cm-image";
+    el.innerHTML = this.html;
+    this.sync(el);
+    el.querySelectorAll("img").forEach((i) => {
+      i.draggable = false;
+      i.addEventListener("load", () => view.requestMeasure());
+    });
+    el.addEventListener("mousedown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      const from = view.posAtDOM(el);
+      const head = from + Number(el.dataset.length);
+      const anchor = e.shiftKey ? view.state.selection.main.anchor : from;
+      view.dispatch({ selection: { anchor, head: e.shiftKey && anchor > from ? from : head } });
+      view.focus();
+    });
+    return el;
+  }
+  /** 只改選取狀態，不重建圖片，避免閃爍 */
+  updateDOM(el: HTMLElement, _: EditorView, from: Picture) {
+    if (from.html !== this.html) return false;
+    this.sync(el);
+    return true;
+  }
+  private sync(el: HTMLElement) {
+    el.classList.toggle("selected", this.selected);
+    el.dataset.length = String(this.length);
+  }
+  ignoreEvent() {
+    return true;
+  }
+}
+
 class Checkbox extends WidgetType {
   constructor(private checked: boolean) {
     super();
@@ -69,9 +116,12 @@ function touched(state: EditorState, from: number, to: number) {
   return state.selection.ranges.some((r) => r.from <= to && r.to >= from);
 }
 
-function build(view: EditorView, asset: () => Asset): DecorationSet {
+type Built = { all: DecorationSet; pictures: DecorationSet };
+
+function build(view: EditorView, asset: () => Asset): Built {
   const { state } = view;
   const out: Range<Decoration>[] = [];
+  const pictures: Range<Decoration>[] = [];
   const active = (from: number, to: number) => view.hasFocus && touched(state, from, to);
   const lineActive = (pos: number) => {
     const l = state.doc.lineAt(pos);
@@ -141,12 +191,12 @@ function build(view: EditorView, asset: () => Asset): DecorationSet {
             break;
           case "Image": {
             const url = ref.node.getChild("URL");
-            if (!url || active(from, to)) return false;
-            conceal(
-              from,
-              to,
-              Decoration.replace({ widget: new Html("span", "cm-image", renderMarkdown(state.sliceDoc(from, to), asset())) }),
-            );
+            if (!url || state.doc.lineAt(from).to < to) return false;
+            const selected = state.selection.ranges.some((r) => r.from <= from && r.to >= to);
+            const html = renderMarkdown(state.sliceDoc(from, to), asset());
+            const deco = Decoration.replace({ widget: new Picture(html, to - from, selected) }).range(from, to);
+            out.push(deco);
+            pictures.push(deco);
             return false;
           }
           case "Link": {
@@ -166,7 +216,7 @@ function build(view: EditorView, asset: () => Asset): DecorationSet {
       },
     });
   }
-  return Decoration.set(out, true);
+  return { all: Decoration.set(out, true), pictures: Decoration.set(pictures, true) };
 }
 
 /** 表格跨越多行，CodeMirror 要求這類替換由 StateField 提供 */
@@ -213,9 +263,9 @@ export function livePreview(asset: () => Asset, open: (href: string) => void): E
   return [
     ViewPlugin.fromClass(
       class {
-        decorations: DecorationSet;
+        built: Built;
         constructor(view: EditorView) {
-          this.decorations = build(view, asset);
+          this.built = build(view, asset);
         }
         update(u: ViewUpdate) {
           if (
@@ -223,10 +273,13 @@ export function livePreview(asset: () => Asset, open: (href: string) => void): E
             u.transactions.some(reload) ||
             syntaxTree(u.state) !== syntaxTree(u.startState)
           )
-            this.decorations = build(u.view, asset);
+            this.built = build(u.view, asset);
         }
       },
-      { decorations: (p) => p.decorations },
+      {
+        decorations: (p) => p.built.all,
+        provide: (p) => EditorView.atomicRanges.of((view) => view.plugin(p)?.built.pictures ?? Decoration.none),
+      },
     ),
     tables(asset),
     links(open),

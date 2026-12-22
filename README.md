@@ -27,7 +27,7 @@ pnpm tauri build    # 產物在 target/release/bundle
 
 ## 結構
 
-- `crates/core`：全部檔案邏輯，不依賴 Tauri。`blocks` 塊索引與哈希、`history` 快照、`project` 讀寫與回滾、`watch` 監聽、`docx` 產生 Word、`office` 讀取 Word / PowerPoint、`merge` 匯入去重、`audit` 資產體檢
+- `crates/core`：全部檔案邏輯，不依賴 Tauri。`blocks` 塊索引與哈希、`history` 快照、`project` 讀寫與回滾、`watch` 監聽、`docx` 產生 Word、`office` 讀取 Word / PowerPoint、`merge` 匯入去重、`audit` 資產體檢、`align` 逐段對齊兩個版本
 - `src-tauri`：薄命令層；`print.rs` 用系統 WebView 把 HTML 印成 PDF
 - `src`：介面。`session.ts` 保存與衝突，`editor.ts` / `live.ts` 編輯器與即時預覽，`deck.ts` 投影片資料，`slide.ts` / `slide.css` 固定畫布，`export.ts` 匯出（與畫面共用同一套 HTML）
 
@@ -43,6 +43,8 @@ pnpm tauri build    # 產物在 target/release/bundle
 - PowerPoint 檔在 PptxGenJS 產生後會再修正結構（`export.ts` 的 `repair`），否則 PowerPoint 會要求修復檔案。
 - 讀取 Office 用 `roxmltree` 而不是 `quick-xml`：檔案不大，直接查樹比串流解析簡單得多。
 - 去重只在不同檔案之間進行；同一份檔案內的重複視為作者原意。少於 12 字的段落要連前後文都相同才算重複。
+- 版本歷史、匯入相似段落、投影片原文改動都用同一套左右對照：以段落為單位配對，搬動過的也對得上。
+- 正文裡的圖片是一個整體，點擊選取、刪除鍵整張移除，不再現出 Markdown 原文。
 - 匯入一律接在既有 `main.md` 之後，不會改寫既有段落。
 - 資產清理是移到系統垃圾桶，不直接刪除；目前只支援 macOS。
 - 「壓縮舊差異為新基線」會保留最近 20 個快照，更舊的移除，執行前需確認。

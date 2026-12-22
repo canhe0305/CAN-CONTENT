@@ -1,10 +1,9 @@
 import { useEffect, useState } from "react";
-import { api, type HistoryDiff, type HistoryItem } from "./api";
-import { Diff } from "./Diff";
+import { api, type HistoryItem } from "./api";
 
-const time = new Intl.DateTimeFormat("zh-Hant", { dateStyle: "medium", timeStyle: "short" });
+export const time = new Intl.DateTimeFormat("zh-Hant", { dateStyle: "medium", timeStyle: "short" });
 
-function title(i: HistoryItem) {
+export function title(i: HistoryItem) {
   if (i.label) return i.label;
   if (i.trigger.startsWith("rollback_to:")) return "還原後的版本";
   if (i.trigger === "before_rollback") return "還原前自動保存";
@@ -17,17 +16,16 @@ type Props = {
   /** 磁碟或歷史有變時遞增，觸發重新讀取 */
   revision: number;
   save: (label: string) => Promise<void>;
-  restore: (id: string, mainOnly: boolean) => Promise<void>;
+  /** 正在對照的版本 */
+  open: string | null;
+  select: (item: HistoryItem | null) => void;
   fail: (e: unknown) => void;
 };
 
-export function History({ revision, save, restore, fail }: Props) {
+export function History({ revision, save, open, select, fail }: Props) {
   const [items, setItems] = useState<HistoryItem[]>([]);
   const [filter, setFilter] = useState<"all" | "main" | "milestone">("all");
   const [label, setLabel] = useState("");
-  const [open, setOpen] = useState<string | null>(null);
-  const [diff, setDiff] = useState<HistoryDiff | null>(null);
-  const [mainOnly, setMainOnly] = useState(false);
 
   useEffect(() => {
     let live = true;
@@ -35,17 +33,9 @@ export function History({ revision, save, restore, fail }: Props) {
     return () => void (live = false);
   }, [revision]);
 
-  useEffect(() => {
-    let live = true;
-    setDiff(null);
-    if (open) api.historyDiff(open).then((d) => live && setDiff(d), fail);
-    return () => void (live = false);
-  }, [open, revision]);
-
   const shown = items.filter(
     (i) => filter === "all" || (filter === "main" ? i.main_changed : i.label !== ""),
   );
-  const same = diff && !diff.main.length && !diff.slides.length;
 
   return (
     <aside className="history" aria-label="版本歷史">
@@ -76,9 +66,9 @@ export function History({ revision, save, restore, fail }: Props) {
           <li key={i.id}>
             <button
               className="row"
-              aria-expanded={open === i.id}
+              aria-pressed={open === i.id}
               disabled={!i.restorable}
-              onClick={() => setOpen(open === i.id ? null : i.id)}
+              onClick={() => select(open === i.id ? null : i)}
             >
               <span>{title(i)}</span>
               <small>
@@ -86,32 +76,6 @@ export function History({ revision, save, restore, fail }: Props) {
                 {!i.restorable && "，校驗未通過，無法還原"}
               </small>
             </button>
-            {open === i.id && diff && (
-              <div className="detail">
-                {same ? (
-                  <p className="empty">與目前內容相同</p>
-                ) : (
-                  <>
-                    <p className="empty">還原後會發生的改動</p>
-                    <Diff name="main.md" lines={diff.main} />
-                    {!mainOnly && <Diff name="slides.json" lines={diff.slides} />}
-                    {diff.slides.length > 0 && (
-                      <label>
-                        <input
-                          type="checkbox"
-                          checked={mainOnly}
-                          onChange={(e) => setMainOnly(e.target.checked)}
-                        />
-                        僅還原 main.md，保留目前的 slides.json
-                      </label>
-                    )}
-                    <button onClick={() => void restore(i.id, mainOnly).then(() => setOpen(null))}>
-                      還原到這個版本
-                    </button>
-                  </>
-                )}
-              </div>
-            )}
           </li>
         ))}
       </ol>

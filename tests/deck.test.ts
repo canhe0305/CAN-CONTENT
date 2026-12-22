@@ -1,6 +1,8 @@
+import { marks } from "../src/Compare";
+import { groupPairs } from "../src/Import";
 import { expect, test } from "vitest";
 import type { Block } from "../src/api";
-import { adoptSource, contentOf, DeckStore, detach, distillCard, halve, pickCard, repinSource, type Slide } from "../src/deck";
+import { adoptSource, compareDecks, contentOf, DeckStore, detach, distillCard, halve, pickCard, repinSource, type Slide } from "../src/deck";
 import { langOf, plainText, renderMarkdown } from "../src/render";
 import { slideHtml } from "../src/slide";
 
@@ -92,4 +94,32 @@ test("plain text summaries carry no markup", () => {
 test("language detection picks the matching glyph set", () => {
   expect(langOf("這是繁體中文，說明設計。")).toBe("zh-Hant");
   expect(langOf("这是简体中文，说明设计。")).toBe("zh-Hans");
+});
+
+test("versions of a deck line up by page, not by position", () => {
+  const page = (id: string, title: string) => ({ id, title });
+  const json = (...slides: object[]) => JSON.stringify({ schema_version: 1, slides });
+  const rows = compareDecks(
+    json(page("s-003", "丙"), page("s-001", "甲改")),
+    json(page("s-001", "甲"), page("s-002", "乙"), page("s-003", "丙")),
+  );
+  const first = (r: { text: string } | null) => r?.text.split("\n")[0] ?? null;
+  expect(rows.map((r) => [first(r.left), first(r.right), r.same])).toEqual([
+    ["丙", "丙", true],
+    ["甲改", "甲", false],
+    [null, "乙", false],
+  ]);
+});
+
+test("compare marks only what differs", () => {
+  expect(marks("使用 fast mode 讀取", "使用 slow mode 讀寫")).toEqual([
+    [["使用 ", false], ["fast", true], [" mode 讀", false], ["取", true]],
+    [["使用 ", false], ["slow", true], [" mode 讀", false], ["寫", true]],
+  ]);
+});
+
+test("paragraphs similar to each other form one group", () => {
+  const p = (n: number) => ({ file: `${n}`, text: `${n}`, id: [n, 0] as [number, number] });
+  const groups = groupPairs([{ old: p(0), new: p(1) }, { old: p(1), new: p(2) }, { old: p(5), new: p(6) }]);
+  expect(groups.map((g) => g.map((x) => x.file))).toEqual([["0", "1", "2"], ["5", "6"]]);
 });

@@ -45,8 +45,22 @@ export type HistoryItem = {
   slides_changed: boolean;
   restorable: boolean;
 };
-export type DiffLine = { tag: "+" | "-" | " " | "@"; text: string };
-export type HistoryDiff = { main: DiffLine[]; slides: DiffLine[] };
+/** 左右對照的一列；某一側沒有對應段落時為 null */
+export type Row = {
+  left: { text: string } | null;
+  right: { text: string } | null;
+  same: boolean;
+  moved: boolean;
+  /** 文字已整理好，不再當 Markdown 處理 */
+  plain?: boolean;
+};
+export type VersionCompare = {
+  main: Row[];
+  slides_now: string | null;
+  slides_then: string | null;
+  main_changed: boolean;
+  slides_changed: boolean;
+};
 
 export type Png = { base64: string; width: number; height: number };
 
@@ -55,10 +69,11 @@ export type Incoming = { path: string; error?: string } & Partial<PdfResult>;
 export type Parsed = { name: string; kind: "docx" | "pptx" | "pdf"; slides: number; warnings: string[]; error: string | null };
 export type Dropped = [number, number][];
 export type Piece = { file: string; text: string; id: [number, number] | null };
+export type Pair = { old: Piece; new: Piece };
 export type ImportPlan = {
   added: number;
-  duplicates: Piece[];
-  similar: { old: Piece; new: Piece }[];
+  duplicates: Pair[];
+  similar: Pair[];
   slides: number;
   same_slides: number;
   linked: number;
@@ -72,7 +87,7 @@ export const api = {
   save: (root: string, doc: DocKind, text: string, base: string | null) =>
     invoke<SaveResult>("save", { root, doc, text, base }),
   analyze: (text: string, cards: unknown[]) => invoke<Analysis>("analyze", { text, cards }),
-  diff: (old: string, next: string) => invoke<DiffLine[]>("diff", { old, new: next }),
+  compare: (left: string, right: string) => invoke<Row[]>("compare", { left, right }),
   importFile: (path: string) => invoke<string>("import_file", { path }),
   importBytes: (bytes: Uint8Array) => invoke<string>("import_bytes", bytes),
   openLink: (url: string) => invoke<void>("open_link", { url }),
@@ -94,7 +109,7 @@ export const api = {
   compactHistory: (keep: number) => invoke<number>("compact_history", { keep }),
   snapshot: (label: string) => invoke<boolean>("snapshot", { label }),
   history: () => invoke<HistoryItem[]>("history"),
-  historyDiff: (id: string) => invoke<HistoryDiff>("history_diff", { id }),
+  historyCompare: (id: string) => invoke<VersionCompare>("history_compare", { id }),
   rollback: (id: string, mainOnly: boolean) => invoke<Snapshot>("rollback", { id, mainOnly }),
 };
 

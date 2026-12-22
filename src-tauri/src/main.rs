@@ -3,6 +3,7 @@
 mod print;
 
 use base64::Engine;
+use can_input_core::align::{align, Row};
 use can_input_core::audit::{self, Asset};
 use can_input_core::merge::{self, Draft, PdfItem, Plan, Target};
 use can_input_core::assets;
@@ -10,8 +11,7 @@ use can_input_core::blocks::{self, Analysis};
 use can_input_core::docx;
 use can_input_core::drift::{resolve, Card, Link};
 use can_input_core::export::write_outside;
-use can_input_core::history::{diff_lines, DiffLine};
-use can_input_core::project::{Doc, External, HistoryDiff, HistoryItem, Project, SaveResult, Snapshot};
+use can_input_core::project::{Doc, External, HistoryItem, Project, SaveResult, Snapshot, VersionCompare};
 use can_input_core::watch::{watch, Watch};
 use can_input_core::Result;
 use serde::{Deserialize, Serialize};
@@ -82,8 +82,8 @@ fn analyze(text: String, cards: Vec<Card>) -> Analyzed {
 }
 
 #[tauri::command(async)]
-fn diff(old: String, new: String) -> Vec<DiffLine> {
-    diff_lines(&old, &new)
+fn compare(left: String, right: String) -> Vec<Row> {
+    align(&left, &right)
 }
 
 #[tauri::command(async)]
@@ -121,8 +121,8 @@ fn history(current: State<Current>) -> Result<Vec<HistoryItem>> {
 }
 
 #[tauri::command(async)]
-fn history_diff(current: State<Current>, id: String) -> Result<HistoryDiff> {
-    current.get()?.history_diff(&id)
+fn history_compare(current: State<Current>, id: String) -> Result<VersionCompare> {
+    current.get()?.history_compare(&id)
 }
 
 #[tauri::command(async)]
@@ -385,8 +385,8 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            initial_path, open_project, save, analyze, diff, import_file, import_bytes, open_link, snapshot,
-            history, history_diff, rollback, import_scan, read_pdf, import_parse, import_plan, import_apply,
+            initial_path, open_project, save, analyze, compare, import_file, import_bytes, open_link, snapshot,
+            history, history_compare, rollback, import_scan, read_pdf, import_parse, import_plan, import_apply,
             import_cancel, audit_assets, discard_assets, compact_history, export_text, export_bytes, export_pdf, export_docx, reveal
         ])
         .run(tauri::generate_context!())

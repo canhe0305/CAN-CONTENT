@@ -1,5 +1,6 @@
 use crate::fsio::{atomic_write, read_opt, remove_opt, sha256, Staged};
-use crate::history::{self, DiffLine, State};
+use crate::align::{align, Row};
+use crate::history::{self, State};
 use crate::merge::{merge, Draft, Plan, Target};
 use crate::{assets, Result};
 use serde::{Deserialize, Serialize};
@@ -84,9 +85,13 @@ pub struct HistoryItem {
 }
 
 #[derive(Debug, Clone, Serialize)]
-pub struct HistoryDiff {
-    pub main: Vec<DiffLine>,
-    pub slides: Vec<DiffLine>,
+pub struct VersionCompare {
+    /// 左欄是目前內容，右欄是該版本
+    pub main: Vec<Row>,
+    pub slides_now: Option<String>,
+    pub slides_then: Option<String>,
+    pub main_changed: bool,
+    pub slides_changed: bool,
 }
 
 fn sha_of(text: &str) -> String {
@@ -263,15 +268,18 @@ impl Project {
         r.state.clone().ok_or_else(|| "這個版本的哈希校驗未通過，已中止".into())
     }
 
-    /// 從目前磁碟內容變成該版本會發生的改動
-    pub fn history_diff(&self, id: &str) -> Result<HistoryDiff> {
+    pub fn history_compare(&self, id: &str) -> Result<VersionCompare> {
         let _guard = self.lock();
-        let target = Self::state_of(&history::replay(&self.root)?, id)?;
+        let then = Self::state_of(&history::replay(&self.root)?, id)?;
         let now = history::current(&self.root)?;
-        let d = |a: &Option<String>, b: &Option<String>| {
-            history::diff_lines(a.as_deref().unwrap_or(""), b.as_deref().unwrap_or(""))
-        };
-        Ok(HistoryDiff { main: d(&now.main, &target.main), slides: d(&now.slides, &target.slides) })
+        let text = |t: &Option<String>| t.as_deref().unwrap_or("").replace("\r\n", "\n");
+        Ok(VersionCompare {
+            main: align(&text(&now.main), &text(&then.main)),
+            main_changed: now.main != then.main,
+            slides_changed: now.slides != then.slides,
+            slides_now: now.slides,
+            slides_then: then.slides,
+        })
     }
 
     /// 兩份檔案一起換；第二份失敗時把第一份復原

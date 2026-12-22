@@ -46,7 +46,7 @@ pub struct Link {
     pub slug: String,
 }
 
-fn shingles(s: &str) -> HashSet<String> {
+pub(crate) fn shingles(s: &str) -> HashSet<String> {
     let c: Vec<char> = s.chars().filter(|c| !c.is_whitespace()).flat_map(char::to_lowercase).collect();
     if c.len() < 3 {
         return HashSet::from([c.into_iter().collect()]);
@@ -54,7 +54,7 @@ fn shingles(s: &str) -> HashSet<String> {
     c.windows(3).map(|w| w.iter().collect()).collect()
 }
 
-fn jaccard(a: &HashSet<String>, b: &HashSet<String>) -> f64 {
+pub(crate) fn jaccard(a: &HashSet<String>, b: &HashSet<String>) -> f64 {
     let both = a.intersection(b).count();
     both as f64 / (a.len() + b.len() - both).max(1) as f64
 }

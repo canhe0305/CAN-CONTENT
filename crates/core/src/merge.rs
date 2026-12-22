@@ -159,7 +159,7 @@ pub struct Piece {
 }
 
 #[derive(Debug, Clone, Serialize)]
-pub struct Similar {
+pub struct Pair {
     pub old: Piece,
     pub new: Piece,
 }
@@ -169,9 +169,9 @@ pub struct Plan {
     /// 將接到 main.md 的塊數
     pub added: usize,
     /// 與別的檔案完全相同而略過的段落
-    pub duplicates: Vec<Piece>,
+    pub duplicates: Vec<Pair>,
     /// 高度相似，由用戶決定去留；預設都留
-    pub similar: Vec<Similar>,
+    pub similar: Vec<Pair>,
     pub slides: usize,
     /// slides.json 裡已有相同的頁，略過
     pub same_slides: usize,
@@ -215,11 +215,11 @@ impl Index {
         self.entries.push(entry);
     }
 
-    fn same(&self, owner: usize, block: &Block, size: usize, around: &[Option<String>; 2]) -> bool {
-        self.exact.get(&block.hash).into_iter().flatten().map(|i| &self.entries[*i]).any(|e| {
+    fn same(&self, owner: usize, block: &Block, size: usize, around: &[Option<String>; 2]) -> Option<&Piece> {
+        self.exact.get(&block.hash).into_iter().flatten().map(|i| &self.entries[*i]).find(|e| {
             let context = || e.around.iter().zip(around).any(|(a, b)| a.is_some() && a == b);
             e.owner != owner && (size >= MIN_EXACT || context())
-        })
+        }).map(|e| &e.piece)
     }
 
     fn similar(&self, owner: usize, source: &str, set: &HashSet<[char; 3]>) -> Option<&Piece> {
@@ -271,15 +271,15 @@ pub fn merge(draft: &Draft, main: Option<&str>, slides: Option<&str>, targets: &
             let size = letters(&b.source).len();
             let piece = Piece { file: s.name.clone(), text: b.source.clone(), id: Some((si, bi)) };
             let around = around(&blocks, bi);
-            if index.same(si, b, size, &around) {
+            if let Some(old) = index.same(si, b, size, &around) {
                 keep[bi] = false;
-                plan.duplicates.push(piece);
+                plan.duplicates.push(Pair { old: old.clone(), new: piece });
                 continue;
             }
             let set = shingles(&b.source);
             if size >= MIN_SIMILAR && b.block_type != "image" {
                 if let Some(old) = index.similar(si, &b.source, &set) {
-                    plan.similar.push(Similar { old: old.clone(), new: piece.clone() });
+                    plan.similar.push(Pair { old: old.clone(), new: piece.clone() });
                 }
             }
             keep[bi] = !dropped.contains(&(si, bi));
