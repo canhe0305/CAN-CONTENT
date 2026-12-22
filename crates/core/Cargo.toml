@@ -1,0 +1,18 @@
+[package]
+name = "can-input-core"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
+notify = "9.0.1"
+pulldown-cmark = "0.13.6"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+similar = "3.3.0"
+unicode-normalization = "0.1.26"
+
+[dev-dependencies]
+tempfile = "3.27.0"

@@ -1,0 +1,92 @@
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#fbfaf7, #1b1c1a);
+  --panel: light-dark(#f3f1ec, #232422);
+  --line: light-dark(#e2dfd7, #353733);
+  --text: light-dark(#23241f, #e4e3dc);
+  --muted: light-dark(#66675f, #a3a49a);
+  --faint: light-dark(#a9a89f, #6c6d66);
+  --accent: light-dark(#a83f1f, #e98a68);
+  --warn: light-dark(#fbeccb, #43371b);
+  --add: light-dark(#dff0dc, #21391f);
+  --del: light-dark(#f9dfd9, #46241c);
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, "PingFang TC", monospace;
+  font: 14px/1.5 system-ui, "PingFang TC", "Microsoft JhengHei", sans-serif;
+  color: var(--text);
+  background: var(--bg);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; }
+button, input { font: inherit; color: inherit; }
+button {
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  padding: 4px 10px;
+  white-space: nowrap;
+}
+button:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 7%, transparent); }
+button[aria-pressed="true"] { background: color-mix(in srgb, var(--text) 11%, transparent); }
+button:disabled { color: var(--faint); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.primary { background: var(--text); color: var(--bg); }
+.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 85%, var(--bg)); }
+
+.app { height: 100vh; display: flex; flex-direction: column; }
+header {
+  display: flex; align-items: center; gap: 14px;
+  padding: 7px 12px; border-bottom: 1px solid var(--line);
+  user-select: none; -webkit-user-select: none;
+}
+.project { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.stats { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.state { color: var(--muted); min-width: 4em; white-space: nowrap; }
+.state[data-state="conflict"], .state[data-state="error"] { color: var(--accent); }
+
+.bar {
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 12px 6px 22px; background: var(--panel); border-bottom: 1px solid var(--line);
+}
+.bar.warn { background: var(--warn); }
+.bar span { flex: 1; }
+.bar button { border-color: color-mix(in srgb, var(--text) 25%, transparent); }
+
+main { flex: 1; min-height: 0; display: flex; }
+.editor { flex: 1; min-width: 0; }
+.cm-editor { height: 100%; }
+.cm-editor.cm-focused { outline: none; }
+.cm-editor .cm-scroller { font: 17px/1.8 system-ui, "PingFang TC", "Microsoft JhengHei", sans-serif; }
+.cm-editor .cm-content { max-width: 760px; margin: 0 auto; padding: 48px 32px 40vh; caret-color: var(--accent); }
+.cm-editor .cm-cursor { border-left: 2px solid var(--accent); }
+.cm-editor .cm-placeholder { color: var(--faint); }
+.cm-editor .cm-panels { background: var(--panel); color: var(--text); border-color: var(--line); }
+
+.welcome { margin: auto; max-width: 26em; padding: 24px; }
+.welcome h1 { font-size: 24px; margin: 0 0 8px; }
+.welcome p { color: var(--muted); margin: 0 0 20px; }
+
+.history {
+  width: 340px; flex: none; overflow-y: auto; padding: 12px;
+  border-left: 1px solid var(--line); background: var(--panel);
+}
+.history form { display: flex; gap: 6px; }
+.history form input {
+  flex: 1; min-width: 0; padding: 4px 8px;
+  border: 1px solid var(--line); border-radius: 6px; background: var(--bg);
+}
+.filters { display: flex; gap: 2px; margin: 10px 0 6px; }
+.history ol { list-style: none; margin: 0; padding: 0; }
+.row { width: 100%; text-align: left; display: flex; flex-direction: column; white-space: normal; }
+.row small, .empty { color: var(--muted); }
+.empty { margin: 6px 10px; }
+.detail { padding: 0 0 12px; }
+.detail > button { margin: 8px 10px 0; border-color: color-mix(in srgb, var(--text) 25%, transparent); }
+.detail label { display: flex; gap: 6px; margin: 8px 10px 0; }
+.diff { margin: 6px 10px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--bg); }
+.diff figcaption { padding: 3px 8px; color: var(--muted); border-bottom: 1px solid var(--line); }
+.diff pre { margin: 0; max-height: 320px; overflow: auto; font: 12px/1.6 var(--mono); }
+.diff pre div { padding: 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.diff .add { background: var(--add); }
+.diff .del { background: var(--del); }
+.diff .sep { color: var(--faint); }
