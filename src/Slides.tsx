@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, type Analysis, type Block, type Link } from "./api";
 import { CompareTexts } from "./Compare";
 import {
-  ALIGN_NAME, LAYOUT_NAME, VALIGN_NAME, adoptSource, detach, distillCard, halve, mediaOf, pickCard, repinSource, sliceInfo, sourceOf,
+  ALIGN_NAME, LAYOUT_NAME, VALIGN_NAME, adoptSource, detach, distillCard, halve, holds, inject, mediaOf, pickCard, repinSource, sliceInfo, sourceOf,
   type DeckStore, type Density, type Slide,
 } from "./deck";
 import { SlideView } from "./SlideView";
@@ -55,12 +55,13 @@ export function Slides({ store, analysis, asset, current, select, follow, presen
   const showPicker = picking || relinking !== null;
 
   const add = (card: Partial<Slide>) => select(store.insert([card], slide?.id));
-  const choose = (b: Block, distill: boolean) => {
+  const choose = (b: Block, how: How) => {
     const target = relinking && slides.find((s) => s.id === relinking);
     if (target) {
       store.update(target.id, { ...adoptSource(target, b), source: sourceOf(b) });
       setRelinking(null);
-    } else add(distill ? distillCard(b) : pickCard(b));
+    } else if (how === "here" && slide) store.update(slide.id, inject(slide, b));
+    else add(how === "distill" ? distillCard(b) : pickCard(b));
   };
 
   return (
@@ -75,7 +76,7 @@ export function Slides({ store, analysis, asset, current, select, follow, presen
           </button>
         </div>
         {showPicker ? (
-          <Picker blocks={analysis.blocks} slides={slides} relinking={relinking !== null} choose={choose} />
+          <Picker blocks={analysis.blocks} slides={slides} current={slide} relinking={relinking !== null} choose={choose} select={select} />
         ) : (
           <>
             <ol>
@@ -149,37 +150,54 @@ export function Slides({ store, analysis, asset, current, select, follow, presen
   );
 }
 
-function Picker(p: { blocks: Block[]; slides: Slide[]; relinking: boolean; choose: (b: Block, distill: boolean) => void }) {
-  const used = new Set(p.slides.map((s) => s.source?.hash));
-  const items = p.blocks.filter((b) => TYPE[b.block_type]);
+type How = "here" | "new" | "distill";
+type PickerProps = {
+  blocks: Block[];
+  slides: Slide[];
+  current?: Slide;
+  relinking: boolean;
+  choose: (b: Block, how: How) => void;
+  select: (id: string) => void;
+};
+
+function Picker({ blocks, slides, current, relinking, choose, select }: PickerProps) {
+  const items = blocks.filter((b) => TYPE[b.block_type]);
   if (!items.length) return <p className="empty">正文還沒有內容</p>;
   return (
     <>
-      {p.relinking && <p className="empty">選一個段落作為新的來源</p>}
+      <p className="empty">
+        {relinking ? "選一個段落作為新的來源" : current ? `目前在第 ${slides.indexOf(current) + 1} 頁` : "選一段作為第一頁"}
+      </p>
       <ul className="picker">
-        {items.map((b, i) => (
-          <li key={i} data-type={b.block_type}>
-            <small>
-              {TYPE[b.block_type]}
-              {used.has(b.hash) && "，已加入"}
-            </small>
-            <span>{b.heading?.text ?? plainText(b.source).slice(0, 90)}</span>
-            <div>
-              {p.relinking ? (
-                <button onClick={() => p.choose(b, false)}>選這段</button>
-              ) : (
-                <>
-                  <button onClick={() => p.choose(b, false)}>上屏</button>
-                  {["paragraph", "list", "quote"].includes(b.block_type) && (
-                    <button onClick={() => p.choose(b, true)} title="原文放進備註，自己寫上屏要點">
-                      提煉
-                    </button>
-                  )}
-                </>
-              )}
-            </div>
-          </li>
-        ))}
+        {items.map((b, i) => {
+          const here = !!current && holds(current, b);
+          const at = here ? slides.indexOf(current) : slides.findIndex((s) => holds(s, b));
+          return (
+            <li key={i} data-type={b.block_type}>
+              <small>
+                {TYPE[b.block_type]}
+                {at >= 0 && (here ? "，已在這一頁" : `，已在第 ${at + 1} 頁`)}
+              </small>
+              <span>{b.heading?.text ?? plainText(b.source).slice(0, 90)}</span>
+              <div>
+                {relinking ? (
+                  <button onClick={() => choose(b, "here")}>選這段</button>
+                ) : (
+                  <>
+                    {current && !here && <button onClick={() => choose(b, "here")}>加入這一頁</button>}
+                    {at < 0 && <button onClick={() => choose(b, "new")}>另開新頁</button>}
+                    {at >= 0 && !here && <button onClick={() => select(slides[at].id)}>前往該頁</button>}
+                    {at < 0 && ["paragraph", "list", "quote"].includes(b.block_type) && (
+                      <button onClick={() => choose(b, "distill")} title="另開新頁，原文放進備註，自己寫上屏要點">
+                        提煉
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+            </li>
+          );
+        })}
       </ul>
     </>
   );

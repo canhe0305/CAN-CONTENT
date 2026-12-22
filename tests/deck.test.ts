@@ -1,8 +1,6 @@
-import { marks } from "../src/Compare";
-import { groupPairs } from "../src/Import";
 import { expect, test } from "vitest";
 import type { Block } from "../src/api";
-import { adoptSource, compareDecks, contentOf, DeckStore, detach, distillCard, halve, pickCard, repinSource, type Slide } from "../src/deck";
+import { adoptSource, compareDecks, contentOf, DeckStore, detach, distillCard, halve, holds, inject, pickCard, repinSource, type Slide } from "../src/deck";
 import { langOf, plainText, renderMarkdown } from "../src/render";
 import { slideHtml } from "../src/slide";
 
@@ -99,27 +97,27 @@ test("language detection picks the matching glyph set", () => {
 test("versions of a deck line up by page, not by position", () => {
   const page = (id: string, title: string) => ({ id, title });
   const json = (...slides: object[]) => JSON.stringify({ schema_version: 1, slides });
-  const rows = compareDecks(
+  const c = compareDecks(
     json(page("s-003", "丙"), page("s-001", "甲改")),
     json(page("s-001", "甲"), page("s-002", "乙"), page("s-003", "丙")),
   );
-  const first = (r: { text: string } | null) => r?.text.split("\n")[0] ?? null;
-  expect(rows.map((r) => [first(r.left), first(r.right), r.same])).toEqual([
-    ["丙", "丙", true],
-    ["甲改", "甲", false],
-    [null, "乙", false],
+  expect(c.right.map((r) => [r.text.split("\n")[0], r.link, r.same, r.moved])).toEqual([
+    ["甲", 1, false, false],
+    ["乙", null, false, false],
+    ["丙", 0, true, true],
   ]);
 });
 
-test("compare marks only what differs", () => {
-  expect(marks("使用 fast mode 讀取", "使用 slow mode 讀寫")).toEqual([
-    [["使用 ", false], ["fast", true], [" mode 讀", false], ["取", true]],
-    [["使用 ", false], ["slow", true], [" mode 讀", false], ["寫", true]],
-  ]);
-});
-
-test("paragraphs similar to each other form one group", () => {
-  const p = (n: number) => ({ file: `${n}`, text: `${n}`, id: [n, 0] as [number, number] });
-  const groups = groupPairs([{ old: p(0), new: p(1) }, { old: p(1), new: p(2) }, { old: p(5), new: p(6) }]);
-  expect(groups.map((g) => g.map((x) => x.file))).toEqual([["0", "1", "2"], ["5", "6"]]);
+test("content is added to the current page instead of piling up new ones", () => {
+  const blank = { ...make({}), title: "", body: "", mode: "standalone" } as Slide;
+  const a = block("第一段", "paragraph", "ha");
+  const b = block("- 甲\n- 乙", "list", "hb");
+  const one = { ...blank, ...inject(blank, a) } as Slide;
+  expect([one.mode, contentOf(one), holds(one, a), holds(one, b)]).toEqual(["pick", "第一段", true, false]);
+  const two = { ...one, ...inject(one, b) } as Slide;
+  expect([two.mode, contentOf(two), two.source?.hash]).toEqual(["distill", "第一段\n\n- 甲\n- 乙", "ha"]);
+  expect(holds(two, a) && holds(two, b)).toBe(true);
+  const image = block("![](_assets/a.png)", "image", "hc");
+  const three = { ...two, ...inject(two, image) } as Slide;
+  expect([three.layout, three.media, holds(three, image)]).toEqual(["split", "_assets/a.png", true]);
 });

@@ -24,7 +24,7 @@
 ```sh
 pnpm install
 pnpm exec tsc                       # 型別檢查
-pnpm exec vitest run                # 20 項，另有 1 項需設 PDF_SAMPLE=某檔.pdf 才執行
+pnpm exec vitest run                # 25 項，另有 1 項需設 PDF_SAMPLE=某檔.pdf 才執行
 cargo test -p can-input-core        # 33 項
 pnpm tauri build                    # target/release/bundle/macos/CAN-INPUT.app
 
@@ -37,7 +37,7 @@ open -n target/release/bundle/macos/CAN-INPUT.app --args /tmp/can-demo
 
 ## 已驗證
 
-- 自動測試 53 項全過，正式版 6.4 MB（PDF.js 與中日文字型對照表約佔 1.8 MB）。
+- 自動測試 58 項全過，正式版 6.4 MB（PDF.js 與中日文字型對照表約佔 1.8 MB）。
 - 真機：首次開啟雜亂資料夾自動詢問且只問一次、四種檔案混合匯入、相似段落取捨、體檢與移到垃圾桶。
 - 真機：熱重載、自動保存、快照與還原、漂移處理、五套布局、溢出、鍵盤放映。
 - 六種匯出都產生成功，匯出前後專案檔案的雜湊一致。PPTX 用 PowerPoint、DOCX 用 Word 開過，沒有修復提示；可放映網頁用 Chrome 測過鍵盤翻頁。
@@ -50,7 +50,7 @@ open -n target/release/bundle/macos/CAN-INPUT.app --args /tmp/can-demo
 - Windows / Linux 完全沒跑過。
 - 匯入只用過自製與轉檔的 Word / PowerPoint，還沒拿真人用 Office 做的複雜檔案試過；掃描版、加密 PDF 也沒試過。
 - 圖片的說明文字目前無法在畫面上修改，只能刪除重貼或用其他編輯器改。
-- 圖片點選與刪除只有自動測試，沒在真機點過；匯入視窗的「都只留左邊」也是。
+- 圖片點選與刪除只有自動測試，沒在真機點過；版本對照裡的套用、投影片的「加入這一頁」也只有元件測試。
 - 壓縮版本歷史、由投影片產生正文草稿：沒在真機點過。
 
 ## 已知限制

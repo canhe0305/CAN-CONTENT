@@ -266,9 +266,16 @@ export function App() {
     bumpAssets();
     bump();
   };
+  const applyMerge = async (next: string, base: string) => {
+    if (!(await settle())) return;
+    if (editor.current!.text() !== base) throw "正文剛剛被改動，已重新對照，請再選一次";
+    await api.snapshot("", "before_merge");
+    editor.current!.replace(next, true);
+    if (await settle()) setNotice("已套用。想反悔的話，可以在版本歷史還原到「套用對照前自動保存」。");
+    bump();
+  };
   const writeDraft = () => {
-    editor.current!.replace(draftOf(store.current!.slides));
-    project.current!.main.edited();
+    editor.current!.replace(draftOf(store.current!.slides), true);
     setView("doc");
   };
 
@@ -385,7 +392,14 @@ export function App() {
       <main lang={lang}>
         <div className="editor" ref={host} hidden={!p || !!version || view !== "doc"} />
         {p && version && (
-          <Version key={version.id} item={version} {...{ revision, asset, restore, fail }} close={closeVersion} />
+          <Version
+            key={version.id}
+            item={version}
+            text={() => editor.current!.text()}
+            {...{ revision, asset, restore, fail }}
+            apply={applyMerge}
+            close={closeVersion}
+          />
         )}
         {p && !version && view === "slides" && (
           <Slides
@@ -427,7 +441,7 @@ export function App() {
         {p && drawer === "history" && <History key={p.root} revision={revision} save={save} open={version?.id ?? null} select={setVersion} fail={fail} />}
       </main>
       {p && importing && (
-        <Import key={p.root} {...importing} asset={asset} close={() => setImporting(null)} done={imported} />
+        <Import key={p.root} {...importing} main={editor.current!.text()} asset={asset} close={() => setImporting(null)} done={imported} />
       )}
       {presenting && (
         <Present

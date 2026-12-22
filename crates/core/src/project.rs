@@ -1,5 +1,4 @@
 use crate::fsio::{atomic_write, read_opt, remove_opt, sha256, Staged};
-use crate::align::{align, Row};
 use crate::history::{self, State};
 use crate::merge::{merge, Draft, Plan, Target};
 use crate::{assets, Result};
@@ -86,8 +85,8 @@ pub struct HistoryItem {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct VersionCompare {
-    /// 左欄是目前內容，右欄是該版本
-    pub main: Vec<Row>,
+    /// 該版本的正文
+    pub main_then: String,
     pub slides_now: Option<String>,
     pub slides_then: Option<String>,
     pub main_changed: bool,
@@ -272,10 +271,9 @@ impl Project {
         let _guard = self.lock();
         let then = Self::state_of(&history::replay(&self.root)?, id)?;
         let now = history::current(&self.root)?;
-        let text = |t: &Option<String>| t.as_deref().unwrap_or("").replace("\r\n", "\n");
         Ok(VersionCompare {
-            main: align(&text(&now.main), &text(&then.main)),
             main_changed: now.main != then.main,
+            main_then: then.main.unwrap_or_default(),
             slides_changed: now.slides != then.slides,
             slides_now: now.slides,
             slides_then: then.slides,
@@ -303,18 +301,22 @@ impl Project {
         Ok(())
     }
 
-    pub fn plan_import(&self, draft: &Draft, targets: &[Target], dropped: &[(usize, usize)]) -> Result<Plan> {
+    pub fn plan_import(&self, draft: &Draft, targets: &[Target], main: &str) -> Result<Plan> {
         let _guard = self.lock();
         let now = history::current(&self.root)?;
-        Ok(merge(draft, now.main.as_deref(), now.slides.as_deref(), targets, dropped)?.plan)
+        Ok(merge(draft, main, now.slides.as_deref(), targets)?.plan)
     }
 
     /// 匯入前後各留一筆快照，因此隨時可以整批反悔。原始檔案不動。
-    pub fn apply_import(&self, draft: &Draft, targets: &[Target], dropped: &[(usize, usize)]) -> Result<Plan> {
+    /// base 是用戶對照時看到的正文，main 是確認後的結果。
+    pub fn apply_import(&self, draft: &Draft, targets: &[Target], base: &str, main: &str) -> Result<Plan> {
         let _guard = self.lock();
         let now = history::current(&self.root)?;
-        let m = merge(draft, now.main.as_deref(), now.slides.as_deref(), targets, dropped)?;
-        if m.main.is_none() && m.slides.is_none() {
+        if now.main.as_deref().unwrap_or("") != base {
+            return Err("正文剛剛被改動，請關閉後重新匯入".into());
+        }
+        let m = merge(draft, main, now.slides.as_deref(), targets)?;
+        if main == base && m.slides.is_none() {
             return Ok(m.plan);
         }
         let past = history::replay(&self.root)?;
@@ -327,7 +329,7 @@ impl Project {
                 return Err("_assets 在匯入期間被改動，請重新匯入".into());
             }
         }
-        let target = State { main: m.main.or(now.main), slides: m.slides.or(now.slides.clone()) };
+        let target = State { main: if main == base { now.main } else { Some(main.into()) }, slides: m.slides.or(now.slides.clone()) };
         self.write_both(&target, target.slides == now.slides)?;
         let past = history::replay(&self.root)?;
         history::append(&self.root, &past, &target, "", "import_merge")?;

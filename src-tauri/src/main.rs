@@ -3,7 +3,7 @@
 mod print;
 
 use base64::Engine;
-use can_input_core::align::{align, Row};
+use can_input_core::align::{align, Comparison};
 use can_input_core::audit::{self, Asset};
 use can_input_core::merge::{self, Draft, PdfItem, Plan, Target};
 use can_input_core::assets;
@@ -82,7 +82,7 @@ fn analyze(text: String, cards: Vec<Card>) -> Analyzed {
 }
 
 #[tauri::command(async)]
-fn compare(left: String, right: String) -> Vec<Row> {
+fn compare(left: String, right: String) -> Comparison {
     align(&left, &right)
 }
 
@@ -111,8 +111,8 @@ fn open_link(app: AppHandle, url: String) -> Result<()> {
 }
 
 #[tauri::command(async)]
-fn snapshot(current: State<Current>, label: String) -> Result<bool> {
-    current.get()?.snapshot(label.trim(), "manual")
+fn snapshot(current: State<Current>, label: String, merge: bool) -> Result<bool> {
+    current.get()?.snapshot(label.trim(), if merge { "before_merge" } else { "manual" })
 }
 
 #[tauri::command(async)]
@@ -174,6 +174,8 @@ struct Parsed {
     name: String,
     kind: &'static str,
     slides: usize,
+    /// 併入正文時的內容
+    text: String,
     warnings: Vec<String>,
     error: Option<String>,
 }
@@ -207,6 +209,7 @@ fn import_parse(current: State<Current>, importing: State<Importing>, files: Vec
             name: s.name.clone(),
             kind,
             slides: s.slides.len(),
+            text: s.text(),
             warnings: s.warnings.clone(),
             error: s.error.clone(),
         })
@@ -215,19 +218,31 @@ fn import_parse(current: State<Current>, importing: State<Importing>, files: Vec
     Ok(out)
 }
 
-type Dropped = Vec<(usize, usize)>;
-
+/// 尚未寫入 _assets 的圖片，供對照時預覽
 #[tauri::command(async)]
-fn import_plan(current: State<Current>, importing: State<Importing>, targets: Vec<Target>, dropped: Dropped) -> Result<Plan> {
+fn import_image(importing: State<Importing>, path: String) -> Result<tauri::ipc::Response> {
     let guard = importing.0.lock().unwrap_or_else(|e| e.into_inner());
-    current.get()?.plan_import(guard.as_ref().ok_or("請重新選擇檔案")?, &targets, &dropped)
+    let bytes = guard.as_ref().and_then(|d| d.media.files.get(&path)).ok_or("找不到圖片")?;
+    Ok(tauri::ipc::Response::new(bytes.clone()))
 }
 
 #[tauri::command(async)]
-fn import_apply(current: State<Current>, importing: State<Importing>, targets: Vec<Target>, dropped: Dropped) -> Result<Snapshot> {
+fn import_plan(current: State<Current>, importing: State<Importing>, targets: Vec<Target>, main: String) -> Result<Plan> {
+    let guard = importing.0.lock().unwrap_or_else(|e| e.into_inner());
+    current.get()?.plan_import(guard.as_ref().ok_or("請重新選擇檔案")?, &targets, &main)
+}
+
+#[tauri::command(async)]
+fn import_apply(
+    current: State<Current>,
+    importing: State<Importing>,
+    targets: Vec<Target>,
+    base: String,
+    main: String,
+) -> Result<Snapshot> {
     let project = current.get()?;
     let mut guard = importing.0.lock().unwrap_or_else(|e| e.into_inner());
-    project.apply_import(guard.as_ref().ok_or("請重新選擇檔案")?, &targets, &dropped)?;
+    project.apply_import(guard.as_ref().ok_or("請重新選擇檔案")?, &targets, &base, &main)?;
     *guard = None;
     project.load()
 }
@@ -386,7 +401,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             initial_path, open_project, save, analyze, compare, import_file, import_bytes, open_link, snapshot,
-            history, history_compare, rollback, import_scan, read_pdf, import_parse, import_plan, import_apply,
+            history, history_compare, rollback, import_scan, read_pdf, import_parse, import_image, import_plan, import_apply,
             import_cancel, audit_assets, discard_assets, compact_history, export_text, export_bytes, export_pdf, export_docx, reveal
         ])
         .run(tauri::generate_context!())

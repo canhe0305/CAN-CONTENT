@@ -98,8 +98,8 @@ export class Editor {
     this.view.setState(this.state(doc));
   }
 
-  /** 只替換真正變動的區間，游標、選區與捲動位置因此保持不動 */
-  replace(next: string) {
+  /** 只替換真正變動的區間，游標、選區與捲動位置因此保持不動。byUser 的改動會觸發儲存。 */
+  replace(next: string, byUser = false) {
     const now = this.text();
     if (now === next) return;
     const max = Math.min(now.length, next.length);
@@ -109,7 +109,7 @@ export class Editor {
     while (b < max - a && now[now.length - 1 - b] === next[next.length - 1 - b]) b++;
     this.view.dispatch({
       changes: { from: a, to: now.length - b, insert: next.slice(a, next.length - b) },
-      annotations: fromDisk.of(true),
+      annotations: byUser ? [] : fromDisk.of(true),
     });
   }
 

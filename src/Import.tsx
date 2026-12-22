@@ -1,7 +1,8 @@
 import { open as pickFiles } from "@tauri-apps/plugin-dialog";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { api, type Dropped, type ImportPlan, type Incoming, type Pair, type Parsed, type Piece, type Snapshot, type Target } from "./api";
-import { Passage } from "./Compare";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, type Comparison, type ImportPlan, type Incoming, type Parsed, type Snapshot, type Target } from "./api";
+import { arrange, compose, NO_CHOICE, type Choice } from "./arrange";
+import { Panes } from "./Compare";
 import { parsePdf } from "./pdf";
 import type { Asset } from "./render";
 
@@ -14,66 +15,40 @@ const OPTIONS: Record<string, [Target, string][]> = {
   pptx: [["slides", "轉成投影片"], ["main", "併入正文（失去分頁）"], ["skip", "略過"]],
 };
 
-const key = (p: Piece) => (p.id ? p.id.join("-") : `main:${p.text}`);
+const APPLYING = "正在匯入";
 
-/** 互相相似的段落歸成一組；第一段是最先出現的，放在左欄 */
-export function groupPairs(pairs: Pair[]): Piece[][] {
-  const groups: Piece[][] = [];
-  for (const { old, new: fresh } of pairs) {
-    const group = groups.find((g) => g.some((p) => key(p) === key(old)));
-    if (group) group.push(fresh);
-    else groups.push([old, fresh]);
-  }
-  return groups;
-}
-
-type GroupProps = { pieces: Piece[]; dropped: Set<string>; toggle: (p: Piece) => void; asset: Asset };
-
-function Group({ pieces: [first, ...rest], dropped, toggle, asset }: GroupProps) {
-  const kept = [first, ...rest].filter((p) => !dropped.has(key(p))).length;
-  const cell = (p: Piece, side: "left" | "right", other: string) => {
-    const gone = dropped.has(key(p));
-    return (
-      <div key={key(p)} className={side} data-gone={gone || undefined}>
-        <small>{p.file}</small>
-        <Passage text={p.text} other={other} side={side} asset={asset} />
-        {p.id ? (
-          <button className="outlined" disabled={!gone && kept === 1} onClick={() => toggle(p)}>
-            {gone ? "留下這段" : "不要這段"}
-          </button>
-        ) : (
-          <small>已在正文裡，不會改動</small>
-        )}
-      </div>
-    );
-  };
-  return (
-    <div className="pair">
-      {cell(first, "left", rest[0].text)}
-      <div className="stack">{rest.map((p) => cell(p, "right", first.text))}</div>
-    </div>
-  );
-}
+/** 一份併入正文的檔案，與輪到它時的正文對照 */
+type Step = { path: string; name: string; fresh: boolean; data: Comparison; same: number; similar: number; added: number };
 
 type Props = {
   paths: string[];
   /** 首次開啟雜亂資料夾時自動出現 */
   first: boolean;
+  /** 目前的正文 */
+  main: string;
   asset: Asset;
   close: () => void;
   done: (snap: Snapshot) => void;
 };
 
-export function Import({ paths, first, asset, close, done }: Props) {
+export function Import({ paths, first, main, asset, close, done }: Props) {
   const box = useRef<HTMLDialogElement>(null);
   const [files, setFiles] = useState(paths);
   const [parsed, setParsed] = useState<Parsed[]>([]);
   const [targets, setTargets] = useState<Target[]>([]);
-  const [dropped, setDropped] = useState<Dropped>([]);
+  const [choices, setChoices] = useState<Record<string, Choice>>({});
+  const [steps, setSteps] = useState<Step[]>([]);
+  const [result, setResult] = useState(main);
+  /** 正在對照的檔案；null 是檔案清單 */
+  const [open, setOpen] = useState<string | null>(null);
+  const [images, setImages] = useState<Map<string, string>>(new Map());
   const [plan, setPlan] = useState<ImportPlan | null>(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const cache = useRef(new Map<string, Incoming>());
+  const compared = useRef(new Map<string, Promise<Comparison>>());
+  /** 開啟匯入時的正文；對照與寫入都以它為準 */
+  const base = useRef(main).current;
 
   useEffect(() => {
     box.current!.showModal();
@@ -116,54 +91,125 @@ export function Import({ paths, first, asset, close, done }: Props) {
     return () => void (live = false);
   }, [files]);
 
+  // 依序併入：每一份都和「到目前為止的正文」對照
   useEffect(() => {
     if (!targets.length || targets.length !== files.length || busy) return;
     let live = true;
-    api.importPlan(targets, dropped).then(
-      (p) => live && setPlan(p),
-      (e) => live && setError(message(e)),
-    );
+    void (async () => {
+      let text = base;
+      const next: Step[] = [];
+      for (const [i, p] of parsed.entries()) {
+        if (targets[i] !== "main") continue;
+        const key = `${text}\u0000${p.text}`;
+        if (!compared.current.has(key)) compared.current.set(key, api.compare(text, p.text));
+        const data = await compared.current.get(key)!;
+        if (!live) return;
+        const made = arrange(data, choices[files[i]] ?? NO_CHOICE, { all: true, inline: data.related });
+        next.push({
+          path: files[i],
+          name: p.name,
+          fresh: !text.trim(),
+          data,
+          same: data.right.filter((r) => r.same).length,
+          similar: data.right.filter((r) => r.link !== null && !r.same).length,
+          added: made.taken.filter(Boolean).length,
+        });
+        text = compose(text, data, made);
+      }
+      const plan = await api.importPlan(targets, text);
+      if (!live) return;
+      setSteps(next);
+      setResult(text);
+      setPlan(plan);
+    })().catch((e) => live && setError(message(e)));
     return () => void (live = false);
-  }, [targets, dropped, busy]);
+  }, [parsed, targets, choices, busy]);
+
+  // 圖片要到確認匯入才寫進專案，先從解析結果取來預覽
+  useEffect(() => {
+    let live = true;
+    const urls = new Map<string, string>();
+    void (async () => {
+      const paths = new Set(parsed.flatMap((p) => [...p.text.matchAll(/!\[[^\]]*\]\((_assets\/[^)\s]+)\)/g)].map((m) => m[1])));
+      for (const path of paths) {
+        const type = path.endsWith(".svg") ? "image/svg+xml" : "";
+        const bytes = await api.importImage(path).catch(() => null);
+        if (!live) return;
+        if (bytes) urls.set(path, URL.createObjectURL(new Blob([bytes], { type })));
+      }
+      setImages(urls);
+    })();
+    return () => {
+      live = false;
+      urls.forEach((u) => URL.revokeObjectURL(u));
+    };
+  }, [parsed]);
+  const preview = useCallback<Asset>((href) => images.get(href) ?? asset(href), [images, asset]);
 
   const add = async () => {
     const more = await pickFiles({ multiple: true, title: "選擇文件", filters: [{ name: "文件", extensions: ["docx", "pptx", "pdf"] }] });
     if (more) setFiles((f) => [...f, ...more.filter((m) => !f.includes(m))]);
   };
   const apply = async () => {
-    setBusy("正在匯入");
+    setBusy(APPLYING);
     try {
-      done(await api.importApply(targets, dropped));
+      done(await api.importApply(targets, base, result));
     } catch (e) {
       setError(message(e));
       setBusy("");
     }
   };
-  const groups = useMemo(() => groupPairs(plan?.similar ?? []), [plan]);
-  const gone = useMemo(() => new Set(dropped.map((d) => d.join("-"))), [dropped]);
-  const toggle = (p: Piece) =>
-    setDropped(gone.has(key(p)) ? dropped.filter((d) => d.join("-") !== key(p)) : [...dropped, p.id!]);
-  const nothing = !plan || (!plan.added && !plan.slides);
+  const nothing = !plan || (result === base && !plan.slides);
+  const added = steps.reduce((n, s) => n + s.added, 0);
+  const pending = steps.filter((s) => !s.fresh && (s.same > 0 || s.similar > 0));
+  const step = steps.find((s) => s.path === open);
 
   return (
     <dialog
       className="import"
+      data-wide={!!step || undefined}
       ref={box}
       aria-labelledby="import-title"
       onCancel={(e) => {
         e.preventDefault();
-        if (busy !== "正在匯入") close();
+        if (busy !== APPLYING) close();
       }}
     >
-      <h2 id="import-title">匯入文件</h2>
-      <p className="hint">
+      <h2 id="import-title">{step ? "對照內容" : "匯入文件"}</h2>
+      <p className="hint" hidden={!!step}>
         {first ? `這個資料夾裡有 ${paths.length} 份文件，可以整理成一份正文和投影片。` : ""}
         原始檔案不會被改動，匯入後也能從版本歷史還原。
       </p>
-      <div className="scroll">
+      {step && (
+        <>
+          <div className="tabs" role="group" aria-label="檔案">
+            {steps
+              .filter((s) => !s.fresh)
+              .map((s) => (
+                <button key={s.path} aria-pressed={s === step} onClick={() => setOpen(s.path)}>
+                  {s.name}
+                </button>
+              ))}
+          </div>
+          <Panes
+            key={step.path}
+            data={step.data}
+            names={["正文（匯入後的樣子）", step.name]}
+            asset={preview}
+            edit={{
+              choice: choices[step.path] ?? NO_CHOICE,
+              set: (c) => setChoices({ ...choices, [step.path]: c }),
+              all: true,
+              inline: step.data.related,
+            }}
+          />
+        </>
+      )}
+      <div className="scroll" hidden={!!step}>
         <ul className="files">
           {files.map((path, i) => {
             const p = parsed[i];
+            const s = steps.find((x) => x.path === path);
             return (
               <li key={path}>
                 <span title={path}>{nameOf(path)}</span>
@@ -182,6 +228,11 @@ export function Import({ paths, first, asset, close, done }: Props) {
                   </select>
                 )}
                 {p?.error && <small className="error">{p.error}</small>}
+                {s && !s.fresh && (s.same > 0 || s.similar > 0) && (
+                  <small>
+                    {[s.same && `${s.same} 段正文已有，不重複加入`, s.similar && `${s.similar} 段和正文很像`].filter(Boolean).join("；")}
+                  </small>
+                )}
                 {p?.warnings.map((w) => <small key={w}>{w}</small>)}
               </li>
             );
@@ -191,46 +242,6 @@ export function Import({ paths, first, asset, close, done }: Props) {
           加入其他檔案
         </button>
         {plan && plan.same_slides > 0 && <p className="note">{plan.same_slides} 頁投影片已經匯入過，不再重複加入</p>}
-        {plan && plan.duplicates.length > 0 && (
-          <details>
-            <summary>{plan.duplicates.length} 段完全相同，只留左邊那份</summary>
-            <div className="rows">
-              {plan.duplicates.map((d) => (
-                <div key={key(d.new)} className="pair" data-same>
-                  <div>
-                    <small>{d.old.file}</small>
-                    <Passage text={d.old.text} side="left" asset={asset} />
-                  </div>
-                  <div data-gone>
-                    <small>{d.new.file}</small>
-                    <Passage text={d.new.text} side="right" asset={asset} />
-                  </div>
-                </div>
-              ))}
-            </div>
-          </details>
-        )}
-        {groups.length > 0 && (
-          <section>
-            <div className="heading">
-              <h3>{groups.length} 處內容相似，要留哪些？</h3>
-              <button aria-pressed={!dropped.length} onClick={() => setDropped([])}>
-                全部保留
-              </button>
-              <button
-                aria-pressed={groups.every(([l, ...r]) => !gone.has(key(l)) && r.every((p) => gone.has(key(p))))}
-                onClick={() => setDropped(groups.flatMap(([, ...r]) => r.map((p) => p.id!)))}
-              >
-                都只留左邊
-              </button>
-            </div>
-            <div className="rows">
-              {groups.map((g) => (
-                <Group key={key(g[0])} pieces={g} dropped={gone} toggle={toggle} asset={asset} />
-              ))}
-            </div>
-          </section>
-        )}
       </div>
       <footer>
         <span role="status">
@@ -241,16 +252,31 @@ export function Import({ paths, first, asset, close, done }: Props) {
                 (nothing
                   ? "沒有新內容可以匯入"
                   : [
-                      plan.added && `正文 ${plan.added} 段`,
+                      added && `正文 ${added} 段`,
                       plan.slides && `投影片 ${plan.slides} 頁${plan.linked ? `（${plan.linked} 頁連到正文）` : ""}`,
                       plan.images && `圖片 ${plan.images} 張`,
                     ]
                       .filter(Boolean)
                       .join("、")))}
         </span>
-        <button disabled={busy === "正在匯入"} onClick={close}>
-          {first ? "先不要" : "取消"}
-        </button>
+        {step ? (
+          <button onClick={() => setOpen(null)}>返回檔案清單</button>
+        ) : (
+          <>
+            <button disabled={busy === APPLYING} onClick={close}>
+              {first ? "先不要" : "取消"}
+            </button>
+            {steps.some((s) => !s.fresh) && (
+              <button
+                className="outlined"
+                disabled={!!busy}
+                onClick={() => setOpen((pending[0] ?? steps.find((s) => !s.fresh)!).path)}
+              >
+                對照內容
+              </button>
+            )}
+          </>
+        )}
         <button className="primary" disabled={!!busy || nothing} onClick={() => void apply()}>
           匯入
         </button>

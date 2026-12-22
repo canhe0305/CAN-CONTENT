@@ -45,17 +45,13 @@ export type HistoryItem = {
   slides_changed: boolean;
   restorable: boolean;
 };
-/** 左右對照的一列；某一側沒有對應段落時為 null */
-export type Row = {
-  left: { text: string } | null;
-  right: { text: string } | null;
-  same: boolean;
-  moved: boolean;
-  /** 文字已整理好，不再當 Markdown 處理 */
-  plain?: boolean;
-};
+/** 對照中的一段；level 是標題層級 */
+export type Passage = { text: string; start: number; end: number; level: number | null };
+/** link 是左邊對應段落的序號 */
+export type Counterpart = Passage & { link: number | null; same: boolean; moved: boolean };
+export type Comparison = { left: Passage[]; right: Counterpart[]; related: boolean };
 export type VersionCompare = {
-  main: Row[];
+  main_then: string;
   slides_now: string | null;
   slides_then: string | null;
   main_changed: boolean;
@@ -66,14 +62,8 @@ export type Png = { base64: string; width: number; height: number };
 
 export type Target = "main" | "slides" | "skip";
 export type Incoming = { path: string; error?: string } & Partial<PdfResult>;
-export type Parsed = { name: string; kind: "docx" | "pptx" | "pdf"; slides: number; warnings: string[]; error: string | null };
-export type Dropped = [number, number][];
-export type Piece = { file: string; text: string; id: [number, number] | null };
-export type Pair = { old: Piece; new: Piece };
+export type Parsed = { name: string; kind: "docx" | "pptx" | "pdf"; slides: number; text: string; warnings: string[]; error: string | null };
 export type ImportPlan = {
-  added: number;
-  duplicates: Pair[];
-  similar: Pair[];
   slides: number;
   same_slides: number;
   linked: number;
@@ -87,7 +77,7 @@ export const api = {
   save: (root: string, doc: DocKind, text: string, base: string | null) =>
     invoke<SaveResult>("save", { root, doc, text, base }),
   analyze: (text: string, cards: unknown[]) => invoke<Analysis>("analyze", { text, cards }),
-  compare: (left: string, right: string) => invoke<Row[]>("compare", { left, right }),
+  compare: (left: string, right: string) => invoke<Comparison>("compare", { left, right }),
   importFile: (path: string) => invoke<string>("import_file", { path }),
   importBytes: (bytes: Uint8Array) => invoke<string>("import_bytes", bytes),
   openLink: (url: string) => invoke<void>("open_link", { url }),
@@ -101,13 +91,15 @@ export const api = {
   importScan: () => invoke<string[]>("import_scan"),
   readPdf: (path: string) => invoke<ArrayBuffer>("read_pdf", { path }),
   importParse: (files: Incoming[]) => invoke<Parsed[]>("import_parse", { files }),
-  importPlan: (targets: Target[], dropped: Dropped) => invoke<ImportPlan>("import_plan", { targets, dropped }),
-  importApply: (targets: Target[], dropped: Dropped) => invoke<Snapshot>("import_apply", { targets, dropped }),
+  importImage: (path: string) => invoke<ArrayBuffer>("import_image", { path }),
+  importPlan: (targets: Target[], main: string) => invoke<ImportPlan>("import_plan", { targets, main }),
+  importApply: (targets: Target[], base: string, main: string) => invoke<Snapshot>("import_apply", { targets, base, main }),
   importCancel: () => invoke<void>("import_cancel"),
   auditAssets: () => invoke<AssetInfo[]>("audit_assets"),
   discardAssets: (paths: string[]) => invoke<number>("discard_assets", { paths }),
   compactHistory: (keep: number) => invoke<number>("compact_history", { keep }),
-  snapshot: (label: string) => invoke<boolean>("snapshot", { label }),
+  snapshot: (label: string, trigger: "manual" | "before_merge" = "manual") =>
+    invoke<boolean>("snapshot", { label, merge: trigger === "before_merge" }),
   history: () => invoke<HistoryItem[]>("history"),
   historyCompare: (id: string) => invoke<VersionCompare>("history_compare", { id }),
   rollback: (id: string, mainOnly: boolean) => invoke<Snapshot>("rollback", { id, mainOnly }),

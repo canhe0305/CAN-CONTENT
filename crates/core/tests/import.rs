@@ -191,17 +191,21 @@ fn messy_folder_becomes_clean_project() {
     assert!(draft.sources[0].error.is_some());
     use Target::*;
     let targets = [Main, Main, Main, Main, Slides];
-    let plan = project.plan_import(&draft, &targets, &[]).unwrap();
-    assert_eq!((plan.duplicates.len(), plan.similar.len(), plan.slides, plan.linked, plan.images), (3, 1, 3, 1, 1));
+    let image = draft.media.files.keys().next().unwrap();
+    let merged = format!("{}\n\n{}\n", draft.sources[1].text(), draft.sources[3].text());
+    assert!(merged.contains(image.as_str()));
+    let plan = project.plan_import(&draft, &targets, &merged).unwrap();
+    assert_eq!((plan.slides, plan.linked, plan.images), (3, 1, 1));
     assert!(!d.join("main.md").exists(), "預覽不寫入");
+    // 第二份論文：重複的認得出來，改寫過的對到原段
+    let c = can_input_core::align::align(&merged, &draft.sources[2].text());
+    let same: Vec<_> = c.right.iter().map(|r| (r.link.is_some(), r.same)).collect();
+    assert_eq!((same[1], c.related), ((true, true), true), "{c:?}");
 
-    let new = plan.similar[0].new.id.unwrap();
-    project.apply_import(&draft, &targets, &[new]).unwrap();
+    assert!(project.apply_import(&draft, &targets, "別人剛改過", &merged).is_err(), "正文在對照期間變了就不寫入");
+    project.apply_import(&draft, &targets, "", &merged).unwrap();
     let main = fs::read_to_string(d.join("main.md")).unwrap();
-    assert_eq!(main.matches(LONG).count(), 1);
-    assert!(!main.contains("要不要採用") && !main.contains("另一節"), "選擇捨棄後連空標題一起去掉：{main}");
-    assert_eq!(main.matches("# 論文").count(), 1);
-    assert!(main.contains("只出現在 PDF"));
+    assert_eq!(main, merged);
     assert_eq!(fs::read_dir(d.join("_assets")).unwrap().count(), 1, "同一張圖只存一份");
 
     let deck: serde_json::Value = serde_json::from_str(&fs::read_to_string(d.join("slides.json")).unwrap()).unwrap();
@@ -216,8 +220,11 @@ fn messy_folder_becomes_clean_project() {
     assert!(s.iter().all(|x| x["origin"] == "imported_pptx"));
 
     // 再匯入一次：全部認得出是重複
-    let again = project.plan_import(&load(d), &[Main, Main, Skip, Main, Slides], &[]).unwrap();
-    assert_eq!((again.added, again.slides, again.same_slides), (0, 0, 3), "{again:?}");
+    let load = load(d);
+    let again = project.plan_import(&load, &[Main, Main, Skip, Main, Slides], &main).unwrap();
+    assert_eq!((again.slides, again.same_slides), (0, 3), "{again:?}");
+    let c = can_input_core::align::align(&main, &load.sources[1].text());
+    assert!(c.right.iter().all(|r| r.same), "{c:?}");
     // 原始檔案都還在，而且整批可以反悔
     assert!(d.join("paper.docx").exists() && d.join("talk.pptx").exists());
     let history = project.history().unwrap();
@@ -227,16 +234,16 @@ fn messy_folder_becomes_clean_project() {
 }
 
 #[test]
-fn import_appends_and_can_be_undone() {
+fn import_can_be_undone() {
     let dir = tempfile::tempdir().unwrap();
     let d = &fs::canonicalize(dir.path()).unwrap();
     write(d, "main.md", "# 我的\r\n\r\n原有內容\r\n");
     write(d, "a.pptx", deck());
     let project = Project::open(d).unwrap();
-    project.apply_import(&load(d), &[Target::Main], &[]).unwrap();
-    let main = fs::read_to_string(d.join("main.md")).unwrap();
-    assert!(main.starts_with("# 我的\r\n\r\n原有內容\r\n\r\n# 封面\r\n\r\n副標\r\n\r\n## 管線\r\n"), "{main}");
-    assert!(!main.replace("\r\n", "").contains('\n'));
+    let old = "# 我的\r\n\r\n原有內容\r\n";
+    let draft = load(d);
+    assert!(draft.sources[0].text().starts_with("# 封面\n\n副標\n\n## 管線\n"));
+    project.apply_import(&draft, &[Target::Main], old, &format!("{old}\r\n新內容\r\n")).unwrap();
     assert!(!d.join("slides.json").exists(), "拍平時不產生投影片");
     let before = project.history().unwrap().into_iter().find(|h| h.trigger == "before_import").unwrap();
     project.rollback(&before.id, false).unwrap();
@@ -287,25 +294,6 @@ fn compact_keeps_recent_versions_restorable() {
 }
 
 #[test]
-fn large_merge_is_fast() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut draft = Draft::new(dir.path());
-    for f in 0..3u32 {
-        let items = (0..1500u32)
-            .map(|i| {
-                let text = (0..80u32).map(|k| char::from_u32(0x4e00 + (i * 7919 + k * k * 31 + f * (k % 9)) % 5000).unwrap()).collect();
-                PdfItem::Paragraph { text }
-            })
-            .collect();
-        draft.pdf(Path::new("x.pdf"), items, vec![], None);
-    }
-    let start = std::time::Instant::now();
-    can_input_core::merge::merge(&draft, None, None, &[Target::Main; 3], &[]).unwrap();
-    println!("4500 段合併：{:?}", start.elapsed());
-    assert!(start.elapsed().as_secs() < 20);
-}
-
-#[test]
 fn documents_without_styles() {
     let dir = tempfile::tempdir().unwrap();
     let b = |size: u32, s: &str| format!(r#"<w:p><w:r><w:rPr><w:b/><w:sz w:val="{size}"/></w:rPr><w:t>{s}</w:t></w:r></w:p>"#);
@@ -315,15 +303,4 @@ fn documents_without_styles() {
 }
 fn t2(s: &str) -> String {
     p("", &t(s))
-}
-
-#[test]
-fn repeated_short_lines_follow_their_context() {
-    let dir = tempfile::tempdir().unwrap();
-    let item = |s: &str| PdfItem::Paragraph { text: s.into() };
-    let mut draft = Draft::new(dir.path());
-    draft.pdf(Path::new("a.pdf"), vec![item(LONG), item("小結"), item("甲")], vec![], None);
-    draft.pdf(Path::new("b.pdf"), vec![item(LONG), item("小結"), item("乙"), item("甲")], vec![], None);
-    let m = can_input_core::merge::merge(&draft, None, None, &[Target::Main; 2], &[]).unwrap();
-    assert_eq!(m.main.unwrap(), format!("{LONG}\n\n小結\n\n甲\n\n乙\n\n甲\n"));
 }

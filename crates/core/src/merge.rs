@@ -1,11 +1,10 @@
-//! 匯入合併：把解析結果去重後接到 main.md 與 slides.json。原始檔案從不改動。
+//! 匯入：把 Word、PowerPoint、PDF 解析成正文與投影片。正文的去留由用戶在對照畫面決定。原始檔案從不改動。
 use crate::blocks::{analyze, Block};
-use crate::drift::token_ratio;
 use crate::history::canonical_json;
 use crate::{assets, office, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// 解析時收集到的圖片。先算好 _assets 裡的檔名，確認匯入後才真正寫入。
@@ -134,44 +133,24 @@ impl Draft {
     }
 }
 
-// ── 去重 ─────────────────────────────────────────────────
+impl Source {
+    /// 併入正文時的 Markdown；投影片拍平成標題與段落
+    pub fn text(&self) -> String {
+        if self.slides.is_empty() { self.md.clone() } else { flatten(&self.slides) }
+    }
+}
 
-/// 太短的段落（「小結」「如下：」）重複出現很正常，要連前後文都相同才算重複
-const MIN_EXACT: usize = 12;
-const MIN_SIMILAR: usize = 20;
-const SIMILAR: f64 = 0.6;
+/// 片段少於這個數量就不足以判斷投影片出自哪一段
+const MIN_SHARED: usize = 12;
 const LINKED: f64 = 0.6;
 
-fn letters(s: &str) -> Vec<char> {
-    s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
-}
-
 fn shingles(s: &str) -> HashSet<[char; 3]> {
-    letters(s).windows(3).map(|w| [w[0], w[1], w[2]]).collect()
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct Piece {
-    pub file: String,
-    pub text: String,
-    /// (來源序號, 塊序號)；None 代表已在 main.md
-    pub id: Option<(usize, usize)>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct Pair {
-    pub old: Piece,
-    pub new: Piece,
+    let letters: Vec<char> = s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect();
+    letters.windows(3).map(|w| [w[0], w[1], w[2]]).collect()
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Plan {
-    /// 將接到 main.md 的塊數
-    pub added: usize,
-    /// 與別的檔案完全相同而略過的段落
-    pub duplicates: Vec<Pair>,
-    /// 高度相似，由用戶決定去留；預設都留
-    pub similar: Vec<Pair>,
     pub slides: usize,
     /// slides.json 裡已有相同的頁，略過
     pub same_slides: usize,
@@ -182,152 +161,22 @@ pub struct Plan {
 
 pub struct Merged {
     pub plan: Plan,
-    /// None 代表不需要改動該檔案
-    pub main: Option<String>,
+    /// None 代表不需要改動
     pub slides: Option<String>,
     /// 實際用到的圖片
     pub images: Vec<String>,
 }
 
-struct Entry {
-    owner: usize,
-    /// 前後內容塊的哈希；短段落靠它們判斷是不是同一處
-    around: [Option<String>; 2],
-    piece: Piece,
-    size: usize,
-}
-
-/// 倒排索引：只和真的共享片段的塊比對，數千段也不會變成兩兩相乘
-#[derive(Default)]
-struct Index {
-    entries: Vec<Entry>,
-    postings: HashMap<[char; 3], Vec<usize>>,
-    exact: HashMap<String, Vec<usize>>,
-}
-
-impl Index {
-    fn add(&mut self, block: &Block, entry: Entry, set: &HashSet<[char; 3]>) {
-        let i = self.entries.len();
-        for s in set {
-            self.postings.entry(*s).or_default().push(i);
-        }
-        self.exact.entry(block.hash.clone()).or_default().push(i);
-        self.entries.push(entry);
-    }
-
-    fn same(&self, owner: usize, block: &Block, size: usize, around: &[Option<String>; 2]) -> Option<&Piece> {
-        self.exact.get(&block.hash).into_iter().flatten().map(|i| &self.entries[*i]).find(|e| {
-            let context = || e.around.iter().zip(around).any(|(a, b)| a.is_some() && a == b);
-            e.owner != owner && (size >= MIN_EXACT || context())
-        }).map(|e| &e.piece)
-    }
-
-    fn similar(&self, owner: usize, source: &str, set: &HashSet<[char; 3]>) -> Option<&Piece> {
-        let mut hits: HashMap<usize, usize> = HashMap::new();
-        for i in set.iter().filter_map(|s| self.postings.get(s)).flatten() {
-            *hits.entry(*i).or_default() += 1;
-        }
-        let score = |i: usize, n: usize| n as f64 / (self.entries[i].size + set.len() - n).max(1) as f64;
-        hits.into_iter()
-            .filter(|(i, _)| self.entries[*i].owner != owner)
-            .map(|(i, n)| (score(i, n), i))
-            .filter(|(s, _)| *s >= SIMILAR)
-            .max_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)))
-            .map(|(_, i)| &self.entries[i].piece)
-            .filter(|p| token_ratio(&p.text, source) >= SIMILAR)
-    }
-}
-
-fn around(blocks: &[Block], i: usize) -> [Option<String>; 2] {
-    let content = |b: &&Block| b.block_type != "heading";
-    [blocks[..i].iter().rev().find(content), blocks[i + 1..].iter().find(content)].map(|b| b.map(|b| b.hash.clone()))
-}
-
-/// 同一份檔案內部的重複屬於作者原意，只在不同檔案之間去重。
-pub fn merge(draft: &Draft, main: Option<&str>, slides: Option<&str>, targets: &[Target], dropped: &[(usize, usize)]) -> Result<Merged> {
-    const EXISTING: usize = usize::MAX;
-    let target = |i: usize| targets.get(i).copied().unwrap_or(Target::Skip);
+/// main 是用戶確認過的完整正文
+pub fn merge(draft: &Draft, main: &str, slides: Option<&str>, targets: &[Target]) -> Result<Merged> {
     let mut plan = Plan::default();
-    let mut index = Index::default();
-    let existing = analyze(main.unwrap_or("")).blocks;
-    for (i, b) in existing.iter().enumerate().filter(|(_, b)| b.block_type != "heading") {
-        let set = shingles(&b.source);
-        let piece = Piece { file: "main.md".into(), text: b.source.clone(), id: None };
-        index.add(b, Entry { owner: EXISTING, around: around(&existing, i), piece, size: set.len() }, &set);
-    }
-
-    let mut added: Vec<String> = vec![];
-    for (si, s) in draft.sources.iter().enumerate().filter(|(i, _)| target(*i) == Target::Main) {
-        let flat;
-        let md = if s.slides.is_empty() {
-            &s.md
-        } else {
-            flat = flatten(&s.slides);
-            &flat
-        };
-        let blocks = analyze(md).blocks;
-        let mut keep = vec![true; blocks.len()];
-        for (bi, b) in blocks.iter().enumerate().filter(|(_, b)| b.block_type != "heading") {
-            let size = letters(&b.source).len();
-            let piece = Piece { file: s.name.clone(), text: b.source.clone(), id: Some((si, bi)) };
-            let around = around(&blocks, bi);
-            if let Some(old) = index.same(si, b, size, &around) {
-                keep[bi] = false;
-                plan.duplicates.push(Pair { old: old.clone(), new: piece });
-                continue;
-            }
-            let set = shingles(&b.source);
-            if size >= MIN_SIMILAR && b.block_type != "image" {
-                if let Some(old) = index.similar(si, &b.source, &set) {
-                    plan.similar.push(Pair { old: old.clone(), new: piece.clone() });
-                }
-            }
-            keep[bi] = !dropped.contains(&(si, bi));
-            index.add(b, Entry { owner: si, around, piece, size: set.len() }, &set);
-        }
-        // 整節內容都因重複而略過時，標題也不留空殼
-        for i in 0..blocks.len() {
-            let Some(h) = &blocks[i].heading else { continue };
-            let end = (i + 1..blocks.len())
-                .find(|&j| blocks[j].heading.as_ref().is_some_and(|x| x.level <= h.level))
-                .unwrap_or(blocks.len());
-            let mut content = (i + 1..end).filter(|&j| blocks[j].heading.is_none()).peekable();
-            keep[i] = content.peek().is_none() || content.any(|j| keep[j]);
-        }
-        added.extend(blocks.into_iter().zip(keep).filter(|(_, k)| *k).map(|(b, _)| b.source));
-    }
-
-    plan.added = added.len();
-    let new_main = (!added.is_empty()).then(|| {
-        let old = main.unwrap_or("").trim_end();
-        let crlf = old.contains("\r\n");
-        let text = format!("{old}{}{}\n", if old.is_empty() { "" } else { "\n\n" }, added.join("\n\n"));
-        if crlf { text.replace("\r\n", "\n").replace('\n', "\r\n") } else { text }
-    });
-
-    let drafts: Vec<&SlideDraft> = draft
-        .sources
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| target(*i) == Target::Slides)
-        .flat_map(|(_, s)| &s.slides)
-        .collect();
-    let new_slides = if drafts.is_empty() {
-        None
-    } else {
-        let blocks = analyze(new_main.as_deref().or(main).unwrap_or("")).blocks;
-        deck(slides, &drafts, &blocks, &mut plan)?
-    };
-
-    let images: Vec<String> = draft
-        .media
-        .files
-        .keys()
-        .filter(|p| [&new_main, &new_slides].iter().any(|t| t.as_ref().is_some_and(|t| t.contains(p.as_str()))))
-        .cloned()
-        .collect();
+    let drafts: Vec<&SlideDraft> =
+        draft.sources.iter().zip(targets).filter(|(_, t)| **t == Target::Slides).flat_map(|(s, _)| &s.slides).collect();
+    let new_slides = if drafts.is_empty() { None } else { deck(slides, &drafts, &analyze(main).blocks, &mut plan)? };
+    let used = |p: &String| main.contains(p.as_str()) || new_slides.as_ref().is_some_and(|t| t.contains(p.as_str()));
+    let images: Vec<String> = draft.media.files.keys().filter(|p| used(p)).cloned().collect();
     plan.images = images.len();
-    Ok(Merged { plan, main: new_main, slides: new_slides, images })
+    Ok(Merged { plan, slides: new_slides, images })
 }
 
 fn flatten(slides: &[SlideDraft]) -> String {
@@ -346,7 +195,7 @@ fn flatten(slides: &[SlideDraft]) -> String {
 /// 與投影片內容重合的正文塊。投影片通常是正文的縮寫，因此看「較短的一方有多少被包含」。
 fn counterpart<'a>(s: &SlideDraft, blocks: &'a [Block], sets: &[HashSet<[char; 3]>]) -> Option<&'a Block> {
     let set = shingles(&s.body);
-    if set.len() < MIN_EXACT {
+    if set.len() < MIN_SHARED {
         return None;
     }
     let score = |i: usize| {
@@ -354,7 +203,7 @@ fn counterpart<'a>(s: &SlideDraft, blocks: &'a [Block], sets: &[HashSet<[char; 3
         (both / set.len().min(sets[i].len()).max(1) as f64, both)
     };
     (0..blocks.len())
-        .filter(|&i| blocks[i].heading.is_none() && sets[i].len() >= MIN_EXACT)
+        .filter(|&i| blocks[i].heading.is_none() && sets[i].len() >= MIN_SHARED)
         .map(|i| (score(i), i))
         .filter(|((s, _), _)| *s >= LINKED)
         // 重合字數最多的才是真正的出處

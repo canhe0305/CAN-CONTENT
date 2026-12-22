@@ -1,5 +1,5 @@
 import type { Token, Tokens } from "marked";
-import type { Analysis, Block, Row } from "./api";
+import type { Analysis, Block, Comparison, Passage } from "./api";
 import { plainText, tokenize } from "./render";
 import type { Buffer } from "./session";
 
@@ -227,6 +227,27 @@ export function pickCard(b: Block): Partial<Slide> {
   };
 }
 
+/** 這一頁是否已經有這段內容 */
+export const holds = (s: Slide, b: Block) =>
+  s.source?.hash === b.hash || (b.block_type === "image" ? !!imageIn(b) && mediaOf(s).includes(imageIn(b)!) : contentOf(s).includes(b.source));
+
+const imageIn = (b: Block) => /^!\[[^\]]*\]\(<?([^)>\s]+)>?\)$/.exec(b.source)?.[1];
+
+/** 把一段正文加進既有的一頁 */
+export function inject(s: Slide, b: Block): Partial<Slide> {
+  const content = contentOf(s);
+  const media = mediaOf(s);
+  const heading = b.block_type === "heading";
+  if (!s.title && !content && !media.length && !s.source) return { ...pickCard(b), notes: s.notes };
+  if (heading && !s.title) return { title: headingText(b.source) };
+  const image = imageIn(b);
+  if (image && !media.length && s.layout !== "cover") return { media: image, layout: "split" };
+  if (image && s.layout === "grid" && media.length && media.length < 4) return { media: [...media, image] };
+  const source = heading ? `**${headingText(b.source)}**` : b.source;
+  // 直接上屏的頁只能對應一段原文；加入第二段後改為可編輯，仍追蹤原本那段的改動
+  return { mode: s.mode === "pick" ? "distill" : s.mode, body: [content, source].filter(Boolean).join("\n\n") };
+}
+
 export const distillCard = (b: Block): Partial<Slide> => ({
   mode: "distill",
   origin: "picked",
@@ -360,10 +381,10 @@ export function draftOf(slides: Slide[]): string {
 }
 
 /** 兩份投影清單逐頁對照。以頁的 id 配對，因此調過順序仍對得上。 */
-export function compareDecks(now: string, then: string): Row[] {
+export function compareDecks(now: string, then: string): Comparison {
   const [a, b] = [now, then].map((json) => (json ? parse(json).slides : []));
-  const show = (s: Slide) =>
-    [
+  const show = (s: Slide): Passage => ({
+    text: [
       s.title,
       plainText(contentOf(s)),
       mediaOf(s).length && `圖片：${mediaOf(s).join("、")}`,
@@ -371,17 +392,22 @@ export function compareDecks(now: string, then: string): Row[] {
       `${LAYOUT_NAME[s.layout]}，水平${ALIGN_NAME[s.align]}，垂直${VALIGN_NAME[s.valign]}，字號${s.density === "auto" ? "自動" : s.density}`,
     ]
       .filter(Boolean)
-      .join("\n");
-  const row = (l?: Slide, r?: Slide): Row => {
-    const [left, right] = [l, r].map((s) => (s ? { text: show(s) } : null));
-    return { left, right, same: !!l && !!r && left!.text === right!.text, moved: false, plain: true };
-  };
-  const old = new Map(b.map((s) => [s.id, s]));
-  const rows = a.map((s) => ({ id: s.id, row: row(s, old.get(s.id)) }));
-  b.forEach((s, i) => {
-    if (a.some((x) => x.id === s.id)) return;
-    const before = i ? rows.findIndex((r) => r.id === b[i - 1].id) : -1;
-    rows.splice(before + 1, 0, { id: s.id, row: row(undefined, s) });
+      .join("\n"),
+    start: 0,
+    end: 0,
+    level: null,
   });
-  return rows.map((r) => r.row);
+  const left = a.map(show);
+  let last = -1;
+  return {
+    left,
+    related: true,
+    right: b.map((s) => {
+      const page = show(s);
+      const at = a.findIndex((x) => x.id === s.id);
+      const moved = at >= 0 && at < last;
+      last = Math.max(last, at);
+      return { ...page, link: at < 0 ? null : at, same: at >= 0 && left[at].text === page.text, moved };
+    }),
+  };
 }

@@ -1,6 +1,6 @@
-//! 逐段對齊兩份正文：哪一段對應哪一段，不受增刪與搬動影響。
+//! 逐段對齊兩份正文：右邊的每一段對應左邊哪一段，不受增刪與搬動影響。
 use crate::blocks::{analyze, Block};
-use crate::drift::{jaccard, shingles, token_ratio};
+use crate::drift::{shingles, token_ratio};
 use serde::Serialize;
 use similar::{Algorithm, DiffOp};
 use std::collections::HashMap;
@@ -8,110 +8,157 @@ use std::collections::HashMap;
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Passage {
     pub text: String,
-    pub kind: &'static str,
+    /// 1 起算、含首尾
+    pub start: usize,
+    pub end: usize,
+    /// 標題層級；不是標題則為 None
+    pub level: Option<u8>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
-pub struct Row {
-    pub left: Option<Passage>,
-    pub right: Option<Passage>,
+pub struct Counterpart {
+    #[serde(flatten)]
+    pub passage: Passage,
+    /// 左邊對應段落的序號
+    pub link: Option<usize>,
     pub same: bool,
-    /// 內容對得上，但在兩邊的位置不同
+    /// 對得上，但在兩邊的先後位置不同
     pub moved: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Comparison {
+    pub left: Vec<Passage>,
+    pub right: Vec<Counterpart>,
+    /// 是同一份內容的不同版本，而不是碰巧有幾段相同的兩份文件
+    pub related: bool,
 }
 
 /// 低於這個相似度就視為兩段不同的內容
 const RELATED: f64 = 0.35;
+/// 太短的段落（「小結」「如下：」）與標題重複出現很正常，要前後文也對得上才算同一處
+const SHORT: usize = 12;
+const VERSION: f64 = 0.3;
 
-pub fn align(left: &str, right: &str) -> Vec<Row> {
+fn is_heading(b: &Block) -> bool {
+    b.heading.is_some()
+}
+
+pub fn align(left: &str, right: &str) -> Comparison {
     let (a, b) = (analyze(left).blocks, analyze(right).blocks);
     let hashes = |v: &[Block]| v.iter().map(|b| b.hash.clone()).collect::<Vec<_>>();
-    let mut pair: Vec<Option<usize>> = vec![None; a.len()];
-    let mut taken = vec![false; b.len()];
-    let link = |i: usize, j: usize, pair: &mut Vec<Option<usize>>, taken: &mut Vec<bool>| {
-        if pair[i].is_none() && !taken[j] {
-            pair[i] = Some(j);
-            taken[j] = true;
-        }
-    };
+    // to[右] = 左
+    let mut to: Vec<Option<usize>> = vec![None; b.len()];
+    let mut taken = vec![false; a.len()];
 
     // 1. 順序一致的相同段落
     for op in similar::capture_diff_slices(Algorithm::Myers, &hashes(&a), &hashes(&b)) {
         if let DiffOp::Equal { old_index, new_index, len } = op {
-            (0..len).for_each(|k| link(old_index + k, new_index + k, &mut pair, &mut taken));
+            for k in 0..len {
+                to[new_index + k] = Some(old_index + k);
+                taken[old_index + k] = true;
+            }
         }
     }
     // 2. 被搬到別處的相同段落
     let mut rest: HashMap<&str, Vec<usize>> = HashMap::new();
-    for j in (0..b.len()).rev().filter(|&j| !taken[j]) {
-        rest.entry(&b[j].hash).or_default().push(j);
+    for i in (0..a.len()).rev().filter(|&i| !taken[i]) {
+        rest.entry(&a[i].hash).or_default().push(i);
     }
-    for i in 0..a.len() {
-        if pair[i].is_none() {
-            if let Some(j) = rest.get_mut(a[i].hash.as_str()).and_then(Vec::pop) {
-                link(i, j, &mut pair, &mut taken);
+    for j in 0..b.len() {
+        if to[j].is_none() {
+            if let Some(i) = rest.get_mut(b[j].hash.as_str()).and_then(Vec::pop) {
+                to[j] = Some(i);
+                taken[i] = true;
             }
         }
     }
-    // 3. 改寫過的段落：由最像的開始配對，分數相同時取位置最近的
-    let left_over: Vec<_> = (0..a.len()).filter(|&i| pair[i].is_none()).map(|i| (i, shingles(&a[i].source))).collect();
-    let right_over: Vec<_> = (0..b.len()).filter(|&j| !taken[j]).map(|j| (j, shingles(&b[j].source))).collect();
+    // 3. 改寫過的段落。倒排索引讓每段只和真的共享片段的對象比，數千段也不會變成兩兩相乘
+    let open = |b: &Block| b.block_type != "image";
+    let sets: HashMap<usize, _> =
+        (0..a.len()).filter(|&i| !taken[i] && open(&a[i])).map(|i| (i, shingles(&a[i].source))).collect();
+    let mut postings: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (i, set) in &sets {
+        for s in set {
+            postings.entry(s).or_default().push(*i);
+        }
+    }
     let mut scored = vec![];
-    for (i, x) in &left_over {
-        for (j, y) in &right_over {
-            if (a[*i].block_type == "heading") != (b[*j].block_type == "heading") {
+    for j in (0..b.len()).filter(|&j| to[j].is_none() && open(&b[j])) {
+        let set = shingles(&b[j].source);
+        let mut hits: HashMap<usize, usize> = HashMap::new();
+        for i in set.iter().filter_map(|s| postings.get(s.as_str())).flatten() {
+            *hits.entry(*i).or_default() += 1;
+        }
+        for (i, both) in hits {
+            let n = sets[&i].len();
+            if is_heading(&a[i]) != is_heading(&b[j]) {
                 continue;
             }
-            let mut score = jaccard(x, y);
+            let mut score = both as f64 / (n + set.len() - both).max(1) as f64;
             // 短句改幾個字，片段就幾乎全變，改用逐詞比對
-            if score < RELATED && x.len().min(y.len()) < 40 && x.len().max(y.len()) < 80 {
-                score = token_ratio(&a[*i].source, &b[*j].source) * 0.7;
+            if score < RELATED && n.min(set.len()) < 40 && n.max(set.len()) < 80 {
+                score = token_ratio(&a[i].source, &b[j].source) * 0.7;
             }
             if score >= RELATED {
-                scored.push((score, i.abs_diff(*j), *i, *j));
+                scored.push((score, i, j));
             }
         }
     }
-    scored.sort_by(|x, y| y.0.total_cmp(&x.0).then(x.1.cmp(&y.1)));
-    for (_, _, i, j) in scored {
-        link(i, j, &mut pair, &mut taken);
+    // 由最像的開始配對，分數相同時取位置最近的
+    scored.sort_by(|x, y| y.0.total_cmp(&x.0).then(x.1.abs_diff(x.2).cmp(&y.1.abs_diff(y.2))).then((x.1, x.2).cmp(&(y.1, y.2))));
+    for (_, i, j) in scored {
+        if to[j].is_none() && !taken[i] {
+            to[j] = Some(i);
+            taken[i] = true;
+        }
     }
+
+    // 4. 短段落與標題：鄰居沒有一起對上，就只是碰巧相同
+    let letters = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).count();
+    let short = |b: &Block| is_heading(b) || letters(&b.source) < SHORT;
+    let neighbours = |i: usize, j: usize| {
+        (i > 0 && j > 0 && to[j - 1] == Some(i - 1)) || (j + 1 < b.len() && to[j + 1] == Some(i + 1))
+    };
+    let mut link: Vec<Option<usize>> =
+        (0..b.len()).map(|j| to[j].filter(|&i| !short(&b[j]) || neighbours(i, j))).collect();
 
     // 交叉的配對裡，不在最長遞增序列上的就是被搬動的
-    let matched: Vec<(usize, usize)> = pair.iter().enumerate().filter_map(|(i, j)| Some((i, (*j)?))).collect();
+    let matched: Vec<(usize, usize)> = link.iter().enumerate().filter_map(|(j, i)| Some((j, (*i)?))).collect();
     let steady = increasing(&matched.iter().map(|m| m.1).collect::<Vec<_>>());
-    let moved: Vec<usize> = matched.iter().zip(steady).filter(|(_, s)| !s).map(|(m, _)| m.0).collect();
-
-    let passage = |b: &Block| Some(Passage { text: b.source.clone(), kind: b.block_type });
-    // 左欄決定順序；只有右欄才有的段落，接在它右欄的前一段後面
-    let mut after: HashMap<Option<usize>, Vec<usize>> = HashMap::new();
-    let mut anchor = None;
+    let mut moved = vec![false; b.len()];
+    for (m, steady) in matched.iter().zip(steady) {
+        moved[m.0] = !steady;
+    }
+    // 5. 左邊只有一份、右邊重複出現的長段落，也算左邊已經有了
+    let first: HashMap<&str, usize> = a.iter().enumerate().rev().map(|(i, b)| (b.hash.as_str(), i)).collect();
     for j in 0..b.len() {
-        if taken[j] {
-            anchor = Some(j);
-        } else {
-            after.entry(anchor).or_default().push(j);
+        if link[j].is_none() && !short(&b[j]) {
+            link[j] = first.get(b[j].hash.as_str()).copied();
+            moved[j] = link[j].is_some();
         }
     }
-    let extra = |anchor: Option<usize>, out: &mut Vec<Row>| {
-        for &j in after.get(&anchor).into_iter().flatten() {
-            out.push(Row { left: None, right: passage(&b[j]), same: false, moved: false });
-        }
+
+    let content = (0..b.len()).filter(|&j| !is_heading(&b[j]));
+    let (all, known) = content.fold((0, 0), |(n, k), j| (n + 1, k + link[j].is_some() as usize));
+    let passage = |b: &Block| Passage {
+        text: b.source.clone(),
+        start: b.start_line,
+        end: b.end_line,
+        level: b.heading.as_ref().map(|h| h.level),
     };
-    let mut out = vec![];
-    extra(None, &mut out);
-    for i in 0..a.len() {
-        out.push(Row {
-            left: passage(&a[i]),
-            right: pair[i].and_then(|j| passage(&b[j])),
-            same: pair[i].is_some_and(|j| a[i].hash == b[j].hash),
-            moved: moved.contains(&i),
-        });
-        if pair[i].is_some() {
-            extra(pair[i], &mut out);
-        }
+    Comparison {
+        related: all > 0 && known as f64 / all as f64 >= VERSION,
+        left: a.iter().map(passage).collect(),
+        right: (0..b.len())
+            .map(|j| Counterpart {
+                passage: passage(&b[j]),
+                link: link[j],
+                same: link[j].is_some_and(|i| a[i].hash == b[j].hash),
+                moved: moved[j],
+            })
+            .collect(),
     }
-    out
 }
 
 /// 標出最長遞增子序列的成員
