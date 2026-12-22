@@ -7,7 +7,7 @@ import {
 } from "./deck";
 import { Diff } from "./Diff";
 import { SlideView } from "./SlideView";
-import type { Asset } from "./render";
+import { plainText, type Asset } from "./render";
 
 const LAYOUT: Record<Layout, string> = { cover: "封面", text: "文字", split: "圖文", grid: "卡片", quote: "引言" };
 const ALIGN = { left: "靠左", center: "置中", right: "靠右" } as const;
@@ -166,7 +166,7 @@ function Picker(p: { blocks: Block[]; slides: Slide[]; relinking: boolean; choos
               {TYPE[b.block_type]}
               {used.has(b.hash) && "，已加入"}
             </small>
-            <span>{b.heading?.text ?? b.source.replace(/^[>\-*+\s`~|]+/, "").slice(0, 90)}</span>
+            <span>{b.heading?.text ?? plainText(b.source).slice(0, 90)}</span>
             <div>
               {p.relinking ? (
                 <button onClick={() => p.choose(b, false)}>選這段</button>

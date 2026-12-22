@@ -90,3 +90,15 @@ export function blocks(tokens: Token[], asset: Asset): string {
 
 export const renderMarkdown = (md: string, asset: Asset) => blocks(tokenize(md), asset);
 export { escapeAll, escapeText };
+
+/** 去掉所有標記的純文字，用於清單摘要 */
+export function plainText(md: string): string {
+  const walk = (t: Token): string => {
+    const x = t as Tokens.Generic;
+    if (x.type === "table") return [x.header, ...x.rows].flat().map((c: Tokens.TableCell) => c.tokens.map(walk).join("")).join("  ");
+    if (x.type === "list") return x.items.map((i: Tokens.ListItem) => i.tokens.map(walk).join("")).join("  ");
+    if (x.type === "checkbox") return "";
+    return x.tokens ? x.tokens.map(walk).join("") : (x.text ?? "");
+  };
+  return tokenize(md).map(walk).join(" ").trim();
+}

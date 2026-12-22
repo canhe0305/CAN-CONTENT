@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import type { Block } from "../src/api";
 import { adoptSource, contentOf, DeckStore, detach, distillCard, halve, pickCard, repinSource, type Slide } from "../src/deck";
-import { renderMarkdown } from "../src/render";
+import { plainText, renderMarkdown } from "../src/render";
 import { slideHtml } from "../src/slide";
 
 const asset = (h: string) => `x:${h}`;
@@ -81,4 +81,10 @@ test("grid keeps overflow content; nothing executes", () => {
   const evil = renderMarkdown('<img src=x onerror=alert(1)>\n\n[a](javascript:alert(1)) ![q"](a"b.png)\n\n`<b>`', asset);
   expect(evil).not.toMatch(/<img src=x|href="javascript|a"b|<b>/);
   expect(renderMarkdown("a &amp; b & c", asset)).toBe("<p>a &amp; b &amp; c</p>");
+});
+
+test("plain text summaries carry no markup", () => {
+  expect(plainText("a **b** [c](d) `e`")).toBe("a b c e");
+  expect(plainText("- x\n- [ ] y")).toBe("x  y");
+  expect(plainText("|a|b|\n|-|-|\n|1|2|")).toBe("a  b  1  2");
 });
