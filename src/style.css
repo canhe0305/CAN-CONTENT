@@ -108,7 +108,7 @@ main { flex: 1; min-height: 0; display: flex; }
 .passage[data-incoming] { background: var(--add); }
 .passage[data-focus] { background: color-mix(in srgb, var(--mark) 22%, transparent); }
 .passage[data-gone] .text { opacity: 0.45; text-decoration: line-through; }
-.passage .text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.passage > :is(.text, .body) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .passage .text > * { margin-block: 0; }
 .passage .text > :is(h1, h2, h3, h4, h5, h6) { font-weight: 650; line-height: 1.4; }
 .passage h1 { font-size: 1.5em; }
@@ -126,7 +126,7 @@ main { flex: 1; min-height: 0; display: flex; }
 .passage table { border-collapse: collapse; }
 .passage :is(th, td) { padding: 4px 12px 4px 0; border-bottom: 1px solid var(--line); text-align: left; }
 .passage .plain { white-space: pre-wrap; }
-.passage small { flex: none; color: var(--muted); align-self: end; }
+.passage small { color: var(--muted); font-size: 13px; }
 .acts { flex: none; width: 74px; font-size: 14px; line-height: 1.4; display: flex; flex-direction: column; align-items: stretch; gap: 2px; }
 .pane.left .acts { width: 52px; }
 .pane.right .acts:empty { visibility: hidden; }

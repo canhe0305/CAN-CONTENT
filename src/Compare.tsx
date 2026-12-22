@@ -233,8 +233,10 @@ export function Panes({ data, names, asset, edit, plain, children }: Props) {
                 )}
               </div>
             )}
-            <Text text={r.text} asset={asset} plain={plain} />
-            {r.moved && <small>左邊在別處，點擊可對齊</small>}
+            <div className="body">
+              <Text text={r.text} asset={asset} plain={plain} />
+              {r.moved && <small>左邊在別處，點擊可對齊</small>}
+            </div>
           </div>
         ))}
         {!right.length && <p className="empty">沒有內容</p>}

@@ -50,7 +50,6 @@ open -n target/release/bundle/macos/CAN-INPUT.app --args /tmp/can-demo
 - Windows / Linux 完全沒跑過。
 - 匯入只用過自製與轉檔的 Word / PowerPoint，還沒拿真人用 Office 做的複雜檔案試過；掃描版、加密 PDF 也沒試過。
 - 圖片的說明文字目前無法在畫面上修改，只能刪除重貼或用其他編輯器改。
-- 圖片點選與刪除只有自動測試，沒在真機點過；版本對照裡的套用、投影片的「加入這一頁」也只有元件測試。
 - 壓縮版本歷史、由投影片產生正文草稿：沒在真機點過。
 
 ## 已知限制
