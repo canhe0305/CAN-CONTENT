@@ -3,11 +3,12 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as pickFolder } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { api, assetUrl, type Analysis, type Block, type External, type Snapshot } from "./api";
-import { DeckStore } from "./deck";
+import { DeckStore, pageFor, slugOf } from "./deck";
 import { Editor } from "./editor";
+import { ExportMenu } from "./ExportMenu";
 import { History } from "./History";
 import { Present } from "./Present";
-import { renderMarkdown } from "./render";
+import { langOf, renderMarkdown } from "./render";
 import { Session } from "./session";
 import { Slides } from "./Slides";
 
@@ -35,6 +36,7 @@ export function App() {
   const [view, setView] = useState<View>("doc");
   const [current, setCurrent] = useState<string | null>(null);
   const [presenting, setPresenting] = useState(false);
+  const [exported, setExported] = useState<{ path: string; note: string } | null>(null);
   const [peek, setPeek] = useState<Block[] | null>(null);
 
   const fail = useCallback((e: unknown) => setNotice(String(e)), []);
@@ -129,20 +131,15 @@ export function App() {
   /** 全應用唯一的連結規則：#slug 先找投影頁，找不到再看正文；其餘交給系統瀏覽器 */
   const follow = (href: string) => {
     if (!href.startsWith("#")) return void api.openLink(href).catch(fail);
-    let slug = href.slice(1);
-    try {
-      slug = decodeURIComponent(slug);
-    } catch {
-      /* 保留原樣 */
-    }
+    const slug = slugOf(href);
     const at = analysis.blocks.findIndex((b) => b.heading?.slug === slug);
     if (view === "doc") {
       if (at >= 0) reveal(analysis.blocks[at].start_line);
       else setNotice(`找不到 #${slug}`);
       return;
     }
-    const page = analysis.links.find((l) => (at >= 0 && l.block === at) || (l.slug !== "" && l.slug === slug));
-    if (page) return setCurrent(page.id);
+    const page = pageFor(slug, analysis);
+    if (page) return setCurrent(page);
     if (at < 0) return setNotice(`找不到 #${slug}`);
     const level = analysis.blocks[at].heading!.level;
     const end = analysis.blocks.findIndex((b, i) => i > at && b.heading && b.heading.level <= level);
@@ -263,6 +260,10 @@ export function App() {
   const sessions = p ? [p.main, p.slides] : [];
   const worst = (["conflict", "error", "dirty"] as const).find((k) => sessions.some((s) => s.state === k)) ?? "saved";
   const { stats } = analysis;
+  const lang = useMemo(
+    () => langOf(analysis.blocks.map((b) => b.source).join("") + (store.current!.text())),
+    [analysis],
+  );
 
   return (
     <div className="app">
@@ -285,6 +286,14 @@ export function App() {
           <span className="state" data-state={worst} role="status">
             {STATE_TEXT[worst]}
           </span>
+          <ExportMenu
+            name={p.name}
+            text={() => editor.current!.text()}
+            slides={store.current!.slides}
+            settle={settle}
+            notify={setNotice}
+            exported={setExported}
+          />
           <button aria-pressed={drawer} onClick={() => setDrawer(!drawer)}>
             版本歷史
           </button>
@@ -317,7 +326,16 @@ export function App() {
           <button onClick={() => setNotice("")}>關閉</button>
         </div>
       )}
-      <main>
+      {exported && (
+        <div className="bar" role="status">
+          <span>
+            已匯出 {exported.path.split(/[\\/]/).pop()}。{exported.note}
+          </span>
+          <button onClick={() => void api.reveal(exported.path).catch(fail)}>在資料夾中顯示</button>
+          <button onClick={() => setExported(null)}>關閉</button>
+        </div>
+      )}
+      <main lang={lang}>
         <div className="editor" ref={host} hidden={!p || view !== "doc"} />
         {p && view === "slides" && (
           <Slides
@@ -348,6 +366,7 @@ export function App() {
       </main>
       {presenting && (
         <Present
+          lang={lang}
           slides={store.current!.slides}
           current={current}
           asset={asset}

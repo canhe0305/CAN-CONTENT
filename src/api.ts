@@ -47,6 +47,8 @@ export type HistoryItem = {
 export type DiffLine = { tag: "+" | "-" | " " | "@"; text: string };
 export type HistoryDiff = { main: DiffLine[]; slides: DiffLine[] };
 
+export type Png = { base64: string; width: number; height: number };
+
 export const api = {
   initialPath: () => invoke<string | null>("initial_path"),
   open: (path: string) => invoke<Snapshot>("open_project", { path }),
@@ -57,6 +59,13 @@ export const api = {
   importFile: (path: string) => invoke<string>("import_file", { path }),
   importBytes: (bytes: Uint8Array) => invoke<string>("import_bytes", bytes),
   openLink: (url: string) => invoke<void>("open_link", { url }),
+  exportText: (dest: string, text: string) => invoke<void>("export_text", { dest, text }),
+  exportBytes: (dest: string, bytes: Uint8Array) =>
+    invoke<void>("export_bytes", bytes, { headers: { dest: encodeURIComponent(dest) } }),
+  exportPdf: (dest: string, html: string, slides: boolean) => invoke<void>("export_pdf", { dest, html, slides }),
+  exportDocx: (dest: string, text: string, images: Record<string, Png>) =>
+    invoke<void>("export_docx", { dest, text, images }),
+  reveal: (path: string) => invoke<void>("reveal", { path }),
   snapshot: (label: string) => invoke<boolean>("snapshot", { label }),
   history: () => invoke<HistoryItem[]>("history"),
   historyDiff: (id: string) => invoke<HistoryDiff>("history_diff", { id }),

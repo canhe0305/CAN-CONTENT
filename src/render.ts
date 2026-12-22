@@ -43,7 +43,8 @@ function inline(tokens: Token[] | undefined, asset: Asset): string {
 }
 
 /** Markdown token → HTML。原始 HTML 一律以文字呈現，不執行。 */
-export function blocks(tokens: Token[], asset: Asset): string {
+export function blocks(tokens: Token[], asset: Asset, slugs?: string[]): string {
+  let heading = 0;
   return tokens
     .map((t): string => {
       switch (t.type) {
@@ -52,7 +53,10 @@ export function blocks(tokens: Token[], asset: Asset): string {
         case "checkbox":
           return "";
         case "heading":
-          return `<h${t.depth}>${inline(t.tokens, asset)}</h${t.depth}>`;
+        {
+          const id = slugs?.[heading++];
+          return `<h${t.depth}${id ? ` id="${escapeAll(id)}"` : ""}>${inline(t.tokens, asset)}</h${t.depth}>`;
+        }
         case "paragraph":
           return `<p>${inline(t.tokens, asset)}</p>`;
         case "hr":
@@ -88,7 +92,8 @@ export function blocks(tokens: Token[], asset: Asset): string {
     .join("");
 }
 
-export const renderMarkdown = (md: string, asset: Asset) => blocks(tokenize(md), asset);
+/** slugs 依序對應頂層標題，由 Rust 索引提供 */
+export const renderMarkdown = (md: string, asset: Asset, slugs?: string[]) => blocks(tokenize(md), asset, slugs);
 export { escapeAll, escapeText };
 
 /** 去掉所有標記的純文字，用於清單摘要 */
@@ -101,4 +106,17 @@ export function plainText(md: string): string {
     return x.tokens ? x.tokens.map(walk).join("") : (x.text ?? "");
   };
   return tokenize(md).map(walk).join(" ").trim();
+}
+
+const HANT = new Set("這個來為說時會對與們學國後開關經過還發沒應數據內實現點問題長東車門見讓從當將裡總樣電話書寫議論計設");
+const HANS = new Set("这个来为说时会对与们学国后开关经过还发没应数据内实现点问题长东车门见让从当将里总样电话书写议论计设");
+
+/** 系統字型依語言決定標點位置與字形；以繁簡獨有字的多寡判斷 */
+export function langOf(text: string): "zh-Hant" | "zh-Hans" {
+  let score = 0;
+  for (const c of text) {
+    const [t, s] = [HANT.has(c), HANS.has(c)];
+    if (t !== s) score += t ? 1 : -1;
+  }
+  return score > 0 ? "zh-Hant" : "zh-Hans";
 }

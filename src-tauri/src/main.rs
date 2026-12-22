@@ -1,13 +1,19 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod print;
+
+use base64::Engine;
 use can_input_core::assets;
 use can_input_core::blocks::{self, Analysis};
+use can_input_core::docx;
 use can_input_core::drift::{resolve, Card, Link};
+use can_input_core::export::write_outside;
 use can_input_core::history::{diff_lines, DiffLine};
 use can_input_core::project::{Doc, External, HistoryDiff, HistoryItem, Project, SaveResult, Snapshot};
 use can_input_core::watch::{watch, Watch};
 use can_input_core::Result;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use tauri::http::{header, Response, StatusCode};
@@ -124,6 +130,57 @@ fn rollback(current: State<Current>, id: String, main_only: bool) -> Result<Snap
     project.load()
 }
 
+#[tauri::command(async)]
+fn export_text(current: State<Current>, dest: String, text: String) -> Result<()> {
+    write_outside(current.get()?.root(), Path::new(&dest), text.as_bytes())
+}
+
+/// 二進位內容走原始通道；目標路徑經百分號編碼放在標頭
+#[tauri::command(async)]
+fn export_bytes(current: State<Current>, request: tauri::ipc::Request) -> Result<()> {
+    let dest = request.headers().get("dest").and_then(|v| v.to_str().ok()).ok_or("缺少目標路徑")?;
+    let dest = percent_encoding::percent_decode_str(dest).decode_utf8_lossy();
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("匯出資料格式不符".into());
+    };
+    write_outside(current.get()?.root(), Path::new(dest.as_ref()), bytes)
+}
+
+#[tauri::command(async)]
+fn export_pdf(app: AppHandle, current: State<Current>, dest: String, html: String, slides: bool) -> Result<()> {
+    let page = if slides {
+        print::Page { width: 960.0, height: 540.0, margin: 0.0 }
+    } else {
+        print::Page { width: 595.0, height: 842.0, margin: 64.0 }
+    };
+    let project = current.get()?;
+    write_outside(project.root(), Path::new(&dest), &print::to_pdf(&app, html, page)?)
+}
+
+#[derive(Deserialize)]
+struct Png {
+    base64: String,
+    width: u32,
+    height: u32,
+}
+
+#[tauri::command(async)]
+fn export_docx(current: State<Current>, dest: String, text: String, images: HashMap<String, Png>) -> Result<()> {
+    let images = images
+        .into_iter()
+        .map(|(k, i)| {
+            let png = base64::engine::general_purpose::STANDARD.decode(i.base64).map_err(|e| e.to_string())?;
+            Ok((k, docx::Image { png, width: i.width, height: i.height }))
+        })
+        .collect::<Result<_>>()?;
+    write_outside(current.get()?.root(), Path::new(&dest), &docx::build(&text, &images)?)
+}
+
+#[tauri::command(async)]
+fn reveal(app: AppHandle, path: String) -> Result<()> {
+    app.opener().reveal_item_in_dir(path).map_err(|e| e.to_string())
+}
+
 /// canasset://localhost/<相對路徑>：只供應目前專案資料夾內的圖片
 fn serve_asset(app: &AppHandle, uri_path: &str) -> Response<Vec<u8>> {
     let relative = percent_encoding::percent_decode_str(uri_path.trim_start_matches('/')).decode_utf8_lossy();
@@ -177,6 +234,11 @@ fn main() {
             let app = ctx.app_handle().clone();
             std::thread::spawn(move || responder.respond(serve_asset(&app, request.uri().path())));
         })
+        .manage(print::Pending::default())
+        .register_uri_scheme_protocol("canprint", |ctx, _| {
+            let html = ctx.app_handle().state::<print::Pending>().html.lock().unwrap().clone();
+            Response::builder().header(header::CONTENT_TYPE, "text/html; charset=utf-8").body(html).unwrap()
+        })
         .setup(|_app| {
             #[cfg(target_os = "macos")]
             install_menu(_app)?;
@@ -184,7 +246,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             initial_path, open_project, save, analyze, diff, import_file, import_bytes, open_link, snapshot,
-            history, history_diff, rollback
+            history, history_diff, rollback, export_text, export_bytes, export_pdf, export_docx, reveal
         ])
         .run(tauri::generate_context!())
         .expect("CAN-INPUT 啟動失敗");

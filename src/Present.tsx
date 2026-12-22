@@ -6,6 +6,7 @@ import { SlideView } from "./SlideView";
 
 type Props = {
   slides: Slide[];
+  lang: string;
   current: string | null;
   asset: Asset;
   select: (id: string) => void;
@@ -17,7 +18,7 @@ type Props = {
 
 const size = () => Math.min(innerWidth, (innerHeight * 16) / 9);
 
-export function Present({ slides, current, asset, select, follow, close, paused }: Props) {
+export function Present({ slides, lang, current, asset, select, follow, close, paused }: Props) {
   const index = Math.max(0, slides.findIndex((s) => s.id === current));
   const [width, setWidth] = useState(size);
 
@@ -51,7 +52,7 @@ export function Present({ slides, current, asset, select, follow, close, paused 
 
   if (!slides[index]) return null;
   return (
-    <div className="present" onClick={() => go(1)}>
+    <div className="present" lang={lang} onClick={() => go(1)}>
       <SlideView key={slides[index].id} slide={slides[index]} width={width} asset={asset} follow={follow} />
     </div>
   );

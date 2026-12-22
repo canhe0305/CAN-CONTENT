@@ -1,5 +1,5 @@
 import type { Token, Tokens } from "marked";
-import type { Block } from "./api";
+import type { Analysis, Block } from "./api";
 import { tokenize } from "./render";
 import type { Buffer } from "./session";
 
@@ -281,7 +281,11 @@ export const mediaOf = (s: Slide): string[] =>
 export function units(md: string): { raw: string; tokens: Token[] }[] {
   const tokens = tokenize(md);
   if (tokens.length === 1 && tokens[0].type === "list") {
-    return (tokens[0] as Tokens.List).items.map((i) => ({ raw: i.raw.trimEnd(), tokens: i.tokens }));
+    return (tokens[0] as Tokens.List).items.map((i) => ({
+      raw: i.raw.trimEnd(),
+      // 緊湊列表項的內文沒有段落包裹；獨立成卡片時補上，否則會是裸露的文字節點
+      tokens: i.tokens.map((t) => (t.type === "text" ? ({ ...t, type: "paragraph" } as Token) : t)),
+    }));
   }
   return tokens.map((t) => ({ raw: t.raw.trimEnd(), tokens: [t] }));
 }
@@ -327,3 +331,17 @@ export const detach = (s: Slide): Partial<Slide> => ({
   body: contentOf(s),
   snapshot: "",
 });
+
+/** #slug 對應的投影頁；全應用與所有匯出共用這一條規則 */
+export function pageFor(slug: string, { blocks, links }: Analysis): string | undefined {
+  const at = blocks.findIndex((b) => b.heading?.slug === slug);
+  return links.find((l) => (at >= 0 && l.block === at) || (l.slug !== "" && l.slug === slug))?.id;
+}
+
+export function slugOf(href: string) {
+  try {
+    return decodeURIComponent(href.slice(1));
+  } catch {
+    return href.slice(1);
+  }
+}

@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import type { Block } from "../src/api";
 import { adoptSource, contentOf, DeckStore, detach, distillCard, halve, pickCard, repinSource, type Slide } from "../src/deck";
-import { plainText, renderMarkdown } from "../src/render";
+import { langOf, plainText, renderMarkdown } from "../src/render";
 import { slideHtml } from "../src/slide";
 
 const asset = (h: string) => `x:${h}`;
@@ -77,7 +77,7 @@ test("grid keeps overflow content; nothing executes", () => {
   const g = make({ layout: "grid", body: "- a\n- b\n- c\n- d\n- e" });
   const html = slideHtml(g, asset);
   expect(html.match(/class="cell"/g)).toHaveLength(4);
-  expect(html).toContain("e");
+  for (const t of "abcde") expect(html).toContain(`<p>${t}</p>`);
   const evil = renderMarkdown('<img src=x onerror=alert(1)>\n\n[a](javascript:alert(1)) ![q"](a"b.png)\n\n`<b>`', asset);
   expect(evil).not.toMatch(/<img src=x|href="javascript|a"b|<b>/);
   expect(renderMarkdown("a &amp; b & c", asset)).toBe("<p>a &amp; b &amp; c</p>");
@@ -87,4 +87,9 @@ test("plain text summaries carry no markup", () => {
   expect(plainText("a **b** [c](d) `e`")).toBe("a b c e");
   expect(plainText("- x\n- [ ] y")).toBe("x  y");
   expect(plainText("|a|b|\n|-|-|\n|1|2|")).toBe("a  b  1  2");
+});
+
+test("language detection picks the matching glyph set", () => {
+  expect(langOf("這是繁體中文，說明設計。")).toBe("zh-Hant");
+  expect(langOf("这是简体中文，说明设计。")).toBe("zh-Hans");
 });

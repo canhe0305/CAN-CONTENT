@@ -14,7 +14,7 @@
       { "title": "CAN-INPUT", "width": 1200, "height": 800, "minWidth": 640, "minHeight": 420, "decorations": true, "dragDropEnabled": false }
     ],
     "security": {
-      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: canasset: http://canasset.localhost; connect-src ipc: http://ipc.localhost",
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: canasset: http://canasset.localhost; connect-src ipc: http://ipc.localhost data: canasset: http://canasset.localhost",
       "dangerousDisableAssetCspModification": ["style-src"]
     }
   },
