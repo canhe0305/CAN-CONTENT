@@ -88,6 +88,21 @@ export function Panes({ data, names, asset, edit, plain, children }: Props) {
     b.scrollTop = p[1] + ((y - p[0]) / Math.max(1, q[0] - p[0])) * (q[1] - p[1]) - eye;
   };
 
+  /** 指到一段，另一邊與它有關的段落一起亮起來 */
+  const echo = (at: Element | null) => {
+    const e = at?.closest<HTMLElement>(".passage");
+    const { left: l, right: q, incoming } = e?.dataset ?? {};
+    const j = q ?? incoming;
+    const link = l !== undefined ? Number(l) : j !== undefined ? right[Number(j)].link : null;
+    const related = new Set<Element | null>(e ? [e] : []);
+    if (link !== null && back.has(link)) right.forEach((r, k) => r.link === link && related.add(find("right", k)).add(find("left", link)));
+    if (incoming !== undefined) related.add(find("right", Number(incoming)));
+    if (q !== undefined) related.add(box.current!.querySelector(`[data-incoming="${q}"]`));
+    if (l !== undefined && !back.has(Number(l))) related.clear();
+    box.current!.querySelectorAll("[data-hot]").forEach((x) => related.has(x) || x.removeAttribute("data-hot"));
+    related.forEach((x) => x?.setAttribute("data-hot", ""));
+  };
+
   const click = (side: "left" | "right", n: number, e: React.MouseEvent<HTMLElement>) => {
     const target = e.target as Element;
     if (target.closest("a")) e.preventDefault();
@@ -127,7 +142,7 @@ export function Panes({ data, names, asset, edit, plain, children }: Props) {
   const kept = (i: number, j: number) => (now.dropped[i] ? (now.taken[j] ? "right" : "none") : now.taken[j] ? "both" : "left");
 
   return (
-    <div className="panes" ref={box} data-edit={!!edit || undefined}>
+    <div className="panes" ref={box} onPointerOver={(e) => echo(e.target as Element)} onPointerLeave={() => echo(null)}>
       <div className="legend">
         <span data-kind="same">相同 {counts.same}</span>
         <span data-kind="similar">改寫過 {counts.similar}</span>
@@ -191,7 +206,7 @@ export function Panes({ data, names, asset, edit, plain, children }: Props) {
               )}
             </div>
           ) : (
-            <div key={`r${index}`} className="passage" data-incoming>
+            <div key={`r${index}`} className="passage" data-incoming={index} data-kind={kind(index)}>
               <Text text={right[index].text} asset={asset} plain={plain} />
               <div className="acts quiet">
                 <button onClick={() => save([], [[index, false]])}>不要</button>

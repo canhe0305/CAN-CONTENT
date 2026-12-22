@@ -27,11 +27,12 @@
 .slide a { color: #a83f1f; }
 .slide code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
 .slide pre { margin: 0; padding: 20px 24px; background: #f3f1ec; border-radius: 8px; white-space: pre-wrap; text-align: left; }
-.slide blockquote { margin: 0; padding-left: 24px; border-left: 4px solid #d9d5ca; }
-.slide table { border-collapse: collapse; width: 100%; text-align: left; }
-.slide th, .slide td { padding: 8px 14px; border-bottom: 1px solid #d9d5ca; vertical-align: top; }
-.slide th { font-weight: 650; border-bottom: 2px solid #1d1e1a; }
-.slide hr { width: 100%; border: 0; border-top: 2px solid #d9d5ca; }
+.slide blockquote { margin: 0; padding-left: 40px; color: #55564e; }
+.slide table { border-collapse: separate; border-spacing: 0; width: 100%; text-align: left; }
+.slide th, .slide td { padding: 8px 14px; vertical-align: top; }
+.slide th { font-weight: 650; }
+.slide tbody tr:nth-child(odd) { background: #f3f1ec; }
+.slide hr { width: 100%; border: 0; height: 28px; margin: 0; }
 .slide p img { max-width: 100%; max-height: 460px; display: inline-block; vertical-align: top; }
 .slide .no-image { color: #66675f; }
 

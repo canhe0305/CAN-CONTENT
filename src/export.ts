@@ -403,7 +403,7 @@ class SlideWriter {
   private table(t: HTMLTableElement) {
     const rows = [...t.rows];
     this.out.addTable(
-      rows.map((tr) =>
+      rows.map((tr, row) =>
         [...tr.cells].map((c) => {
           const css = getComputedStyle(c);
           const head = c.tagName === "TH";
@@ -414,11 +414,9 @@ class SlideWriter {
               valign: "top",
               fontSize: parseFloat(css.fontSize) * PT,
               margin: [8 * PT, 14 * PT, 8 * PT, 14 * PT],
-              border: [
-                { type: "none" }, { type: "none" },
-                { type: "solid", pt: head ? 1.5 : 0.75, color: head ? "1D1E1A" : "D9D5CA" },
-                { type: "none" },
-              ],
+              border: { type: "none" },
+              // 與畫面一致：以底色分行，不畫線
+              ...(!head && row % 2 === 1 && { fill: { color: "F3F1EC" } }),
             },
           } as PptxGenJS.TableCell;
         }),

@@ -108,7 +108,7 @@ class Checkbox extends WidgetType {
 
 const hide = Decoration.replace({});
 const bullet = Decoration.replace({ widget: new Html("span", "cm-bullet", "•") });
-const rule = Decoration.replace({ widget: new Html("span", "cm-rule", "") });
+const rule = Decoration.replace({ widget: new Html("span", "cm-rule", "···") });
 const linkMark = Decoration.mark({ class: "cm-link" });
 const codeMark = Decoration.mark({ class: "cm-code" });
 
