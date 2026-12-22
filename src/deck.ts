@@ -345,3 +345,13 @@ export function slugOf(href: string) {
     return href.slice(1);
   }
 }
+
+/** 由投影片寫出正文草稿 */
+export function draftOf(slides: Slide[]): string {
+  const page = (s: Slide) => {
+    const level = s.layout === "cover" ? "#" : "##";
+    const media = mediaOf(s).map((m) => `![](${m})`);
+    return [s.title && `${level} ${s.title}`, contentOf(s), ...media].map((x) => x.trim()).filter(Boolean).join("\n\n");
+  };
+  return slides.map(page).filter(Boolean).join("\n\n") + "\n";
+}

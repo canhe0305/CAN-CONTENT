@@ -3,16 +3,19 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as pickFolder } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { api, assetUrl, type Analysis, type Block, type External, type Snapshot } from "./api";
-import { DeckStore, pageFor, slugOf } from "./deck";
+import { DeckStore, draftOf, pageFor, slugOf } from "./deck";
 import { Editor } from "./editor";
 import { ExportMenu } from "./ExportMenu";
 import { History } from "./History";
+import { Import } from "./Import";
 import { Present } from "./Present";
 import { langOf, renderMarkdown } from "./render";
 import { Session } from "./session";
+import { Settings } from "./Settings";
 import { Slides } from "./Slides";
 
 const LAST = "last-project";
+const ASKED = "import-asked:";
 const STATE_TEXT = { saved: "已儲存", dirty: "儲存中", conflict: "未儲存", error: "儲存失敗" };
 const FILE = { main: "main.md", slides: "slides.json" };
 const NOTHING: Analysis = { blocks: [], stats: { words: 0, minutes: 0 }, links: [] };
@@ -29,7 +32,8 @@ export function App() {
   const [analysis, setAnalysis] = useState(NOTHING);
   const [notice, setNotice] = useState("");
   const [slidesError, setSlidesError] = useState(false);
-  const [drawer, setDrawer] = useState(false);
+  const [drawer, setDrawer] = useState<"history" | "settings" | null>(null);
+  const [importing, setImporting] = useState<{ paths: string[]; first: boolean } | null>(null);
   const [revision, bump] = useReducer(tick, 0);
   const [assetRevision, bumpAssets] = useReducer((_: number) => Date.now(), 0);
   const [ready, setReady] = useState(false);
@@ -103,6 +107,15 @@ export function App() {
         setView(snap.main.text === null && snap.slides.text !== null ? "slides" : "doc");
         bumpAssets();
         changed();
+        setImporting(null);
+        // 只有還沒整理過的資料夾才主動詢問，而且只問一次
+        if (snap.main.text === null && snap.slides.sha === null && !localStorage.getItem(ASKED + snap.root)) {
+          const paths = await api.importScan();
+          if (paths.length) {
+            localStorage.setItem(ASKED + snap.root, "1");
+            setImporting({ paths, first: true });
+          }
+        }
       } catch (e) {
         fail(e);
       }
@@ -229,8 +242,35 @@ export function App() {
     [fail, settle],
   );
 
+  const startImport = async () => {
+    if (!(await settle())) return;
+    try {
+      setImporting({ paths: await api.importScan(), first: false });
+    } catch (e) {
+      fail(e);
+    }
+  };
+  const imported = (snap: Snapshot) => {
+    const p = project.current!;
+    const before = store.current!.slides.length;
+    p.main.adopt(snap.main.text ?? "", snap.main.sha);
+    p.slides.adopt(snap.slides.text ?? "", snap.slides.sha);
+    if (snap.main.text === null) setView("slides");
+    setCurrent(store.current!.slides[before]?.id ?? null);
+    setImporting(null);
+    setNotice("已匯入。想反悔的話，可以在版本歷史還原到「匯入前自動保存」。");
+    bumpAssets();
+    bump();
+  };
+  const writeDraft = () => {
+    editor.current!.replace(draftOf(store.current!.slides));
+    project.current!.main.edited();
+    setView("doc");
+  };
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (importing) return;
       if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
       const key = e.key.toLowerCase();
       if (key === "s" && !e.shiftKey) void settle();
@@ -242,7 +282,7 @@ export function App() {
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
-  }, [choose, settle, view]);
+  }, [choose, settle, view, importing]);
 
   useEffect(() => {
     if (!peek) return;
@@ -294,8 +334,11 @@ export function App() {
             notify={setNotice}
             exported={setExported}
           />
-          <button aria-pressed={drawer} onClick={() => setDrawer(!drawer)}>
+          <button aria-pressed={drawer === "history"} onClick={() => setDrawer(drawer === "history" ? null : "history")}>
             版本歷史
+          </button>
+          <button aria-pressed={drawer === "settings"} onClick={() => setDrawer(drawer === "settings" ? null : "settings")}>
+            設置
           </button>
         </header>
       )}
@@ -362,8 +405,23 @@ export function App() {
             </button>
           </div>
         )}
-        {p && drawer && <History key={p.root} revision={revision} save={save} restore={restore} fail={fail} />}
+        {p && drawer === "settings" && (
+          <Settings
+            key={p.root}
+            revision={revision}
+            asset={asset}
+            settle={settle}
+            startImport={() => void startImport()}
+            draft={store.current!.slides.length && !editor.current!.text().trim() ? writeDraft : null}
+            changed={bump}
+            notify={setNotice}
+          />
+        )}
+        {p && drawer === "history" && <History key={p.root} revision={revision} save={save} restore={restore} fail={fail} />}
       </main>
+      {p && importing && (
+        <Import key={p.root} {...importing} close={() => setImporting(null)} done={imported} />
+      )}
       {presenting && (
         <Present
           lang={lang}

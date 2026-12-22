@@ -31,24 +31,26 @@ fn sniff(b: &[u8]) -> Option<&'static str> {
     }
 }
 
-/// 回傳可直接寫進 Markdown 的相對路徑。
-pub fn import(root: &Path, bytes: &[u8]) -> Result<String> {
+/// 這份內容在 _assets 裡該叫什麼（不寫入）。八位哈希撞名但內容不同時加長，絕不覆蓋別的圖。
+pub fn name_for(root: &Path, bytes: &[u8]) -> Result<String> {
     let ext = sniff(bytes).ok_or("只支援 PNG、JPG、WebP、GIF、SVG 圖片")?;
     let sha = sha256(bytes);
-    let dir = root.join("_assets");
-    std::fs::create_dir_all(&dir).map_err(|e| format!("無法建立 _assets：{e}"))?;
-    // 八位哈希撞名但內容不同時加長，絕不覆蓋別的圖
-    for len in [8, 16, 64] {
-        let name = format!("img-{}.{ext}", &sha[..len]);
-        let path = dir.join(&name);
-        match std::fs::read(&path) {
-            Ok(old) if old != bytes => continue,
-            Ok(_) => {}
-            Err(_) => atomic_write(&path, bytes)?,
-        }
-        return Ok(format!("_assets/{name}"));
+    [8, 16, 64]
+        .into_iter()
+        .map(|len| format!("_assets/img-{}.{ext}", &sha[..len]))
+        .find(|p| std::fs::read(root.join(p)).map_or(true, |old| old == bytes))
+        .ok_or_else(|| "圖片命名衝突".into())
+}
+
+/// 回傳可直接寫進 Markdown 的相對路徑。
+pub fn import(root: &Path, bytes: &[u8]) -> Result<String> {
+    let relative = name_for(root, bytes)?;
+    let path = root.join(&relative);
+    if !path.exists() {
+        std::fs::create_dir_all(root.join("_assets")).map_err(|e| format!("無法建立 _assets：{e}"))?;
+        atomic_write(&path, bytes)?;
     }
-    Err("圖片命名衝突".into())
+    Ok(relative)
 }
 
 /// 只允許讀取專案資料夾內的圖片；`..` 與指向外部的符號連結都會被擋下。

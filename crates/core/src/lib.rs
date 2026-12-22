@@ -1,11 +1,14 @@
 //! CAN-INPUT 核心：不依賴 Tauri，所有檔案主權相關的邏輯都在這裡並可獨立測試。
 pub mod assets;
+pub mod audit;
 pub mod blocks;
 pub mod docx;
 pub mod drift;
 pub mod export;
 pub mod fsio;
 pub mod history;
+pub mod merge;
+pub mod office;
 pub mod project;
 pub mod watch;
 

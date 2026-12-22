@@ -80,7 +80,7 @@ fn tokens(s: &str) -> Vec<String> {
     out
 }
 
-fn token_ratio(a: &str, b: &str) -> f64 {
+pub(crate) fn token_ratio(a: &str, b: &str) -> f64 {
     let (a, b) = (tokens(a), tokens(b));
     TextDiff::from_slices(
         &a.iter().map(String::as_str).collect::<Vec<_>>(),

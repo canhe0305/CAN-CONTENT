@@ -8,6 +8,7 @@ function title(i: HistoryItem) {
   if (i.label) return i.label;
   if (i.trigger.startsWith("rollback_to:")) return "還原後的版本";
   if (i.trigger === "before_rollback") return "還原前自動保存";
+  if (i.trigger === "before_import") return "匯入前自動保存";
   if (i.trigger === "import_merge") return "匯入合併";
   return "快照";
 }

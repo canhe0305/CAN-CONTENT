@@ -1,5 +1,5 @@
 //! .can-history.jsonl：單一追加寫入的雙檔複合快照（Schema v2）。
-use crate::fsio::{err, read_opt, sha256};
+use crate::fsio::{atomic_write, err, read_opt, sha256};
 use crate::Result;
 use serde::{Deserialize, Serialize};
 use similar::{ChangeTag, TextDiff};
@@ -258,6 +258,33 @@ pub fn append(
         OpenOptions::new().create(true).append(true).open(&path).map_err(|e| err(&path, e))?;
     f.write_all(&line).and_then(|_| f.sync_all()).map_err(|e| err(&path, e))?;
     Ok(record)
+}
+
+/// 只留最新的 keep 筆，其中最舊的一筆改存全文作為新基線。回傳移除的筆數。
+pub fn compact(root: &Path, keep: usize) -> Result<usize> {
+    let past = replay(root)?;
+    let Some(cut) = past.len().checked_sub(keep.max(1)).filter(|c| *c > 0) else { return Ok(0) };
+    let (old, kept) = past.split_at(cut);
+    if kept.iter().any(|r| r.state.is_none()) {
+        return Err("較新的紀錄裡有校驗未通過的版本，為避免損失而未壓縮".into());
+    }
+    let mut out = Vec::new();
+    let mut prev: Option<&State> = None;
+    for r in kept {
+        let state = r.state.as_ref().unwrap();
+        let record = Record {
+            artifacts: Artifacts {
+                main_md: encode(prev.map(|s| &s.main), &state.main),
+                slides_json: encode(prev.map(|s| &s.slides), &state.slides),
+            },
+            ..r.record.clone()
+        };
+        serde_json::to_writer(&mut out, &record).map_err(|e| e.to_string())?;
+        out.push(b'\n');
+        prev = Some(state);
+    }
+    atomic_write(&root.join(FILE), &out)?;
+    Ok(old.len())
 }
 
 /// 讀取磁碟現況；slides.json 一律先轉為規範格式再入歷史。

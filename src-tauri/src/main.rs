@@ -3,6 +3,8 @@
 mod print;
 
 use base64::Engine;
+use can_input_core::audit::{self, Asset};
+use can_input_core::merge::{self, Draft, PdfItem, Plan, Target};
 use can_input_core::assets;
 use can_input_core::blocks::{self, Analysis};
 use can_input_core::docx;
@@ -14,7 +16,7 @@ use can_input_core::watch::{watch, Watch};
 use can_input_core::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tauri::http::{header, Response, StatusCode};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -130,6 +132,143 @@ fn rollback(current: State<Current>, id: String, main_only: bool) -> Result<Snap
     project.load()
 }
 
+/// 解析結果留在這裡，直到用戶確認或關閉匯入視窗
+#[derive(Default)]
+struct Importing(Mutex<Option<Draft>>);
+
+#[tauri::command(async)]
+fn import_scan(current: State<Current>) -> Result<Vec<PathBuf>> {
+    merge::scan(current.get()?.root())
+}
+
+/// 只供 PDF 解析使用；PDF.js 在介面端執行，需要原始位元組
+#[tauri::command(async)]
+fn read_pdf(path: PathBuf) -> Result<tauri::ipc::Response> {
+    if merge::kind_of(&path) != Some("pdf") {
+        return Err("不是 PDF 檔案".into());
+    }
+    std::fs::read(&path).map(tauri::ipc::Response::new).map_err(|e| format!("無法讀取：{e}"))
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum PdfPart {
+    Heading { level: usize, text: String },
+    Paragraph { text: String },
+    Item { text: String },
+    Image { base64: String },
+}
+
+#[derive(Deserialize)]
+struct Incoming {
+    path: PathBuf,
+    #[serde(default)]
+    items: Vec<PdfPart>,
+    #[serde(default)]
+    warnings: Vec<String>,
+    error: Option<String>,
+}
+
+#[derive(Serialize)]
+struct Parsed {
+    name: String,
+    kind: &'static str,
+    slides: usize,
+    warnings: Vec<String>,
+    error: Option<String>,
+}
+
+#[tauri::command(async)]
+fn import_parse(current: State<Current>, importing: State<Importing>, files: Vec<Incoming>) -> Result<Vec<Parsed>> {
+    let mut draft = Draft::new(current.get()?.root());
+    let kinds: Vec<_> = files.iter().map(|f| merge::kind_of(&f.path).unwrap_or("")).collect();
+    for (f, kind) in files.into_iter().zip(&kinds) {
+        if *kind != "pdf" {
+            draft.office(&f.path);
+            continue;
+        }
+        let items = f.items.into_iter().filter_map(|i| {
+            Some(match i {
+                PdfPart::Heading { level, text } => PdfItem::Heading { level, text },
+                PdfPart::Paragraph { text } => PdfItem::Paragraph { text },
+                PdfPart::Item { text } => PdfItem::Item { text },
+                PdfPart::Image { base64 } => {
+                    PdfItem::Image { bytes: base64::engine::general_purpose::STANDARD.decode(base64).ok()? }
+                }
+            })
+        });
+        draft.pdf(&f.path, items.collect(), f.warnings, f.error);
+    }
+    let out = draft
+        .sources
+        .iter()
+        .zip(kinds)
+        .map(|(s, kind)| Parsed {
+            name: s.name.clone(),
+            kind,
+            slides: s.slides.len(),
+            warnings: s.warnings.clone(),
+            error: s.error.clone(),
+        })
+        .collect();
+    *importing.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(draft);
+    Ok(out)
+}
+
+type Dropped = Vec<(usize, usize)>;
+
+#[tauri::command(async)]
+fn import_plan(current: State<Current>, importing: State<Importing>, targets: Vec<Target>, dropped: Dropped) -> Result<Plan> {
+    let guard = importing.0.lock().unwrap_or_else(|e| e.into_inner());
+    current.get()?.plan_import(guard.as_ref().ok_or("請重新選擇檔案")?, &targets, &dropped)
+}
+
+#[tauri::command(async)]
+fn import_apply(current: State<Current>, importing: State<Importing>, targets: Vec<Target>, dropped: Dropped) -> Result<Snapshot> {
+    let project = current.get()?;
+    let mut guard = importing.0.lock().unwrap_or_else(|e| e.into_inner());
+    project.apply_import(guard.as_ref().ok_or("請重新選擇檔案")?, &targets, &dropped)?;
+    *guard = None;
+    project.load()
+}
+
+#[tauri::command(async)]
+fn import_cancel(importing: State<Importing>) {
+    *importing.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+#[tauri::command(async)]
+fn audit_assets(current: State<Current>) -> Result<Vec<Asset>> {
+    audit::audit(current.get()?.root())
+}
+
+/// 移到系統垃圾桶而不是直接刪除，誤刪仍可救回
+fn trash(path: &Path) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_foundation::{NSFileManager, NSString, NSURL};
+        let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
+        NSFileManager::defaultManager()
+            .trashItemAtURL_resultingItemURL_error(&url, None)
+            .map_err(|e| format!("無法移到垃圾桶：{}", e.localizedDescription()))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+        Err("目前只有 macOS 支援移到垃圾桶，請在檔案管理員中手動刪除".into())
+    }
+}
+
+#[tauri::command(async)]
+fn discard_assets(current: State<Current>, paths: Vec<String>) -> Result<usize> {
+    audit::discard(current.get()?.root(), &paths, trash)
+}
+
+#[tauri::command(async)]
+fn compact_history(current: State<Current>, keep: usize) -> Result<usize> {
+    current.get()?.compact_history(keep)
+}
+
 #[tauri::command(async)]
 fn export_text(current: State<Current>, dest: String, text: String) -> Result<()> {
     write_outside(current.get()?.root(), Path::new(&dest), text.as_bytes())
@@ -230,6 +369,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(Current::default())
+        .manage(Importing::default())
         .register_asynchronous_uri_scheme_protocol("canasset", |ctx, request, responder| {
             let app = ctx.app_handle().clone();
             std::thread::spawn(move || responder.respond(serve_asset(&app, request.uri().path())));
@@ -246,7 +386,8 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             initial_path, open_project, save, analyze, diff, import_file, import_bytes, open_link, snapshot,
-            history, history_diff, rollback, export_text, export_bytes, export_pdf, export_docx, reveal
+            history, history_diff, rollback, import_scan, read_pdf, import_parse, import_plan, import_apply,
+            import_cancel, audit_assets, discard_assets, compact_history, export_text, export_bytes, export_pdf, export_docx, reveal
         ])
         .run(tauri::generate_context!())
         .expect("CAN-INPUT 啟動失敗");

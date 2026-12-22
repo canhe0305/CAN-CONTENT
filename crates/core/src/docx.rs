@@ -146,7 +146,7 @@ fn styles() -> String {
         let n = i + 1;
         let _ = write!(s, r#"<w:style w:type="paragraph" w:styleId="Heading{n}"><w:name w:val="heading {n}"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="280" w:after="120"/><w:outlineLvl w:val="{i}"/></w:pPr><w:rPr><w:b/><w:sz w:val="{size}"/><w:szCs w:val="{size}"/></w:rPr></w:style>"#);
     }
-    s + r#"<w:style w:type="paragraph" w:customStyle="1" w:styleId="Code"><w:name w:val="Code"/><w:basedOn w:val="Normal"/><w:qFormat/><w:pPr><w:shd w:val="clear" w:color="auto" w:fill="F3F1EC"/><w:spacing w:line="276" w:lineRule="auto"/></w:pPr><w:rPr><w:rFonts w:ascii="Consolas" w:hAnsi="Consolas"/><w:sz w:val="20"/></w:rPr></w:style></w:styles>"#
+    s + r#"<w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:basedOn w:val="Normal"/><w:qFormat/></w:style><w:style w:type="paragraph" w:customStyle="1" w:styleId="Code"><w:name w:val="Code"/><w:basedOn w:val="Normal"/><w:qFormat/><w:pPr><w:shd w:val="clear" w:color="auto" w:fill="F3F1EC"/><w:spacing w:line="276" w:lineRule="auto"/></w:pPr><w:rPr><w:rFonts w:ascii="Consolas" w:hAnsi="Consolas"/><w:sz w:val="20"/></w:rPr></w:style></w:styles>"#
 }
 
 fn numbering(lists: &[(bool, u64, usize)]) -> String {
@@ -197,7 +197,7 @@ impl Para<'_> {
     /// 元素順序由規範固定：pStyle, numPr, pBdr, ind, jc
     fn wrap(&self, runs: &str) -> String {
         let mut p = String::new();
-        if let Some(s) = self.style {
+        if let Some(s) = self.style.or(self.quote.then_some("Quote")) {
             let _ = write!(p, r#"<w:pStyle w:val="{s}"/>"#);
         }
         if let Some((id, level)) = self.marker {

@@ -1,6 +1,7 @@
 use crate::fsio::{atomic_write, read_opt, remove_opt, sha256, Staged};
 use crate::history::{self, DiffLine, State};
-use crate::Result;
+use crate::merge::{merge, Draft, Plan, Target};
+use crate::{assets, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
@@ -273,17 +274,8 @@ impl Project {
         Ok(HistoryDiff { main: d(&now.main, &target.main), slides: d(&now.slides, &target.slides) })
     }
 
-    pub fn rollback(&self, id: &str, main_only: bool) -> Result<()> {
-        let _guard = self.lock();
-        let past = history::replay(&self.root)?;
-        let mut target = Self::state_of(&past, id)?;
-        let now = history::current(&self.root)?;
-        if main_only {
-            target.slides = now.slides.clone();
-        }
-        // 尚未存成快照的內容先入歷史，回滾本身因此永遠可以反悔
-        self.append_if_changed(&past, &now, "", "before_rollback")?;
-
+    /// 兩份檔案一起換；第二份失敗時把第一份復原
+    fn write_both(&self, target: &State, main_only: bool) -> Result<()> {
         let old_main = read_opt(&self.path(Doc::Main))?;
         let main = stage(&self.path(Doc::Main), &target.main)?;
         let slides = if main_only { None } else { Some(stage(&self.path(Doc::Slides), &target.slides)?) };
@@ -295,11 +287,62 @@ impl Project {
                     None => remove_opt(&self.path(Doc::Main)),
                 };
                 return Err(match undo {
-                    Ok(()) => format!("回滾失敗，main.md 已復原：{e}"),
-                    Err(u) => format!("回滾失敗：{e}；main.md 也未能復原：{u}"),
+                    Ok(()) => format!("寫入失敗，main.md 已復原：{e}"),
+                    Err(u) => format!("寫入失敗：{e}；main.md 也未能復原：{u}"),
                 });
             }
         }
+        Ok(())
+    }
+
+    pub fn plan_import(&self, draft: &Draft, targets: &[Target], dropped: &[(usize, usize)]) -> Result<Plan> {
+        let _guard = self.lock();
+        let now = history::current(&self.root)?;
+        Ok(merge(draft, now.main.as_deref(), now.slides.as_deref(), targets, dropped)?.plan)
+    }
+
+    /// 匯入前後各留一筆快照，因此隨時可以整批反悔。原始檔案不動。
+    pub fn apply_import(&self, draft: &Draft, targets: &[Target], dropped: &[(usize, usize)]) -> Result<Plan> {
+        let _guard = self.lock();
+        let now = history::current(&self.root)?;
+        let m = merge(draft, now.main.as_deref(), now.slides.as_deref(), targets, dropped)?;
+        if m.main.is_none() && m.slides.is_none() {
+            return Ok(m.plan);
+        }
+        let past = history::replay(&self.root)?;
+        // 空專案也留一筆，否則沒有可以反悔的起點
+        if past.last().is_none_or(|r| r.state.as_ref() != Some(&now)) {
+            history::append(&self.root, &past, &now, "", "before_import")?;
+        }
+        for path in &m.images {
+            if assets::import(&self.root, &draft.media.files[path])? != *path {
+                return Err("_assets 在匯入期間被改動，請重新匯入".into());
+            }
+        }
+        let target = State { main: m.main.or(now.main), slides: m.slides.or(now.slides.clone()) };
+        self.write_both(&target, target.slides == now.slides)?;
+        let past = history::replay(&self.root)?;
+        history::append(&self.root, &past, &target, "", "import_merge")?;
+        Ok(m.plan)
+    }
+
+    pub fn compact_history(&self, keep: usize) -> Result<usize> {
+        let _guard = self.lock();
+        history::compact(&self.root, keep)
+    }
+
+    pub fn rollback(&self, id: &str, main_only: bool) -> Result<()> {
+        let _guard = self.lock();
+        let past = history::replay(&self.root)?;
+        let mut target = Self::state_of(&past, id)?;
+        let now = history::current(&self.root)?;
+        if main_only {
+            target.slides = now.slides.clone();
+        }
+        // 尚未存成快照的內容先入歷史，回滾本身因此永遠可以反悔
+        self.append_if_changed(&past, &now, "", "before_rollback")?;
+
+        self.write_both(&target, main_only)?;
         let past = history::replay(&self.root)?;
         history::append(&self.root, &past, &target, "", &format!("rollback_to:{id}"))?;
         Ok(())

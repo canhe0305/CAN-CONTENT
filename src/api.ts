@@ -1,4 +1,5 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import type { PdfResult } from "./pdf";
 
 export type DocKind = "main" | "slides";
 export type Content = { text: string | null; sha: string | null };
@@ -49,6 +50,22 @@ export type HistoryDiff = { main: DiffLine[]; slides: DiffLine[] };
 
 export type Png = { base64: string; width: number; height: number };
 
+export type Target = "main" | "slides" | "skip";
+export type Incoming = { path: string; error?: string } & Partial<PdfResult>;
+export type Parsed = { name: string; kind: "docx" | "pptx" | "pdf"; slides: number; warnings: string[]; error: string | null };
+export type Dropped = [number, number][];
+export type Piece = { file: string; text: string; id: [number, number] | null };
+export type ImportPlan = {
+  added: number;
+  duplicates: Piece[];
+  similar: { old: Piece; new: Piece }[];
+  slides: number;
+  same_slides: number;
+  linked: number;
+  images: number;
+};
+export type AssetInfo = { path: string; bytes: number; usage: "active" | "history" | "orphan" };
+
 export const api = {
   initialPath: () => invoke<string | null>("initial_path"),
   open: (path: string) => invoke<Snapshot>("open_project", { path }),
@@ -66,6 +83,15 @@ export const api = {
   exportDocx: (dest: string, text: string, images: Record<string, Png>) =>
     invoke<void>("export_docx", { dest, text, images }),
   reveal: (path: string) => invoke<void>("reveal", { path }),
+  importScan: () => invoke<string[]>("import_scan"),
+  readPdf: (path: string) => invoke<ArrayBuffer>("read_pdf", { path }),
+  importParse: (files: Incoming[]) => invoke<Parsed[]>("import_parse", { files }),
+  importPlan: (targets: Target[], dropped: Dropped) => invoke<ImportPlan>("import_plan", { targets, dropped }),
+  importApply: (targets: Target[], dropped: Dropped) => invoke<Snapshot>("import_apply", { targets, dropped }),
+  importCancel: () => invoke<void>("import_cancel"),
+  auditAssets: () => invoke<AssetInfo[]>("audit_assets"),
+  discardAssets: (paths: string[]) => invoke<number>("discard_assets", { paths }),
+  compactHistory: (keep: number) => invoke<number>("compact_history", { keep }),
   snapshot: (label: string) => invoke<boolean>("snapshot", { label }),
   history: () => invoke<HistoryItem[]>("history"),
   historyDiff: (id: string) => invoke<HistoryDiff>("history_diff", { id }),
