@@ -393,7 +393,7 @@ export function App() {
         <div className="editor" ref={host} hidden={!p || !!version || view !== "doc"} />
         {p && version && (
           <Version
-            key={version.id}
+            key={`version:${version.id}`}
             item={version}
             text={() => editor.current!.text()}
             {...{ revision, asset, restore, fail }}
@@ -403,7 +403,7 @@ export function App() {
         )}
         {p && !version && view === "slides" && (
           <Slides
-            key={p.root}
+            key={`slides:${p.root}`}
             store={store.current!}
             analysis={analysis}
             asset={asset}
@@ -428,7 +428,7 @@ export function App() {
         )}
         {p && drawer === "settings" && (
           <Settings
-            key={p.root}
+            key={`settings:${p.root}`}
             revision={revision}
             asset={asset}
             settle={settle}
@@ -438,7 +438,7 @@ export function App() {
             notify={setNotice}
           />
         )}
-        {p && drawer === "history" && <History key={p.root} revision={revision} save={save} open={version?.id ?? null} select={setVersion} fail={fail} />}
+        {p && drawer === "history" && <History key={`history:${p.root}`} revision={revision} save={save} open={version?.id ?? null} select={setVersion} fail={fail} />}
       </main>
       {p && importing && (
         <Import key={p.root} {...importing} main={editor.current!.text()} asset={asset} close={() => setImporting(null)} done={imported} />
