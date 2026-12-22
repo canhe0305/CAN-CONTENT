@@ -1,8 +1,7 @@
 use crate::fsio::{atomic_write, read_opt, remove_opt, sha256, Staged};
 use crate::history::{self, DiffLine, State};
 use crate::Result;
-use serde::Serialize;
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
@@ -14,19 +13,42 @@ struct Known {
     slides: Option<String>,
 }
 
+impl Known {
+    fn of(&mut self, doc: Doc) -> &mut Option<String> {
+        match doc {
+            Doc::Main => &mut self.main,
+            Doc::Slides => &mut self.slides,
+        }
+    }
+}
+
 pub struct Project {
     root: PathBuf,
     /// 同時充當磁碟鎖：寫入與監聽讀取互斥，監聽不會讀到「已登記、未落盤」的中間態。
     known: Mutex<Known>,
 }
 
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum Doc {
+    Main,
+    Slides,
+}
+
+/// 介面看到的一份檔案：main.md 統一為 LF，slides.json 統一為規範格式。
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Content {
+    pub text: Option<String>,
+    /// 磁碟原始位元組的哈希
+    pub sha: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Snapshot {
     pub root: String,
     pub name: String,
-    pub main: Option<String>,
-    pub main_sha: Option<String>,
-    pub slides: Option<Value>,
+    pub main: Content,
+    pub slides: Content,
     pub slides_error: Option<String>,
 }
 
@@ -41,9 +63,9 @@ pub enum SaveResult {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum External {
-    Main { text: Option<String>, sha: Option<String> },
+    Main(Content),
     MainUnreadable { error: String },
-    Slides { value: Option<Value> },
+    Slides(Content),
     /// 可能是外部工具寫到一半；保留記憶體中的有效版本並稍後重試
     SlidesInvalid { error: String },
     Assets { names: Vec<String> },
@@ -66,8 +88,26 @@ pub struct HistoryDiff {
     pub slides: Vec<DiffLine>,
 }
 
-fn lf(text: &str) -> String {
-    text.replace("\r\n", "\n")
+fn sha_of(text: &str) -> String {
+    sha256(text.as_bytes())
+}
+
+/// 磁碟原文轉為介面使用的形式
+fn view(doc: Doc, raw: &str) -> Result<String> {
+    match doc {
+        Doc::Main => Ok(raw.replace("\r\n", "\n")),
+        Doc::Slides => {
+            let v: serde_json::Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+            if v["schema_version"] != 1 || !v["slides"].is_array() {
+                return Err("不是 schema_version 1 的投影清單".into());
+            }
+            Ok(history::canonical_json(&v))
+        }
+    }
+}
+
+fn content(doc: Doc, raw: Option<&str>) -> Result<Content> {
+    Ok(Content { text: raw.map(|t| view(doc, t)).transpose()?, sha: raw.map(sha_of) })
 }
 
 impl Project {
@@ -83,11 +123,11 @@ impl Project {
     pub fn root(&self) -> &Path {
         &self.root
     }
-    fn main_path(&self) -> PathBuf {
-        self.root.join("main.md")
-    }
-    fn slides_path(&self) -> PathBuf {
-        self.root.join("slides.json")
+    fn path(&self, doc: Doc) -> PathBuf {
+        self.root.join(match doc {
+            Doc::Main => "main.md",
+            Doc::Slides => "slides.json",
+        })
     }
     fn lock(&self) -> MutexGuard<'_, Known> {
         self.known.lock().unwrap_or_else(|e| e.into_inner())
@@ -95,91 +135,78 @@ impl Project {
 
     pub fn load(&self) -> Result<Snapshot> {
         let mut known = self.lock();
-        let main = read_opt(&self.main_path())?;
-        let raw = read_opt(&self.slides_path())?;
-        known.main = main.as_ref().map(|t| sha256(t.as_bytes()));
-        let (mut slides, mut slides_error) = (None, None);
-        if let Some(t) = &raw {
-            match serde_json::from_str(t) {
-                Ok(v) => slides = Some(v),
-                Err(e) => slides_error = Some(e.to_string()),
-            }
-        }
-        known.slides = raw.map(|t| sha256(t.as_bytes()));
+        let main = content(Doc::Main, read_opt(&self.path(Doc::Main))?.as_deref())?;
+        let raw = read_opt(&self.path(Doc::Slides))?;
+        let sha = raw.as_deref().map(sha_of);
+        let (slides, slides_error) = match content(Doc::Slides, raw.as_deref()) {
+            Ok(c) => (c, None),
+            Err(e) => (Content { text: None, sha: sha.clone() }, Some(e)),
+        };
+        // 壞掉的 slides.json 不登記為已知，修好後（即使哈希相同）監聽仍會通知
+        known.slides = if slides_error.is_some() { None } else { sha };
+        known.main = main.sha.clone();
         Ok(Snapshot {
             root: self.root.to_string_lossy().into(),
             name: self.root.file_name().unwrap_or_default().to_string_lossy().into(),
-            main: main.as_deref().map(lf),
-            main_sha: known.main.clone(),
+            main,
             slides,
             slides_error,
         })
     }
 
-    /// base 是編輯器內容所依據的磁碟哈希；磁碟已變則拒絕覆寫。
-    pub fn save_main(&self, text: &str, base: Option<&str>) -> Result<SaveResult> {
+    /// base 是介面內容所依據的磁碟哈希；磁碟已變則拒絕覆寫。
+    pub fn save(&self, doc: Doc, text: &str, base: Option<&str>) -> Result<SaveResult> {
         let mut known = self.lock();
-        let disk = read_opt(&self.main_path())?;
-        let mut out = lf(text);
-        if let Some(d) = &disk {
-            let sha = sha256(d.as_bytes());
-            if lf(d) == out {
-                known.main = Some(sha.clone());
-                return Ok(SaveResult::Saved { sha });
+        let path = self.path(doc);
+        let mut out = view(doc, text)?;
+        if let Some(raw) = read_opt(&path)? {
+            let sha = sha_of(&raw);
+            let disk = view(doc, &raw)
+                .map_err(|e| format!("磁碟上的檔案目前無法解析，為避免覆蓋而未寫入（{e}）"))?;
+            let same = disk == out;
+            if same || base != Some(sha.as_str()) {
+                *known.of(doc) = Some(sha.clone());
+                return Ok(if same {
+                    SaveResult::Saved { sha }
+                } else {
+                    SaveResult::Conflict { text: disk, sha }
+                });
             }
-            if base != Some(sha.as_str()) {
-                known.main = Some(sha.clone());
-                return Ok(SaveResult::Conflict { text: lf(d), sha });
-            }
-            if d.contains("\r\n") {
+            if doc == Doc::Main && raw.contains("\r\n") {
                 out = out.replace('\n', "\r\n"); // 尊重檔案原有行尾
             }
         }
-        let sha = sha256(out.as_bytes());
-        atomic_write(&self.main_path(), out.as_bytes())?;
-        known.main = Some(sha.clone());
+        let sha = sha_of(&out);
+        atomic_write(&path, out.as_bytes())?;
+        *known.of(doc) = Some(sha.clone());
         Ok(SaveResult::Saved { sha })
     }
 
-    /// 重新讀取 main.md，僅在與已知版本不同時回傳。
-    pub fn poll_main(&self) -> Option<External> {
+    /// 重新讀取磁碟，僅在與已知版本不同時回傳。
+    pub fn poll(&self, doc: Doc) -> Option<External> {
         let mut known = self.lock();
-        match read_opt(&self.main_path()) {
-            Err(error) => Some(External::MainUnreadable { error }),
-            Ok(text) => {
-                let sha = text.as_ref().map(|t| sha256(t.as_bytes()));
-                if sha == known.main {
-                    return None;
-                }
-                known.main = sha.clone();
-                Some(External::Main { text: text.as_deref().map(lf), sha })
+        let raw = read_opt(&self.path(doc));
+        if let Ok(t) = &raw {
+            if t.as_deref().map(sha_of) == *known.of(doc) {
+                return None;
             }
+        }
+        match (doc, raw.and_then(|t| content(doc, t.as_deref()))) {
+            (_, Ok(c)) => {
+                *known.of(doc) = c.sha.clone();
+                Some(match doc {
+                    Doc::Main => External::Main(c),
+                    Doc::Slides => External::Slides(c),
+                })
+            }
+            (Doc::Main, Err(error)) => Some(External::MainUnreadable { error }),
+            (Doc::Slides, Err(error)) => Some(External::SlidesInvalid { error }),
         }
     }
 
-    pub fn poll_slides(&self) -> Option<External> {
-        let mut known = self.lock();
-        let text = match read_opt(&self.slides_path()) {
-            Ok(t) => t,
-            Err(error) => return Some(External::SlidesInvalid { error }),
-        };
-        let sha = text.as_ref().map(|t| sha256(t.as_bytes()));
-        if sha == known.slides {
-            return None;
-        }
-        match text.map(|t| serde_json::from_str(&t)).transpose() {
-            Ok(value) => {
-                known.slides = sha;
-                Some(External::Slides { value })
-            }
-            Err(e) => Some(External::SlidesInvalid { error: e.to_string() }),
-        }
-    }
-
-    pub fn read_slides(&self) -> Result<Option<Value>> {
+    pub fn read_slides(&self) -> Result<Content> {
         let _guard = self.lock();
-        let text = read_opt(&self.slides_path())?;
-        text.map(|t| serde_json::from_str(&t)).transpose().map_err(|e| e.to_string())
+        content(Doc::Slides, read_opt(&self.path(Doc::Slides))?.as_deref())
     }
 
     /// 內容與上一筆快照相同時不寫入，回傳 false。
@@ -257,15 +284,15 @@ impl Project {
         // 尚未存成快照的內容先入歷史，回滾本身因此永遠可以反悔
         self.append_if_changed(&past, &now, "", "before_rollback")?;
 
-        let old_main = read_opt(&self.main_path())?;
-        let main = stage(&self.main_path(), &target.main)?;
-        let slides = if main_only { None } else { Some(stage(&self.slides_path(), &target.slides)?) };
-        commit(&self.main_path(), main)?;
+        let old_main = read_opt(&self.path(Doc::Main))?;
+        let main = stage(&self.path(Doc::Main), &target.main)?;
+        let slides = if main_only { None } else { Some(stage(&self.path(Doc::Slides), &target.slides)?) };
+        commit(&self.path(Doc::Main), main)?;
         if let Some(s) = slides {
-            if let Err(e) = commit(&self.slides_path(), s) {
+            if let Err(e) = commit(&self.path(Doc::Slides), s) {
                 let undo = match &old_main {
-                    Some(t) => atomic_write(&self.main_path(), t.as_bytes()),
-                    None => remove_opt(&self.main_path()),
+                    Some(t) => atomic_write(&self.path(Doc::Main), t.as_bytes()),
+                    None => remove_opt(&self.path(Doc::Main)),
                 };
                 return Err(match undo {
                     Ok(()) => format!("回滾失敗，main.md 已復原：{e}"),

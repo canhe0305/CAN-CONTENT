@@ -1,6 +1,6 @@
 use can_input_core::fsio::sha256;
 use can_input_core::history::{apply_patch, make_patch, FILE};
-use can_input_core::project::{External, Project, SaveResult};
+use can_input_core::project::{Content, Doc, External, Project, SaveResult};
 use can_input_core::watch::watch;
 use std::fs;
 use std::path::Path;
@@ -108,11 +108,11 @@ fn save_refuses_to_clobber_external_edit_and_keeps_crlf() {
     let p = Project::open(d).unwrap();
     fs::write(d.join("main.md"), "a\r\nb\r\n").unwrap();
     let s = p.load().unwrap();
-    assert_eq!(s.main.as_deref(), Some("a\nb\n"));
-    let SaveResult::Saved { sha } = p.save_main("a\nc\n", s.main_sha.as_deref()).unwrap() else { panic!() };
+    assert_eq!(s.main.text.as_deref(), Some("a\nb\n"));
+    let SaveResult::Saved { sha } = p.save(Doc::Main, "a\nc\n", s.main.sha.as_deref()).unwrap() else { panic!() };
     assert_eq!(read(d, "main.md"), "a\r\nc\r\n");
     fs::write(d.join("main.md"), "external\n").unwrap();
-    let r = p.save_main("mine\n", Some(&sha)).unwrap();
+    let r = p.save(Doc::Main, "mine\n", Some(&sha)).unwrap();
     assert_eq!(r, SaveResult::Conflict { text: "external\n".into(), sha: sha256(b"external\n") });
     assert_eq!(read(d, "main.md"), "external\n");
 }
@@ -134,9 +134,9 @@ fn atomic_external_save_arrives_within_500ms_and_self_writes_never_echo() {
     fs::write(d.join("main.md"), "start").unwrap();
     let (p, rx, _w) = watching(d);
 
-    let mut base = p.load().unwrap().main_sha;
+    let mut base = p.load().unwrap().main.sha;
     for i in 0..15 {
-        let SaveResult::Saved { sha } = p.save_main(&format!("self {i}"), base.as_deref()).unwrap() else { panic!() };
+        let SaveResult::Saved { sha } = p.save(Doc::Main, &format!("self {i}"), base.as_deref()).unwrap() else { panic!() };
         base = Some(sha);
         std::thread::sleep(Duration::from_millis(60));
     }
@@ -148,28 +148,63 @@ fn atomic_external_save_arrives_within_500ms_and_self_writes_never_echo() {
     let ev = rx.recv_timeout(Duration::from_secs(3)).unwrap();
     println!("external latency {:?}", t.elapsed());
     assert!(t.elapsed() < Duration::from_millis(500), "{:?}", t.elapsed());
-    assert!(matches!(ev, External::Main { text: Some(t), .. } if t == "external"));
+    assert!(matches!(ev, External::Main(Content { text: Some(t), .. }) if t == "external"));
 
     // 外部改回我們剛寫過的內容，也必須看得到（2 秒 TTL 登記表會漏掉這種情況）
     fs::write(d.join("main.md"), "self 14").unwrap();
     let ev = rx.recv_timeout(Duration::from_secs(3)).unwrap();
-    assert!(matches!(ev, External::Main { text: Some(t), .. } if t == "self 14"));
+    assert!(matches!(ev, External::Main(Content { text: Some(t), .. }) if t == "self 14"));
 }
+
+const DECK: &str = "{\"slides\":[],\"schema_version\":1}";
+const DECK_CANONICAL: &str = "{\n  \"schema_version\": 1,\n  \"slides\": []\n}\n";
 
 #[test]
 fn half_written_slides_recover() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
-    fs::write(d.join("slides.json"), "{\"v\":1}").unwrap();
-    let (_p, rx, _w) = watching(d);
-    fs::write(d.join("slides.json"), "{\"v\":").unwrap();
+    fs::write(d.join("slides.json"), DECK).unwrap();
+    let (p, rx, _w) = watching(d);
+    fs::write(d.join("slides.json"), "{\"slides\":").unwrap();
     assert!(matches!(rx.recv_timeout(Duration::from_secs(3)).unwrap(), External::SlidesInvalid { .. }));
-    assert_eq!(read(d, "slides.json"), "{\"v\":", "絕不覆寫磁碟");
-    fs::write(d.join("slides.json"), "{\"v\":1}").unwrap();
+    assert!(p.save(Doc::Slides, DECK, Some(&sha256(DECK.as_bytes()))).is_err());
+    assert_eq!(read(d, "slides.json"), "{\"slides\":", "絕不覆寫壞掉的檔案");
+    fs::write(d.join("slides.json"), DECK).unwrap();
     assert_eq!(
         rx.recv_timeout(Duration::from_secs(3)).unwrap(),
-        External::Slides { value: Some(serde_json::json!({"v":1})) }
+        External::Slides(Content { text: Some(DECK_CANONICAL.into()), sha: Some(sha256(DECK.as_bytes())) })
     );
+}
+
+#[test]
+fn slides_save_is_canonical_and_never_touches_main() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    fs::write(d.join("main.md"), "x  \r\n").unwrap();
+    let p = Project::open(d).unwrap();
+    assert!(matches!(p.save(Doc::Slides, DECK, None).unwrap(), SaveResult::Saved { .. }));
+    assert_eq!(read(d, "slides.json"), DECK_CANONICAL);
+    assert_eq!(read(d, "main.md"), "x  \r\n");
+    assert!(p.save(Doc::Slides, "{}", None).is_err());
+}
+
+#[test]
+fn assets_dedupe_and_stay_inside_project() {
+    use can_input_core::assets::{import, locate};
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    let d = root.join("p");
+    fs::create_dir(&d).unwrap();
+    let png = b"\x89PNG\r\n\x1a\nabc";
+    let a = import(&d, png).unwrap();
+    assert_eq!(a, import(&d, png).unwrap());
+    assert_eq!(files(&d.join("_assets")).len(), 1);
+    assert!(import(&d, b"MZ").is_err());
+    assert!(locate(&d, &a).is_some());
+    fs::write(root.join("secret.png"), png).unwrap();
+    assert!(locate(&d, "../secret.png").is_none());
+    std::os::unix::fs::symlink(root.join("secret.png"), d.join("_assets/l.png")).unwrap();
+    assert!(locate(&d, "_assets/l.png").is_none());
 }
 
 #[test]

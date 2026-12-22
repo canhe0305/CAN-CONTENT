@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { api, type DiffLine, type HistoryDiff, type HistoryItem } from "./api";
+import { api, type HistoryDiff, type HistoryItem } from "./api";
+import { Diff } from "./Diff";
 
 const time = new Intl.DateTimeFormat("zh-Hant", { dateStyle: "medium", timeStyle: "short" });
 
@@ -9,22 +10,6 @@ function title(i: HistoryItem) {
   if (i.trigger === "before_rollback") return "還原前自動保存";
   if (i.trigger === "import_merge") return "匯入合併";
   return "快照";
-}
-
-function Diff({ name, lines }: { name: string; lines: DiffLine[] }) {
-  if (!lines.length) return null;
-  return (
-    <figure className="diff">
-      <figcaption>{name}</figcaption>
-      <pre>
-        {lines.map((l, i) => (
-          <div key={i} className={{ "+": "add", "-": "del", "@": "sep", " ": "" }[l.tag]}>
-            {l.tag === "@" ? "⋯" : `${l.tag} ${l.text}`}
-          </div>
-        ))}
-      </pre>
-    </figure>
-  );
 }
 
 type Props = {

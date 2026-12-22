@@ -18,7 +18,7 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; }
-button, input { font: inherit; color: inherit; }
+button, input, select, textarea { font: inherit; color: inherit; }
 button {
   border: 1px solid transparent;
   border-radius: 6px;
@@ -30,6 +30,7 @@ button:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 7%, tra
 button[aria-pressed="true"] { background: color-mix(in srgb, var(--text) 11%, transparent); }
 button:disabled { color: var(--faint); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.outlined { border-color: color-mix(in srgb, var(--text) 25%, transparent); }
 .primary { background: var(--text); color: var(--bg); }
 .primary:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 85%, var(--bg)); }
 
@@ -49,6 +50,7 @@ header {
   padding: 6px 12px 6px 22px; background: var(--panel); border-bottom: 1px solid var(--line);
 }
 .bar.warn { background: var(--warn); }
+.bar.danger { background: var(--del); }
 .bar span { flex: 1; }
 .bar button { border-color: color-mix(in srgb, var(--text) 25%, transparent); }
 
@@ -90,3 +92,71 @@ main { flex: 1; min-height: 0; display: flex; }
 .diff .add { background: var(--add); }
 .diff .del { background: var(--del); }
 .diff .sep { color: var(--faint); }
+
+/* 即時預覽 */
+.cm-editor .cm-bullet { color: var(--muted); }
+.cm-editor .cm-link { text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
+.cm-editor .cm-code { background: color-mix(in srgb, var(--text) 8%, transparent); border-radius: 4px; padding: 1px 4px; }
+.cm-editor .cm-rule { display: inline-block; width: 100%; border-top: 1px solid var(--line); vertical-align: middle; }
+.cm-editor .cm-image img { max-width: 100%; max-height: 420px; border-radius: 6px; vertical-align: top; }
+.cm-editor .no-image { color: var(--muted); border: 1px dashed var(--line); border-radius: 6px; padding: 4px 10px; }
+.cm-editor .cm-line.cm-quote { border-left: 3px solid var(--line); padding-left: 16px; }
+.cm-editor .cm-line.cm-codeblock { background: var(--panel); padding-inline: 16px; }
+.cm-editor .cm-line.cm-codeblock.first { border-radius: 8px 8px 0 0; }
+.cm-editor .cm-line.cm-codeblock.last { border-radius: 0 0 8px 8px; }
+.cm-table { padding: 8px 6px; overflow-x: auto; }
+:is(.cm-table, .prose) table { border-collapse: collapse; }
+:is(.cm-table, .prose) :is(th, td) { padding: 6px 14px 6px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+:is(.cm-table, .prose) th { font-weight: 650; }
+
+.tabs { display: flex; gap: 2px; }
+
+/* 投影片工作區 */
+.slides { flex: 1; min-width: 0; display: flex; }
+.rail { width: 232px; flex: none; overflow-y: auto; padding: 10px; border-right: 1px solid var(--line); background: var(--panel); }
+.rail ol, .rail ul { list-style: none; margin: 10px 0; padding: 0; }
+.thumb { display: flex; gap: 8px; padding: 6px; width: 100%; text-align: left; }
+.thumb[aria-current="true"] { background: color-mix(in srgb, var(--text) 13%, transparent); }
+.number { width: 14px; color: var(--muted); font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; }
+.badge { display: inline-block; margin: 0 0 4px 28px; padding: 0 8px; border-radius: 4px; font-size: 12px; background: var(--warn); }
+.badge.missing { background: var(--del); }
+.add { width: 100%; border: 1px dashed color-mix(in srgb, var(--text) 25%, transparent); }
+.stage { position: relative; overflow: hidden; flex: none; outline: 1px solid var(--line); }
+.stage.overflowing { outline: 2px solid var(--accent); }
+
+.picker li { padding: 8px 4px; border-bottom: 1px solid var(--line); }
+.picker li[data-type="heading"] span { font-weight: 650; }
+.picker small { color: var(--muted); display: block; }
+.picker span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.picker button { padding: 2px 8px; margin: 4px 4px 0 0; border-color: color-mix(in srgb, var(--text) 25%, transparent); }
+
+.workspace { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 16px; }
+.choice { display: flex; align-items: center; gap: 6px; color: var(--muted); white-space: nowrap; }
+.choice select, .fields :is(input, textarea) {
+  color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px;
+}
+.position { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+.drift-diff { max-height: 30%; overflow: auto; flex: none; }
+.canvas { flex: 1; min-height: 120px; margin: 8px 16px; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.canvas .stage { outline-offset: -1px; }
+.fields { flex: none; max-height: 42%; overflow-y: auto; padding: 8px 16px 14px; display: grid; gap: 8px; }
+.fields > label { display: grid; grid-template-columns: 44px 1fr; align-items: start; color: var(--muted); line-height: 30px; }
+.fields textarea { resize: vertical; line-height: 1.5; min-width: 0; }
+.fields > label input { min-width: 0; line-height: 1.5; }
+.slice, .media { color: var(--muted); padding-left: 44px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.media { padding-left: 0; }
+.slice input { width: 4em; text-align: center; }
+.chip { display: inline-flex; align-items: center; gap: 4px; }
+.chip img { width: 56px; height: 36px; object-fit: contain; background: #fff; border-radius: 4px; }
+
+.present { position: fixed; inset: 0; z-index: 10; background: #000; display: flex; align-items: center; justify-content: center; }
+.present .stage, .present .stage.overflowing { outline: none; }
+.peek {
+  position: fixed; inset: 0 0 0 auto; z-index: 20; width: min(560px, 90vw); overflow-y: auto; padding: 20px 28px;
+  background: var(--bg); border-left: 1px solid var(--line); box-shadow: 0 0 40px rgb(0 0 0 / 0.25);
+}
+.prose { font-size: 16px; line-height: 1.75; }
+.prose img { max-width: 100%; }
+.prose a { color: var(--accent); }
+.prose pre { background: var(--panel); padding: 12px 16px; border-radius: 8px; white-space: pre-wrap; }

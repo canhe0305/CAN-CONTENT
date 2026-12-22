@@ -1,51 +1,80 @@
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as pickFolder } from "@tauri-apps/plugin-dialog";
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
-import { api, type External, type Stats } from "./api";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { api, assetUrl, type Analysis, type Block, type External, type Snapshot } from "./api";
+import { DeckStore } from "./deck";
 import { Editor } from "./editor";
 import { History } from "./History";
+import { Present } from "./Present";
+import { renderMarkdown } from "./render";
 import { Session } from "./session";
+import { Slides } from "./Slides";
 
 const LAST = "last-project";
 const STATE_TEXT = { saved: "已儲存", dirty: "儲存中", conflict: "未儲存", error: "儲存失敗" };
+const FILE = { main: "main.md", slides: "slides.json" };
+const NOTHING: Analysis = { blocks: [], stats: { words: 0, minutes: 0 }, links: [] };
+const tick = (n: number) => n + 1;
+
+type Project = { root: string; name: string; main: Session; slides: Session };
+type View = "doc" | "slides";
 
 export function App() {
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<Editor>(null);
-  const session = useRef<Session>(null);
-  const [, redraw] = useReducer((n: number) => n + 1, 0);
-  const [name, setName] = useState("");
-  const [stats, setStats] = useState<Stats>({ words: 0, minutes: 0 });
+  const project = useRef<Project>(null);
+  const [, redraw] = useReducer(tick, 0);
+  const [analysis, setAnalysis] = useState(NOTHING);
   const [notice, setNotice] = useState("");
   const [slidesError, setSlidesError] = useState(false);
   const [drawer, setDrawer] = useState(false);
-  const [revision, bump] = useReducer((n: number) => n + 1, 0);
+  const [revision, bump] = useReducer(tick, 0);
+  const [assetRevision, bumpAssets] = useReducer((_: number) => Date.now(), 0);
   const [ready, setReady] = useState(false);
+  const [view, setView] = useState<View>("doc");
+  const [current, setCurrent] = useState<string | null>(null);
+  const [presenting, setPresenting] = useState(false);
+  const [peek, setPeek] = useState<Block[] | null>(null);
 
   const fail = useCallback((e: unknown) => setNotice(String(e)), []);
+  const asset = useCallback((href: string) => assetUrl(href, assetRevision), [assetRevision]);
 
-  const statsTimer = useRef(0);
-  const refreshStats = useCallback(() => {
-    clearTimeout(statsTimer.current);
-    statsTimer.current = window.setTimeout(() => {
-      const text = editor.current!.text();
-      api.analyze(text).then((a) => setStats(a.stats), fail);
-    }, 150);
+  const analyzeTimer = useRef(0);
+  const analyzeSeq = useRef(0);
+  const reanalyze = useCallback(() => {
+    clearTimeout(analyzeTimer.current);
+    analyzeTimer.current = window.setTimeout(() => {
+      const seq = ++analyzeSeq.current;
+      const cards = store.current!.slides.map(({ id, title, source, snapshot }) => ({ id, title, source, snapshot }));
+      api.analyze(editor.current!.text(), cards).then((a) => seq === analyzeSeq.current && setAnalysis(a), fail);
+    }, 120);
   }, [fail]);
+
+  const store = useRef<DeckStore>(null);
+  store.current ??= new DeckStore(
+    () => project.current?.name ?? "",
+    () => project.current?.slides.edited(),
+  );
 
   const changed = useCallback(() => {
     redraw();
-    refreshStats();
-    if (session.current?.state === "saved") bump();
-  }, [refreshStats]);
+    reanalyze();
+    const p = project.current;
+    if (p?.main.state === "saved" && p.slides.state === "saved") bump();
+  }, [reanalyze]);
 
   /** 任何會離開或改寫目前內容的操作，都必須先通過這裡 */
   const settle = useCallback(async () => {
-    const s = session.current;
-    if (!s || (await s.flush())) return true;
-    setNotice(s.state === "conflict" ? "請先處理 main.md 的外部修改" : `main.md 儲存失敗：${s.error}`);
-    return false;
+    const p = project.current;
+    for (const s of p ? [p.main, p.slides] : []) {
+      if (await s.flush()) continue;
+      setNotice(
+        s.state === "conflict" ? `請先處理 ${FILE[s.doc]} 的外部修改` : `${FILE[s.doc]} 儲存失敗：${s.error}`,
+      );
+      return false;
+    }
+    return true;
   }, []);
 
   const openPath = useCallback(
@@ -53,12 +82,24 @@ export function App() {
       if (!(await settle())) return;
       try {
         const snap = await api.open(path);
-        session.current?.dispose();
-        session.current = new Session(snap.root, snap, editor.current!, changed);
+        project.current?.main.dispose();
+        project.current?.slides.dispose();
+        editor.current!.reset(snap.main.text ?? "");
+        store.current!.replace(snap.slides.text ?? "");
+        project.current = {
+          root: snap.root,
+          name: snap.name,
+          main: new Session(snap.root, "main", snap.main, editor.current!, changed),
+          slides: new Session(snap.root, "slides", snap.slides, store.current!, changed),
+        };
         localStorage.setItem(LAST, snap.root);
-        setName(snap.name);
         setSlidesError(snap.slides_error !== null);
         setNotice("");
+        setCurrent(null);
+        setPeek(null);
+        // 只有投影片、沒有正文的專案直接進投影片
+        setView(snap.main.text === null && snap.slides.text !== null ? "slides" : "doc");
+        bumpAssets();
         changed();
       } catch (e) {
         fail(e);
@@ -67,31 +108,88 @@ export function App() {
     [changed, fail, settle],
   );
 
-  const choose = useCallback(async () => {
-    const path = await pickFolder({ directory: true, title: "選擇專案資料夾" });
-    if (path) await openPath(path);
-  }, [openPath]);
+  const choose = useCallback(
+    async (quick = false) => {
+      const path = await pickFolder({ directory: true, title: "選擇專案資料夾" });
+      if (!path) return;
+      await openPath(path);
+      if (!quick || !project.current) return;
+      if (!store.current!.slides.length)
+        setCurrent(store.current!.insert([{ layout: "cover", valign: "middle", title: project.current.name }]));
+      setView("slides");
+    },
+    [openPath],
+  );
+
+  const reveal = useCallback((line: number) => {
+    setView("doc");
+    requestAnimationFrame(() => editor.current!.goToLine(line));
+  }, []);
+
+  /** 全應用唯一的連結規則：#slug 先找投影頁，找不到再看正文；其餘交給系統瀏覽器 */
+  const follow = (href: string) => {
+    if (!href.startsWith("#")) return void api.openLink(href).catch(fail);
+    let slug = href.slice(1);
+    try {
+      slug = decodeURIComponent(slug);
+    } catch {
+      /* 保留原樣 */
+    }
+    const at = analysis.blocks.findIndex((b) => b.heading?.slug === slug);
+    if (view === "doc") {
+      if (at >= 0) reveal(analysis.blocks[at].start_line);
+      else setNotice(`找不到 #${slug}`);
+      return;
+    }
+    const page = analysis.links.find((l) => (at >= 0 && l.block === at) || (l.slug !== "" && l.slug === slug));
+    if (page) return setCurrent(page.id);
+    if (at < 0) return setNotice(`找不到 #${slug}`);
+    const level = analysis.blocks[at].heading!.level;
+    const end = analysis.blocks.findIndex((b, i) => i > at && b.heading && b.heading.level <= level);
+    setPeek(analysis.blocks.slice(at, end < 0 ? undefined : end));
+  };
+  const followRef = useRef(follow);
+  followRef.current = follow;
+  const assetRef = useRef(asset);
+  assetRef.current = asset;
+  useEffect(() => editor.current?.refresh(), [assetRevision]);
 
   useEffect(() => {
-    editor.current = new Editor(host.current!, () => session.current?.edited());
+    editor.current = new Editor(host.current!, {
+      edited: () => project.current?.main.edited(),
+      asset: (href) => assetRef.current(href),
+      open: (href) => followRef.current(href),
+      paste: async (image) => {
+        try {
+          return await api.importBytes(new Uint8Array(await image.arrayBuffer()));
+        } catch (e) {
+          fail(e);
+          return null;
+        }
+      },
+    });
     const onExternal = (e: External) => {
-      if (e.kind === "main") session.current?.external(e.text, e.sha);
-      else if (e.kind === "main_unreadable") setNotice(e.error);
-      else if (e.kind === "slides_invalid") setSlidesError(true);
+      const p = project.current!;
+      if (e.kind === "main") p.main.external(e.text, e.sha);
       else if (e.kind === "slides") {
         setSlidesError(false);
-        bump();
-      }
+        p.slides.external(e.text, e.sha);
+      } else if (e.kind === "main_unreadable") setNotice(e.error);
+      else if (e.kind === "slides_invalid") setSlidesError(true);
+      else bumpAssets();
     };
     const offs = [
       listen<{ root: string; event: External }>("external", ({ payload }) => {
-        if (payload.root === session.current?.root) onExternal(payload.event);
+        if (payload.root === project.current?.root) onExternal(payload.event);
       }),
       getCurrentWindow().onCloseRequested(async (e) => {
         if (!(await settle())) e.preventDefault();
       }),
     ];
-    const blur = () => void session.current?.flush();
+    const blur = () => {
+      void project.current?.main.flush();
+      void project.current?.slides.flush();
+    };
     addEventListener("blur", blur);
     void (async () => {
       const path = (await api.initialPath()) ?? localStorage.getItem(LAST);
@@ -101,10 +199,9 @@ export function App() {
     return () => {
       removeEventListener("blur", blur);
       offs.forEach((p) => void p.then((off) => off()));
-      session.current?.dispose();
       editor.current?.destroy();
     };
-  }, [openPath, settle]);
+  }, [fail, openPath, settle]);
 
   const save = useCallback(
     async (label: string) => {
@@ -123,8 +220,9 @@ export function App() {
     async (id: string, mainOnly: boolean) => {
       if (!(await settle())) return;
       try {
-        const snap = await api.rollback(id, mainOnly);
-        session.current!.adopt(snap.main ?? "", snap.main_sha);
+        const snap: Snapshot = await api.rollback(id, mainOnly);
+        project.current!.main.adopt(snap.main.text ?? "", snap.main.sha);
+        if (!mainOnly) project.current!.slides.adopt(snap.slides.text ?? "", snap.slides.sha);
         setNotice("已還原");
         bump();
       } catch (e) {
@@ -136,50 +234,77 @@ export function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
-      if (e.key === "s") {
-        e.preventDefault();
-        void settle();
-      } else if (e.key === "o") {
-        e.preventDefault();
-        void choose();
-      }
+      if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+      const key = e.key.toLowerCase();
+      if (key === "s" && !e.shiftKey) void settle();
+      else if (key === "o" && !e.shiftKey) void choose();
+      else if (key === "z" && view === "slides" && !(e.target as Element).closest?.(".history"))
+        store.current!.step(e.shiftKey ? "redo" : "undo");
+      else return;
+      e.preventDefault();
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
-  }, [choose, settle]);
+  }, [choose, settle, view]);
 
-  const s = session.current;
+  useEffect(() => {
+    if (!peek) return;
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setPeek(null);
+    addEventListener("keydown", esc);
+    return () => removeEventListener("keydown", esc);
+  }, [peek]);
+
+  const peekHtml = useMemo(
+    () => peek && { __html: renderMarkdown(peek.map((b) => b.source).join("\n\n"), asset) },
+    [peek, asset],
+  );
+
+  const p = project.current;
+  const sessions = p ? [p.main, p.slides] : [];
+  const worst = (["conflict", "error", "dirty"] as const).find((k) => sessions.some((s) => s.state === k)) ?? "saved";
+  const { stats } = analysis;
+
   return (
     <div className="app">
-      {s && (
+      {p && (
         <header>
-          <button className="project" onClick={() => void choose()} title={`${s.root}\n點擊以開啟其他資料夾`}>
-            {name}
+          <button className="project" onClick={() => void choose()} title={`${p.root}\n點擊以開啟其他資料夾`}>
+            {p.name}
           </button>
+          <div className="tabs" role="group" aria-label="視圖">
+            <button aria-pressed={view === "doc"} onClick={() => setView("doc")}>
+              文檔
+            </button>
+            <button aria-pressed={view === "slides"} onClick={() => setView("slides")}>
+              投影片
+            </button>
+          </div>
           <span className="stats">
             {stats.words.toLocaleString()} 字，約 {stats.minutes} 分鐘
           </span>
-          <span className="state" data-state={s.state} role="status">
-            {STATE_TEXT[s.state]}
+          <span className="state" data-state={worst} role="status">
+            {STATE_TEXT[worst]}
           </span>
           <button aria-pressed={drawer} onClick={() => setDrawer(!drawer)}>
             版本歷史
           </button>
         </header>
       )}
-      {s?.state === "conflict" && (
-        <div className="bar warn" role="alert">
-          <span>main.md 在別處被修改，而這裡也有未儲存的內容。</span>
-          <button onClick={() => s.takeTheirs()}>載入外部版本</button>
-          <button onClick={() => s.keepMine()}>保留這裡的內容</button>
-        </div>
-      )}
-      {s?.state === "error" && (
-        <div className="bar warn" role="alert">
-          <span>儲存失敗：{s.error}</span>
-          <button onClick={() => void s.flush()}>重試</button>
-        </div>
+      {sessions.map((s) =>
+        s.state === "conflict" ? (
+          <div key={s.doc} className="bar warn" role="alert">
+            <span>{FILE[s.doc]} 在別處被修改，而這裡也有未儲存的內容。</span>
+            <button onClick={() => s.takeTheirs()}>載入外部版本</button>
+            <button onClick={() => s.keepMine()}>保留這裡的內容</button>
+          </div>
+        ) : s.state === "error" ? (
+          <div key={s.doc} className="bar warn" role="alert">
+            <span>
+              {FILE[s.doc]} 儲存失敗：{s.error}
+            </span>
+            <button onClick={() => void s.flush()}>重試</button>
+          </div>
+        ) : null,
       )}
       {slidesError && (
         <div className="bar" role="status">
@@ -193,18 +318,62 @@ export function App() {
         </div>
       )}
       <main>
-        <div className="editor" ref={host} hidden={!s} />
-        {!s && ready && (
+        <div className="editor" ref={host} hidden={!p || view !== "doc"} />
+        {p && view === "slides" && (
+          <Slides
+            key={p.root}
+            store={store.current!}
+            analysis={analysis}
+            asset={asset}
+            current={current}
+            select={setCurrent}
+            follow={follow}
+            present={() => setPresenting(true)}
+            fail={fail}
+          />
+        )}
+        {!p && ready && (
           <div className="welcome">
             <h1>CAN-INPUT</h1>
             <p>選一個資料夾開始。正文會存成裡面的 main.md，任何編輯器都能打開。</p>
             <button className="primary" onClick={() => void choose()}>
               開啟資料夾
+            </button>{" "}
+            <button className="outlined" onClick={() => void choose(true)}>
+              新建快速演示
             </button>
           </div>
         )}
-        {s && drawer && <History key={s.root} revision={revision} save={save} restore={restore} fail={fail} />}
+        {p && drawer && <History key={p.root} revision={revision} save={save} restore={restore} fail={fail} />}
       </main>
+      {presenting && (
+        <Present
+          slides={store.current!.slides}
+          current={current}
+          asset={asset}
+          select={setCurrent}
+          follow={follow}
+          close={() => setPresenting(false)}
+          paused={peek !== null}
+        />
+      )}
+      {peekHtml && (
+        <aside className="peek" aria-label="正文原文">
+          <button className="outlined" autoFocus onClick={() => setPeek(null)}>
+            關閉
+          </button>
+          <div
+            className="prose"
+            dangerouslySetInnerHTML={peekHtml}
+            onClick={(e) => {
+              const a = (e.target as Element).closest("a");
+              if (!a) return;
+              e.preventDefault();
+              follow(a.getAttribute("href")!);
+            }}
+          />
+        </aside>
+      )}
     </div>
   );
 }

@@ -1,10 +1,15 @@
-import { api, type Snapshot } from "./api";
-import type { Editor } from "./editor";
+import { api, type Content, type DocKind } from "./api";
 
 export type SaveState = "saved" | "dirty" | "conflict" | "error";
 const AUTOSAVE_MS = 300;
 
-/** 一個專案的 main.md 編輯會話：自動保存、外部重載與衝突，全部的狀態轉移都在這裡。 */
+/** 可被保存的內容：正文編輯器或投影清單 */
+export interface Buffer {
+  text(): string;
+  replace(text: string): void;
+}
+
+/** 一份檔案的編輯會話：自動保存、外部重載與衝突，全部的狀態轉移都在這裡。 */
 export class Session {
   state: SaveState = "saved";
   error = "";
@@ -15,12 +20,12 @@ export class Session {
 
   constructor(
     readonly root: string,
-    snap: Snapshot,
-    private editor: Editor,
+    readonly doc: DocKind,
+    disk: Content,
+    private buffer: Buffer,
     private changed: () => void,
   ) {
-    this.base = snap.main_sha;
-    editor.reset(snap.main ?? "");
+    this.base = disk.sha;
   }
 
   private set(state: SaveState, error = "") {
@@ -30,7 +35,7 @@ export class Session {
   }
 
   edited() {
-    if (this.state === "conflict") return;
+    if (this.state === "conflict") return this.changed(); // 不自動保存，但畫面要跟上輸入
     this.set("dirty");
     clearTimeout(this.timer);
     this.timer = window.setTimeout(() => void this.flush(), AUTOSAVE_MS);
@@ -48,13 +53,13 @@ export class Session {
   }
 
   private async save() {
-    const text = this.editor.text();
+    const text = this.buffer.text();
     try {
-      const r = await api.saveMain(this.root, text, this.base);
+      const r = await api.save(this.root, this.doc, text, this.base);
       if (r.status === "conflict") return this.external(r.text, r.sha);
       this.base = r.sha;
       this.theirs = null;
-      this.set(this.editor.text() === text ? "saved" : "dirty");
+      this.set(this.buffer.text() === text ? "saved" : "dirty");
     } catch (e) {
       this.set("error", String(e));
     }
@@ -77,7 +82,7 @@ export class Session {
       if (this.state === "conflict") this.set("dirty");
       return;
     }
-    if (this.state === "saved" || text === this.editor.text()) {
+    if (this.state === "saved" || text === this.buffer.text()) {
       this.adopt(text, sha);
     } else {
       clearTimeout(this.timer);
@@ -90,7 +95,7 @@ export class Session {
     clearTimeout(this.timer);
     this.base = sha;
     this.theirs = null;
-    this.editor.replace(text);
+    this.buffer.replace(text);
     this.set("saved");
   }
 

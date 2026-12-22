@@ -1,4 +1,4 @@
-use crate::project::{External, Project};
+use crate::project::{Doc, External, Project};
 use crate::Result;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use std::collections::{BTreeSet, HashMap};
@@ -76,12 +76,12 @@ pub fn watch(project: Arc<Project>, emit: impl Fn(External) + Send + 'static) ->
             for target in ready {
                 due.remove(&target);
                 match target {
-                    Target::Main => project.poll_main().into_iter().for_each(&emit),
+                    Target::Main => project.poll(Doc::Main).into_iter().for_each(&emit),
                     Target::Assets => emit(External::Assets {
                         names: std::mem::take(&mut assets).into_iter().collect(),
                     }),
                     Target::Slides => {
-                        let ev = project.poll_slides();
+                        let ev = project.poll(Doc::Slides);
                         let invalid = matches!(ev, Some(External::SlidesInvalid { .. }));
                         if invalid {
                             due.insert(Target::Slides, now + RETRY);
@@ -95,8 +95,8 @@ pub fn watch(project: Arc<Project>, emit: impl Fn(External) + Send + 'static) ->
                         match ev {
                             Some(ev) => emit(ev),
                             None if recovered => {
-                                if let Ok(value) = project.read_slides() {
-                                    emit(External::Slides { value })
+                                if let Ok(c) = project.read_slides() {
+                                    emit(External::Slides(c))
                                 }
                             }
                             None => {}

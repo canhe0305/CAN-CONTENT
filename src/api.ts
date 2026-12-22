@@ -1,23 +1,40 @@
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 
+export type DocKind = "main" | "slides";
+export type Content = { text: string | null; sha: string | null };
 export type Snapshot = {
   root: string;
   name: string;
-  main: string | null;
-  main_sha: string | null;
-  slides: unknown;
+  main: Content;
+  slides: Content;
   slides_error: string | null;
 };
 export type SaveResult =
   | { status: "saved"; sha: string }
   | { status: "conflict"; text: string; sha: string };
 export type External =
-  | { kind: "main"; text: string | null; sha: string | null }
+  | ({ kind: "main" } & Content)
+  | ({ kind: "slides" } & Content)
   | { kind: "main_unreadable"; error: string }
-  | { kind: "slides"; value: unknown }
   | { kind: "slides_invalid"; error: string }
   | { kind: "assets"; names: string[] };
-export type Stats = { words: number; minutes: number };
+export type Block = {
+  heading_path: string[];
+  block_type: "heading" | "paragraph" | "list" | "code" | "table" | "quote" | "image" | "html" | "footnote" | "rule";
+  ordinal: number;
+  hash: string;
+  source: string;
+  start_line: number;
+  end_line: number;
+  heading?: { level: number; text: string; slug: string };
+};
+export type Link = {
+  id: string;
+  status: "unbound" | "matched" | "modified" | "split" | "missing";
+  block: number | null;
+  slug: string;
+};
+export type Analysis = { blocks: Block[]; stats: { words: number; minutes: number }; links: Link[] };
 export type HistoryItem = {
   id: string;
   timestamp: string;
@@ -33,11 +50,27 @@ export type HistoryDiff = { main: DiffLine[]; slides: DiffLine[] };
 export const api = {
   initialPath: () => invoke<string | null>("initial_path"),
   open: (path: string) => invoke<Snapshot>("open_project", { path }),
-  saveMain: (root: string, text: string, base: string | null) =>
-    invoke<SaveResult>("save_main", { root, text, base }),
-  analyze: (text: string) => invoke<{ stats: Stats }>("analyze", { text }),
+  save: (root: string, doc: DocKind, text: string, base: string | null) =>
+    invoke<SaveResult>("save", { root, doc, text, base }),
+  analyze: (text: string, cards: unknown[]) => invoke<Analysis>("analyze", { text, cards }),
+  diff: (old: string, next: string) => invoke<DiffLine[]>("diff", { old, new: next }),
+  importFile: (path: string) => invoke<string>("import_file", { path }),
+  importBytes: (bytes: Uint8Array) => invoke<string>("import_bytes", bytes),
+  openLink: (url: string) => invoke<void>("open_link", { url }),
   snapshot: (label: string) => invoke<boolean>("snapshot", { label }),
   history: () => invoke<HistoryItem[]>("history"),
   historyDiff: (id: string) => invoke<HistoryDiff>("history_diff", { id }),
   rollback: (id: string, mainOnly: boolean) => invoke<Snapshot>("rollback", { id, mainOnly }),
 };
+
+/** 專案內圖片的顯示網址；遠端圖片一律不載入，回傳 null。 */
+export function assetUrl(href: string, version: number): string | null {
+  if (/^[a-z][a-z0-9+.-]*:|^\/\//i.test(href)) return null;
+  let path = href.replace(/^\.\//, "");
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    /* 檔名本身含有 % */
+  }
+  return `${convertFileSrc(path, "canasset")}?v=${version}`;
+}

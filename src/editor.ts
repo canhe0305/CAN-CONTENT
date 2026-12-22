@@ -5,6 +5,16 @@ import { search, searchKeymap } from "@codemirror/search";
 import { Annotation, EditorState } from "@codemirror/state";
 import { drawSelection, EditorView, keymap, placeholder } from "@codemirror/view";
 import { tags as t } from "@lezer/highlight";
+import { assetsChanged, livePreview } from "./live";
+import type { Asset } from "./render";
+
+export type EditorHooks = {
+  edited: () => void;
+  asset: Asset;
+  open: (href: string) => void;
+  /** 圖片存進 _assets 後回傳相對路徑 */
+  paste: (image: File) => Promise<string | null>;
+};
 
 const fromDisk = Annotation.define<boolean>();
 
@@ -27,7 +37,7 @@ export class Editor {
 
   constructor(
     parent: HTMLElement,
-    private onEdit: () => void,
+    private hooks: EditorHooks,
   ) {
     this.view = new EditorView({ parent, state: this.state("") });
   }
@@ -43,13 +53,40 @@ export class Editor {
         markdown({ base: markdownLanguage }),
         syntaxHighlighting(highlight),
         EditorView.lineWrapping,
+        livePreview(() => this.hooks.asset, this.hooks.open),
+        EditorView.domEventHandlers({ paste: (e, view) => this.paste(e, view) }),
         EditorView.contentAttributes.of({ "aria-label": "正文", spellcheck: "false" }),
         placeholder("開始寫作，內容會存成這個資料夾裡的 main.md"),
         EditorView.updateListener.of((u) => {
-          if (u.docChanged && !u.transactions.some((tr) => tr.annotation(fromDisk))) this.onEdit();
+          if (u.docChanged && !u.transactions.some((tr) => tr.annotation(fromDisk))) this.hooks.edited();
         }),
       ],
     });
+  }
+
+  private paste(e: ClipboardEvent, view: EditorView) {
+    const image = [...(e.clipboardData?.files ?? [])].find((f) => f.type.startsWith("image/"));
+    if (!image || e.clipboardData?.types.includes("text/plain")) return false;
+    e.preventDefault();
+    void this.hooks.paste(image).then((path) => {
+      if (path) view.dispatch(view.state.replaceSelection(`![](${path})`));
+    });
+    return true;
+  }
+
+  focus() {
+    this.view.focus();
+  }
+
+  goToLine(line: number) {
+    const at = this.view.state.doc.line(Math.min(line, this.view.state.doc.lines)).from;
+    this.view.dispatch({ selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: "start", yMargin: 48 }) });
+    this.view.focus();
+  }
+
+  /** 圖片檔案有變：重建裝飾以載入新版本，文件、游標與撤銷歷史都不動 */
+  refresh() {
+    this.view.dispatch({ effects: assetsChanged.of(null) });
   }
 
   text() {
@@ -59,7 +96,6 @@ export class Editor {
   /** 換專案：全新文件與撤銷歷史 */
   reset(doc: string) {
     this.view.setState(this.state(doc));
-    this.view.focus();
   }
 
   /** 只替換真正變動的區間，游標、選區與捲動位置因此保持不動 */
