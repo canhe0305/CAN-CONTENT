@@ -17,7 +17,7 @@ const CONTEXT = 20;
 export const isColor = (v: unknown): v is string => typeof v === "string" && /^#[\da-f]{6}$/i.test(v);
 
 /** 檔案可能被別的工具改過：值會進入樣式表，只收合法的 */
-function look(v: unknown): Look | null {
+export function readLook(v: unknown): Look | null {
   const { color, size } = (v ?? {}) as Record<string, unknown>;
   const out: Look = {};
   if (isColor(color)) out.color = color;
@@ -28,12 +28,12 @@ export function readStyle(v: unknown): Style {
   const raw = (v ?? {}) as { kinds?: Record<string, unknown>; marks?: unknown };
   const kinds: Style["kinds"] = {};
   for (const k of KINDS) {
-    const l = look(raw.kinds?.[k]);
+    const l = readLook(raw.kinds?.[k]);
     if (l) kinds[k] = l;
   }
   const str = (x: unknown) => (typeof x === "string" ? x : "");
   const marks = (Array.isArray(raw.marks) ? raw.marks : []).flatMap((m) => {
-    const l = look(m);
+    const l = readLook(m);
     const text = str(m?.text);
     return l && text ? [{ ...l, text, before: str(m.before), after: str(m.after), nth: Number(m.nth) || 0 }] : [];
   });

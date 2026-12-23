@@ -1,7 +1,11 @@
-import { useLayoutEffect, useRef, useState } from "react";
-import { contentOf, mediaOf, pieces, withoutPiece, withPiece, type Slide } from "./deck";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { addNote, contentOf, mediaOf, pieces, withLook, withoutPiece, withPiece, type Slide } from "./deck";
+import type { Look } from "./ink";
+import { Paint, Popup, type Point } from "./Popup";
+import { plainText } from "./render";
+import { elements, MIN_PT } from "./slide";
 
-type Box = { key: string; left: number; top: number; width: number; height: number; font: string; align: string };
+type Box = { key: string; left: number; top: number; width: number; height: number; font: string; align: string; size: number };
 /** 拖著的一塊；放到別頁就搬過去，放到投影片以外就拿掉 */
 export type Piece = { page: string; key: string };
 
@@ -9,32 +13,11 @@ type Props = {
   slide: Slide;
   width: number;
   update: (patch: Partial<Slide>, key?: string) => void;
+  /** 這塊標題的樣子用到每一頁 */
+  everyTitle: (look: Look | undefined) => void;
   follow: (href: string) => void;
   drag: (p: Piece | null) => void;
 };
-
-/** 每一塊內容在畫面上的元素：t 是標題，m 是圖片，數字是內容的第幾塊 */
-function elements(root: Element, s: Slide): [string, Element][] {
-  const out: [string, Element][] = [];
-  const title = root.querySelector(s.layout === "quote" ? "cite" : s.layout === "cover" ? "h1" : ":scope > h2");
-  if (s.title && title) out.push(["t", title]);
-  if (s.layout === "split" || s.layout === "grid") {
-    const shown = [...root.querySelectorAll("figure")].filter((f) => f.querySelector("img"));
-    if (shown.length === mediaOf(s).length) shown.forEach((f, i) => out.push([`m${i}`, f.querySelector("img")!]));
-  }
-  const count = pieces(contentOf(s)).length;
-  let list: Element[];
-  if (s.layout === "grid") list = [...root.querySelectorAll(".cell .fit .inner")].filter((e) => e.childElementCount);
-  else {
-    const body = root.querySelector(s.layout === "quote" ? ".big" : ".inner");
-    list = [...(body?.children ?? [])].filter((e) => e !== title);
-    if (list.length === 1 && /^[UO]L$/.test(list[0].tagName)) list = [...list[0].children];
-    // 一段引用含有好幾段文字時，整體是一塊
-    if (count === 1 && list.length > 1) list = [body!];
-  }
-  if (list.length === count) list.forEach((e, i) => out.push([String(i), e]));
-  return out;
-}
 
 export const drop = (s: Slide, key: string): Partial<Slide> => {
   if (key === "t") return { title: "", ...(s.mode === "pick" && s.source?.block_type === "heading" && { mode: "standalone" as const, source: undefined, snapshot: "" }) };
@@ -44,9 +27,11 @@ export const drop = (s: Slide, key: string): Partial<Slide> => {
 };
 
 /** 直接在這一頁的畫面上改字、拿掉、拖走。只動這一頁，不動正文。 */
-export function Pieces({ slide, width, update, follow, drag }: Props) {
+export function Pieces({ slide, width, update, everyTitle, follow, drag }: Props) {
   const [boxes, setBoxes] = useState<Box[]>([]);
   const [editing, setEditing] = useState<string | null>(null);
+  const [menu, setMenu] = useState<{ key: string; at: Point } | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
   const layer = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
 
@@ -59,7 +44,7 @@ export function Pieces({ slide, width, update, follow, drag }: Props) {
       const css = getComputedStyle(e);
       const k = width / 1280;
       return {
-        key, left: r.left - at.left, top: r.top - at.top, width: r.width, height: r.height, align: css.textAlign,
+        key, left: r.left - at.left, top: r.top - at.top, width: r.width, height: r.height, align: css.textAlign, size: Math.round(parseFloat(css.fontSize) * 7.5) / 10,
         font: `${css.fontWeight} ${parseFloat(css.fontSize) * k}px/${parseFloat(css.lineHeight) * k}px ${css.fontFamily}`,
       };
     });
@@ -83,6 +68,29 @@ export function Pieces({ slide, width, update, follow, drag }: Props) {
   const write = (key: string, text: string) =>
     update(key === "t" ? { title: text.replace(/\n/g, " ") } : withPiece(slide, Number(key), text), `on-slide-${key}`);
 
+  const menuFor = (key: string, at: Point) => {
+    const box = boxes.find((b) => b.key === key);
+    if (!box) return null;
+    const own = key === "t" ? slide.looks?.title : slide.looks?.body?.[Number(key)];
+    const done = (act: () => void) => () => (closeMenu(), act());
+    const text = key[0] !== "m";
+    return (
+      // 選單的事件不傳回下面的文字塊與縮圖
+      <div className="menu-host" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+        <Popup at={at} label="這一塊" close={closeMenu}>
+          {text && <Paint min={MIN_PT} look={{ size: box.size, color: own?.color }} set={(patch) => update(withLook(slide, key, patch), `look-${key}`)} />}
+          {key === "t" && own && <button role="menuitem" onClick={done(() => everyTitle(own))}>每頁標題都這樣</button>}
+          {text && key !== "t" && own && pieces(contentOf(slide)).length > 1 && (
+            <button role="menuitem" onClick={done(() => update({ looks: { ...slide.looks, body: pieces(contentOf(slide)).map(() => own) } }))}>這一頁都這樣</button>
+          )}
+          {own && <button role="menuitem" onClick={done(() => update(withLook(slide, key, { size: undefined, color: undefined })))}>恢復原樣</button>}
+          {text && <button role="menuitem" onClick={done(() => update({ ...drop(slide, key), ...addNote(slide, plainText(textOf(key))) }))}>移到備註</button>}
+          <button role="menuitem" onClick={done(() => update(drop(slide, key)))}>從這一頁拿掉</button>
+        </Popup>
+      </div>
+    );
+  };
+
   return (
     <div className="pieces" ref={layer} style={{ width, height: (width * 9) / 16 }}>
       {boxes.map((b) => (
@@ -98,6 +106,11 @@ export function Pieces({ slide, width, update, follow, drag }: Props) {
             drag({ page: slide.id, key: b.key });
           }}
           onDragEnd={() => drag(null)}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setMenu({ key: b.key, at: { x: e.clientX, y: e.clientY } });
+          }}
           onClick={(e) => {
             e.stopPropagation();
             const a = document.elementsFromPoint(e.clientX, e.clientY).find((x) => x.tagName === "A");
@@ -135,6 +148,7 @@ export function Pieces({ slide, width, update, follow, drag }: Props) {
           )}
         </div>
       ))}
+      {menu && menuFor(menu.key, menu.at)}
     </div>
   );
 }

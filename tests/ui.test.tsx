@@ -79,10 +79,12 @@ test("slides: passages join the page they are on, loose ones get a plug, and the
   const plugs = () => [...host.querySelectorAll<HTMLElement>(".plugs button:not(.placed)")];
   const joined = () => editor.boxes().filter((b) => !b.same).map((b) => [b.id + 1, text.slice(b.from, b.to)]);
   await act(async () => plugs()[2].click());
+  await act(async () => [...host.querySelectorAll<HTMLElement>("[role=menuitem]")].find((b) => b.textContent === "新的一頁")!.click());
   await again();
   expect(joined()).toEqual([[2, "第三段"]]);
   // 新頁依正文順序就位，不是接在目前這頁後面
   await act(async () => plugs()[0].click());
+  await act(async () => [...host.querySelectorAll<HTMLElement>("[role=menuitem]")].find((b) => b.textContent === "新的一頁")!.click());
   await again();
   expect(store.slides.map((s) => contentOf(s))).toEqual(["", "第一段", "第三段"]);
   expect(current).toBe(store.slides[1].id);

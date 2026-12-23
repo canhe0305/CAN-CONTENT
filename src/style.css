@@ -75,6 +75,9 @@ main { flex: 1; min-height: 0; display: flex; }
 .cm-editor .cm-scroller { --pt: calc(17px / 11); font: calc(var(--pt) * var(--s-p, 11))/1.8 system-ui, "PingFang TC", "Microsoft JhengHei", sans-serif; }
 .cm-editor .cm-content { max-width: 784px; margin: 0 auto; padding: 48px 44px 40vh; color: var(--c-p, var(--text)); caret-color: var(--accent); }
 .cm-editor .cm-cursor { border-left: 2px solid var(--accent); }
+/* 右邊有東西時，連接會跨過捲軸的位置 */
+main:has(> :is(.slides, .beside)) .cm-scroller { scrollbar-width: none; }
+main:has(> :is(.slides, .beside)) .cm-scroller::-webkit-scrollbar { display: none; }
 /* 游標滑過去，不是跳過去 */
 @media (prefers-reduced-motion: no-preference) {
   .cm-editor .cm-cursor-primary { transition: left 70ms ease-out, top 70ms ease-out; }
@@ -221,6 +224,8 @@ li[data-status="missing"] .number { background: var(--del); }
 .plugs .placed { background: none; font-size: 12px; font-variant-numeric: tabular-nums; }
 .plugs .placed span:last-child, .plugs .placed:hover span:first-child { display: none; }
 .plugs .placed:hover span:last-child { display: inline; }
+.plugs button[data-open] { background: var(--text); color: var(--bg); }
+.plugs .placed small { position: absolute; left: -7px; top: 20px; width: 40px; font-size: 10px; line-height: 14px; }
 .plugs[data-relinking] button { background: var(--mine); color: var(--text); }
 
 .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
@@ -287,6 +292,8 @@ li[data-status="missing"] .number { background: var(--del); }
   background: var(--bg); border-radius: 14px; box-shadow: 0 10px 34px rgb(0 0 0 / 0.26);
   user-select: none; -webkit-user-select: none;
 }
+.text-menu[data-narrow] { width: auto; min-width: 150px; }
+.menu-host { pointer-events: auto; }
 .text-menu > button { text-align: left; }
 .levels { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; align-items: center; }
 .levels button { height: 40px; padding: 0; font-weight: 650; }

@@ -1,12 +1,13 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Analysis, Block, Link } from "./api";
 import { Pair } from "./Beside";
 import { useBonds } from "./bonds";
 import {
-  ALIGN_NAME, LAYOUT_NAME, VALIGN_NAME, addImages, adoptSource, contentOf, detach, distillCard, eject, halve, holds, inject, mediaOf, pickCard, pieces, repinSource, sliceInfo, sourceOf,
+  ALIGN_NAME, LAYOUT_NAME, VALIGN_NAME, addImages, addNote, adoptSource, contentOf, detach, distillCard, dropNote, eject, halve, inject, mediaOf, noteOf, pickCard, placesOf, pieces, repinSource, sliceInfo, sourceOf,
   type DeckStore, type Density, type Layout, type Slide,
 } from "./deck";
 import type { Editor } from "./editor";
+import { Popup, type Point } from "./Popup";
 import { drop as dropPiece, Pieces, type Piece } from "./Pieces";
 import { SlideView } from "./SlideView";
 import { plainText, type Asset } from "./render";
@@ -108,6 +109,9 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
   const [relinking, setRelinking] = useState<string | null>(null);
   const [drag, setDrag] = useState<{ page: string } | { block: number } | { piece: Piece } | null>(null);
   const [target, setTarget] = useState<number | null>(null);
+  /** ＋ 打開的選單 */
+  const [plug, setPlug] = useState<{ block: number; at: Point } | null>(null);
+  const closePlug = useCallback(() => setPlug(null), []);
   const [over, setOver] = useState<number | null>(null);
   const [cursor, setCursor] = useState<number | null>(null);
   const [width, setWidth] = useState(0);
@@ -127,30 +131,20 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
     return () => ro.disconnect();
   }, []);
 
-  /** 每一段所在的頁：先看哪頁取自這一段（原文改過的也算），再看哪頁含有它；都有時目前這頁優先 */
-  const pages = useMemo(
-    () =>
-      blocks.map((b, i) => {
-        for (const on of [(s: Slide) => linkOf(s.id)?.block === i, (s: Slide) => holds(s, b)]) {
-          const at = slide && on(slide) ? index : slides.findIndex(on);
-          if (at >= 0) return at;
-        }
-        return -1;
-      }),
-    [analysis, slides, index],
-  );
+  const places = useMemo(() => placesOf(blocks, slides, (s) => linkOf(s.id)?.block), [analysis, slides]);
+  const pages = useMemo(() => places.map((p) => p.page), [places]);
   /** 連續幾段在同一頁就是一塊 */
   const groups = useMemo(() => {
-    const out: { id: number; key: number; block: number; start: number; end: number; differs: [number, number][] | null }[] = [];
+    const out: { id: number; note: boolean; key: number; block: number; start: number; end: number; differs: [number, number][] | null }[] = [];
     blocks.forEach((b, i) => {
       if (!TYPE.has(b.block_type)) return;
       const loose = pages[i] < 0 || relinking !== null;
       const last = out.at(-1);
-      if (!loose && last?.id === pages[i]) last.end = b.end_line;
-      else out.push({ id: loose ? LOOSE + i : pages[i], key: i, block: i, start: b.start_line, end: b.end_line, differs: loose ? null : [] });
+      if (!loose && last?.id === pages[i] && last.note === places[i].note) last.end = b.end_line;
+      else out.push({ id: loose ? LOOSE + i : pages[i], note: places[i].note, key: i, block: i, start: b.start_line, end: b.end_line, differs: loose ? null : [] });
     });
     return out;
-  }, [blocks, pages, relinking]);
+  }, [blocks, places, relinking]);
   const loose = groups.filter((g) => g.id >= LOOSE);
 
   useEffect(() => {
@@ -171,7 +165,12 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
     editor,
     pane,
     hot,
-    targets: (p) => (p.id < LOOSE ? [card(p.id)] : []),
+    // 備註就連到備註欄；沒展開的頁連到整頁
+    targets: (p) => {
+      if (p.id >= LOOSE) return [];
+      const page = card(p.id);
+      return [(groups.find((g) => g.key === p.key)?.note && page?.querySelector(".notes")) || page];
+    },
     deps: [analysis, slides, current, width, groups],
     place: (boxes, area) => {
       const at = new Map(boxes.map((b) => [b.key, b]));
@@ -179,7 +178,7 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
         const b = at.get(Number(e.dataset.key));
         const seen = !!b && b.top >= area.top - 4 && b.top < area.bottom - 24;
         e.style.visibility = seen ? "visible" : "hidden";
-        if (seen) e.style.transform = `translate(${area.right - 36}px, ${b.top + Math.min(b.bottom - b.top, 30) / 2 - 13}px)`;
+        if (seen) e.style.transform = `translate(${area.left + editor.scroller.clientWidth - 36}px, ${b.top + Math.min(b.bottom - b.top, 30) / 2 - 13}px)`;
       }
     },
   });
@@ -241,7 +240,7 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
     let page: Slide = slides[g.id];
     const bound = linkOf(page.id)?.block;
     for (let i = g.block; i < blocks.length && blocks[i].start_line <= g.end; i++) {
-      const patch = pages[i] === g.id && eject(page, blocks[i], bound === i);
+      const patch = pages[i] === g.id && (g.note ? dropNote(page, blocks[i]) : eject(page, blocks[i], bound === i));
       if (patch === null) return remove(g.id);
       if (patch) page = { ...page, ...patch };
     }
@@ -302,12 +301,18 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
         {loose.map((g) => (
           <div key={g.id} data-key={g.block} onPointerEnter={() => setOver(g.id)} onPointerLeave={() => setOver(null)}>
             <button
-              aria-label={relinking ? "改用這一段" : "新增一頁"}
-              title={relinking ? "改用這一段" : "新增一頁"}
+              aria-label={relinking ? "改用這一段" : "放進投影片"}
+              title={relinking ? "改用這一段" : "放進投影片"}
+              data-open={plug?.block === g.block || undefined}
               draggable={!relinking}
               onDragStart={(e) => (setDrag({ block: g.block }), e.dataTransfer.setData("text/plain", ""))}
               onDragEnd={() => (setDrag(null), setTarget(null))}
-              onClick={() => addPage(g.block)}
+              onClick={(e) => {
+                // 還沒有投影片時沒有別的去處
+                if (relinking || !slides.length) return addPage(g.block);
+                const box = e.currentTarget.getBoundingClientRect();
+                setPlug({ block: g.block, at: { x: box.right + 6, y: box.top - 8 } });
+              }}
             >
               ＋
             </button>
@@ -316,12 +321,27 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
         {groups.filter((g) => g.id < LOOSE).map((g) => (
           <div key={`in-${g.block}`} data-key={g.block} onPointerEnter={() => setOver(g.id)} onPointerLeave={() => setOver(null)}>
             <button className="placed" aria-label={`從第 ${g.id + 1} 頁拿出來`} title={`從第 ${g.id + 1} 頁拿出來`} onClick={() => takeOut(g)}>
-              <span>{g.id + 1}</span>
+              <span>{g.id + 1}{g.note && <small>備註</small>}</span>
               <span>✕</span>
             </button>
           </div>
         ))}
       </div>
+      {plug && slide && (
+        <Popup narrow at={plug.at} label="放進投影片" close={closePlug}>
+          {(
+            [
+              ["新的一頁", () => addPage(plug.block)],
+              [`第 ${index + 1} 頁的內容`, () => store.update(slide.id, inject(slide, blocks[plug.block]))],
+              [`第 ${index + 1} 頁的備註`, () => store.update(slide.id, addNote(slide, noteOf(blocks[plug.block])))],
+            ] as const
+          ).map(([name, act]) => (
+            <button key={name} role="menuitem" disabled={name.endsWith("備註") && !noteOf(blocks[plug.block])} onClick={() => (closePlug(), act())}>
+              {name}
+            </button>
+          ))}
+        </Popup>
+      )}
       <div
         className="deck"
         ref={pane}
@@ -424,7 +444,7 @@ function Current({ store, slide, width, asset, follow, drag }: { drag: (p: Piece
     <>
       <div className="canvas">
         <SlideView slide={slide} width={width} asset={asset} onOverflow={setOverflow} follow={follow} />
-        <Pieces {...{ slide, width, follow, drag }} update={(patch, key) => store.update(slide.id, patch, key)} />
+        <Pieces {...{ slide, width, follow, drag }} update={(patch, key) => store.update(slide.id, patch, key)} everyTitle={(title) => store.updateAll((s) => ({ looks: { ...s.looks, title } }))} />
       </div>
       {overflow && (
         <div className="over" role="status">

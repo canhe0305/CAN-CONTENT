@@ -3,7 +3,7 @@ import { EditorView } from "@codemirror/view";
 import { undo } from "@codemirror/commands";
 import { expect, test } from "vitest";
 import type { Block } from "../src/api";
-import { addImages, contentOf, DeckStore, eject, pickCard, withoutPiece, withPiece, type Slide } from "../src/deck";
+import { addImages, addNote, contentOf, dropNote, placesOf, withLook, DeckStore, eject, pickCard, withoutPiece, withPiece, type Slide } from "../src/deck";
 import { Editor } from "../src/editor";
 import { inked } from "../src/export";
 import { paint, readStyle, spread, textRanges, toMarks, toSpans } from "../src/ink";
@@ -144,4 +144,35 @@ test("pictures choose a layout that shows them; colour follows words onto the sl
   const marks = toMarks(t, [{ from: 8, to: 10, color: RED, size: 30 }]);
   const html = slideHtml(slide(pickCard(block("這是重點。"))), () => null, marks);
   expect(html).toContain(`這是<span style="color:${RED}">重點</span>。`);
+});
+
+test("a shared section title joins the first page in order, so bonds never cross", () => {
+  const blocks = [block("## 章", "heading"), block("甲"), block("乙")];
+  const slides = [slide(pickCard(block("甲"))), slide(pickCard(block("乙")))];
+  expect(placesOf(blocks, slides, () => null).map((p) => p.page)).toEqual([0, 0, 1]);
+});
+
+test("a passage can live in the notes, and come back out", () => {
+  const b = block("這是**重點**");
+  const page = slide({ ...addNote(slide({ notes: "先前" }), "這是重點") });
+  expect(page.notes).toBe("先前\n\n這是重點");
+  expect(placesOf([b], [page], () => null)).toEqual([{ page: 0, note: true }]);
+  expect(dropNote(page, b)).toEqual({ notes: "先前" });
+});
+
+test("sizes and colours stay with their piece as the page changes", () => {
+  const store = new DeckStore(() => "p", () => {});
+  const id = store.insert([{ body: "甲\n\n乙\n\n丙" }]);
+  const now = () => store.slides[0];
+  store.update(id, withLook(now(), "1", { size: 30 }));
+  store.update(id, withLook(now(), "1", { color: RED }));
+  expect(now().looks).toEqual({ body: [null, { size: 30, color: RED }] });
+  store.update(id, withPiece(now(), 1, "乙改"));
+  expect(now().looks!.body![1]).toEqual({ size: 30, color: RED });
+  store.update(id, withoutPiece(now(), 0));
+  expect(now().looks).toEqual({ body: [{ size: 30, color: RED }] });
+  store.update(id, withoutPiece(now(), 0));
+  expect(now().looks).toBeUndefined();
+  store.replace(JSON.stringify({ schema_version: 1, slides: [{ looks: { title: { color: "x;" }, body: "no" } }] }));
+  expect(now().looks).toBeUndefined();
 });

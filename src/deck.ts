@@ -1,6 +1,6 @@
 import type { Token, Tokens } from "marked";
 import type { Analysis, Block, Comparison, Passage } from "./api";
-import { isColor, readStyle, type Style } from "./ink";
+import { isColor, readLook, readStyle, type Look, type Style } from "./ink";
 import { plainText, tokenize } from "./render";
 import type { Buffer } from "./session";
 
@@ -35,7 +35,10 @@ export type Slide = {
   /** 這一頁的文字色與底色 */
   color?: string;
   background?: string;
+  /** 個別文字塊的字號與顏色；body 依序對應 pieces() */
+  looks?: Looks;
 };
+export type Looks = { title?: Look; body?: (Look | null)[] };
 export type Deck = { style?: unknown; schema_version: 1; title: string; aspect: "16:9"; slides: Slide[] };
 
 const defaults: Omit<Slide, "id"> = {
@@ -97,9 +100,46 @@ function parse(json: string): Deck {
         notes: text(s.notes),
         color: isColor(s.color) ? s.color : undefined,
         background: isColor(s.background) ? s.background : undefined,
+        looks: readLooks(s.looks),
       } as Slide;
     });
   return { ...raw, slides };
+}
+
+function readLooks(v: unknown): Looks | undefined {
+  const raw = (v ?? {}) as { title?: unknown; body?: unknown };
+  return tidy({ title: readLook(raw.title) ?? undefined, body: Array.isArray(raw.body) ? raw.body.map(readLook) : [] });
+}
+/** 沒有內容就不佔欄位 */
+function tidy({ title, body = [] }: Looks): Looks | undefined {
+  const last = body.findLastIndex((l) => l !== null) + 1;
+  const out: Looks = { ...(title && { title }), ...(last && { body: body.slice(0, last) }) };
+  return title || last ? out : undefined;
+}
+
+/** 內容改了，樣子跟著原本那一塊走：頭尾沒變的照舊，中間塊數一樣就逐一對應 */
+function follow(from: Slide, to: Slide): Slide {
+  const looks = from.looks?.body;
+  if (!looks || to.looks !== from.looks || contentOf(from) === contentOf(to)) return to;
+  const [a, b] = [from, to].map((s) => pieces(contentOf(s)).map((u) => u.text));
+  const max = Math.min(a.length, b.length);
+  let head = 0;
+  while (head < max && a[head] === b[head]) head++;
+  let tail = 0;
+  while (tail < max - head && a.at(-1 - tail) === b.at(-1 - tail)) tail++;
+  const body = b.map((_, i) => {
+    const at = i < head ? i : i >= b.length - tail ? i - b.length + a.length : a.length === b.length ? i : -1;
+    return looks[at] ?? null;
+  });
+  return { ...to, looks: tidy({ title: from.looks!.title, body }) };
+}
+
+export function withLook(s: Slide, key: string, patch: Look): Partial<Slide> {
+  const merge = (l?: Look | null) => readLook({ ...l, ...patch });
+  if (key === "t") return { looks: tidy({ ...s.looks, title: merge(s.looks?.title) ?? undefined }) };
+  const body = Array.from({ length: Math.max(Number(key) + 1, s.looks?.body?.length ?? 0) }, (_, i) => s.looks?.body?.[i] ?? null);
+  body[Number(key)] = merge(body[Number(key)]);
+  return { looks: tidy({ ...s.looks, body }) };
 }
 
 function nextId(used: Iterable<string>) {
@@ -203,7 +243,7 @@ export class DeckStore implements Buffer {
 
   update(id: string, patch: Partial<Slide>, key?: string) {
     this.commit(
-      this.slides.map((s) => (s.id === id ? { ...s, ...patch } : s)),
+      this.slides.map((s) => (s.id === id ? follow(s, { ...s, ...patch }) : s)),
       key && `${id}:${key}`,
     );
   }
@@ -212,12 +252,12 @@ export class DeckStore implements Buffer {
   hand(from: string, to: string, change: (a: Slide, b: Slide) => [Partial<Slide>, Partial<Slide>]) {
     const [a, b] = [from, to].map((id) => this.slides.find((s) => s.id === id)!);
     const [x, y] = change(a, b);
-    this.commit(this.slides.map((s) => (s === a ? { ...a, ...x } : s === b ? { ...b, ...y } : s)));
+    this.commit(this.slides.map((s) => (s === a ? follow(a, { ...a, ...x }) : s === b ? follow(b, { ...b, ...y }) : s)));
   }
 
   /** 每一頁都套用 */
-  updateAll(patch: Partial<Slide>) {
-    this.commit(this.slides.map((s) => ({ ...s, ...patch })));
+  updateAll(patch: Partial<Slide> | ((s: Slide) => Partial<Slide>)) {
+    this.commit(this.slides.map((s) => ({ ...s, ...(typeof patch === "function" ? patch(s) : patch) })));
   }
 
   remove(id: string) {
@@ -236,8 +276,8 @@ export class DeckStore implements Buffer {
   /** 以兩頁取代一頁，只算一步撤銷 */
   split(id: string, [a, b]: [Partial<Slide>, Partial<Slide>]) {
     const slide = this.slides.find((s) => s.id === id)!;
-    const second = { ...slide, ...b, id: nextId(this.slides.map((s) => s.id)) };
-    this.commit(this.slides.flatMap((s) => (s.id === id ? [{ ...s, ...a }, second] : [s])));
+    const second = { ...follow(slide, { ...slide, ...b }), id: nextId(this.slides.map((s) => s.id)) };
+    this.commit(this.slides.flatMap((s) => (s.id === id ? [follow(s, { ...s, ...a }), second] : [s])));
   }
 }
 
@@ -272,6 +312,36 @@ export const holds = (s: Slide, b: Block) =>
   s.source?.hash === b.hash ||
   (b.block_type === "heading" && s.title === headingText(b.source)) ||
   (b.block_type === "image" ? !!imageIn(b) && mediaOf(s).includes(imageIn(b)!) : contentOf(s).includes(b.source));
+
+/** 正文寫進備註時去掉標記，講者看到的是乾淨的文字 */
+export const noteOf = (b: Block) => plainText(b.source);
+const notesOf = (s: Slide) => `\n\n${s.notes}\n\n`;
+/** 備註裡是否有這一段；舊資料存的是原文 */
+export const holdsNote = (s: Slide, b: Block) => !!noteOf(b) && [noteOf(b), b.source].some((t) => notesOf(s).includes(`\n\n${t}\n\n`));
+export const addNote = (s: Slide, text: string): Partial<Slide> => ({ notes: [s.notes, text].filter((t) => t.trim()).join("\n\n") });
+export function dropNote(s: Slide, b: Block): Partial<Slide> {
+  const t = [noteOf(b), b.source].find((t) => notesOf(s).includes(`\n\n${t}\n\n`));
+  return t === undefined ? {} : { notes: notesOf(s).replace(`\n\n${t}\n\n`, () => "\n\n").trim() };
+}
+
+/**
+ * 每段正文在哪一頁（-1 是還沒放）。同一段可能有好幾頁都有，例如幾頁共用一個章節標題：
+ * 取不早於上一段的第一頁，連接才會照順序往下，不會交叉。
+ */
+export function placesOf(blocks: Block[], slides: Slide[], bound: (s: Slide) => number | null | undefined): { page: number; note: boolean }[] {
+  let last = 0;
+  return blocks.map((b, i) => {
+    const rules: [(s: Slide) => boolean, boolean][] = [[(s) => bound(s) === i, false], [(s) => holds(s, b), false], [(s) => holdsNote(s, b), true]];
+    for (const [on, note] of rules) {
+      const all = slides.flatMap((s, n) => (on(s) ? [n] : []));
+      if (!all.length) continue;
+      const page = all.find((n) => n >= last) ?? all[0];
+      last = Math.max(last, page);
+      return { page, note };
+    }
+    return { page: -1, note: false };
+  });
+}
 
 const imageIn = (b: Block) => /^!\[[^\]]*\]\(<?([^)>\s]+)>?\)$/.exec(b.source)?.[1];
 
@@ -501,6 +571,7 @@ export function compareDecks(now: string, then: string): Comparison {
       mediaOf(s).length && `圖片：${mediaOf(s).join("、")}`,
       s.notes && `備註：${s.notes}`,
       `${LAYOUT_NAME[s.layout]}，水平${ALIGN_NAME[s.align]}，垂直${VALIGN_NAME[s.valign]}，字號${s.density === "auto" ? "自動" : s.density}`,
+      s.looks && `文字樣式 ${JSON.stringify(s.looks)}`,
       (s.color || s.background) && `文字色 ${s.color ?? "預設"}，底色 ${s.background ?? "預設"}`,
     ]
       .filter(Boolean)

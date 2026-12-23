@@ -65,3 +65,7 @@
 .slide .cell { min-width: 0; min-height: 0; padding: 24px; background: var(--soft, #f6f5f1); border-radius: 10px; display: flex; flex-direction: column; gap: 16px; }
 .slide .cell figure { flex: 1.4; }
 .slide .cells.n4 .cell { padding: 18px 24px; }
+
+/* 在這一頁指定了樣子的文字塊，蓋過從正文帶來的 */
+.slide .own-color * { color: inherit !important; }
+.slide .own-size * { font-size: inherit !important; }

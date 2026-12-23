@@ -1,4 +1,4 @@
-import { mediaOf, contentOf, units, type Density, type Slide } from "./deck";
+import { mediaOf, contentOf, pieces, units, type Density, type Slide } from "./deck";
 import { dyer, paint, type Mark } from "./ink";
 import { blocks, escapeAll, escapeText, tokenize, type Asset } from "./render";
 
@@ -44,6 +44,44 @@ function layoutHtml(s: Slide, md: string, asset: Asset): string {
     }
     default:
       return `${title}${fit("body", body())}`;
+  }
+}
+
+/** 每一塊內容在畫面上的元素：t 是標題，m 是圖片，數字是內容的第幾塊 */
+export function elements(root: Element, s: Slide): [string, Element][] {
+  const out: [string, Element][] = [];
+  const title = root.querySelector(s.layout === "quote" ? "cite" : s.layout === "cover" ? "h1" : ":scope > h2");
+  if (s.title && title) out.push(["t", title]);
+  if (s.layout === "split" || s.layout === "grid") {
+    const shown = [...root.querySelectorAll("figure")].filter((f) => f.querySelector("img"));
+    if (shown.length === mediaOf(s).length) shown.forEach((f, i) => out.push([`m${i}`, f.querySelector("img")!]));
+  }
+  const count = pieces(contentOf(s)).length;
+  let list: Element[];
+  if (s.layout === "grid") list = [...root.querySelectorAll(".cell .fit .inner")].filter((e) => e.childElementCount);
+  else {
+    const body = root.querySelector(s.layout === "quote" ? ".big" : ".inner");
+    list = [...(body?.children ?? [])].filter((e) => e !== title);
+    if (list.length === 1 && /^[UO]L$/.test(list[0].tagName)) list = [...list[0].children];
+    // 一段引用含有好幾段文字時，整體是一塊
+    if (count === 1 && list.length > 1) list = [body!];
+  }
+  if (list.length === count) list.forEach((e, i) => out.push([String(i), e]));
+  return out;
+}
+
+/** 投影時最小的字號；再小後排就看不見了 */
+export const MIN_PT = 18;
+
+/** 個別文字塊的字號與顏色。設在元素上而不是包一層，行距與 PowerPoint 匯出才會跟著 */
+export function applyLooks(root: HTMLElement, s: Slide) {
+  for (const [key, e] of elements(root, s) as [string, HTMLElement][]) {
+    if (key[0] === "m") continue;
+    const l = key === "t" ? s.looks?.title : s.looks?.body?.[Number(key)];
+    e.style.color = l?.color ?? "";
+    e.style.fontSize = l?.size ? `${l.size / 0.75}px` : "";
+    e.classList.toggle("own-color", !!l?.color);
+    e.classList.toggle("own-size", !!l?.size);
   }
 }
 

@@ -4,7 +4,7 @@ import { pageFor, slugOf, type Slide } from "./deck";
 import docCss from "./export.css?inline";
 import { ink, kindsCss, paint, toSpans, type Look, type Style } from "./ink";
 import { escapeAll, langOf, renderMarkdown, type Asset } from "./render";
-import { fitDensity, slideClass, slideColors, slideHtml } from "./slide";
+import { applyLooks, fitDensity, slideClass, slideColors, slideHtml } from "./slide";
 import slideCss from "./slide.css?inline";
 
 /** 內鏈找不到目標時降級為純文字，並計數以便告知用戶 */
@@ -87,6 +87,7 @@ async function withDeck<T>(
           report.broken++;
         }
       }
+      applyLooks(el, s);
       host.append(el);
       return el;
     });

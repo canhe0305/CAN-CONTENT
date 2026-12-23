@@ -57,3 +57,5 @@ pnpm tauri build    # 產物在 target/release/bundle
 - 顏色與字號不寫進 `main.md`，存在 `slides.json` 的 `style`（`src/ink.ts`）：`kinds` 是同類文字共用的樣子，`marks` 是個別的字，靠文字與前後文找回位置。字號單位是 pt，畫面、PDF、Word 一致。撤銷由編輯器負責，與文字同一條歷史。
 - 顏色以 Unicode 非字元帶過 Markdown 解析，網頁／PDF／PowerPoint 在 `paint()`、Word 在 `docx.rs` 的 `run()` 換回樣式；兩邊的記號必須一致。
 - 投影片放得進也拿得出：段落旁的頁碼滑過變 ✕；頁上每一塊可點 ✕ 或拖出去（`src/Pieces.tsx`）。直接在頁上改字只動這一頁，不動正文。
+- 段落旁的「＋」可選新的一頁、目前這頁的內容或備註；備註裡的段落同樣連著正文。同一段有好幾頁都有時（例如共用章節標題），`placesOf()` 取順序上的第一頁，連接不交叉。
+- 投影片上每一塊按右鍵可改字號與顏色，存在該頁的 `looks`，依塊的順序對應，內容增減時由 `follow()` 對齊。字號下限 18pt。

@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRe
 import type { Slide } from "./deck";
 import type { Mark } from "./ink";
 import type { Asset } from "./render";
-import { fitDensity, slideClass, slideColors, slideHtml } from "./slide";
+import { applyLooks, fitDensity, slideClass, slideColors, slideHtml } from "./slide";
 
 /** 正文裡上過色的字 */
 export const Marks = createContext<Mark[]>([]);
@@ -28,10 +28,11 @@ export function SlideView({ slide, width, asset, onOverflow, follow }: Props) {
     onOverflow?.(overflow);
   }, [slide.density, onOverflow]);
 
+  useLayoutEffect(() => applyLooks(el.current!, slide), [html, slide]);
   useLayoutEffect(() => {
     measure();
     void document.fonts.ready.then(measure);
-  }, [measure, html, slide.layout]);
+  }, [measure, html, slide.layout, slide.looks]);
 
   return (
     <div className="stage" style={{ width, height: (width * 9) / 16 }}>
