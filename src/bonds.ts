@@ -29,6 +29,7 @@ export function useBonds({ editor, pane, targets, hot, deps, place }: Options) {
     const draw = () => {
       cancelAnimationFrame(frame);
       frame = 0;
+      if (!editor.scroller.isConnected) return;
       const { targets, hot, place } = latest.current;
       const [a, b] = [editor.scroller.getBoundingClientRect(), p.getBoundingClientRect()];
       const clamp = (y: number, area: DOMRect) => Math.min(Math.max(y, area.top), area.bottom);

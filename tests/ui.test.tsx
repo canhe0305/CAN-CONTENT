@@ -89,13 +89,14 @@ test("slides: passages join the page they are on, loose ones get a plug, and the
   expect(store.slides.map((s) => contentOf(s))).toEqual(["", "第一段", "第三段"]);
   expect(current).toBe(store.slides[1].id);
   // 拖到某一頁裡
-  const drag = (type: string, on: Element) => {
-    const e = new Event(type, { bubbles: true, cancelable: true });
-    Object.assign(e, { dataTransfer: { types: [], setData() {} } });
-    return act(async () => void on.dispatchEvent(e));
-  };
-  await drag("dragstart", plugs()[0]);
-  await drag("drop", host.querySelector('[data-page="1"]')!);
+  const point = (type: string, on: EventTarget, x: number) =>
+    act(async () => void on.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: 0 })));
+  const page = host.querySelector('[data-page="1"]')!;
+  document.elementFromPoint = () => page;
+  await point("pointerdown", plugs()[0], 0);
+  await point("pointermove", window, 40);
+  expect(page.hasAttribute("data-target")).toBe(true);
+  await point("pointerup", window, 40);
   await again();
   expect(contentOf(store.slides[1])).toBe("第一段\n\n第二段");
   expect(joined()).toEqual([[2, "第一段\n\n第二段"], [3, "第三段"]]);

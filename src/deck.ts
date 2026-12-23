@@ -461,7 +461,10 @@ function rewrite(s: Slide, body: string, removed = false): Partial<Slide> {
 const joined = (s: Slide, all: Unit[]) => all.map((u) => u.mark + u.text).join(isList(contentOf(s)) ? "\n" : "\n\n");
 
 export function withPiece(s: Slide, n: number, text: string): Partial<Slide> {
-  return rewrite(s, joined(s, pieces(contentOf(s)).map((u, i) => (i === n ? { ...u, text } : u))));
+  const all = pieces(contentOf(s));
+  // 超出現有塊數就是在最後加一塊；清單裡的加成同一種項目
+  if (n >= all.length) return rewrite(s, joined(s, [...all, { mark: all[0]?.mark.replace(/^#+\s+/, "").replace(/\[[xX]\]/, "[ ]") ?? "", text }]));
+  return rewrite(s, joined(s, all.map((u, i) => (i === n ? { ...u, text } : u))));
 }
 export function withoutPiece(s: Slide, n: number): Partial<Slide> {
   return rewrite(s, joined(s, pieces(contentOf(s)).filter((_, i) => i !== n)), true);

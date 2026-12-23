@@ -51,13 +51,16 @@ button:disabled { color: var(--faint); }
 
 .app { height: 100vh; display: flex; flex-direction: column; }
 header {
-  display: flex; align-items: center; gap: 14px;
-  padding: 8px 14px;
+  display: flex; align-items: center; gap: 4px; flex: none; height: 46px;
+  padding: 0 12px;
   user-select: none; -webkit-user-select: none;
 }
 .project { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
-.stats { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.state { color: var(--muted); min-width: 4em; white-space: nowrap; }
+.mac header { padding-left: 84px; }
+.stats { margin-left: 4px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.state { margin: 0 auto 0 10px; color: var(--muted); white-space: nowrap; }
+header > :not(.project, .menu) { flex: none; }
+@media (max-width: 860px) { .stats { display: none; } header button { padding-inline: 8px; } }
 .state[data-state="conflict"], .state[data-state="error"] { color: var(--accent); }
 
 .bar {
@@ -230,11 +233,19 @@ li[data-status="missing"] .number { background: var(--del); }
 
 .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
 /* 投影片上的每一塊：點了就改，✕ 或拖出去就拿掉 */
+/* 拖著的東西；移到投影片以外就是拿掉 */
+.ghost { position: fixed; left: 0; top: 0; z-index: 30; pointer-events: none; max-width: 260px; padding: 8px 14px; border-radius: 10px; background: var(--bg); box-shadow: 0 8px 26px rgb(0 0 0 / 0.28); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ghost.out { background: var(--del); opacity: 0.85; }
+.dragging, .dragging * { cursor: grabbing !important; }
+.dragging .piece > button, .dragging .toss { opacity: 0 !important; }
+:is(.deck, .plugs) { user-select: none; -webkit-user-select: none; }
+.deck textarea, .deck input { user-select: text; -webkit-user-select: text; }
 .canvas { position: relative; }
 .pieces { position: absolute; inset: 0 auto auto 0; pointer-events: none; }
 .piece { position: absolute; pointer-events: auto; border-radius: 4px; cursor: text; }
 .piece:hover, .piece[data-editing] { background: rgb(214 160 60 / 0.16); box-shadow: 0 0 0 5px rgb(214 160 60 / 0.16); }
 .piece textarea { position: absolute; inset: 0 auto auto 0; width: 100%; height: max(100%, 1.5em); padding: 0; border: 0; border-radius: 4px; outline: none; resize: none; overflow: hidden; field-sizing: content; color: #1d1e1a; background: #fdf6e6; }
+.piece textarea::placeholder { color: #a9a08a; }
 .piece > button, .toss { position: absolute; width: 22px; height: 22px; padding: 0; border-radius: 11px; font-size: 11px; line-height: 22px; background: var(--text); color: var(--bg); opacity: 0; }
 .piece > button { top: -11px; right: -11px; z-index: 1; }
 .piece > button:hover, .toss:hover { background: var(--accent) !important; }
@@ -256,7 +267,6 @@ li[data-status="missing"] .number { background: var(--del); }
 .place button:hover:not(:disabled) { background: var(--tone-2); }
 .place button[aria-checked="true"] { background: var(--text); }
 .fields :is(input, textarea) { color: var(--text); background: var(--bg); border: 0; border-radius: 8px; padding: 7px 12px; min-width: 0; }
-.fields .title { font-weight: 650; }
 .fields .notes { color: var(--muted); background: var(--tone); }
 .fields { padding: 10px 0 0 26px; display: grid; gap: 7px; }
 .fields :is(input, textarea):focus { outline: 2px solid var(--faint); outline-offset: 0; }

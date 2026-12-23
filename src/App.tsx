@@ -410,44 +410,47 @@ export function App() {
   return (
     <Marks value={marks}>
     <div className="app">
-      {p && (
-        <header>
-          <button className="project" onClick={() => void choose()} title={`${p.root}\n點擊以開啟其他資料夾`}>
-            {p.name}
-          </button>
-          <span className="stats" title={`約 ${stats.minutes} 分鐘`}>
-            {stats.words.toLocaleString()} 字
-          </span>
-          <span className="state" data-state={worst} role="status">
-            {STATE_TEXT[worst]}
-          </span>
-          {side === "slides" && store.current!.slides.length > 0 && (
-            <button className="primary" onClick={() => setPresenting(true)}>
-              放映
+      {/* 工具和視窗按鈕同一排，空白處可以拖動視窗 */}
+      <header data-tauri-drag-region>
+        {p && (
+          <>
+            <button className="project" onClick={() => void choose()} title={`${p.root}\n點擊以開啟其他資料夾`}>
+              {p.name}
             </button>
-          )}
-          {side === "slides" && (
-            <button className="outlined" onClick={() => newPage(current ?? store.current!.slides[0]?.id ?? null)}>
-              新增一頁
-            </button>
-          )}
-          <button onClick={() => void insertPicture()}>插入圖片</button>
-          <ExportMenu
-            name={p.name}
-            text={() => editor.current!.text()}
-            slides={store.current!.slides}
-            style={() => editor.current!.style()}
-            settle={settle}
-            notify={setNotice}
-            exported={setExported}
-          />
-          {(["settings", "history", "slides"] as const).map((k) => (
-            <button key={k} aria-pressed={side === k} onClick={() => toggle(k)}>
-              {{ settings: "設置", history: "歷史", slides: "投影片" }[k]}
-            </button>
-          ))}
-        </header>
-      )}
+            <span className="stats" data-tauri-drag-region title={`約 ${stats.minutes} 分鐘`}>
+              {stats.words.toLocaleString()} 字
+            </span>
+            <span className="state" data-tauri-drag-region data-state={worst} role="status">
+              {STATE_TEXT[worst]}
+            </span>
+            {side === "slides" && store.current!.slides.length > 0 && (
+              <button className="primary" onClick={() => setPresenting(true)}>
+                放映
+              </button>
+            )}
+            {side === "slides" && (
+              <button className="outlined" onClick={() => newPage(current ?? store.current!.slides[0]?.id ?? null)}>
+                新增一頁
+              </button>
+            )}
+            <button onClick={() => void insertPicture()}>插入圖片</button>
+            <ExportMenu
+              name={p.name}
+              text={() => editor.current!.text()}
+              slides={store.current!.slides}
+              style={() => editor.current!.style()}
+              settle={settle}
+              notify={setNotice}
+              exported={setExported}
+            />
+            {(["settings", "history", "slides"] as const).map((k) => (
+              <button key={k} aria-pressed={side === k} onClick={() => toggle(k)}>
+                {{ settings: "設置", history: "歷史", slides: "投影片" }[k]}
+              </button>
+            ))}
+          </>
+        )}
+      </header>
       {sessions.map((s) =>
         s.state === "conflict" ? (
           <div key={s.doc} className="bar warn" role="alert">
