@@ -72,7 +72,15 @@ export type ImportPlan = {
 };
 export type AssetInfo = { path: string; bytes: number; usage: "active" | "history" | "orphan" };
 
+/** 首頁上的一份文件；cover 是第一頁投影片的標題 */
+export type Paper = { path: string; name: string; text: string; cover: string; modified: number };
+
 export const api = {
+  papers: () => invoke<Paper[]>("papers"),
+  remember: (path: string) => invoke<void>("remember", { path }),
+  forget: (path: string) => invoke<void>("forget", { path }),
+  create: (name: string) => invoke<string>("create_project", { name }),
+  dropEmpty: (path: string) => invoke<void>("drop_empty", { path }),
   initialPath: () => invoke<string | null>("initial_path"),
   open: (path: string) => invoke<Snapshot>("open_project", { path }),
   save: (root: string, doc: DocKind, text: string, base: string | null) =>

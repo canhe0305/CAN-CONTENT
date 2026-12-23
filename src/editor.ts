@@ -63,11 +63,11 @@ const related = StateField.define<{ list: Placed[]; hot: number | null; reading:
 });
 
 const highlight = HighlightStyle.define([
-  { tag: t.heading1, fontSize: "calc(var(--pt) * var(--s-h1, 18))", color: "var(--c-h1, var(--text))", fontWeight: "650", lineHeight: "1.4" },
-  { tag: t.heading2, fontSize: "calc(var(--pt) * var(--s-h2, 15))", color: "var(--c-h2, var(--text))", fontWeight: "650", lineHeight: "1.5" },
-  { tag: t.heading3, fontSize: "calc(var(--pt) * var(--s-h3, 13))", color: "var(--c-h3, var(--text))", fontWeight: "650" },
-  { tag: t.heading, color: "var(--text)", fontWeight: "650" },
-  { tag: t.strong, fontWeight: "650" },
+  { tag: t.heading1, fontSize: "calc(var(--pt) * var(--s-h1, 16))", color: "var(--c-h1, var(--text))", fontWeight: "600", lineHeight: "1.4" },
+  { tag: t.heading2, fontSize: "calc(var(--pt) * var(--s-h2, 13.5))", color: "var(--c-h2, var(--text))", fontWeight: "600", lineHeight: "1.5" },
+  { tag: t.heading3, fontSize: "calc(var(--pt) * var(--s-h3, 12))", color: "var(--c-h3, var(--text))", fontWeight: "600" },
+  { tag: t.heading, color: "var(--text)", fontWeight: "600" },
+  { tag: t.strong, fontWeight: "600" },
   { tag: t.emphasis, fontStyle: "italic" },
   { tag: t.strikethrough, textDecoration: "line-through" },
   { tag: t.quote, color: "var(--muted)" },

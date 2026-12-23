@@ -11,9 +11,10 @@ import { DeckStore, draftOf, pageFor, slugOf, type Slide } from "./deck";
 import { Editor } from "./editor";
 import { ExportMenu } from "./ExportMenu";
 import { History, nameOf } from "./History";
+import { Home } from "./Home";
 import { Import } from "./Import";
 import { Present } from "./Present";
-import { langOf, renderMarkdown } from "./render";
+import { langOf, renderMarkdown, titleOf } from "./render";
 import { Session } from "./session";
 import { Settings } from "./Settings";
 import { Slides } from "./Slides";
@@ -23,6 +24,8 @@ const ASKED = "import-asked:";
 const STATE_TEXT = { saved: "", dirty: "儲存中", conflict: "未儲存", error: "儲存失敗" };
 const FILE = { main: "main.md", slides: "slides.json" };
 const NOTHING: Analysis & { text: string } = { text: "", blocks: [], stats: { words: 0, minutes: 0 }, links: [] };
+const DOCUMENTS = [{ name: "文件", extensions: ["docx", "pptx", "pdf"] }];
+const isDocument = (path: string) => /\.(docx|pptx|pdf)$/i.test(path);
 const tick = (n: number) => n + 1;
 
 type Project = { root: string; name: string; main: Session; slides: Session };
@@ -33,13 +36,15 @@ export function App() {
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<Editor>(null);
   const project = useRef<Project>(null);
+  /** 這次由 App 建立的資料夾；什麼都沒寫就離開時收回 */
+  const made = useRef<string>(null);
   const [, redraw] = useReducer(tick, 0);
   const [analysis, setAnalysis] = useState(NOTHING);
   const [{ text: notice, undo }, putNotice] = useState<{ text: string; undo?: () => void }>({ text: "" });
   const setNotice = useCallback((text: string, undo?: () => void) => putNotice({ text, undo }), []);
   const [slidesError, setSlidesError] = useState(false);
   const [side, setSide] = useState<Side>(null);
-  const [importing, setImporting] = useState<{ paths: string[] } | null>(null);
+  const [importing, setImporting] = useState<{ paths: string[]; fresh?: boolean } | null>(null);
   const [revision, bump] = useReducer(tick, 0);
   const [assetRevision, bumpAssets] = useReducer((_: number) => Date.now(), 0);
   /** 放在旁邊參考的內容；version 有值代表是歷史版本 */
@@ -110,7 +115,7 @@ export function App() {
 
   const openPath = useCallback(
     async (path: string) => {
-      if (!(await settle())) return;
+      if (!(await settle())) return false;
       try {
         const snap = await api.open(path);
         project.current?.main.dispose();
@@ -123,7 +128,6 @@ export function App() {
           main: new Session(snap.root, "main", snap.main, editor.current!, changed),
           slides: new Session(snap.root, "slides", snap.slides, store.current!, changed),
         };
-        localStorage.setItem(LAST, snap.root);
         setSlidesError(snap.slides_error !== null);
         setNotice("");
         setCurrent(null);
@@ -142,25 +146,74 @@ export function App() {
             setImporting({ paths });
           }
         }
+        return true;
       } catch (e) {
         fail(e);
+        return false;
       }
     },
     [changed, fail, settle],
   );
 
-  const choose = useCallback(
-    async (quick = false) => {
-      const path = await pickFolder({ directory: true, title: "選擇專案資料夾" });
-      if (!path) return;
-      await openPath(path);
-      if (!quick || !project.current) return;
-      if (!store.current!.slides.length)
-        setCurrent(store.current!.insert([{ layout: "cover", valign: "middle", title: project.current.name }]));
-      setSide("slides");
+  const choose = useCallback(async () => {
+    const path = await pickFolder({ directory: true, title: "開啟資料夾" });
+    if (path) await openPath(path);
+  }, [openPath]);
+
+  const goHome = useCallback(async () => {
+    if (!(await settle())) return;
+    const p = project.current;
+    if (p && p.root === made.current) await api.dropEmpty(p.root).catch(fail);
+    project.current?.main.dispose();
+    project.current?.slides.dispose();
+    project.current = null;
+    setImporting(null);
+    setMenu(null);
+    setPeek(null);
+    setBeside(null);
+    setSide(null);
+    setExported(null);
+    setNotice("");
+    redraw();
+  }, [fail, settle, setNotice]);
+
+  const create = useCallback(
+    async (name = "") => {
+      try {
+        if (!(await openPath(await api.create(name)))) return false;
+        made.current = project.current!.root;
+        return true;
+      } catch (e) {
+        fail(e);
+        return false;
+      }
     },
-    [openPath],
+    [fail, openPath],
   );
+  const createDoc = async () => {
+    if (await create()) editor.current!.goToLine(1);
+  };
+  const createDeck = async () => {
+    if (!(await create())) return;
+    setCurrent(store.current!.insert([{ layout: "cover", valign: "middle" }]));
+    setSide("slides");
+  };
+  /** 匯入成一份新的文件，不併進任何現有的 */
+  const importAs = useCallback(
+    async (paths: string[]) => {
+      const name = paths[0].split(/[\\/]/).pop()!.replace(/\.[^.]+$/, "");
+      if (await create(name)) setImporting({ paths, fresh: true });
+    },
+    [create],
+  );
+  const pickImport = async () => {
+    const paths = await pickFolder({ multiple: true, title: "匯入", filters: DOCUMENTS });
+    if (paths?.length) await importAs(paths);
+  };
+  const cancelImport = async () => {
+    if (importing?.fresh) await goHome();
+    else setImporting(null);
+  };
 
   const reveal = useCallback((line: number) => {
     requestAnimationFrame(() => editor.current!.goToLine(line));
@@ -223,7 +276,9 @@ export function App() {
         if (payload.root === project.current?.root) onExternal(payload.event);
       }),
       getCurrentWindow().onCloseRequested(async (e) => {
-        if (!(await settle())) e.preventDefault();
+        if (!(await settle())) return e.preventDefault();
+        const p = project.current;
+        if (p && p.root === made.current) await api.dropEmpty(p.root).catch(() => {});
       }),
     ];
     const blur = () => {
@@ -232,8 +287,11 @@ export function App() {
     };
     addEventListener("blur", blur);
     void (async () => {
-      const path = (await api.initialPath()) ?? localStorage.getItem(LAST);
-      if (path) await openPath(path);
+      const path = await api.initialPath();
+      // 首頁出現以前用過的那一份
+      const last = localStorage.getItem(LAST);
+      if (last) await api.remember(last).then(() => localStorage.removeItem(LAST), fail);
+      if (path) await (isDocument(path) ? importAs([path]) : openPath(path));
       setReady(true);
     })();
     return () => {
@@ -241,7 +299,7 @@ export function App() {
       offs.forEach((p) => void p.then((off) => off()));
       editor.current?.destroy();
     };
-  }, [fail, openPath, settle]);
+  }, [fail, importAs, openPath, settle]);
 
   const save = useCallback(
     async (label: string) => {
@@ -334,8 +392,10 @@ export function App() {
       fail(e);
     }
   };
-  const imported = async (snap: Snapshot, wrote: boolean, items: Reference[]) => {
+  const imported = async (snap: Snapshot, wrote: boolean, items: Reference[], text: string, warnings: string[]) => {
     const p = project.current!;
+    const fresh = importing?.fresh;
+    const was = editor.current!.text().split("\n");
     const pages = store.current!.slides.length;
     p.main.adopt(snap.main.text ?? "", snap.main.sha);
     p.slides.adopt(snap.slides.text ?? "", snap.slides.sha);
@@ -347,6 +407,11 @@ export function App() {
     bumpAssets();
     bump();
     if (!wrote) return;
+    // 帶到剛匯入的地方，不必自己去找
+    const now = text.split("\n");
+    const at = now.findIndex((l, i) => l !== was[i] && l.trim());
+    if (at >= 0) reveal(fresh ? 1 : at + 1);
+    if (fresh) return setNotice(warnings.join("　"));
     const before = (await api.history())[1]?.id;
     setNotice("已匯入", before ? () => void restore(before) : undefined);
   };
@@ -400,6 +465,7 @@ export function App() {
   const sessions = p ? [p.main, p.slides] : [];
   const worst = (["conflict", "error", "dirty"] as const).find((k) => sessions.some((s) => s.state === k)) ?? "saved";
   const { stats } = analysis;
+  const title = p ? titleOf(editor.current!.text().slice(0, 6000)) || store.current!.slides[0]?.title.trim() || p.name : "";
   const lang = useMemo(
     () => langOf(analysis.blocks.map((b) => b.source).join("") + (store.current!.text())),
     [analysis],
@@ -414,9 +480,12 @@ export function App() {
       <header data-tauri-drag-region>
         {p && (
           <>
-            <button className="project" onClick={() => void choose()} title={`${p.root}\n點擊以開啟其他資料夾`}>
-              {p.name}
+            <button className="brand" title="回首頁" onClick={() => void goHome()}>
+              <span aria-hidden="true">‹</span>CAN-INPUT
             </button>
+            <span className="project" data-tauri-drag-region title={p.root}>
+              {title}
+            </span>
             <span className="stats" data-tauri-drag-region title={`約 ${stats.minutes} 分鐘`}>
               {stats.words.toLocaleString()} 字
             </span>
@@ -435,7 +504,7 @@ export function App() {
             )}
             <button onClick={() => void insertPicture()}>插入圖片</button>
             <ExportMenu
-              name={p.name}
+              name={title.replace(/[\\/:*?"<>|]/g, " ").slice(0, 60).trim() || p.name}
               text={() => editor.current!.text()}
               slides={store.current!.slides}
               style={() => editor.current!.style()}
@@ -443,7 +512,7 @@ export function App() {
               notify={setNotice}
               exported={setExported}
             />
-            {(["settings", "history", "slides"] as const).map((k) => (
+            {(["slides", "history", "settings"] as const).map((k) => (
               <button key={k} aria-pressed={side === k} onClick={() => toggle(k)}>
                 {{ settings: "設置", history: "歷史", slides: "投影片" }[k]}
               </button>
@@ -547,15 +616,14 @@ export function App() {
           </aside>
         )}
         {!p && ready && (
-          <div className="welcome">
-            <h1>CAN-INPUT</h1>
-            <button className="primary" onClick={() => void choose()}>
-              開啟資料夾
-            </button>{" "}
-            <button className="outlined" onClick={() => void choose(true)}>
-              新簡報
-            </button>
-          </div>
+          <Home
+            open={(path) => void openPath(path)}
+            create={() => void createDoc()}
+            createDeck={() => void createDeck()}
+            importFiles={() => void pickImport()}
+            openFolder={() => void choose()}
+            notify={setNotice}
+          />
         )}
         {p && side === "settings" && (
           <Settings
@@ -572,7 +640,7 @@ export function App() {
         {p && side === "history" && <History key={`history:${p.root}`} revision={revision} save={save} open={beside?.version ?? null} select={(i) => void openVersion(i)} fail={fail} />}
       </main>
       {p && importing && (
-        <Import key={p.root} {...importing} main={editor.current!.text()} close={() => setImporting(null)} done={(...a) => void imported(...a).catch(fail)} />
+        <Import key={p.root} {...importing} main={editor.current!.text()} close={() => void cancelImport()} done={(...a) => void imported(...a).catch(fail)} />
       )}
       {p && menu && <TextMenu at={menu} editor={editor.current!} picture={insertPicture} close={closeMenu} fail={fail} />}
       {presenting && (

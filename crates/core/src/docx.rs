@@ -180,7 +180,7 @@ fn styles(looks: &Looks) -> String {
     let mut s = format!(
         r#"{XML}<w:styles {NS}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="Microsoft YaHei" w:hAnsi="Calibri"/><w:sz w:val="{size}"/><w:szCs w:val="{size}"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="140" w:line="320" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/><w:rPr><w:color w:val="{color}"/></w:rPr></w:style>"#
     );
-    for (i, size) in [36, 30, 26, 22, 22, 22].into_iter().enumerate() {
+    for (i, size) in [32, 27, 24, 22, 22, 22].into_iter().enumerate() {
         let n = i + 1;
         let own = of(&format!("h{n}"));
         let (size, color) = (own.half_points().unwrap_or(size), own.color().unwrap_or("auto").to_string());

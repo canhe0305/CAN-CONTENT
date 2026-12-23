@@ -2,8 +2,8 @@
 /* 字號以 pt 記錄，和編輯器、Word 一致 */
 body.doc { --pt: calc(16px / 11); margin: 0; color: #1d1e1a; background: #fff; font: calc(var(--pt) * var(--p, 11))/1.75 system-ui, "PingFang SC", "PingFang TC", "Microsoft YaHei", sans-serif; }
 .doc main { max-width: 720px; margin: 0 auto; padding: 48px 24px; overflow-wrap: anywhere; }
-.doc :is(h1, h2, h3, h4, h5, h6) { line-height: 1.35; font-weight: 650; color: #1d1e1a; margin: 1.6em 0 0.6em; break-after: avoid; }
-.doc h1 { font-size: calc(var(--pt) * 18); } .doc h2 { font-size: calc(var(--pt) * 15); } .doc h3 { font-size: calc(var(--pt) * 13); } .doc :is(h4, h5, h6) { font-size: 1em; }
+.doc :is(h1, h2, h3, h4, h5, h6) { line-height: 1.35; font-weight: 600; color: #1d1e1a; margin: 1.6em 0 0.6em; break-after: avoid; }
+.doc h1 { font-size: calc(var(--pt) * 16); } .doc h2 { font-size: calc(var(--pt) * 13.5); } .doc h3 { font-size: calc(var(--pt) * 12); } .doc :is(h4, h5, h6) { font-size: 1em; }
 .doc main > :first-child { margin-top: 0; }
 .doc p, .doc ul, .doc ol, .doc blockquote, .doc table, .doc pre { margin: 0 0 1em; }
 .doc li > p { margin: 0; } .doc li > :is(ul, ol) { margin: 0; }

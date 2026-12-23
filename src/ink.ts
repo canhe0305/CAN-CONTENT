@@ -10,7 +10,7 @@ export type Style = { kinds: Partial<Record<Kind, Look>>; marks: Mark[] };
 
 export const PLAIN: Style = { kinds: {}, marks: [] };
 /** 預設字號，單位 pt；畫面、PDF、Word 共用 */
-export const SIZE: Record<Exclude<Kind, "a">, number> = { h1: 18, h2: 15, h3: 13, h4: 11, h5: 11, h6: 11, p: 11 };
+export const SIZE: Record<Exclude<Kind, "a">, number> = { h1: 16, h2: 13.5, h3: 12, h4: 11, h5: 11, h6: 11, p: 11 };
 const KINDS = [...Object.keys(SIZE), "a"] as Kind[];
 const CONTEXT = 20;
 

@@ -63,7 +63,7 @@ test("levels: change, clear, and undo colour together with text", () => {
   view.dispatch({ selection: { anchor: 3 } });
   editor.setLevel(2);
   expect(editor.text()).toBe("## 一\n\n內文\n===\n");
-  expect(editor.target()).toMatchObject({ kind: "h2", level: 2, look: { size: 15 }, own: false });
+  expect(editor.target()).toMatchObject({ kind: "h2", level: 2, look: { size: 13.5 }, own: false });
   view.dispatch({ selection: { anchor: 7 } });
   editor.setLevel(0);
   expect(editor.text()).toBe("## 一\n\n內文\n");

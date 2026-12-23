@@ -22,12 +22,14 @@ type Props = {
   paths: string[];
   /** 目前的正文 */
   main: string;
+  /** 匯入成一份新文件：沒有要選的，讀完就寫入；出了問題才停下來讓人看 */
+  fresh?: boolean;
   close: () => void;
   /** wrote：正文或投影片有變；beside：要放在旁邊對照的內容 */
-  done: (snap: Snapshot, wrote: boolean, beside: Reference[]) => void;
+  done: (snap: Snapshot, wrote: boolean, beside: Reference[], text: string, warnings: string[]) => void;
 };
 
-export function Import({ paths, main, close, done }: Props) {
+export function Import({ paths, main, fresh, close, done }: Props) {
   const box = useRef<HTMLDialogElement>(null);
   const [files, setFiles] = useState(paths);
   const [parsed, setParsed] = useState<Parsed[]>([]);
@@ -140,15 +142,21 @@ export function Import({ paths, main, close, done }: Props) {
         beside.push({ id: files[i], name: parsed[i].name, text: parsed[i].text, images });
       }
       const wrote = result !== base || !!plan!.slides;
-      done(await api.importApply(targets(steps), base, result), wrote, beside);
+      done(await api.importApply(targets(steps), base, result), wrote, beside, result, parsed.flatMap((p) => p.warnings));
     } catch (e) {
       setError(message(e));
       setBusy("");
     }
   };
-  const leads = useMemo(() => parsed.map((p, i) => p.text && telling(parsed.map((x) => x.text), i)), [parsed]);
   const beside = steps.filter((s) => s.dest === "beside").length;
   const nothing = !plan || (result === base && !plan.slides && !beside);
+  const started = useRef(false);
+  useEffect(() => {
+    if (!fresh || started.current || busy || nothing || error || parsed.some((p) => p.error)) return;
+    started.current = true;
+    void apply();
+  });
+  const leads = useMemo(() => parsed.map((p, i) => p.text && telling(parsed.map((x) => x.text), i)), [parsed]);
 
   return (
     <dialog
@@ -210,7 +218,7 @@ export function Import({ paths, main, close, done }: Props) {
               ? `${busy}…`
               : plan &&
                 (nothing
-                  ? "沒有新內容"
+                  ? (parsed.every((p) => p.error || !p.text) && !parsed.some((p) => p.slides) ? "沒有讀到文字" : "正文裡已經有了")
                   : [
                       result !== base && "正文",
                       beside && `並排 ${beside}`,

@@ -11,7 +11,7 @@
   },
   "app": {
     "windows": [
-      { "title": "CAN-INPUT", "width": 1200, "height": 800, "minWidth": 640, "minHeight": 420, "decorations": true, "dragDropEnabled": false, "titleBarStyle": "Overlay", "hiddenTitle": true, "trafficLightPosition": { "x": 16, "y": 25 } }
+      { "title": "CAN-INPUT", "width": 1200, "height": 800, "minWidth": 640, "minHeight": 420, "decorations": true, "dragDropEnabled": false, "titleBarStyle": "Overlay", "hiddenTitle": true, "trafficLightPosition": { "x": 16, "y": 22 } }
     ],
     "security": {
       "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: canasset: http://canasset.localhost; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' ipc: http://ipc.localhost data: canasset: http://canasset.localhost",

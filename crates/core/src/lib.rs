@@ -11,6 +11,7 @@ pub mod history;
 pub mod merge;
 pub mod office;
 pub mod project;
+pub mod shelf;
 pub mod watch;
 
 pub type Result<T> = std::result::Result<T, String>;

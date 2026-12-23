@@ -13,6 +13,7 @@ use can_input_core::drift::{resolve, Card, Link};
 use can_input_core::export::write_outside;
 use can_input_core::project::{Doc, External, HistoryItem, Project, SaveResult, Snapshot, VersionCompare};
 use can_input_core::watch::{watch, Watch};
+use can_input_core::shelf::{self, Paper};
 use can_input_core::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -43,17 +44,55 @@ struct Payload {
 
 #[tauri::command(async)]
 fn initial_path() -> Option<String> {
-    std::env::args().nth(1).filter(|p| Path::new(p).is_dir())
+    std::env::args().nth(1).filter(|p| Path::new(p).is_dir() || merge::kind_of(Path::new(p)).is_some())
+}
+
+fn shelf_file(app: &AppHandle) -> Result<PathBuf> {
+    app.path().app_data_dir().map(|d| d.join("recent.json")).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+fn papers(app: AppHandle) -> Result<Vec<Paper>> {
+    Ok(shelf::papers(&shelf_file(&app)?))
+}
+
+#[tauri::command(async)]
+fn remember(app: AppHandle, path: PathBuf) -> Result<()> {
+    shelf::remember(&shelf_file(&app)?, &path)
+}
+
+#[tauri::command(async)]
+fn forget(app: AppHandle, path: PathBuf) -> Result<()> {
+    shelf::forget(&shelf_file(&app)?, &path)
+}
+
+/// 新文件放在「文件/CAN-INPUT」，不必先想好資料夾
+#[tauri::command(async)]
+fn create_project(app: AppHandle, name: String) -> Result<String> {
+    let parent = app.path().document_dir().map_err(|e| e.to_string())?.join("CAN-INPUT");
+    Ok(shelf::create(&parent, &name)?.to_string_lossy().into())
+}
+
+/// 取消匯入時收回剛建立的資料夾；remove_dir 只在裡面是空的時候才會成功
+#[tauri::command(async)]
+fn drop_empty(app: AppHandle, path: PathBuf) -> Result<()> {
+    if std::fs::remove_dir(&path).is_ok() {
+        shelf::forget(&shelf_file(&app)?, &path)?;
+    }
+    Ok(())
 }
 
 #[tauri::command(async)]
 fn open_project(app: AppHandle, current: State<Current>, path: String) -> Result<Snapshot> {
     let project = Arc::new(Project::open(Path::new(&path))?);
     let root = project.root().to_string_lossy().into_owned();
+    let app_handle = app.clone();
     let watcher = watch(project.clone(), move |event| {
         let _ = app.emit("external", Payload { root: root.clone(), event });
     })?;
     let snapshot = project.load()?;
+    // 記不進清單不該妨礙開啟
+    let _ = shelf_file(&app_handle).and_then(|f| shelf::remember(&f, project.root()));
     *current.0.lock().unwrap_or_else(|e| e.into_inner()) = Some((project, watcher));
     Ok(snapshot)
 }
@@ -400,7 +439,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            initial_path, open_project, save, analyze, compare, import_file, import_bytes, open_link, snapshot,
+            initial_path, papers, remember, forget, create_project, drop_empty, open_project, save, analyze, compare, import_file, import_bytes, open_link, snapshot,
             history, history_compare, rollback, import_scan, read_pdf, import_parse, import_image, import_plan, import_apply,
             import_cancel, audit_assets, discard_assets, compact_history, export_text, export_bytes, export_pdf, export_docx, reveal
         ])
