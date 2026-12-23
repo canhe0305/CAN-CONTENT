@@ -18,8 +18,9 @@ import { History, nameOf } from "./History";
 import { Home } from "./Home";
 import { Import } from "./Import";
 import { docked } from "./dock";
-import { Mini, today } from "./Mini";
+import { Mini } from "./Mini";
 import { Title } from "./Title";
+import { today } from "./today";
 import { Present } from "./Present";
 import { langOf, renderMarkdown, titleOf } from "./render";
 import { Session } from "./session";
@@ -300,13 +301,13 @@ export function App() {
     return () => removeEventListener("blur", leave);
   }, [small]);
   const addDaily = async (day: string, text: string): Promise<Added> => {
-    if (project.current && !(await settle())) throw "請先放大視窗，處理還沒儲存的內容";
+    if (project.current && !(await settle())) throw "請先處理正文還沒儲存的內容";
     const done = await api.dailyAdd(day, text);
     await sync(done.root, done.text, done.sha);
     return done;
   };
   const backDaily = async (day: string, last: Added) => {
-    if (project.current && !(await settle())) throw "請先放大視窗，處理還沒儲存的內容";
+    if (project.current && !(await settle())) throw "請先處理正文還沒儲存的內容";
     const now = await api.dailyBack(day, last.before, last.sha);
     await sync(last.root, now.text ?? "", now.sha);
     return now.text ?? "";
@@ -588,7 +589,8 @@ export function App() {
     // 有文件時由這裡整批接手；只有圖片時先讓正文與投影片決定放在哪裡
     const first = (e: DragEvent) => {
       setDropping(false);
-      if (!has(e)) return;
+      // Daily 那一欄自己收
+      if (!has(e) || (e.target as Element).closest?.(".days")) return;
       const files = [...e.dataTransfer!.files];
       if (!dropRef.current.busy && files.length && files.every((f) => f.type.startsWith("image/"))) return;
       e.preventDefault();
@@ -886,7 +888,7 @@ export function App() {
           <Home key={folders.find((f) => f.current)?.path} open={openPath} notify={setNotice} dropping={dropping} />
         )}
         {p && side === "daily" && (
-          <Days key={`daily:${p.root}`} editor={editor.current!} except={onDay} revision={revision} open={(day) => void openDaily(day)} shrink={() => void round()} fail={fail} />
+          <Days key={`daily:${p.root}`} editor={editor.current!} except={onDay} revision={revision} open={(day) => void openDaily(day)} add={addDaily} back={backDaily} round={() => void round()} fail={fail} />
         )}
         {p && side === "settings" && (
           <Settings

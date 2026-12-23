@@ -3,9 +3,9 @@ import { useEffect, useRef } from "react";
 import { api, assetUrl } from "./api";
 import { docked, keepDock, keepProblem } from "./dock";
 import { read, take, type Grabbed } from "./grab";
-import { today } from "./Mini";
 import { Orb, ringsOf, SIZE, toneOf, type Meal } from "./orb";
 import { plainText, tokenize } from "./render";
+import { today } from "./today";
 
 /** 螢幕的邊在畫布上的位置；視窗小的時候也對得上，見 .ball 的 CSS */
 const edgeOf = (right: boolean) => (right ? SIZE - 16 : 16);
