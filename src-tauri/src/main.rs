@@ -14,7 +14,7 @@ use can_input_core::drift::{resolve, Card, Link};
 use can_input_core::export::write_outside;
 use can_input_core::project::{Doc, External, HistoryItem, Project, SaveResult, Snapshot, VersionCompare};
 use can_input_core::watch::{watch, Watch};
-use can_input_core::shelf::{self, Paper};
+use can_input_core::shelf::{self, Libraries, Paper};
 use can_input_core::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -52,27 +52,99 @@ fn shelf_file(app: &AppHandle) -> Result<PathBuf> {
     app.path().app_data_dir().map(|d| d.join("recent.json")).map_err(|e| e.to_string())
 }
 
+fn libraries_file(app: &AppHandle) -> Result<PathBuf> {
+    app.path().app_data_dir().map(|d| d.join("folders.json")).map_err(|e| e.to_string())
+}
+
+fn library(app: &AppHandle) -> Result<Libraries> {
+    let home = app.path().document_dir().map_err(|e| e.to_string())?.join("CAN-INPUT");
+    let home = std::fs::canonicalize(&home).unwrap_or(home);
+    Ok(Libraries::load(&libraries_file(app)?, &home, &shelf_file(app)?))
+}
+
+fn change_library(app: &AppHandle, change: impl FnOnce(&mut Libraries)) -> Result<()> {
+    let mut l = library(app)?;
+    change(&mut l);
+    l.save(&libraries_file(app)?)
+}
+
+#[derive(Serialize)]
+struct Folder {
+    path: PathBuf,
+    name: String,
+    missing: bool,
+    current: bool,
+}
+
+/// 第一個是預設的
+#[tauri::command(async)]
+fn libraries(app: AppHandle) -> Result<Vec<Folder>> {
+    let l = library(&app)?;
+    Ok(l.all
+        .iter()
+        .enumerate()
+        .map(|(i, p)| Folder {
+            path: p.clone(),
+            name: p.file_name().unwrap_or(p.as_os_str()).to_string_lossy().into(),
+            // 預設的在第一份文件建立時才產生
+            missing: i > 0 && !p.is_dir(),
+            current: *p == l.current,
+        })
+        .collect())
+}
+
+#[tauri::command(async)]
+fn is_library(path: PathBuf) -> bool {
+    shelf::is_library(&path)
+}
+
+/// 換到這個資料夾；create 時不存在就建立，既有的內容不動
+#[tauri::command(async)]
+fn enter_library(app: AppHandle, path: PathBuf, create: bool) -> Result<()> {
+    if create {
+        std::fs::create_dir_all(&path).map_err(|e| format!("無法建立資料夾：{e}"))?;
+        shelf::guide(&path);
+    }
+    let path = std::fs::canonicalize(&path).unwrap_or(path);
+    change_library(&app, |l| l.enter(&path))
+}
+
+#[tauri::command(async)]
+fn leave_library(app: AppHandle, path: PathBuf) -> Result<()> {
+    change_library(&app, |l| l.leave(&path))
+}
+
 #[tauri::command(async)]
 fn papers(app: AppHandle) -> Result<Vec<Paper>> {
-    Ok(shelf::papers(&shelf_file(&app)?))
+    Ok(library(&app)?.papers(&shelf_file(&app)?))
 }
 
 #[tauri::command(async)]
 fn remember(app: AppHandle, path: PathBuf) -> Result<()> {
+    change_library(&app, |l| l.hidden.retain(|p| *p != path))?;
     shelf::remember(&shelf_file(&app)?, &path)
 }
 
 #[tauri::command(async)]
 fn forget(app: AppHandle, path: PathBuf) -> Result<()> {
+    change_library(&app, |l| {
+        if l.owns(&path) && !l.hidden.contains(&path) {
+            l.hidden.push(path.clone());
+        }
+    })?;
     shelf::forget(&shelf_file(&app)?, &path)
 }
 
-/// 新文件放在「文件/CAN-INPUT」，不必先想好資料夾
+/// 新文件放在目前的資料夾，不必先想好位置
 #[tauri::command(async)]
 fn create_project(app: AppHandle, name: String) -> Result<String> {
-    let parent = app.path().document_dir().map_err(|e| e.to_string())?.join("CAN-INPUT");
-    let path = shelf::create(&parent, &name)?;
-    shelf::guide(&parent);
+    let l = library(&app)?;
+    // 外接磁碟拔掉時不要在原處造出一個空的
+    if l.current != l.all[0] && !l.current.is_dir() {
+        return Err(format!("找不到資料夾 {}", l.current.display()));
+    }
+    let path = shelf::create(&l.current, &name)?;
+    shelf::guide(&l.current);
     Ok(path.to_string_lossy().into())
 }
 
@@ -94,11 +166,14 @@ fn open_project(app: AppHandle, current: State<Current>, path: String) -> Result
         let _ = app.emit("external", Payload { root: root.clone(), event });
     })?;
     let snapshot = project.load()?;
-    if let (Ok(docs), Some(parent)) = (app_handle.path().document_dir(), project.root().parent()) {
-        if parent == docs.join("CAN-INPUT") {
+    // 回首頁時就在這份文件所在的資料夾
+    let _ = change_library(&app_handle, |l| {
+        l.hidden.retain(|p| p != project.root());
+        if let (true, Some(parent)) = (l.owns(project.root()), project.root().parent()) {
             shelf::guide(parent);
+            l.current = parent.into();
         }
-    }
+    });
     // 記不進清單不該妨礙開啟
     let _ = shelf_file(&app_handle).and_then(|f| shelf::remember(&f, project.root()));
     *current.0.lock().unwrap_or_else(|e| e.into_inner()) = Some((project, watcher));
@@ -491,7 +566,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            initial_path, papers, remember, forget, create_project, drop_empty, open_project, save, analyze, compare, import_file, import_bytes, stash, open_link, snapshot, rename_version, keep,
+            initial_path, libraries, is_library, enter_library, leave_library, papers, remember, forget, create_project, drop_empty, open_project, save, analyze, compare, import_file, import_bytes, stash, open_link, snapshot, rename_version, keep,
             history, history_compare, rollback, import_scan, read_pdf, import_parse, import_image, import_plan, import_apply,
             import_cancel, audit_assets, discard_assets, compact_history, export_text, export_bytes, export_pdf, export_docx, reveal
         ])

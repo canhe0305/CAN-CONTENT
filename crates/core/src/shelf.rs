@@ -1,7 +1,7 @@
 //! 首頁：最近用過的文件。只記路徑，內容永遠現讀，文件本身不受影響。
 use crate::fsio::{atomic_write, read_opt};
 use crate::Result;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
@@ -49,9 +49,92 @@ pub fn forget(file: &Path, path: &Path) -> Result<()> {
     write(file, &all)
 }
 
-/// 已不存在的資料夾不顯示；外接磁碟之後接回來仍會出現，所以不從清單刪除
-pub fn papers(file: &Path) -> Vec<Paper> {
-    list(file).iter().filter_map(|p| glance(p)).collect()
+/// 放文件的資料夾。軟體與內容分開：資料夾可以在任何地方，這裡只記得它們在哪
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Libraries {
+    pub current: PathBuf,
+    /// 第一個是預設的，不能拿掉
+    pub all: Vec<PathBuf>,
+    /// 從首頁拿掉的文件
+    pub hidden: Vec<PathBuf>,
+}
+
+impl Libraries {
+    pub fn load(file: &Path, home: &Path, recent: &Path) -> Self {
+        let raw = read_opt(file).ok().flatten().and_then(|t| serde_json::from_str::<Self>(&t).ok());
+        let mut l = raw.unwrap_or_else(|| {
+            // 第一次有資料夾的概念：以前從首頁拿掉的，不要又冒出來
+            let known = list(recent);
+            Self { hidden: documents(home).into_iter().filter(|d| !known.contains(d)).collect(), ..Self::default() }
+        });
+        l.all.retain(|p| p != home);
+        l.all.insert(0, home.into());
+        if !l.all.contains(&l.current) {
+            l.current = home.into();
+        }
+        l
+    }
+
+    pub fn save(&self, file: &Path) -> Result<()> {
+        if let Some(dir) = file.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        atomic_write(file, serde_json::to_string_pretty(self).map_err(|e| e.to_string())?.as_bytes())
+    }
+
+    pub fn enter(&mut self, path: &Path) {
+        if !self.all.iter().any(|p| p == path) {
+            self.all.push(path.into());
+        }
+        self.current = path.into();
+    }
+
+    /// 只從清單拿掉，資料夾與裡面的文件都不動
+    pub fn leave(&mut self, path: &Path) {
+        if self.all[0] != path {
+            self.all.retain(|p| p != path);
+            if self.current == path {
+                self.current = self.all[0].clone();
+            }
+        }
+    }
+
+    pub fn owns(&self, doc: &Path) -> bool {
+        doc.parent().is_some_and(|p| self.all.iter().any(|l| l == p))
+    }
+
+    /// 目前資料夾裡的文件，最近用過的在前。不屬於任何資料夾、單獨打開的文件，列在預設的那個。
+    pub fn papers(&self, recent: &Path) -> Vec<Paper> {
+        let known = list(recent);
+        let mut docs = documents(&self.current);
+        docs.retain(|d| !self.hidden.contains(d));
+        if self.current == self.all[0] {
+            docs.extend(known.iter().filter(|d| !self.owns(d)).cloned());
+        }
+        let mut all: Vec<_> = docs.iter().filter_map(|d| Some((known.iter().position(|k| k == d).unwrap_or(usize::MAX), glance(d)?))).collect();
+        all.sort_by_key(|(at, p)| (*at, std::cmp::Reverse(p.modified)));
+        all.into_iter().map(|(_, p)| p).collect()
+    }
+}
+
+fn is_document(dir: &Path) -> bool {
+    dir.join("main.md").is_file() || dir.join("slides.json").is_file()
+}
+
+/// 只看下一層
+fn documents(dir: &Path) -> Vec<PathBuf> {
+    let Ok(all) = std::fs::read_dir(dir) else { return vec![] };
+    all.flatten().map(|e| e.path()).filter(|p| is_document(p)).collect()
+}
+
+/// 這個資料夾是用來裝文件的：空的，或裡面已經有文件。本身就是一份文件，或放著待整理的檔案時不算
+pub fn is_library(dir: &Path) -> bool {
+    if is_document(dir) {
+        return false;
+    }
+    let hidden = |p: &Path| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'));
+    !documents(dir).is_empty() || std::fs::read_dir(dir).is_ok_and(|all| all.flatten().all(|e| hidden(&e.path())))
 }
 
 fn glance(root: &Path) -> Option<Paper> {
@@ -78,11 +161,13 @@ fn glance(root: &Path) -> Option<Paper> {
     })
 }
 
-/// 給 AI 工具看的說明，放在所有文件的上一層；作者改過或已經有了就不動
+/// 給 AI 工具看的說明，放在所有文件的上一層；已經有了就不動。Gemini 只認自己的檔名，所以留一行指過去
 pub fn guide(parent: &Path) {
     use std::io::Write;
-    if let Ok(mut f) = std::fs::OpenOptions::new().write(true).create_new(true).open(parent.join("GEMINI.md")) {
-        let _ = f.write_all(include_bytes!("GEMINI.md"));
+    for (name, text) in [("AGENTS.md", include_str!("AGENTS.md")), ("GEMINI.md", "@./AGENTS.md\n")] {
+        if let Ok(mut f) = std::fs::OpenOptions::new().write(true).create_new(true).open(parent.join(name)) {
+            let _ = f.write_all(text.as_bytes());
+        }
     }
 }
 

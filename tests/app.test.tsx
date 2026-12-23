@@ -4,17 +4,21 @@ import { createRoot } from "react-dom/client";
 import { beforeAll, expect, test, vi } from "vitest";
 
 let start: string | null = "/p";
+let at = 0;
+const entered: [string, boolean][] = [];
 const [made, parsed]: string[][] = [[], []];
 const slides = JSON.stringify({ schema_version: 1, slides: [{ id: "s-001", title: "一" }, { id: "s-002", title: "二" }] });
 vi.mock("@tauri-apps/api/event", () => ({ listen: async () => () => {} }));
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ onCloseRequested: async () => () => {} }) }));
-vi.mock("@tauri-apps/plugin-dialog", () => ({ open: async () => null, save: async () => null }));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: async () => null, save: async () => "/work/課程" }));
 vi.mock("../src/api", async (original) => ({
   ...(await original<typeof import("../src/api")>()),
   assetUrl: () => null,
   api: {
     initialPath: async () => start,
     remember: async () => {},
+    libraries: async () => ["/docs/CAN-INPUT", "/work/課程"].map((path, i) => ({ path, name: path.split("/").pop()!, missing: false, current: i === at })),
+    enterLibrary: async (path: string, create: boolean) => void (entered.push([path, !!create]), (at = 1)),
     create: async (name: string) => (made.push(name), "/new"),
     stash: async (f: File, i: number) => `/tmp/${i}/${f.name}`,
     importBytes: async () => "_assets/img-00000000.png",
@@ -69,6 +73,12 @@ test("home is where it starts, and the way back", async () => {
   await act(async () => root.render(<App />));
   expect(host.querySelector(".caption")!.textContent).toBe("甲文");
   expect(host.querySelector<HTMLElement>(".editor")!.hidden).toBe(true);
+  // 文件放在哪個資料夾看得到，也能在別處新建一個
+  expect(host.querySelector(".folder")!.textContent).toBe("文件⌄");
+  await act(async () => host.querySelector<HTMLElement>(".folder")!.click());
+  await act(async () => host.querySelector<HTMLElement>(".folder-new")!.click());
+  expect(entered).toEqual([["/work/課程", true]]);
+  expect(host.querySelector(".folder")!.textContent).toBe("課程⌄");
   await act(async () => host.querySelector<HTMLElement>(".paper")!.click());
   expect(host.querySelector(".home")).toBeNull();
   expect(host.querySelector(".project")!.textContent).toBe("甲");

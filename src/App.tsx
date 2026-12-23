@@ -2,7 +2,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as pickFolder } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { api, assetUrl, DOCUMENTS, isDocument, type Analysis, type Block, type External, type HistoryItem, type Noise, type Snapshot } from "./api";
+import { api, assetUrl, DOCUMENTS, isDocument, type Analysis, type Block, type External, type HistoryItem, type Library, type Noise, type Snapshot } from "./api";
 import { telling } from "./arrange";
 import { Beside, bring, useImages, type Reference } from "./Beside";
 import { TextMenu } from "./TextMenu";
@@ -10,6 +10,7 @@ import { Marks } from "./SlideView";
 import { Devour, together } from "./Devour";
 import { cardsOf, DeckStore, draftOf, pageFor, slugOf, type Slide } from "./deck";
 import { Editor } from "./editor";
+import { Folders } from "./Folders";
 import { ExportMenu } from "./ExportMenu";
 import { History, nameOf } from "./History";
 import { Home } from "./Home";
@@ -41,6 +42,7 @@ export function App() {
   const [analysis, setAnalysis] = useState(NOTHING);
   const [{ text: notice, undo }, putNotice] = useState<{ text: string; undo?: () => void }>({ text: "" });
   const setNotice = useCallback((text: string, undo?: () => void) => putNotice({ text, undo }), []);
+  const [folders, setFolders] = useState<Library[]>([]);
   const [slidesError, setSlidesError] = useState(false);
   const [side, setSide] = useState<Side>(null);
   const [importing, setImporting] = useState<{ paths: string[]; fresh?: boolean; auto?: boolean } | null>(null);
@@ -205,11 +207,7 @@ export function App() {
     [changed, fail, forget, outside, settle],
   );
 
-  const choose = useCallback(async () => {
-    const path = await pickFolder({ directory: true, title: "開啟資料夾" });
-    if (path) await openPath(path);
-  }, [openPath]);
-
+  const loadFolders = useCallback(() => api.libraries().then(setFolders, fail), [fail]);
   const goHome = useCallback(async () => {
     if (!(await settle())) return;
     const p = project.current;
@@ -225,8 +223,24 @@ export function App() {
     setSide(null);
     setExported(null);
     setNotice("");
+    await loadFolders();
     redraw();
-  }, [fail, settle, setNotice]);
+  }, [fail, forget, loadFolders, settle, setNotice]);
+
+  /** 裝文件的資料夾就換過去；本身是一份文件就打開它 */
+  const choose = useCallback(async () => {
+    const path = await pickFolder({ directory: true, title: "開啟資料夾" });
+    if (!path) return;
+    try {
+      if (!(await api.isLibrary(path))) return void (await openPath(path));
+      await goHome();
+      if (project.current) return;
+      await api.enterLibrary(path);
+      await loadFolders();
+    } catch (e) {
+      fail(e);
+    }
+  }, [fail, goHome, loadFolders, openPath]);
 
   const create = useCallback(
     async (name = "") => {
@@ -343,6 +357,7 @@ export function App() {
       // 首頁出現以前用過的那一份
       const last = localStorage.getItem(LAST);
       if (last) await api.remember(last).then(() => localStorage.removeItem(LAST), fail);
+      await loadFolders();
       if (path) await (isDocument(path) ? importAs([path]) : openPath(path));
       setReady(true);
     })();
@@ -351,7 +366,7 @@ export function App() {
       offs.forEach((p) => void p.then((off) => off()));
       editor.current?.destroy();
     };
-  }, [fail, importAs, openPath, settle]);
+  }, [fail, importAs, loadFolders, openPath, settle]);
 
   const save = useCallback(
     async (label: string) => {
@@ -603,6 +618,7 @@ export function App() {
         {!p && ready && (
           <>
             <span className="brand" data-tauri-drag-region><span style={{ visibility: "hidden" }}>‹</span>CAN-INPUT</span>
+            <Folders folders={folders} changed={loadFolders} fail={fail} />
             <span className="state" data-tauri-drag-region />
             <button onClick={() => void choose()}>開啟資料夾</button>
             <button onClick={() => void createDeck()}>新簡報</button>
@@ -748,7 +764,7 @@ export function App() {
           </aside>
         )}
         {!p && ready && (
-          <Home open={(path) => void openPath(path)} notify={setNotice} dropping={dropping} />
+          <Home key={folders.find((f) => f.current)?.path} open={(path) => void openPath(path)} notify={setNotice} dropping={dropping} />
         )}
         {p && side === "settings" && (
           <Settings

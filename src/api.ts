@@ -75,6 +75,9 @@ export type ImportPlan = {
 };
 export type AssetInfo = { path: string; bytes: number; usage: "active" | "history" | "orphan" };
 
+/** 放文件的資料夾；第一個是預設的 */
+export type Library = { path: string; name: string; missing: boolean; current: boolean };
+
 /** 首頁上的一份文件；cover 是第一頁投影片的標題 */
 export type Paper = { path: string; name: string; text: string; cover: string; modified: number };
 
@@ -83,6 +86,10 @@ export const DOCUMENTS = [{ name: "文件", extensions: ["docx", "pptx", "pdf", 
 export const isDocument = (path: string) => DOCUMENTS[0].extensions.includes(path.split(".").pop()!.toLowerCase());
 
 export const api = {
+  libraries: () => invoke<Library[]>("libraries"),
+  isLibrary: (path: string) => invoke<boolean>("is_library", { path }),
+  enterLibrary: (path: string, create = false) => invoke<void>("enter_library", { path, create }),
+  leaveLibrary: (path: string) => invoke<void>("leave_library", { path }),
   papers: () => invoke<Paper[]>("papers"),
   remember: (path: string) => invoke<void>("remember", { path }),
   forget: (path: string) => invoke<void>("forget", { path }),
