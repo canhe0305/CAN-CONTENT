@@ -20,7 +20,7 @@ to="${into%/}/$name"
 [ -d "$from/.git" ] || stop '這裡是分出去的工作樹，請在主要的資料夾裡執行'
 case "$into/" in "$from"/*) stop '不能搬到自己裡面' ;; esac
 [ ! -e "$to" ] && [ ! -L "$to" ] || stop "已經有了，不會覆寫：$to"
-changes=$(git -C "$from" status --porcelain)
+changes=$(git -C "$from" -c core.quotepath=off status --porcelain)
 [ -z "$changes" ] || stop "還有沒提交的改動，先提交：
 $changes"
 [ "$(git -C "$from" worktree list --porcelain | grep -c '^worktree ')" -eq 1 ] ||
