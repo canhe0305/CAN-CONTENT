@@ -14,20 +14,22 @@
 | Daily | `src/daily/` | `daily.rs` `windows.rs` `pour.rs` `flow.rs` | `daily.rs` | `orb` `grab` `weave` `session` |
 | 匯入與匯出 | `src/transfer/` | `transfer.rs` `print.rs` | `merge.rs` `office.rs` `word.rs` `powerpoint.rs` `docx.rs` `export.rs` | `pdf` `pptx` |
 | 首頁 | `src/home/` | `home.rs` | `shelf.rs` | `app` |
-| 插件 | `src/plugins/` | `agent.rs` | `tidy.rs` | `tidy` |
+| 設置 | `src/settings/` | — | — | `app` `language` |
+| 插件 | `src/plugins/`，每個插件一個資料夾 | `agent.rs` | `tidy.rs` | `plugins` `tidy` |
 | 組裝 | `src/app/` | `main.rs` | — | `app` |
 
-**大家共用、一次只能一個人改的**：`src/shared/`、`src/app/App.tsx`、`src/editor/editor.ts`、`src-tauri/src/main.rs` 的 `generate_handler`、`src/style.css` 的順序。要動它們就先單獨提交，再讓別人接著做。
+**大家共用、一次只能一個人改的**：`src/shared/`、`src/app/App.tsx`、`src/editor/editor.ts`、`src/settings/sections.ts`、`src/plugins/` 最上層的檔案、`src-tauri/src/main.rs` 的 `generate_handler`、`src/style.css` 的順序。要動它們就先單獨提交，再讓別人接著做。
 
 ## 誰可以用誰
 
 ```
 shared  ←  editor  ←  slides  ←  versions  ←  transfer  ←  daily
 shared  ←  home
+shared、editor  ←  plugins  ←  settings
 全部    ←  app
 ```
 
-箭頭右邊的可以用左邊的，反過來不行。兩區都要用的東西放 `shared/`。`tests/structure.test.ts` 會檢查，也會檢查每個檔案都寫在下面這張地圖裡；新增檔案就補一行。
+箭頭右邊的可以用左邊的，反過來不行。插件只能用自己的資料夾、`plugin.ts`、`shared` 和 `editor`，不能用別的插件；外面也不能直接用插件裡面的檔案。兩區都要用的東西放 `shared/`。`tests/structure.test.ts` 會檢查，也會檢查每個檔案都寫在下面這張地圖裡；新增檔案就補一行。
 
 ## 地圖
 
@@ -82,19 +84,27 @@ shared  ←  home
 - `Home.tsx` 文件清單；`Folders.tsx` 切換資料夾；`Browse.tsx` 選位置
 - `home.css` `folders.css`
 
-### `src/plugins/` 可開可關的插件
+### `src/settings/` 設置，從選單列打開
 
-- `tidyImport.ts` 匯入後請模型整理段落，做完一段換一段；`Agent.tsx` 它在設置裡的樣子；`plugins.css`
+- `Settings.tsx` 只有外框：開關、焦點與 Tab，提示這時也畫在它裡面；`caret.ts` 關掉時把游標還回去
+- `sections.ts` 有哪些段落、什麼順序；`section.ts` 一段拿得到什麼
+- `Language.tsx` 語言；`Differ.tsx` 比對的顏色；`Upkeep.tsx` 開著的那份文件的整理
+- `settings.css`
+
+### `src/plugins/` 可開可關的插件，怎麼加見 `src/plugins/README.md`
+
+- `index.ts` 有哪些插件，和匯入後輪流叫它們；`plugin.ts` 一個插件長什麼樣、開關與選擇記在哪裡；`Plugins.tsx` 設置裡的開關；`plugins.css`；`README.md`
+- Agent，匯入後請模型整理段落：`agent/index.ts` 登記用的說明；`agent/tidyImport.ts` 做完一段換一段；`agent/Options.tsx` 選哪一家與金鑰；`agent/words.ts` 它的字
 
 ### `src/app/` 組裝
 
 - `App.tsx` 只負責把各區接起來：開檔、離開、切換右欄。新功能不要寫在這裡，寫成下面這樣的一個 `use…`；測試會擋下太長的 `App.tsx`
 - `desk.ts` 桌上攤開的東西（編輯器、投影片、哪一份），下面每一個都拿同一份
 - `intake.ts` 放進來的檔案與圖片；`folders.ts` 選位置；`revisions.ts` 版本的存、還原與對調；`outside.ts` 別的程式改了檔案；`keys.ts` 整個視窗的快捷鍵；`assets.ts` 圖片網址；`notice.ts` 那一句提示
-- `Header.tsx` 頂欄；`Title.tsx` 文件名；`Notices.tsx` 下方的提示；`Peek.tsx` 偷看原文；`Settings.tsx` 設置（從選單列打開；關掉時負責把游標還回去，提示這時也畫在它裡面）
+- `Header.tsx` 頂欄；`Title.tsx` 文件名；`Notices.tsx` 下方的提示；`Peek.tsx` 偷看原文
 - `small.ts` 縮成小紙與圓；`fileDrop.ts` 檔案扔進視窗；`guards.ts` 整個視窗共用的按鍵與焦點防護
 - `passage.ts` 首頁的紙走過去成為正文，回來時走回原位；`passage.css`
-- `app.css` `settings.css` `drop.css`
+- `app.css` `drop.css`
 
 ### `src-tauri/src/` 桌面命令，只轉接，不放檔案邏輯
 
@@ -121,7 +131,9 @@ shared  ←  home
 
 - **新增一個桌面命令**：邏輯寫在 `crates/core` 並加測試 → 對應的 `src-tauri/src/*.rs` 加一個函式 → `main.rs` 登記 → `src/shared/api.ts` 加一行。
 - **右邊多一種欄**：`Header.tsx` 的 `Side` 加一個名字，元件寫在自己那一區，`App.tsx` 只接一行。
-- **新增一句介面上的字**：寫進 `src/shared/language.ts`（Rust 用 `say(中文, 英文)`），兩種語言一起寫。使用者的內容與檔案格式不翻譯。
+- **設置多一段**：`src/settings/` 加一個檔案，匯出一個 `Section`，`sections.ts` 加一行。偏好自己存；沒有開著文件時 `tools` 是 `null`，不該出現就回傳 `null`。
+- **新增一個插件**：照 `src/plugins/README.md`，一個資料夾加一行。
+- **新增一句介面上的字**：寫進 `src/shared/language.ts`（插件的寫在自己的 `words.ts`；Rust 用 `say(中文, 英文)`），兩種語言一起寫。使用者的內容與檔案格式不翻譯。
 - **改樣式**：改那一區的 `.css`。顏色一律用 `base.css` 開頭的變數。
 - **改投影片的樣子**：`slide.css` 同時影響畫面與所有匯出，改完要用真的 PowerPoint 開一次。
 

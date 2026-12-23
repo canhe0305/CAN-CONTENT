@@ -15,7 +15,7 @@ const { choose, language, LINES, speak } = await import("../src/shared/language"
 const { dated, dayOf, MARK, markOf, todayOf } = await import("../src/shared/today");
 const { after, weave } = await import("../src/shared/weave");
 const { Editor } = await import("../src/editor/editor");
-const { Settings } = await import("../src/app/Settings");
+const { Settings } = await import("../src/settings/Settings");
 
 const HAN = /[\u3001-\u303f\u3400-\u9fff\uff01-\uff0a\uff0c-\uff5e]/;
 const kept = new Map<string, string>();
@@ -39,24 +39,44 @@ test("every line exists in both languages", () => {
   }
 });
 
-test("no Chinese reaches the screen without going through the dictionary", () => {
+const plugins = readdirSync("src/plugins", { withFileTypes: true }).filter((f) => f.isDirectory()).map((f) => f.name);
+test("a plug-in keeps its own lines, in both languages too", async () => {
+  expect(plugins.length).toBeGreaterThan(0);
+  for (const id of plugins) {
+    const own = await import(`../src/plugins/${id}/words.ts`);
+    expect(Object.keys(own), id).toEqual(["say"]);
+    // 參數只用數字與字，這裡才試得出來
+    const said = (l: "zh" | "en") => (speak(l), Object.entries(own.say).map(([k, v]) => [k, typeof v === "function" ? v(1, 2, 3) : v] as [string, string]));
+    for (const [name, line] of [...said("zh"), ...said("en")]) expect(line.trim(), `${id} ${name}`).not.toBe("");
+    for (const [name, line] of said("en")) expect(HAN.test(line), `${id} ${name}: ${line}`).toBe(false);
+  }
+});
+
+test("no words reach the screen without going through the dictionary", () => {
   // 內容本身就是中文、或拿來辨認中文的地方
   const data: Record<string, number> = { "shared/language.ts": Infinity, "shared/today.ts": 4, "shared/render.ts": 2, "transfer/pdf.ts": 3 };
+  for (const id of plugins) data[`plugins/${id}/words.ts`] = Infinity;
+  // 兩種語言都這樣寫的
+  const names = ["Daily", "CAN-INPUT"];
   const wrong: string[] = [];
-  for (const folder of readdirSync("src").filter((f) => !f.includes(".")))
-    for (const file of readdirSync(`src/${folder}`).filter((f) => /\.tsx?$/.test(f))) {
-      const code = readFileSync(`src/${folder}/${file}`, "utf8");
-      const found: string[] = [];
-      const walk = (n: unknown) => {
-        if (Array.isArray(n)) return n.forEach(walk);
-        if (!n || typeof n !== "object") return;
-        const { type, start, end } = n as { type?: string; start: number; end: number };
-        if (type && ["Literal", "TemplateElement", "JSXText"].includes(type) && HAN.test(code.slice(start, end))) found.push(`${folder}/${file}:${code.slice(0, start).split("\n").length} ${code.slice(start, end).trim()}`);
-        else Object.values(n).forEach(walk);
-      };
-      walk(parseAst(code, { lang: file.endsWith("x") ? "tsx" : "ts" }));
-      if (found.length > (data[`${folder}/${file}`] ?? 0)) wrong.push(...found);
-    }
+  for (const file of (readdirSync("src", { recursive: true }) as string[]).filter((f) => f.includes("/") && /\.tsx?$/.test(f))) {
+    const code = readFileSync(`src/${file}`, "utf8");
+    const found: string[] = [];
+    const at = (start: number, end: number) => `${file}:${code.slice(0, start).split("\n").length} ${code.slice(start, end).trim()}`;
+    const walk = (n: unknown) => {
+      if (Array.isArray(n)) return n.forEach(walk);
+      if (!n || typeof n !== "object") return;
+      const { type, start, end, name, value } = n as { type?: string; start: number; end: number; name?: { name?: string }; value?: { type?: string; value?: unknown } };
+      const text = code.slice(start, end);
+      // 只寫了英文的也算
+      const shown = type === "JSXText" ? text : type === "JSXAttribute" && ["title", "aria-label", "placeholder", "alt"].includes(name?.name ?? "") && value?.type === "Literal" ? String(value.value) : "";
+      if (/[A-Za-z]{2}/.test(shown) && !names.includes(shown.trim())) wrong.push(at(start, end));
+      if (type && ["Literal", "TemplateElement", "JSXText"].includes(type) && HAN.test(text)) found.push(at(start, end));
+      else Object.values(n).forEach(walk);
+    };
+    walk(parseAst(code, { lang: file.endsWith("x") ? "tsx" : "ts" }));
+    if (found.length > (data[file] ?? 0)) wrong.push(...found);
+  }
   expect(wrong).toEqual([]);
 });
 

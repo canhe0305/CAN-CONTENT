@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { tidyImport } from "../plugins/tidyImport";
+import { afterImport } from "../plugins";
 import { api, isDocument, type Noise, type Snapshot } from "../shared/api";
 import { pick } from "../shared/ask";
 import { say } from "../shared/language";
@@ -117,7 +117,7 @@ export function useIntake(needs: Needs) {
     const now = text.split("\n");
     const at = now.findIndex((l, i) => l !== was[i] && l.trim());
     if (at >= 0) reveal(fresh ? 1 : at + 1);
-    void tidyImport(editor.current!, fresh ? "" : was.join("\n"), setNotice).then(tidied, fail);
+    void afterImport({ editor: editor.current!, old: fresh ? "" : was.join("\n"), notify: setNotice }, () => project.current === p, fail).then(tidied);
     if (fresh) return setNotice(warnings.join("　"));
     const before = (await api.history())[1]?.id;
     setNotice(say.imported, before ? () => void restore(before) : undefined);
