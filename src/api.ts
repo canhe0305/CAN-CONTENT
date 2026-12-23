@@ -82,6 +82,9 @@ export type Entry = { name: string; path: string; document: boolean };
 /** 選資料夾時看到的一層 */
 export type Listing = { path: string; trail: Entry[]; folders: Entry[]; files: Entry[] };
 
+/** 剛記進今天的；before 與 sha 用來收回 */
+export type Added = { root: string; text: string; sha: string; before: string };
+
 /** 首頁上的一份文件；cover 是第一頁投影片的標題 */
 export type Paper = { path: string; name: string; text: string; cover: string; modified: number };
 
@@ -102,6 +105,19 @@ export const api = {
   forget: (path: string) => invoke<void>("forget", { path }),
   create: (name: string) => invoke<string>("create_project", { name }),
   dropEmpty: (path: string) => invoke<void>("drop_empty", { path }),
+  daily: (day: string) => invoke<string>("daily", { day }),
+  dailyOpen: (day: string) => invoke<string>("daily_open", { day }),
+  dailyAdd: (day: string, text: string) => invoke<Added>("daily_add", { day, text }),
+  dailyBack: (day: string, before: string, sha: string) => invoke<Content>("daily_back", { day, before, sha }),
+  dailyImage: (bytes: Uint8Array, day: string) => invoke<string>("daily_image", bytes, { headers: { day } }),
+  dailyFetch: (url: string, day: string) => invoke<string>("daily_fetch", { url, day }),
+  dailyFile: (file: Incoming, day: string) => invoke<string>("daily_file", { file, day }),
+  /** 剪貼簿或拖曳裡的圖片本身；沒有就是 null */
+  dailyBoard: (day: string, drag: boolean) => invoke<string | null>("daily_board", { day, drag }),
+  /** 內容來自哪個網頁；不是每個瀏覽器都會說 */
+  dailySource: (drag: boolean) => invoke<string | null>("daily_source", { drag }),
+  mini: (on: boolean) => invoke<void>("mini", { on }),
+  float: (on: boolean) => invoke<void>("float", { on }),
   initialPath: () => invoke<string | null>("initial_path"),
   open: (path: string) => invoke<Snapshot>("open_project", { path }),
   save: (root: string, doc: DocKind, text: string, base: string | null) =>

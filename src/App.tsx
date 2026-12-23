@@ -1,8 +1,8 @@
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as pickFolder } from "@tauri-apps/plugin-dialog";
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { api, assetUrl, DOCUMENTS, isDocument, type Analysis, type Block, type External, type HistoryItem, type Library, type Noise, type Snapshot } from "./api";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import { api, assetUrl, DOCUMENTS, isDocument, type Added, type Analysis, type Block, type External, type HistoryItem, type Library, type Noise, type Snapshot } from "./api";
 import { telling } from "./arrange";
 import { Browse, type Wanted } from "./Browse";
 import { Beside, bring, useImages, type Reference } from "./Beside";
@@ -16,6 +16,7 @@ import { ExportMenu } from "./ExportMenu";
 import { History, nameOf } from "./History";
 import { Home } from "./Home";
 import { Import } from "./Import";
+import { Mini, today } from "./Mini";
 import { Present } from "./Present";
 import { langOf, renderMarkdown, titleOf } from "./render";
 import { Session } from "./session";
@@ -27,6 +28,8 @@ const ASKED = "import-asked:";
 const STATE_TEXT = { saved: "", dirty: "儲存中", conflict: "未儲存", error: "儲存失敗" };
 const FILE = { main: "main.md", slides: "slides.json" };
 const NOTHING: Analysis & { text: string } = { text: "", blocks: [], stats: { words: 0, minutes: 0 }, links: [] };
+/** 比這更窄就是 mini */
+const SMALL = 640;
 const tick = (n: number) => n + 1;
 
 type Project = { root: string; name: string; main: Session; slides: Session };
@@ -208,6 +211,14 @@ export function App() {
     [changed, fail, forget, outside, settle],
   );
 
+  const openDaily = useCallback(async () => {
+    try {
+      await openPath(await api.dailyOpen(today()));
+    } catch (e) {
+      fail(e);
+    }
+  }, [fail, openPath]);
+
   const loadFolders = useCallback(() => api.libraries().then(setFolders, fail), [fail]);
   const goHome = useCallback(async () => {
     if (!(await settle())) return;
@@ -227,6 +238,44 @@ export function App() {
     await loadFolders();
     redraw();
   }, [fail, forget, loadFolders, settle, setNotice]);
+
+  /** 視窗縮到很小就是 mini：浮在最上層，只收東西。原本的畫面維持原來的大小，放大時一切還在原位 */
+  const [small, setSmall] = useState(innerWidth < SMALL);
+  const size = useRef({ width: 1200, height: 800 });
+  useLayoutEffect(() => {
+    const fit = () => {
+      if (innerWidth >= SMALL) size.current = { width: innerWidth, height: innerHeight };
+      setSmall(innerWidth < SMALL);
+    };
+    fit();
+    addEventListener("resize", fit);
+    return () => removeEventListener("resize", fit);
+  }, []);
+  const wasSmall = useRef(false);
+  useEffect(() => {
+    if (small === wasSmall.current) return;
+    wasSmall.current = small;
+    void api.float(small).catch(fail);
+    if (!small && !project.current) void loadFolders();
+  }, [small, fail, loadFolders]);
+  const resize = (on: boolean) => api.mini(on).catch(fail);
+  /** 開著的正好是今天那份：先存好，寫完畫面直接跟上 */
+  const sync = async (root: string, text: string, sha: string | null) => {
+    const p = project.current;
+    if (p?.root === root) p.main.adopt(text, sha);
+  };
+  const addDaily = async (day: string, text: string): Promise<Added> => {
+    if (project.current && !(await settle())) throw "請先放大視窗，處理還沒儲存的內容";
+    const done = await api.dailyAdd(day, text);
+    await sync(done.root, done.text, done.sha);
+    return done;
+  };
+  const backDaily = async (day: string, last: Added) => {
+    if (project.current && !(await settle())) throw "請先放大視窗，處理還沒儲存的內容";
+    const now = await api.dailyBack(day, last.before, last.sha);
+    await sync(last.root, now.text ?? "", now.sha);
+    return now.text ?? "";
+  };
 
   /** 正在選位置 */
   const [browsing, setBrowsing] = useState<Wanted | null>(null);
@@ -490,10 +539,11 @@ export function App() {
     }
   };
   const busy = !!(importing || eaten || presenting);
-  const dropRef = useRef({ takeFiles, busy });
-  dropRef.current = { takeFiles, busy };
+  const dropRef = useRef({ takeFiles, busy, small });
+  dropRef.current = { takeFiles, busy, small };
   useEffect(() => {
-    const has = (e: DragEvent) => !!e.dataTransfer?.types.includes("Files");
+    // mini 自己接
+    const has = (e: DragEvent) => !dropRef.current.small && !!e.dataTransfer?.types.includes("Files");
     const over = (e: DragEvent) => {
       if (!has(e)) return;
       e.preventDefault();
@@ -573,7 +623,7 @@ export function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (importing) return;
+      if (importing || small) return;
       if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
       const key = e.key.toLowerCase();
       if (key === "s" && !e.shiftKey) void settle();
@@ -585,7 +635,7 @@ export function App() {
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
-  }, [choose, settle, side, importing]);
+  }, [choose, settle, side, importing, small]);
 
   useEffect(() => {
     if (!peek) return;
@@ -628,7 +678,7 @@ export function App() {
 
   return (
     <Marks value={marks}>
-    <div className="app" data-dropping={dropping || undefined}>
+    <div className="app" data-dropping={dropping || undefined} inert={small} style={small ? size.current : undefined}>
       {/* 工具和視窗按鈕同一排，空白處可以拖動視窗 */}
       <header data-tauri-drag-region>
         {!p && ready && (
@@ -636,6 +686,8 @@ export function App() {
             <span className="brand" data-tauri-drag-region><span style={{ visibility: "hidden" }}>‹</span>CAN-INPUT</span>
             <Folders folders={folders} changed={loadFolders} create={() => setBrowsing("create")} fail={fail} />
             <span className="state" data-tauri-drag-region />
+            <button onClick={() => void openDaily()}>Daily</button>
+            <button title="縮成小視窗，把東西拖進今天" onClick={() => void resize(true)}>mini</button>
             <button onClick={() => void choose()}>開啟資料夾</button>
             <button onClick={() => void createDeck()}>新簡報</button>
             <button onClick={() => setBrowsing("file")}>匯入</button>
@@ -675,6 +727,7 @@ export function App() {
               notify={setNotice}
               exported={setExported}
             />
+            <button title="縮成小視窗，把東西拖進今天" onClick={() => void resize(true)}>mini</button>
             {(["slides", "history", "settings"] as const).map((k) => (
               <button key={k} aria-pressed={side === k} onClick={() => toggle(k)}>
                 {{ settings: "設置", history: "歷史", slides: "投影片" }[k]}
@@ -842,6 +895,7 @@ export function App() {
         </aside>
       )}
     </div>
+    {small && ready && <Mini add={addDaily} back={backDaily} grow={() => void resize(false)} open={() => void resize(false).then(openDaily)} />}
     </Marks>
   );
 }

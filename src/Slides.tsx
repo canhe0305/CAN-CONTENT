@@ -3,6 +3,7 @@ import type { Analysis, Block, Link } from "./api";
 import { Pair } from "./Beside";
 import { useBonds } from "./bonds";
 import { useGrowing } from "./grow";
+import { glide } from "./glide";
 import { useDrag } from "./drag";
 import {
   ALIGN_NAME, LAYOUT_NAME, VALIGN_NAME, addImages, adoptSource, contentOf, detach, distillCard, dropNote, eject, gather, halve, holdsNote, inject, mediaOf, note, noteOf, originOf, placesOf, pieces, repinSource, sliceInfo, sourceOf,
@@ -190,14 +191,24 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
     const g = up ? all.at(-1) : all[0];
     if (g) editor.show(g.start);
   };
-  /** 點了頁或頁上的一塊，正文捲到它的出處；整頁的話，看得到其中一處就不動 */
+  /** 正文滑到這一頁（或頁上這一塊）的出處，和頁面在同一高度 */
   const seek = (n: number, key?: string) => {
     const i = originOf(blocks, places, n, slides[n], key);
     if (i < 0 || editor.text() !== analysis.text) return;
-    const area = editor.scroller.getBoundingClientRect();
-    const near = key === undefined && groups.some((g) => g.id === n && editor.span(g.start, g.end).bottom > area.top + 20 && editor.span(g.start, g.end).top < area.bottom - 20);
-    if (!near) editor.show(blocks[i].start_line);
+    const g = key === undefined && groups.find((g) => g.id === n && g.start <= blocks[i].start_line && blocks[i].start_line <= g.end);
+    const [from, to] = g ? [g.start, g.end] : [blocks[i].start_line, blocks[i].end_line];
+    glide(editor.scroller, () => {
+      const page = card(n)?.querySelector(".stage")?.getBoundingClientRect();
+      return page && editor.text() === analysis.text ? editor.away(from, to, (page.top + page.bottom) / 2) : 0;
+    });
   };
+  /** 頁滑到這一欄的正中 */
+  const center = (id: string) =>
+    glide(pane.current!, () => {
+      const page = card(store.slides.findIndex((s) => s.id === id))?.querySelector(".stage")?.getBoundingClientRect();
+      const area = pane.current?.getBoundingClientRect();
+      return page && area ? (page.top + page.bottom - area.top - area.bottom) / 2 : 0;
+    });
   const bonds = useBonds({
     editor,
     pane,
@@ -235,21 +246,33 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
   });
 
   // 換頁時工具會在別處收起、在這裡展開；讓點到的那頁留在原位
-  const anchor = useRef<{ id: string; top: number } | null>(null);
+  const anchor = useRef<{ id: string; top: number; go?: boolean } | null>(null);
   useLayoutEffect(() => {
     const e = card(index);
     if (!e || !slide) return;
-    if (anchor.current?.id === slide.id) pane.current!.scrollTop += e.getBoundingClientRect().top - anchor.current.top;
-    else e.scrollIntoView?.({ block: "nearest" });
+    const from = anchor.current;
     anchor.current = null;
+    if (from?.id === slide.id) pane.current!.scrollTop += e.getBoundingClientRect().top - from.top;
+    // 先留在原位再滑過去，看得出是點到的那一頁
+    if (from?.id !== slide.id || from.go) center(slide.id);
+    if (from?.go) seek(index);
   }, [slide?.id, slides.length]);
   const remove = (n: number) => {
     select((slides[n + 1] ?? slides[n - 1])?.id ?? null);
     store.remove(slides[n].id);
   };
+  /** 頁自己滑到游標底下時不算滑過；等游標真的動了才算 */
+  const pointer = useRef("");
+  const resting = useRef("");
+  const hover = (e: React.PointerEvent, n: number) => {
+    pointer.current = `${e.clientX},${e.clientY}`;
+    if (pointer.current !== resting.current) setOver(n);
+  };
   const pick = (n: number) => {
     if (slides[n].id === slide?.id) return;
-    anchor.current = { id: slides[n].id, top: card(n)!.getBoundingClientRect().top };
+    anchor.current = { id: slides[n].id, top: card(n)!.getBoundingClientRect().top, go: true };
+    resting.current = pointer.current;
+    setOver(null);
     setCursor(null);
     select(slides[n].id);
   };
@@ -438,7 +461,8 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
                 data-hot={i === hot || undefined}
                 data-target={i === target || undefined}
                 data-status={news ? link.status : undefined}
-                onPointerEnter={() => setOver(i)}
+                onPointerEnter={(e) => hover(e, i)}
+                onPointerMove={(e) => hover(e, i)}
                 onPointerLeave={() => setOver(null)}
                 onDragOver={(e) => files(e) && (e.preventDefault(), setTarget(i))}
                 onDragLeave={() => setTarget(null)}
@@ -456,7 +480,7 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
                   aria-label={[`第 ${i + 1} 頁`, s.title, news].filter(Boolean).join("，")}
                   title={news}
                   onPointerDown={(e) => !(e.target as Element).closest("textarea, button, input, .text-menu") && grab(e, { page: s.id }, `${i + 1}　${s.title}`)}
-                  onClick={() => (pick(i), seek(i))}
+                  onClick={() => pick(i)}
                   onKeyDown={(e) => {
                     const by = { ArrowUp: -1, ArrowDown: 1 }[e.key];
                     if (e.key === "Enter") newPage(s.id);

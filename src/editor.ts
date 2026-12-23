@@ -357,6 +357,13 @@ export class Editor {
     return { top: y + at(from).top, bottom: y + at(to).bottom };
   }
 
+  /** 還要捲多少，這幾行才會和視窗的 y 對齊（以中線對中線）；太高的一段看得到開頭 */
+  away(from: number, to: number, y: number) {
+    const [area, box] = [this.scroller.getBoundingClientRect(), this.span(from, to)];
+    const top = Math.max(y - (box.bottom - box.top) / 2, area.top + 24);
+    return box.top - top;
+  }
+
   /** 以另一段取代這幾行；空字串就是整段拿掉。和打字一樣可以撤銷 */
   swap(start: number, end: number, text: string) {
     const { doc } = this.view.state;

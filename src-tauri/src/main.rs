@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod board;
 mod print;
 
 use base64::Engine;
@@ -8,11 +9,11 @@ use can_input_core::audit::{self, Asset};
 use can_input_core::merge::{self, Draft, PdfItem, Plan, Target};
 use can_input_core::assets;
 use can_input_core::blocks::{self, Analysis};
-use can_input_core::docx;
+use can_input_core::{daily, docx};
 use can_input_core::noise::Noise;
 use can_input_core::drift::{resolve, Card, Link};
 use can_input_core::export::write_outside;
-use can_input_core::project::{Doc, External, HistoryItem, Project, SaveResult, Snapshot, VersionCompare};
+use can_input_core::project::{Content, Doc, External, HistoryItem, Project, SaveResult, Snapshot, VersionCompare};
 use can_input_core::watch::{watch, Watch};
 use can_input_core::shelf::{self, Libraries, Listing, Paper};
 use can_input_core::Result;
@@ -21,7 +22,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use tauri::http::{header, Response, StatusCode};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, State, WebviewWindow};
 use tauri_plugin_opener::OpenerExt;
 
 #[derive(Default)]
@@ -191,6 +192,143 @@ fn drop_empty(app: AppHandle, path: PathBuf) -> Result<()> {
         shelf::forget(&shelf_file(&app)?, &path)?;
     }
     Ok(())
+}
+
+// ── 日常 ──
+
+fn daily_dir(app: &AppHandle) -> Result<PathBuf> {
+    let dir = daily::dir(&library(app)?.all[0]);
+    Ok(std::fs::canonicalize(&dir).unwrap_or(dir))
+}
+
+/// 今天那份。正好開著時用同一個，自己寫的才不會被當成外部修改
+fn day_of(app: &AppHandle, day: &str) -> Result<Arc<Project>> {
+    let p = daily::open(&daily_dir(app)?, day)?;
+    let dir = p.root().parent().map(Path::to_path_buf);
+    change_library(app, |l| l.all.extend(dir.filter(|d| !l.all.contains(d))))?;
+    Ok(app.state::<Current>().get().ok().filter(|c| c.root() == p.root()).unwrap_or_else(|| Arc::new(p)))
+}
+
+#[tauri::command(async)]
+fn daily(app: AppHandle, day: String) -> Result<String> {
+    daily::read(&daily_dir(&app)?, &day)
+}
+
+#[tauri::command(async)]
+fn daily_open(app: AppHandle, day: String) -> Result<String> {
+    let p = day_of(&app, &day)?;
+    if daily::read(&daily_dir(&app)?, &day)?.is_empty() {
+        p.save(Doc::Main, &format!("# {}\n\n", daily::title(&day)?), None)?;
+    }
+    Ok(p.root().to_string_lossy().into())
+}
+
+#[derive(Serialize)]
+struct Added {
+    root: PathBuf,
+    text: Option<String>,
+    sha: Option<String>,
+    before: String,
+}
+
+#[tauri::command(async)]
+fn daily_add(app: AppHandle, day: String, text: String) -> Result<Added> {
+    let p = day_of(&app, &day)?;
+    let (before, now) = p.append(&daily::title(&day)?, &text)?;
+    Ok(Added { root: p.root().into(), text: now.text, sha: now.sha, before })
+}
+
+/// 收回剛才那一筆；之後又有別的改動就不收，免得蓋掉
+#[tauri::command(async)]
+fn daily_back(app: AppHandle, day: String, before: String, sha: String) -> Result<Content> {
+    match day_of(&app, &day)?.save(Doc::Main, &before, Some(&sha))? {
+        SaveResult::Saved { sha } => Ok(Content { text: Some(before), sha: Some(sha) }),
+        SaveResult::Conflict { .. } => Err("後來又有別的改動，請打開今天自己刪".into()),
+    }
+}
+
+#[tauri::command(async)]
+fn daily_image(app: AppHandle, request: tauri::ipc::Request) -> Result<String> {
+    let day = request.headers().get("day").and_then(|v| v.to_str().ok()).ok_or("缺少日期")?;
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("圖片資料格式不符".into());
+    };
+    assets::import(day_of(&app, day)?.root(), bytes)
+}
+
+/// 從網頁拖來的圖片只有網址，把圖片本身存下來
+#[tauri::command(async)]
+fn daily_fetch(app: AppHandle, url: String, day: String) -> Result<String> {
+    assets::import(day_of(&app, &day)?.root(), &board::fetch(&url)?)
+}
+
+#[tauri::command(async)]
+fn daily_board(app: AppHandle, day: String, drag: bool) -> Result<Option<String>> {
+    let Some(png) = board::on_main(&app, move || board::picture(drag))? else { return Ok(None) };
+    assets::import(day_of(&app, &day)?.root(), &png).map(Some)
+}
+
+#[tauri::command(async)]
+fn daily_source(app: AppHandle, drag: bool) -> Result<Option<String>> {
+    board::on_main(&app, move || board::source(drag))
+}
+
+/// 整個檔案的內容，圖片一起存好
+#[tauri::command(async)]
+fn daily_file(app: AppHandle, day: String, file: Incoming) -> Result<String> {
+    let p = day_of(&app, &day)?;
+    let (draft, _) = draft_of(p.root(), vec![file]);
+    let source = draft.sources.first().ok_or("沒有內容")?;
+    if let Some(e) = &source.error {
+        return Err(e.clone());
+    }
+    let text = source.text();
+    for (path, bytes) in draft.media.files.iter().filter(|(path, _)| text.contains(path.as_str())) {
+        if assets::import(p.root(), bytes)? != *path {
+            return Err("_assets 同時被改動，請再試一次".into());
+        }
+    }
+    Ok(text)
+}
+
+// ── mini ──
+
+/// 縮小前的位置與大小，以及 mini 上次停在哪裡
+static WINDOW: Mutex<(Option<(PhysicalPosition<i32>, PhysicalSize<u32>)>, Option<PhysicalPosition<i32>>)> = Mutex::new((None, None));
+
+#[tauri::command(async)]
+fn mini(window: WebviewWindow, on: bool) -> tauri::Result<()> {
+    let mut seen = WINDOW.lock().unwrap_or_else(|e| e.into_inner());
+    if on {
+        if window.is_fullscreen()? {
+            // 離開全螢幕有動畫，結束前改大小不會生效
+            window.set_fullscreen(false)?;
+            std::thread::sleep(std::time::Duration::from_millis(900));
+        }
+        let (at, size) = (window.outer_position()?, window.inner_size()?);
+        seen.0 = Some((at, size));
+        let small = LogicalSize::new(300.0, 340.0);
+        let wide = small.to_physical::<u32>(window.scale_factor()?).width;
+        window.set_size(small)?;
+        // 第一次收到原本視窗的右上角
+        window.set_position(seen.1.unwrap_or(PhysicalPosition::new(at.x + size.width as i32 - wide as i32, at.y)))
+    } else {
+        seen.1 = Some(window.outer_position()?);
+        match seen.0 {
+            Some((at, size)) => {
+                window.set_size(size)?;
+                window.set_position(at)
+            }
+            None => window.set_size(LogicalSize::new(1200.0, 800.0)),
+        }
+    }
+}
+
+/// 浮在別的程式上面，換桌面也跟著
+#[tauri::command(async)]
+fn float(window: WebviewWindow, on: bool) -> tauri::Result<()> {
+    window.set_always_on_top(on)?;
+    window.set_visible_on_all_workspaces(on)
 }
 
 #[tauri::command(async)]
@@ -395,9 +533,8 @@ struct Parsed {
     noise: Noise,
 }
 
-#[tauri::command(async)]
-fn import_parse(current: State<Current>, importing: State<Importing>, files: Vec<Incoming>) -> Result<Vec<Parsed>> {
-    let mut draft = Draft::new(current.get()?.root());
+fn draft_of(root: &Path, files: Vec<Incoming>) -> (Draft, Vec<&'static str>) {
+    let mut draft = Draft::new(root);
     let kinds: Vec<_> = files.iter().map(|f| merge::kind_of(&f.path).unwrap_or("")).collect();
     for (f, kind) in files.into_iter().zip(&kinds) {
         if *kind != "pdf" {
@@ -416,6 +553,12 @@ fn import_parse(current: State<Current>, importing: State<Importing>, files: Vec
         });
         draft.pdf(&f.path, items.collect(), f.warnings, f.error);
     }
+    (draft, kinds)
+}
+
+#[tauri::command(async)]
+fn import_parse(current: State<Current>, importing: State<Importing>, files: Vec<Incoming>) -> Result<Vec<Parsed>> {
+    let (draft, kinds) = draft_of(current.get()?.root(), files);
     let out = draft
         .sources
         .iter()
@@ -555,8 +698,13 @@ fn reveal(app: AppHandle, path: String) -> Result<()> {
 /// canasset://localhost/<相對路徑>：只供應目前專案資料夾內的圖片
 fn serve_asset(app: &AppHandle, uri_path: &str) -> Response<Vec<u8>> {
     let relative = percent_encoding::percent_decode_str(uri_path.trim_start_matches('/')).decode_utf8_lossy();
-    let found = app.state::<Current>().get().ok().and_then(|p| {
-        let path = assets::locate(p.root(), &relative)?;
+    // mini 顯示的是今天那份，不一定是開著的文件
+    let root = match relative.strip_prefix("~daily/") {
+        Some(_) => daily_dir(app).ok(),
+        None => app.state::<Current>().get().ok().map(|p| p.root().to_path_buf()),
+    };
+    let found = root.and_then(|root| {
+        let path = assets::locate(&root, relative.strip_prefix("~daily/").unwrap_or(&relative))?;
         Some((assets::mime(&path)?, std::fs::read(&path).ok()?))
     });
     let response = Response::builder().header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
@@ -619,7 +767,8 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            initial_path, libraries, is_library, browse, places, new_library, enter_library, leave_library, papers, remember, forget, create_project, drop_empty, open_project, save, analyze, compare, import_file, import_bytes, stash, open_link, snapshot, rename_version, keep,
+            initial_path, libraries, daily, daily_open, daily_add, daily_back, daily_image, daily_fetch, daily_board, daily_source, daily_file, mini, float,
+            is_library, browse, places, new_library, enter_library, leave_library, papers, remember, forget, create_project, drop_empty, open_project, save, analyze, compare, import_file, import_bytes, stash, open_link, snapshot, rename_version, keep,
             history, history_compare, rollback, import_scan, read_pdf, import_parse, import_image, import_plan, import_apply,
             import_cancel, audit_assets, discard_assets, compact_history, export_text, export_bytes, export_pdf, export_docx, reveal
         ])

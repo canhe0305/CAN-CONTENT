@@ -67,3 +67,8 @@ pnpm tauri build    # 產物在 target/release/bundle
 - 工具列和視窗按鈕同一排（`titleBarStyle: Overlay`），空白處可拖動視窗；macOS 以 `.mac` 讓出左側。
 - 投影片的字只在畫面上改，下方不再有重複的輸入框。拖放用 `src/drag.ts` 的指標事件，不用瀏覽器原生拖放（在 WKWebView 裡不一定啟動）；從外面拖檔案進來仍是原生事件。
 - 投影片上每一塊按右鍵可改字號與顏色，存在該頁的 `looks`，依塊的順序對應，內容增減時由 `follow()` 對齊。字號下限 18pt。
+
+## Daily 與 mini
+
+`Daily` 是預設資料夾裡專門的一個資料夾，一天一份文件（`Daily/2026-12-23/main.md`），和其他文件完全一樣。
+視窗縮小就是 mini：浮在其他程式上面，從網頁、Word、PowerPoint 拖進來、貼上或直接寫的，都接在今天那份後面。拖進來的網頁圖片會下載存進 `_assets/`，這是 App 唯一會連網的時候。

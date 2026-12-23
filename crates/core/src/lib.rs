@@ -12,6 +12,7 @@ pub mod merge;
 pub mod noise;
 pub mod office;
 pub mod project;
+pub mod daily;
 pub mod shelf;
 pub mod watch;
 
