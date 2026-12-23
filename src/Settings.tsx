@@ -35,7 +35,7 @@ export function Settings({ revision, asset, settle, startImport, draft, changed,
 
   const fail = (e: unknown) => notify(String(e));
   useEffect(() => {
-    api.history().then((h) => setCount(h.length), fail);
+    api.history().then((h) => setCount(h.filter((i, n) => n < KEEP || !i.label).length), fail);
     setConfirming(false);
   }, [revision]);
 

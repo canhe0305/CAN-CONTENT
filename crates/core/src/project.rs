@@ -219,7 +219,33 @@ impl Project {
         let _guard = self.lock();
         let past = history::replay(&self.root)?;
         let now = history::current(&self.root)?;
-        self.append_if_changed(&past, &now, label, trigger)
+        let added = self.append_if_changed(&past, &now, label, trigger)?;
+        // 內容沒變但取了名字，就是替最新的這一版命名
+        if let (false, false, Some(last)) = (added, label.is_empty(), past.last()) {
+            history::rename(&self.root, &last.record.id, label)?;
+            return Ok(true);
+        }
+        Ok(added)
+    }
+
+    pub fn rename_version(&self, id: &str, label: &str) -> Result<()> {
+        let _guard = self.lock();
+        history::rename(&self.root, id, label)
+    }
+
+    /// 檔案已經被別的程式改掉，把改動前的內容留成一版；已經有同樣的一版就用那一版。回傳版本的 id。
+    pub fn keep(&self, main: Option<String>, slides: Option<String>, label: &str) -> Result<String> {
+        let _guard = self.lock();
+        let slides = match slides {
+            Some(t) => Some(history::canonical_json(&serde_json::from_str(&t).map_err(|e| e.to_string())?)),
+            None => None,
+        };
+        let state = State { main, slides };
+        let past = history::replay(&self.root)?;
+        if let Some(r) = past.iter().rev().find(|r| r.state.as_ref() == Some(&state)) {
+            return Ok(r.record.id.clone());
+        }
+        Ok(history::append(&self.root, &past, &state, label, "before_outside")?.id)
     }
 
     fn append_if_changed(

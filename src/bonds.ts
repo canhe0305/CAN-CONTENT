@@ -34,19 +34,36 @@ export function useBonds({ editor, pane, targets, hot, deps, place }: Options) {
       const [a, b] = [editor.scroller.getBoundingClientRect(), p.getBoundingClientRect()];
       const clamp = (y: number, area: DOMRect) => Math.min(Math.max(y, area.top), area.bottom);
       const boxes = editor.boxes();
-      let out = "";
+      // 兩邊都看得到才連。同一頁來自好幾處時，各佔它的一截，不疊在一起
+      const seen = new Map<Element, { box: (typeof boxes)[number]; top: number; height: number }[]>();
       for (const box of boxes) {
         if (box.same && box.id !== hot) continue;
-        const [t1, b1] = [clamp(box.top, a), clamp(box.bottom, a)];
-        for (const e of targets(box)) {
-          if (!e) continue;
-          const q = e.getBoundingClientRect();
-          const [t2, b2] = [clamp(q.top, b), clamp(q.bottom, b)];
-          // 有一邊在畫面外就不連，免得擠成一束；正在看的那段例外，收成一個尖指出方向
-          if (box.id === hot ? b1 - t1 < 1 && b2 - t2 < 1 : b1 - t1 < 1 || b2 - t2 < 1) continue;
+        const top = clamp(box.top, a);
+        const height = clamp(box.bottom, a) - top;
+        if (height < 1) continue;
+        for (const e of targets(box)) if (e) seen.set(e, [...(seen.get(e) ?? []), { box, top, height }]);
+      }
+      let out = "";
+      for (const [e, from] of seen) {
+        const q = e.getBoundingClientRect();
+        const [top, bottom] = [clamp(q.top, b), clamp(q.bottom, b)];
+        if (bottom - top < 1) continue;
+        const total = from.reduce((n, f) => n + f.height, 0);
+        let t2 = top;
+        for (const { box, top: t1, height } of from) {
+          const b1 = t1 + height;
+          const b2 = t2 + ((bottom - top) * height) / total;
           const [x1, x2] = [box.right + 14, q.left];
-          const m = (x1 + x2) / 2;
-          out += `<path d="M${x1},${t1}C${m},${t1} ${m},${t2} ${x2},${t2}V${b2}C${m},${b2} ${m},${b1} ${x1},${b1}Z"${box.id === hot ? ' class="hot"' : ""}/>`;
+          // 斜得厲害時，上緣與下緣錯開轉彎，中間才不會變細
+          const slant = (t2 + b2 - t1 - b1) / 2;
+          const turn = Math.max(-1, Math.min(1, slant / 160)) * (x2 - x1) * 0.2;
+          const [m, n] = [(x1 + x2) / 2 + turn, (x1 + x2) / 2 - turn];
+          // 蓋住右邊那塊的左上、左下圓角；沒有連接時它就是完整的圓角
+          const into = Math.min(9, (b2 - t2) / 2);
+          // 快離開畫面時淡掉，不擠成一個尖
+          const fade = Math.min(1, height / 26, (bottom - top) / 40);
+          out += `<path d="M${x1},${t1}C${m},${t1} ${m},${t2} ${x2},${t2}h${into}V${b2}h${-into}C${n},${b2} ${n},${b1} ${x1},${b1}Z"${fade < 1 ? ` opacity="${fade.toFixed(2)}"` : ""}${box.id === hot ? ' class="hot"' : ""}/>`;
+          t2 = b2;
         }
       }
       svg.current!.innerHTML = out;

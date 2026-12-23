@@ -1,5 +1,5 @@
 import type { Token, Tokens } from "marked";
-import type { Analysis, Block, Comparison, Passage } from "./api";
+import type { Analysis, Block, Comparison, Link, Passage } from "./api";
 import { isColor, readLook, readStyle, type Look, type Style } from "./ink";
 import { plainText, tokenize } from "./render";
 import type { Buffer } from "./session";
@@ -30,6 +30,8 @@ export type Slide = {
   body: string;
   /** 綁定來源的原文：pick 直接以它上屏，兩種模式都用它比對漂移 */
   snapshot: string;
+  /** 後來放進這一頁的其他段落，各自記得取自正文哪裡 */
+  parts?: Part[];
   media?: string | string[];
   notes: string;
   /** 這一頁的文字色與底色 */
@@ -38,6 +40,8 @@ export type Slide = {
   /** 個別文字塊的字號與顏色；body 依序對應 pieces() */
   looks?: Looks;
 };
+/** as 是它在頁上現在的樣子，在頁上改了字也跟著變 */
+export type Part = { source: Source; snapshot: string; at: "title" | "body" | "media" | "notes"; as: string };
 export type Looks = { title?: Look; body?: (Look | null)[] };
 export type Deck = { style?: unknown; schema_version: 1; title: string; aspect: "16:9"; slides: Slide[] };
 
@@ -68,6 +72,18 @@ const sorted = (v: unknown): unknown =>
 
 const oneOf = <T extends string>(v: unknown, all: readonly T[], or: T) => (all.includes(v as T) ? (v as T) : or);
 const text = (v: unknown) => (typeof v === "string" ? v : "");
+function readSource(v: unknown): Source | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const s = v as Source;
+  return { ...s, heading_path: Array.isArray(s.heading_path) ? s.heading_path : [], ordinal: Number(s.ordinal) || 0, hash: text(s.hash) };
+}
+function readParts(v: unknown): Part[] | undefined {
+  const all = (Array.isArray(v) ? v : []).flatMap((p): Part[] => {
+    const source = readSource(p?.source);
+    return source && text(p.as) ? [{ source, snapshot: text(p.snapshot), at: oneOf(p.at, ["title", "body", "media", "notes"], "body"), as: p.as }] : [];
+  });
+  return all.length ? all : undefined;
+}
 
 /** 外部工具寫的清單可能缺欄位或給錯型別：補預設值，未知欄位原樣保留 */
 function parse(json: string): Deck {
@@ -79,16 +95,12 @@ function parse(json: string): Deck {
       let id = text(s.id) || nextId(used);
       if (used.has(id)) id = nextId(used);
       used.add(id);
-      const src = s.source as Source | undefined;
-      const source =
-        src && typeof src === "object"
-          ? { ...src, heading_path: Array.isArray(src.heading_path) ? src.heading_path : [], ordinal: Number(src.ordinal) || 0, hash: text(src.hash) }
-          : undefined;
       return {
         ...defaults,
         ...s,
         id,
-        source,
+        source: readSource(s.source),
+        parts: readParts(s.parts),
         layout: oneOf(s.layout, LAYOUTS, "text"),
         align: oneOf(s.align, ["left", "center", "right"], "left"),
         valign: oneOf(s.valign, ["top", "middle", "bottom"], "top"),
@@ -117,8 +129,41 @@ function tidy({ title, body = [] }: Looks): Looks | undefined {
   return title || last ? out : undefined;
 }
 
-/** 內容改了，樣子跟著原本那一塊走：頭尾沒變的照舊，中間塊數一樣就逐一對應 */
-function follow(from: Slide, to: Slide): Slide {
+/** 內容改了，記著的來源與樣子跟著走 */
+const follow = (from: Slide, to: Slide) => followLooks(from, followParts(from, to));
+
+const tidyLines = (md: string) => md.replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n").trim();
+/** 整行整段地包含，不會只對上別的句子中間的幾個字 */
+const has = (content: string, piece: string) => !!piece.trim() && `\n${tidyLines(content)}\n`.includes(`\n${tidyLines(piece)}\n`);
+const held = (s: Slide, p: Part) =>
+  p.at === "title" ? !!s.title.trim() : p.at === "media" ? mediaOf(s).includes(p.as) : has(p.at === "notes" ? s.notes : contentOf(s), p.as);
+
+/** 在頁上改了字的那一段仍然是同一段；已經拿掉的就不再記著 */
+function followParts(from: Slide, to: Slide): Slide {
+  if (!to.parts) return to;
+  const raw = (s: Slide) => pieces(contentOf(s)).map((u) => u.mark + u.text);
+  const lines = (s: Slide) => tidyLines(s.notes).split("\n\n");
+  let parts = to.parts;
+  for (const [at, a, b] of [["body", raw(from), raw(to)], ["notes", lines(from), lines(to)]] as const) {
+    let head = 0;
+    while (head < Math.min(a.length, b.length) && a[head] === b[head]) head++;
+    let tail = 0;
+    while (tail < Math.min(a.length, b.length) - head && a.at(-1 - tail) === b.at(-1 - tail)) tail++;
+    const next = b.slice(head, b.length - tail);
+    if (a.length - tail - head !== 1 || !next.length) continue;
+    const old = tidyLines(a[head]);
+    parts = parts.map((p) => {
+      if (p.at !== at || !has(p.as, old)) return p;
+      const as = `\n${tidyLines(p.as)}\n`.replace(`\n${old}\n`, () => `\n${next.join("\n\n")}\n`);
+      return { ...p, as: as.slice(1, -1) };
+    });
+  }
+  parts = parts.filter((p) => held(to, p));
+  return { ...to, parts: parts.length ? parts : undefined };
+}
+
+/** 頭尾沒變的照舊，中間塊數一樣就逐一對應 */
+function followLooks(from: Slide, to: Slide): Slide {
   const looks = from.looks?.body;
   if (!looks || to.looks !== from.looks || contentOf(from) === contentOf(to)) return to;
   const [a, b] = [from, to].map((s) => pieces(contentOf(s)).map((u) => u.text));
@@ -255,6 +300,17 @@ export class DeckStore implements Buffer {
     this.commit(this.slides.map((s) => (s === a ? follow(a, { ...a, ...x }) : s === b ? follow(b, { ...b, ...y }) : s)));
   }
 
+  /** 牽動好幾頁的改動，只算一步撤銷 */
+  rework(change: (slides: Slide[]) => Slide[]) {
+    const was = new Map(this.slides.map((s) => [s.id, s]));
+    this.commit(change(this.slides).map((s) => (was.has(s.id) && was.get(s.id) !== s ? follow(was.get(s.id)!, s) : s)));
+  }
+
+  /** 還沒放進去的新頁 */
+  fresh(page: Partial<Slide>): Slide {
+    return { ...defaults, ...page, id: nextId(this.slides.map((s) => s.id)) };
+  }
+
   /** 每一頁都套用 */
   updateAll(patch: Partial<Slide> | ((s: Slide) => Partial<Slide>)) {
     this.commit(this.slides.map((s) => ({ ...s, ...(typeof patch === "function" ? patch(s) : patch) })));
@@ -307,57 +363,130 @@ export function pickCard(b: Block): Partial<Slide> {
   };
 }
 
-/** 這一頁是否已經有這段內容 */
-export const holds = (s: Slide, b: Block) =>
-  s.source?.hash === b.hash ||
-  (b.block_type === "heading" && s.title === headingText(b.source)) ||
-  (b.block_type === "image" ? !!imageIn(b) && mediaOf(s).includes(imageIn(b)!) : contentOf(s).includes(b.source));
+const imageIn = (b: Block) => /^!\[[^\]]*\]\(<?([^)>\s]+)>?\)$/.exec(b.source)?.[1];
+/** 標題放進內容裡時是粗體的一段 */
+const bodyOf = (b: Block) => (b.block_type === "heading" ? `**${headingText(b.source)}**` : b.source);
 
 /** 正文寫進備註時去掉標記，講者看到的是乾淨的文字 */
 export const noteOf = (b: Block) => plainText(b.source);
-const notesOf = (s: Slide) => `\n\n${s.notes}\n\n`;
+const inNotes = (s: Slide, t: string) => !!t && `\n\n${s.notes}\n\n`.includes(`\n\n${t}\n\n`);
 /** 備註裡是否有這一段；舊資料存的是原文 */
-export const holdsNote = (s: Slide, b: Block) => !!noteOf(b) && [noteOf(b), b.source].some((t) => notesOf(s).includes(`\n\n${t}\n\n`));
+export const holdsNote = (s: Slide, b: Block) => !!noteOf(b) && [noteOf(b), b.source].some((t) => inNotes(s, t));
 export const addNote = (s: Slide, text: string): Partial<Slide> => ({ notes: [s.notes, text].filter((t) => t.trim()).join("\n\n") });
-export function dropNote(s: Slide, b: Block): Partial<Slide> {
-  const t = [noteOf(b), b.source].find((t) => notesOf(s).includes(`\n\n${t}\n\n`));
-  return t === undefined ? {} : { notes: notesOf(s).replace(`\n\n${t}\n\n`, () => "\n\n").trim() };
+export const note = (s: Slide, b: Block): Partial<Slide> => ({ ...addNote(s, noteOf(b)), parts: withPart(s, b, "notes", noteOf(b)) });
+export function dropNote(s: Slide, b: Block, part?: Part): Partial<Slide> {
+  const t = [part?.as ?? "", noteOf(b), b.source].find((t) => inNotes(s, t));
+  if (t === undefined) return {};
+  return { notes: `\n\n${s.notes}\n\n`.replace(`\n\n${t}\n\n`, () => "\n\n").trim(), ...(part && { parts: s.parts?.filter((p) => p !== part) }) };
 }
 
+const withPart = (s: Slide, b: Block, at: Part["at"], as: string): Part[] => [...(s.parts ?? []), { source: sourceOf(b), snapshot: b.source, at, as }];
+
+// ── 正文的哪一段在哪一頁 ───────────────────────────────────
+
+const PART = "\n";
+/** 交給後端找來源的清單：每頁一筆，後來放進去的每一段也各一筆 */
+export const cardsOf = (slides: Slide[]) =>
+  slides.flatMap(({ id, title, source, snapshot, parts }) => [
+    { id, title, source, snapshot },
+    ...(parts ?? []).map((p, n) => ({ id: `${id}${PART}${n}`, title: "", source: p.source, snapshot: p.snapshot })),
+  ]);
+
+/** page 是 -1 代表還沒放；bound 是整頁由它而來；loose 是只有標題的字相同，並不是放進去的 */
+export type Place = { page: number; note: boolean; bound?: boolean; loose?: boolean; part?: Part };
+
 /**
- * 每段正文在哪一頁（-1 是還沒放）。同一段可能有好幾頁都有，例如幾頁共用一個章節標題：
- * 取不早於上一段的第一頁，連接才會照順序往下，不會交叉。
+ * 每段正文在哪一頁。放進去時就記著是哪一段；沒有記錄的（舊檔案、別的工具寫的）才比對文字，
+ * 而且一頁上的一段只對應正文的一處，取離這一頁來源最近的，別處相同的字不會跟著連過來。
+ * 幾頁共用一個章節標題時，取不早於上一段的第一頁，連接才會照順序往下，不會交叉。
  */
-export function placesOf(blocks: Block[], slides: Slide[], bound: (s: Slide) => number | null | undefined): { page: number; note: boolean }[] {
-  let last = 0;
-  return blocks.map((b, i) => {
-    const rules: [(s: Slide) => boolean, boolean][] = [[(s) => bound(s) === i, false], [(s) => holds(s, b), false], [(s) => holdsNote(s, b), true]];
-    for (const [on, note] of rules) {
-      const all = slides.flatMap((s, n) => (on(s) ? [n] : []));
-      if (!all.length) continue;
-      const page = all.find((n) => n >= last) ?? all[0];
-      last = Math.max(last, page);
-      return { page, note };
+export function placesOf(blocks: Block[], slides: Slide[], links: Link[]): Place[] {
+  const at = new Map(links.map((l) => [l.id, l.block]));
+  const alike = new Map<string, number[]>();
+  blocks.forEach((b, i) => alike.set(b.source, [...(alike.get(b.source) ?? []), i]));
+  const looks = [...alike.values()].map((all) => {
+    const b = blocks[all[0]];
+    return { b, all, title: b.block_type === "heading" ? headingText(b.source) : "", image: imageIn(b), body: bodyOf(b) };
+  });
+  const seek = (id: string, s: Source) => {
+    const near = (b: Block) => +(b.heading_path.join("\n") === s.heading_path.join("\n")) * 2 + +(b.ordinal === s.ordinal);
+    let best = -1;
+    if (!at.has(id)) blocks.forEach((b, i) => b.hash === s.hash && (best < 0 || near(b) > near(blocks[best])) && (best = i));
+    return at.get(id) ?? best;
+  };
+  const on = blocks.map((): Place[] => []);
+  let near = 0;
+  slides.forEach((s, page) => {
+    const mine = new Set<number>();
+    const claim = (i: number, how: Omit<Place, "page">) => i >= 0 && !mine.has(i) && (mine.add(i), on[i].push({ page, ...how }));
+    const from = s.source ? seek(s.id, s.source) : -1;
+    claim(from, { note: false, bound: true });
+    s.parts?.forEach((part, n) => held(s, part) && claim(seek(`${s.id}${PART}${n}`, part.source), { note: part.at === "notes", part }));
+    if (from >= 0) near = from;
+    const closest = (all: number[], before = false) =>
+      all.reduce((a, b) => {
+        const far = (i: number) => Math.abs(i - near) + (before && i > near ? blocks.length : 0);
+        return far(b) < far(a) ? b : a;
+      });
+    const content = contentOf(s);
+    for (const { b, all, title, image, body } of looks) {
+      if (all.some((i) => mine.has(i))) continue;
+      if (has(content, body) || has(content, b.source) || (image && mediaOf(s).includes(image))) claim(closest(all), { note: false });
+      else if (title && s.title === title) claim(closest(all, true), { note: false, loose: true });
+      else if (s.notes && holdsNote(s, b)) claim(closest(all), { note: true });
     }
-    return { page: -1, note: false };
+    near = Math.max(near, ...mine);
+  });
+  let last = 0;
+  return on.map((all) => {
+    const list = all.some((p) => p.bound) ? all.filter((p) => p.bound) : all.some((p) => !p.note) ? all.filter((p) => !p.note) : all;
+    if (!list.length) return { page: -1, note: false };
+    const place = list.find((p) => p.page >= last) ?? list[0];
+    last = Math.max(last, place.page);
+    return place;
   });
 }
 
-const imageIn = (b: Block) => /^!\[[^\]]*\]\(<?([^)>\s]+)>?\)$/.exec(b.source)?.[1];
+/** 頁上的一塊取自正文哪一段；找不到就是這一頁的第一段 */
+export function originOf(blocks: Block[], places: Place[], page: number, s: Slide, key?: string): number {
+  const mine = places.flatMap((p, i) => (p.page === page ? [i] : []));
+  const piece = key === undefined || key === "t" || key[0] === "m" ? "" : (pieces(contentOf(s))[Number(key)] ?? { mark: "", text: "" });
+  const raw = piece && piece.mark + piece.text;
+  const exact = mine.find((i) => {
+    const [b, part] = [blocks[i], places[i].part];
+    if (key === "t") return part ? part.at === "title" : b.block_type === "heading" && s.title === headingText(b.source);
+    if (key?.[0] === "m") return imageIn(b) === mediaOf(s)[Number(key.slice(1))];
+    return !!raw && !places[i].note && has(part?.as ?? `${bodyOf(b)}\n${b.source}`, raw);
+  });
+  return exact ?? mine[0] ?? -1;
+}
 
 /** 把一段正文加進既有的一頁 */
 export function inject(s: Slide, b: Block): Partial<Slide> {
   const content = contentOf(s);
   const media = mediaOf(s);
-  const heading = b.block_type === "heading";
   if (!s.title && !content && !media.length && !s.source) return { ...pickCard(b), notes: s.notes };
-  if (heading && !s.title) return { title: headingText(b.source) };
+  if (b.block_type === "heading" && !s.title) return { title: headingText(b.source), parts: withPart(s, b, "title", headingText(b.source)) };
   const image = imageIn(b);
-  if (image && !media.length && s.layout !== "cover") return { media: image, layout: "split" };
-  if (image && s.layout === "grid" && media.length && media.length < 4) return { media: [...media, image] };
-  const source = heading ? `**${headingText(b.source)}**` : b.source;
+  const picture = image ? { parts: withPart(s, b, "media", image) } : {};
+  if (image && !media.length && s.layout !== "cover") return { media: image, layout: "split", ...picture };
+  if (image && s.layout === "grid" && media.length && media.length < 4) return { media: [...media, image], ...picture };
   // 直接上屏的頁只能對應一段原文；加入第二段後改為可編輯，仍追蹤原本那段的改動
-  return { mode: s.mode === "pick" ? "distill" : s.mode, body: [content, source].filter(Boolean).join("\n\n") };
+  return { mode: s.mode === "pick" ? "distill" : s.mode, body: [content, bodyOf(b)].filter(Boolean).join("\n\n"), parts: withPart(s, b, "body", bodyOf(b)) };
+}
+
+/** 幾段正文合成一頁：第一個標題當標題，其餘照順序排下去 */
+export function gather(list: Block[]): Partial<Slide> {
+  if (list.length === 1) return pickCard(list[0]);
+  const lead = list.find((b) => b.block_type === "heading") ?? list.find((b) => !imageIn(b));
+  let page: Slide = { ...defaults, id: "", origin: "picked" };
+  if (lead) {
+    page = { ...page, ...pickCard(lead) };
+    if (list.some((b) => b.block_type !== "heading")) page = { ...page, layout: "text", valign: "top" };
+  } else page = { ...page, title: list[0].heading_path.at(-1) ?? "", layout: "grid", media: imageIn(list[0]), parts: withPart(page, list[0], "media", imageIn(list[0])!) };
+  for (const b of list) if (b !== (lead ?? list[0])) page = { ...page, ...inject(page, b) };
+  const { id: _, ...rest } = page;
+  return rest;
 }
 
 /** 放進圖片：一張時圖文並排，兩張以上排成格子，最多四張 */
@@ -470,11 +599,20 @@ export function withoutPiece(s: Slide, n: number): Partial<Slide> {
   return rewrite(s, joined(s, pieces(contentOf(s)).filter((_, i) => i !== n)), true);
 }
 
+/** 拿掉整整一塊，避免從別的段落中間挖掉一截；沒有這塊時回傳 null */
+function without(content: string, piece: string): string | null {
+  for (const gap of ["\n\n", "\n"]) {
+    const at = `${gap}${content}${gap}`.indexOf(`${gap}${piece}${gap}`);
+    if (at >= 0) return [content.slice(0, Math.max(0, at - gap.length)), content.slice(at + piece.length + gap.length)].filter(Boolean).join(gap);
+  }
+  return null;
+}
+
 /** 把一段正文從這一頁拿出來；null 代表這頁就是由它而來，整頁不需要了 */
-export function eject(s: Slide, b: Block, bound: boolean): Partial<Slide> | null {
+export function eject(s: Slide, b: Block, { bound, part }: Pick<Place, "bound" | "part">): Partial<Slide> | null {
   const image = imageIn(b);
-  const patch: Partial<Slide> = {};
-  if (b.block_type === "heading" && s.title === headingText(b.source)) patch.title = "";
+  const patch: Partial<Slide> = part ? { parts: s.parts?.filter((p) => p !== part) } : {};
+  if (part ? part.at === "title" : b.block_type === "heading" && s.title === headingText(b.source)) patch.title = "";
   if (image && mediaOf(s).includes(image)) {
     const media = mediaOf(s).filter((m) => m !== image);
     patch.media = media.length > 1 ? media : media[0];
@@ -484,13 +622,11 @@ export function eject(s: Slide, b: Block, bound: boolean): Partial<Slide> | null
     return { ...patch, mode: "standalone", source: undefined, snapshot: "", body: "", title: "" };
   }
   const content = contentOf(s);
-  const source = b.block_type === "heading" ? `**${headingText(b.source)}**` : b.source;
-  // 比對整塊，避免從別的段落中間挖掉一截
-  const at = `\n\n${content}\n\n`.indexOf(`\n\n${source}\n\n`);
-  if (at >= 0) patch.body = [content.slice(0, Math.max(0, at - 2)), content.slice(at + source.length + 2)].filter(Boolean).join("\n\n");
+  const rest = part && part.at !== "body" ? null : (without(content, part?.as ?? bodyOf(b)) ?? without(content, b.source));
+  if (rest !== null) patch.body = rest;
   if (patch.body !== undefined && s.mode === "pick") patch.mode = "distill";
   // 這頁已經寫成自己的話：留下文字，只是不再連著正文
-  if (bound || s.source?.hash === b.hash) Object.assign(patch, { mode: "standalone", source: undefined, snapshot: "", body: patch.body ?? content });
+  if (bound) Object.assign(patch, { mode: "standalone", source: undefined, snapshot: "", body: patch.body ?? content });
   const next = { ...s, ...patch };
   return next.title || contentOf(next) || mediaOf(next).length ? patch : null;
 }
@@ -540,7 +676,7 @@ export const detach = (s: Slide): Partial<Slide> => ({
 /** #slug 對應的投影頁；全應用與所有匯出共用這一條規則 */
 export function pageFor(slug: string, { blocks, links }: Analysis): string | undefined {
   const at = blocks.findIndex((b) => b.heading?.slug === slug);
-  return links.find((l) => (at >= 0 && l.block === at) || (l.slug !== "" && l.slug === slug))?.id;
+  return links.find((l) => (at >= 0 && l.block === at) || (l.slug !== "" && l.slug === slug))?.id.split(PART)[0];
 }
 
 export function slugOf(href: string) {

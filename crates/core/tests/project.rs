@@ -43,7 +43,7 @@ fn twenty_snapshots_restore_exactly() {
         assert!(p.snapshot(&format!("v{i}"), "manual").unwrap());
         want.push(body);
     }
-    assert!(!p.snapshot("same", "manual").unwrap(), "無變更不重複記錄");
+    assert!(!p.snapshot("", "manual").unwrap(), "無變更不重複記錄");
     let items = p.history().unwrap();
     assert!(items.iter().all(|i| i.restorable));
     for (i, item) in items.iter().rev().enumerate() {
@@ -220,4 +220,32 @@ fn ignores_noise() {
     assert!(rx.recv_timeout(Duration::from_millis(700)).is_err());
     fs::write(d.join("_assets/a.png"), "x").unwrap();
     assert_eq!(rx.recv_timeout(Duration::from_secs(3)).unwrap(), External::Assets { names: vec!["a.png".into()] });
+}
+
+#[test]
+fn versions_can_be_named_and_kept_from_before_an_outside_edit() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let p = Project::open(d).unwrap();
+    for t in ["一\n", "二\n", "三\n"] {
+        fs::write(d.join("main.md"), t).unwrap();
+        p.snapshot("", "manual").unwrap();
+    }
+    let labels = || p.history().unwrap().into_iter().map(|h| (h.label, h.restorable)).collect::<Vec<_>>();
+    let ids: Vec<_> = p.history().unwrap().into_iter().map(|h| h.id).collect();
+    p.rename_version(&ids[1], "AI driven 3D").unwrap();
+    assert!(p.snapshot("Unity", "manual").unwrap(), "內容沒變時替最新一版命名");
+    assert_eq!(labels(), [("Unity".into(), true), ("AI driven 3D".into(), true), (String::new(), true)]);
+    p.rename_version(&ids[1], "").unwrap();
+    assert_eq!(labels()[1].0, "");
+    assert!(p.rename_version("nope", "x").is_err());
+
+    // 別的程式已經寫入「四」，把之前的「三」留住；同樣的內容不重複留
+    fs::write(d.join("main.md"), "四\n").unwrap();
+    assert_eq!(p.keep(Some("三\n".into()), None, "").unwrap(), ids[0]);
+    let kept = p.keep(Some("三點五\n".into()), Some("{\"slides\":[]}".into()), "").unwrap();
+    assert_eq!(p.history().unwrap().len(), 4);
+    assert_eq!(read(d, "main.md"), "四\n");
+    p.rollback(&kept, true).unwrap();
+    assert_eq!(read(d, "main.md"), "三點五\n");
 }

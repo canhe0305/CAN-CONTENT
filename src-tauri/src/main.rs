@@ -71,7 +71,9 @@ fn forget(app: AppHandle, path: PathBuf) -> Result<()> {
 #[tauri::command(async)]
 fn create_project(app: AppHandle, name: String) -> Result<String> {
     let parent = app.path().document_dir().map_err(|e| e.to_string())?.join("CAN-INPUT");
-    Ok(shelf::create(&parent, &name)?.to_string_lossy().into())
+    let path = shelf::create(&parent, &name)?;
+    shelf::guide(&parent);
+    Ok(path.to_string_lossy().into())
 }
 
 /// 取消匯入時收回剛建立的資料夾；remove_dir 只在裡面是空的時候才會成功
@@ -92,6 +94,11 @@ fn open_project(app: AppHandle, current: State<Current>, path: String) -> Result
         let _ = app.emit("external", Payload { root: root.clone(), event });
     })?;
     let snapshot = project.load()?;
+    if let (Ok(docs), Some(parent)) = (app_handle.path().document_dir(), project.root().parent()) {
+        if parent == docs.join("CAN-INPUT") {
+            shelf::guide(parent);
+        }
+    }
     // 記不進清單不該妨礙開啟
     let _ = shelf_file(&app_handle).and_then(|f| shelf::remember(&f, project.root()));
     *current.0.lock().unwrap_or_else(|e| e.into_inner()) = Some((project, watcher));
@@ -178,6 +185,20 @@ fn open_link(app: AppHandle, url: String) -> Result<()> {
 #[tauri::command(async)]
 fn snapshot(current: State<Current>, label: String) -> Result<bool> {
     current.get()?.snapshot(label.trim(), "manual")
+}
+
+#[tauri::command(async)]
+fn rename_version(current: State<Current>, id: String, label: String) -> Result<()> {
+    current.get()?.rename_version(&id, label.trim())
+}
+
+#[tauri::command(async)]
+fn keep(current: State<Current>, root: String, main: Option<String>, slides: Option<String>, label: String) -> Result<String> {
+    let project = current.get()?;
+    if project.root() != Path::new(&root) {
+        return Err("專案已切換，未寫入".into());
+    }
+    project.keep(main, slides, &label)
 }
 
 #[tauri::command(async)]
@@ -470,7 +491,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            initial_path, papers, remember, forget, create_project, drop_empty, open_project, save, analyze, compare, import_file, import_bytes, stash, open_link, snapshot,
+            initial_path, papers, remember, forget, create_project, drop_empty, open_project, save, analyze, compare, import_file, import_bytes, stash, open_link, snapshot, rename_version, keep,
             history, history_compare, rollback, import_scan, read_pdf, import_parse, import_image, import_plan, import_apply,
             import_cancel, audit_assets, discard_assets, compact_history, export_text, export_bytes, export_pdf, export_docx, reveal
         ])

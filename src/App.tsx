@@ -8,7 +8,7 @@ import { Beside, bring, useImages, type Reference } from "./Beside";
 import { TextMenu } from "./TextMenu";
 import { Marks } from "./SlideView";
 import { Devour, together } from "./Devour";
-import { DeckStore, draftOf, pageFor, slugOf, type Slide } from "./deck";
+import { cardsOf, DeckStore, draftOf, pageFor, slugOf, type Slide } from "./deck";
 import { Editor } from "./editor";
 import { ExportMenu } from "./ExportMenu";
 import { History, nameOf } from "./History";
@@ -61,7 +61,7 @@ export function App() {
     seeAssets();
   }, []);
   /** 放在旁邊參考的內容；version 有值代表是歷史版本 */
-  const [beside, setBeside] = useState<{ items: Reference[]; at: number; version?: string; tab?: "doc" | "slides" } | null>(null);
+  const [beside, setBeside] = useState<{ items: Reference[]; at: number; version?: string; before?: boolean; tab?: "doc" | "slides" } | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   const [ready, setReady] = useState(false);
@@ -83,16 +83,17 @@ export function App() {
     analyzeTimer.current = window.setTimeout(() => {
       if (unsaved.current) keepStyleRef.current();
       const seq = ++analyzeSeq.current;
-      const cards = store.current!.slides.map(({ id, title, source, snapshot }) => ({ id, title, source, snapshot }));
+      const cards = cardsOf(store.current!.slides);
       const text = editor.current!.text();
       api.analyze(text, cards).then((a) => seq === analyzeSeq.current && setAnalysis({ ...a, text }), fail);
     }, 120);
   }, [fail]);
 
+  const wroteRef = useRef(() => {});
   const store = useRef<DeckStore>(null);
   store.current ??= new DeckStore(
     () => project.current?.name ?? "",
-    () => project.current?.slides.edited(),
+    () => (wroteRef.current(), project.current?.slides.edited()),
   );
 
   /** 正文的顏色與字號寫回檔案；unsaved 代表使用者動過正文，位置可能跟著變了 */
@@ -106,6 +107,39 @@ export function App() {
     unsaved.current = false;
     editor.current!.setStyle(store.current!.style);
   };
+
+  /** 別的程式（例如 Gemini）開始改之前的內容。作者自己動筆或看完關掉後，下一次改動另起一份 */
+  const since = useRef<{ main: string; slides: string; id?: string } | null>(null);
+  const noticing = useRef(0);
+  const forget = useCallback(() => {
+    clearTimeout(noticing.current);
+    noticing.current = 0;
+    since.current = null;
+  }, []);
+  /** 工具常常連續改好幾次，等它停下來才顯示 */
+  const outside = useCallback(() => {
+    since.current ??= { main: editor.current!.text(), slides: store.current!.text() };
+    clearTimeout(noticing.current);
+    noticing.current = window.setTimeout(async () => {
+      noticing.current = 0;
+      const [s, p] = [since.current, project.current];
+      if (!s || !p) return;
+      const [main, deck] = [s.main !== editor.current!.text(), s.slides !== store.current!.text()];
+      if (!main && !deck) return setBeside((b) => (b?.before ? null : b));
+      try {
+        s.id ??= await api.keep(p.root, s.main || null, s.slides || null, "");
+        if (since.current !== s || project.current !== p) return bump();
+        const item: Reference = { id: s.id, name: "修改前", text: s.main, slides: deck ? s.slides : undefined };
+        setBeside((b) => ({ version: s.id, before: true, at: 0, tab: b?.version === s.id && b?.before && (b.tab === "slides" ? deck : main) ? b.tab : main ? "doc" : "slides", items: [item] }));
+        setSide(null);
+        bump();
+      } catch (e) {
+        fail(e);
+      }
+    }, 500);
+  }, [fail]);
+  /** 作者自己動筆了 */
+  wroteRef.current = () => void (noticing.current || (since.current = null));
 
   const changed = useCallback(() => {
     redraw();
@@ -133,6 +167,7 @@ export function App() {
       if (!(await settle())) return false;
       try {
         const snap = await api.open(path);
+        forget();
         project.current?.main.dispose();
         project.current?.slides.dispose();
         editor.current!.reset(snap.main.text ?? "");
@@ -140,8 +175,8 @@ export function App() {
         project.current = {
           root: snap.root,
           name: snap.name,
-          main: new Session(snap.root, "main", snap.main, editor.current!, changed),
-          slides: new Session(snap.root, "slides", snap.slides, store.current!, changed),
+          main: new Session(snap.root, "main", snap.main, editor.current!, changed, outside),
+          slides: new Session(snap.root, "slides", snap.slides, store.current!, changed, outside),
         };
         setSlidesError(snap.slides_error !== null);
         setNotice("");
@@ -167,7 +202,7 @@ export function App() {
         return false;
       }
     },
-    [changed, fail, settle],
+    [changed, fail, forget, outside, settle],
   );
 
   const choose = useCallback(async () => {
@@ -179,6 +214,7 @@ export function App() {
     if (!(await settle())) return;
     const p = project.current;
     if (p && p.root === made.current) await api.dropEmpty(p.root).catch(fail);
+    forget();
     project.current?.main.dispose();
     project.current?.slides.dispose();
     project.current = null;
@@ -261,6 +297,7 @@ export function App() {
     editor.current = new Editor(host.current!, {
       edited: () => {
         unsaved.current = true;
+        wroteRef.current();
         project.current?.main.edited();
       },
       inked: () => keepStyleRef.current(),
@@ -336,6 +373,8 @@ export function App() {
         const snap: Snapshot = await api.rollback(id, mainOnly);
         project.current!.main.adopt(snap.main.text ?? "", snap.main.sha);
         if (!mainOnly) project.current!.slides.adopt(snap.slides.text ?? "", snap.slides.sha);
+        forget();
+        setBeside((b) => (b?.before ? null : b));
         const before = (await api.history())[1]?.id;
         setNotice("已還原", before ? () => void restoreRef.current(before, mainOnly) : undefined);
         bump();
@@ -347,6 +386,17 @@ export function App() {
   );
   const restoreRef = useRef(restore);
   restoreRef.current = restore;
+
+  const rename = async (id: string, label: string) => {
+    try {
+      await api.renameVersion(id, label);
+      const item = (await api.history()).find((i) => i.id === id);
+      if (item) setBeside((b) => (b?.version === id && !b.before ? { ...b, items: b.items.map((x) => ({ ...x, name: nameOf(item) })) } : b));
+      bump();
+    } catch (e) {
+      fail(e);
+    }
+  };
 
   const openVersion = async (item: HistoryItem | null) => {
     if (!item) return setBeside(null);
@@ -527,6 +577,7 @@ export function App() {
 
   const toggle = (k: Side) => {
     // 歷史版本只在歷史裡看；匯入時留在旁邊的稿子則一直在
+    if (beside?.before) forget();
     if (beside?.version) setBeside(null);
     setSide(side === k ? null : k);
   };
@@ -680,7 +731,7 @@ export function App() {
                   ⇄
                 </button>
               )}
-              <button aria-label="關閉" onClick={() => setBeside(null)}>
+              <button aria-label="關閉" onClick={() => (forget(), setBeside(null))}>
                 ✕
               </button>
             </div>
@@ -690,6 +741,7 @@ export function App() {
               view={tab}
               editor={editor.current!}
               deck={store.current!.text()}
+              before={beside!.before}
               asset={sideAsset}
               fail={fail}
             />
@@ -710,7 +762,7 @@ export function App() {
             notify={setNotice}
           />
         )}
-        {p && side === "history" && <History key={`history:${p.root}`} revision={revision} save={save} open={beside?.version ?? null} select={(i) => void openVersion(i)} fail={fail} />}
+        {p && side === "history" && <History key={`history:${p.root}`} revision={revision} save={save} rename={rename} open={beside?.version ?? null} select={(i) => void openVersion(i)} fail={fail} />}
       </main>
       {p && importing && (
         <Import key={p.root} {...importing} main={editor.current!.text()} close={() => void cancelImport()} done={(...a) => void imported(...a).catch(fail)} />

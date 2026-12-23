@@ -16,13 +16,14 @@ type Props = {
   /** 磁碟或歷史有變時遞增，觸發重新讀取 */
   revision: number;
   save: (label: string) => Promise<void>;
+  rename: (id: string, label: string) => Promise<void>;
   /** 正在對照的版本 */
   open: string | null;
   select: (item: HistoryItem | null) => void;
   fail: (e: unknown) => void;
 };
 
-export function History({ revision, save, open, select, fail }: Props) {
+export function History({ revision, save, rename, open, select, fail }: Props) {
   const [items, setItems] = useState<HistoryItem[]>([]);
   const [label, setLabel] = useState("");
 
@@ -51,20 +52,35 @@ export function History({ revision, save, open, select, fail }: Props) {
       <ol>
         {items.map((i) => (
           <li key={i.id}>
+            {open === i.id ? (
+              // 打開的這一版直接改名字；留空就回到時間
+              <div className="row" aria-current="true">
+                <input
+                  key={i.label}
+                  defaultValue={i.label}
+                  placeholder="名稱"
+                  aria-label="改這一版的名稱"
+                  onBlur={(e) => e.target.value.trim() !== i.label && void rename(i.id, e.target.value.trim())}
+                  onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && e.currentTarget.blur()}
+                />
+                <small>{when(i)}</small>
+              </div>
+            ) : (
             <button
               className="row"
-              aria-pressed={open === i.id}
               disabled={!i.restorable}
-              onClick={() => select(open === i.id ? null : i)}
+              onClick={() => select(i)}
             >
               <span data-named={!!i.label || undefined}>{nameOf(i)}</span>
-              {(i.label || !i.restorable) && (
+              {(i.label || !i.restorable || i.trigger === "before_outside") && (
                 <small>
                   {i.label && when(i)}
+                  {!i.label && i.trigger === "before_outside" && "外部修改前"}
                   {!i.restorable && " 已損壞"}
                 </small>
               )}
             </button>
+            )}
           </li>
         ))}
       </ol>

@@ -241,17 +241,41 @@ pub fn append(
     Ok(record)
 }
 
-/// 只留最新的 keep 筆，其中最舊的一筆改存全文作為新基線。回傳移除的筆數。
+/// 改一個版本的名字。內容與其他各行一個位元組都不動。
+pub fn rename(root: &Path, id: &str, label: &str) -> Result<()> {
+    let path = root.join(FILE);
+    let bytes = std::fs::read(&path).map_err(|e| err(&path, e))?;
+    let mut found = false;
+    let mut out = Vec::with_capacity(bytes.len() + label.len());
+    for line in bytes.split_inclusive(|b| *b == b'\n') {
+        match serde_json::from_slice::<Record>(line) {
+            Ok(r) if r.id == id => {
+                found = true;
+                serde_json::to_writer(&mut out, &Record { label: label.into(), ..r }).map_err(|e| e.to_string())?;
+                out.push(b'\n');
+            }
+            _ => out.extend_from_slice(line),
+        }
+    }
+    if !found {
+        return Err("找不到這個版本".into());
+    }
+    atomic_write(&path, &out)
+}
+
+/// 只留最新的 keep 筆與取過名字的，其中最舊的一筆改存全文作為新基線。回傳移除的筆數。
 pub fn compact(root: &Path, keep: usize) -> Result<usize> {
     let past = replay(root)?;
     let Some(cut) = past.len().checked_sub(keep.max(1)).filter(|c| *c > 0) else { return Ok(0) };
-    let (old, kept) = past.split_at(cut);
+    let (old, new) = past.split_at(cut);
+    let named = old.iter().filter(|r| !r.record.label.is_empty() && r.state.is_some());
+    let kept: Vec<&Replayed> = named.chain(new).collect();
     if kept.iter().any(|r| r.state.is_none()) {
         return Err("較新的紀錄裡有校驗未通過的版本，為避免損失而未壓縮".into());
     }
     let mut out = Vec::new();
     let mut prev: Option<&State> = None;
-    for r in kept {
+    for r in &kept {
         let state = r.state.as_ref().unwrap();
         let record = Record {
             artifacts: Artifacts {
@@ -265,7 +289,7 @@ pub fn compact(root: &Path, keep: usize) -> Result<usize> {
         prev = Some(state);
     }
     atomic_write(&root.join(FILE), &out)?;
-    Ok(old.len())
+    Ok(past.len() - kept.len())
 }
 
 /// 讀取磁碟現況；slides.json 一律先轉為規範格式再入歷史。

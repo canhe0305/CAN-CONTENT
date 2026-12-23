@@ -78,6 +78,14 @@ fn glance(root: &Path) -> Option<Paper> {
     })
 }
 
+/// 給 AI 工具看的說明，放在所有文件的上一層；作者改過或已經有了就不動
+pub fn guide(parent: &Path) {
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().write(true).create_new(true).open(parent.join("GEMINI.md")) {
+        let _ = f.write_all(include_bytes!("GEMINI.md"));
+    }
+}
+
 /// 在 parent 裡開一個新資料夾；同名時加上編號，不碰既有的
 pub fn create(parent: &Path, name: &str) -> Result<PathBuf> {
     std::fs::create_dir_all(parent).map_err(|e| format!("無法建立 {}：{e}", parent.display()))?;

@@ -130,11 +130,11 @@ test("editing or removing a piece changes the page only", () => {
 
 test("a passage taken out leaves the rest of the page", () => {
   const b = block("甲");
-  expect(eject(slide(pickCard(b)), b, true)).toBeNull();
+  expect(eject(slide(pickCard(b)), b, { bound: true })).toBeNull();
   const two = slide({ mode: "distill", body: "甲\n\n甲乙", source: undefined });
-  expect({ ...two, ...eject(two, b, false) }.body).toBe("甲乙");
+  expect({ ...two, ...eject(two, b, {}) }.body).toBe("甲乙");
   const own = slide({ mode: "distill", body: "我自己寫的", source: { heading_path: [], block_type: "paragraph", ordinal: 0, hash: "h甲" } });
-  expect({ ...own, ...eject(own, b, true) }).toMatchObject({ body: "我自己寫的", source: undefined });
+  expect({ ...own, ...eject(own, b, { bound: true }) }).toMatchObject({ body: "我自己寫的", source: undefined });
 });
 
 test("pictures choose a layout that shows them; colour follows words onto the slide", () => {
@@ -149,14 +149,14 @@ test("pictures choose a layout that shows them; colour follows words onto the sl
 test("a shared section title joins the first page in order, so bonds never cross", () => {
   const blocks = [block("## 章", "heading"), block("甲"), block("乙")];
   const slides = [slide(pickCard(block("甲"))), slide(pickCard(block("乙")))];
-  expect(placesOf(blocks, slides, () => null).map((p) => p.page)).toEqual([0, 0, 1]);
+  expect(placesOf(blocks, slides, []).map((p) => p.page)).toEqual([0, 0, 1]);
 });
 
 test("a passage can live in the notes, and come back out", () => {
   const b = block("這是**重點**");
   const page = slide({ ...addNote(slide({ notes: "先前" }), "這是重點") });
   expect(page.notes).toBe("先前\n\n這是重點");
-  expect(placesOf([b], [page], () => null)).toEqual([{ page: 0, note: true }]);
+  expect(placesOf([b], [page], [])).toEqual([{ page: 0, note: true }]);
   expect(dropNote(page, b)).toEqual({ notes: "先前" });
 });
 

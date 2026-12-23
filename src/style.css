@@ -92,7 +92,8 @@ main:has(> :is(.slides, .beside)) .cm-scroller::-webkit-scrollbar { display: non
   .cm-editor .cm-cursor-primary { transition: left 70ms ease-out, top 70ms ease-out; }
 }
 /* 標題層級掛在留白裡，點它就能改 */
-.cm-editor .cm-level { position: absolute; top: 0; bottom: 0; transform: translateX(calc(-100% - 3px)); padding: 0 5px; border-radius: 6px; color: var(--muted); font: 600 11px/1 system-ui; }
+.cm-editor .cm-level { position: absolute; top: 0; bottom: 0; transform: translateX(calc(-100% - 3px)); padding: 0 5px; border-radius: 6px; color: var(--muted); font: 600 11px/1 system-ui; opacity: 0; }
+.cm-editor .cm-line:hover > .cm-level, .cm-editor .cm-level.here { opacity: 1; }
 .cm-editor .cm-line:has(.cm-level) { position: relative; }
 .cm-editor .cm-level:hover { color: var(--text); background: var(--tone-2); }
 /* 自己選的顏色與字號，蓋過連結、標題與語法的預設 */
@@ -132,7 +133,11 @@ main:has(> :is(.slides, .beside)) .cm-scroller::-webkit-scrollbar { display: non
 }
 .history ol { list-style: none; margin: 0; padding: 0; }
 .row { width: 100%; text-align: left; display: flex; flex-direction: column; white-space: normal; }
+.row span:not([data-named]) { color: var(--muted); font-size: 12px; }
 [data-named] { font-weight: 650; }
+.row[aria-current] { padding: 6px 4px; }
+.row input { width: 100%; padding: 5px 8px; border: 0; border-radius: 6px; background: var(--bg); font-weight: 650; }
+.row input + small { padding: 3px 8px 0; }
 .row small, .empty { color: var(--muted); }
 .empty { margin: 6px 10px; }
 
@@ -151,14 +156,17 @@ main:has(> :is(.slides, .beside)) .cm-scroller::-webkit-scrollbar { display: non
 .passage { position: relative; margin: 0 14px; padding: 7px 30px; border-radius: 10px; }
 .passage + .passage { margin-top: 5px; }
 .passage:is([data-kind="same"], [data-kind="similar"]) { color: var(--shared); }
-.passage[data-kind="similar"] { background: var(--bond); border-radius: 0 10px 10px 0; }
+.passage[data-kind="similar"] { background: var(--bond); border-radius: 10px; }
 .passage[data-rewritten] { color: var(--text) !important; }
-.passage[data-hot] { background: var(--bond-hot); border-radius: 0 10px 10px 0; }
+.passage[data-hot] { background: var(--bond-hot); border-radius: 10px; }
 .passage[data-hot]:is([data-kind="same"], [data-kind="similar"]) { color: var(--muted); }
 .beside[data-view="slides"] .passage { padding: 10px 22px; border-radius: 10px; }
 .beside[data-view="slides"] .passage[data-kind="same"] .stage { opacity: 0.55; }
 .beside[data-view="slides"] .passage[data-hot] .stage { opacity: 1 !important; }
 .passage > p { margin: 8px 0 0; font-size: 13px; line-height: 1.6; }
+.passage[data-kind="added"] { color: var(--differ-mine); cursor: pointer; background: var(--bond); border-radius: 10px; }
+.passage[data-kind="added"] > .text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.passage[data-kind="added"][data-hot] { background: var(--bond-hot); }
 .passage > button { z-index: 1; position: absolute; top: 5px; width: 26px; padding: 3px 0; opacity: 0; }
 .passage > .take { left: 2px; }
 .passage > .clear { right: 2px; }
@@ -225,7 +233,7 @@ main:has(> :is(.slides, .beside)) .cm-scroller::-webkit-scrollbar { display: non
 .deck { height: 100%; overflow-y: auto; padding: 0 12px 40vh 0; }
 .deck ol { list-style: none; margin: 0; padding: 0; }
 .deck li { position: relative; margin-bottom: 10px; padding: 10px; border-radius: 12px; width: fit-content; }
-.deck li[data-linked] { background: var(--bond); border-radius: 0 12px 12px 0; }
+.deck li[data-linked] { background: var(--bond); border-radius: 12px; }
 .deck li[data-hot] { background: var(--tone); }
 .deck li[data-linked][data-hot] { background: var(--bond-hot); }
 .deck li[data-target] { background: var(--mine) !important; }
@@ -252,6 +260,8 @@ li[data-status="missing"] .number { background: var(--del); }
 .plugs .placed:hover span:last-child { display: inline; }
 .plugs button[data-open] { background: var(--text); color: var(--bg); }
 .plugs .placed small { position: absolute; left: -7px; top: 20px; width: 40px; font-size: 10px; line-height: 14px; }
+.plugs [data-span] button { background: var(--text); color: var(--bg); }
+.plugs .far { font-size: 13px; }
 .plugs[data-relinking] button { background: var(--mine); color: var(--text); }
 
 .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { EditorView } from "@codemirror/view";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
@@ -76,7 +77,7 @@ test("slides: passages join the page they are on, loose ones get a plug, and the
   );
   const { host, root } = await show(view());
   const again = () => act(async () => root.render(view()));
-  const plugs = () => [...host.querySelectorAll<HTMLElement>(".plugs button:not(.placed)")];
+  const plugs = () => [...host.querySelectorAll<HTMLElement>(".plugs button:not(.placed):not(.far)")];
   const joined = () => editor.boxes().filter((b) => !b.same).map((b) => [b.id + 1, text.slice(b.from, b.to)]);
   await act(async () => plugs()[2].click());
   await act(async () => [...host.querySelectorAll<HTMLElement>("[role=menuitem]")].find((b) => b.textContent === "新的一頁")!.click());
@@ -112,4 +113,29 @@ test("slides: passages join the page they are on, loose ones get a plug, and the
   await again();
   expect(store.slides.map((s) => contentOf(s))).toEqual(["", "第一段\n\n第二段"]);
   expect(editor.text()).toBe(text);
+  // 選取好幾段：＋ 收成一個，合成一頁；原本在別頁的搬過來，只算一步撤銷
+  const was = store.text();
+  const view2 = EditorView.findFromDOM(document.querySelectorAll<HTMLElement>(".cm-editor")[document.querySelectorAll(".cm-editor").length - 1])!;
+  await act(async () => view2.dispatch({ selection: { anchor: 1, head: text.length - 1 } }));
+  expect(plugs()).toHaveLength(1);
+  await act(async () => host.querySelector<HTMLElement>("[data-span] button")!.click());
+  await act(async () => [...host.querySelectorAll<HTMLElement>("[role=menuitem]")].find((b) => b.textContent === "合成一頁")!.click());
+  await again();
+  expect(store.slides.map((s) => contentOf(s))).toEqual(["", "第一段\n\n第二段\n\n第三段改寫"]);
+  expect(host.querySelector("[data-span]")).toBeNull();
+  await act(async () => store.step("undo"));
+  expect(store.text()).toBe(was);
+});
+
+test("after an outside edit only what changed is listed, and each piece goes back on its own", async () => {
+  const editor = new Editor(document.body.appendChild(document.createElement("div")), { edited() {}, asset: () => null, open() {}, paste: async () => null });
+  editor.reset("甲\n\n乙\n\n丙\n");
+  const { host } = await show(<Beside before item={{ id: "2", name: "", text: "" }} view="doc" editor={editor} deck="" asset={() => null} fail={(e) => { throw e; }} />);
+  const kinds = () => [...host.querySelectorAll<HTMLElement>(".passage")].map((e) => `${e.querySelector(".text")!.textContent}:${e.dataset.kind}`);
+  expect(kinds()).toEqual(["乙改:similar", "＋ 丙:added", "新:only"]);
+  const take = (n: number) => act(async () => host.querySelectorAll<HTMLElement>(".take")[n].click());
+  await take(1);
+  expect(editor.text()).toBe("甲\n\n乙\n\n");
+  await take(0);
+  expect(editor.text()).toBe("甲\n\n乙改\n\n");
 });

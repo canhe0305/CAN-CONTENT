@@ -21,17 +21,19 @@ type Props = {
   everyTitle: (look: Look | undefined) => void;
   follow: (href: string) => void;
   grab: Grab;
+  /** 點了這一塊：正文捲到它的出處 */
+  seek: (key: string) => void;
 };
 
 export const drop = (s: Slide, key: string): Partial<Slide> => {
-  if (key === "t") return { title: "", ...(s.mode === "pick" && s.source?.block_type === "heading" && { mode: "standalone" as const, source: undefined, snapshot: "" }) };
+  if (key === "t") return { title: "", ...(s.source?.block_type === "heading" && { mode: "standalone" as const, source: undefined, snapshot: "" }) };
   if (key[0] !== "m") return withoutPiece(s, Number(key));
   const media = mediaOf(s).filter((_, i) => i !== Number(key.slice(1)));
   return { media: media.length > 1 ? media : media[0], ...(media.length === 0 && { layout: "text" as const }) };
 };
 
 /** 直接在這一頁的畫面上改字、拿掉、拖走。只動這一頁，不動正文。 */
-export function Pieces({ ref, slide, width, update, everyTitle, follow, grab }: Props) {
+export function Pieces({ ref, slide, width, update, everyTitle, follow, grab, seek }: Props) {
   const [boxes, setBoxes] = useState<Box[]>([]);
   /** 正在改的一塊。每次都從開始時的內容 base 重算，打到一半清空、換段都不會錯認成別的一塊 */
   const [edit, setEdit] = useState<{ key: string; base: Slide; draft: string } | null>(null);
@@ -153,6 +155,7 @@ export function Pieces({ ref, slide, width, update, everyTitle, follow, grab }: 
             e.stopPropagation();
             const a = document.elementsFromPoint(e.clientX, e.clientY).find((x) => x.tagName === "A");
             if (a && (e.metaKey || e.ctrlKey)) return follow(a.getAttribute("href")!);
+            seek(b.key);
             if (b.key[0] !== "m" && editing !== b.key) start(b.key);
           }}
         >

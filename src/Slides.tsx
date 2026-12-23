@@ -4,7 +4,7 @@ import { Pair } from "./Beside";
 import { useBonds } from "./bonds";
 import { useDrag } from "./drag";
 import {
-  ALIGN_NAME, LAYOUT_NAME, VALIGN_NAME, addImages, addNote, adoptSource, contentOf, detach, distillCard, dropNote, eject, halve, inject, mediaOf, noteOf, pickCard, placesOf, pieces, repinSource, sliceInfo, sourceOf,
+  ALIGN_NAME, LAYOUT_NAME, VALIGN_NAME, addImages, adoptSource, contentOf, detach, distillCard, dropNote, eject, gather, halve, holdsNote, inject, mediaOf, note, noteOf, originOf, placesOf, pieces, repinSource, sliceInfo, sourceOf,
   type DeckStore, type Density, type Layout, type Slide,
 } from "./deck";
 import type { Editor } from "./editor";
@@ -80,7 +80,7 @@ function Look({ slide, set }: { slide: Slide; set: (patch: Partial<Slide>) => vo
 }
 
 /** 拖著的東西：一頁、頁上的一塊，或正文的一段 */
-type Held = { page: string } | { piece: Piece } | { block: number };
+type Held = { page: string } | { piece: Piece } | { blocks: number[] };
 
 type Props = {
   store: DeckStore;
@@ -113,10 +113,12 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
   const [relinking, setRelinking] = useState<string | null>(null);
   const [target, setTarget] = useState<number | null>(null);
   /** ＋ 打開的選單 */
-  const [plug, setPlug] = useState<{ block: number; at: Point } | null>(null);
+  const [plug, setPlug] = useState<{ blocks: number[]; at: Point } | null>(null);
   const closePlug = useCallback(() => setPlug(null), []);
   const [over, setOver] = useState<number | null>(null);
   const [cursor, setCursor] = useState<number | null>(null);
+  /** 選取的字橫跨的好幾段，當成一塊 */
+  const [span, setSpan] = useState<number[]>([]);
   const [width, setWidth] = useState(0);
   const adder = useRef<Adder>(null);
   const pane = useRef<HTMLDivElement>(null);
@@ -135,7 +137,7 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
     return () => ro.disconnect();
   }, []);
 
-  const places = useMemo(() => placesOf(blocks, slides, (s) => linkOf(s.id)?.block), [analysis, slides]);
+  const places = useMemo(() => placesOf(blocks, slides, analysis.links), [analysis, slides]);
   const pages = useMemo(() => places.map((p) => p.page), [places]);
   /** 連續幾段在同一頁就是一塊 */
   const groups = useMemo(() => {
@@ -156,15 +158,43 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
   }, [editor, analysis, groups]);
   useEffect(() => () => editor.relate([]), [editor]);
   useEffect(() => {
-    const locate = () => {
-      const line = editor.line();
-      setCursor(groups.find((g) => g.start <= line && line <= g.end)?.id ?? null);
+    const choose = () => {
+      const lines = editor.text() === analysis.text ? editor.chosen() : null;
+      const all = lines ? blocks.flatMap((b, i) => (TYPE.has(b.block_type) && b.start_line <= lines[1] && b.end_line >= lines[0] ? [i] : [])) : [];
+      const next = all.length > 1 ? all : [];
+      setSpan((old) => (old.join() === next.join() ? old : next));
     };
-    return editor.watch((edited) => !edited && locate());
+    choose();
+    return editor.watch((edited) => {
+      if (edited) return;
+      choose();
+      const line = editor.line();
+      const id = groups.find((g) => g.start <= line && line <= g.end)?.id ?? null;
+      setCursor(id);
+      // 寫到哪一段，它所在的那一頁就在旁邊
+      if (id !== null && id < LOOSE) card(id)?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+    });
   }, [editor, groups]);
 
-  const hot = over ?? cursor ?? (slide ? index : null);
+  const hot = over ?? (span.length ? null : cursor) ?? (slide ? index : null);
   useEffect(() => editor.light(hot), [editor, hot, groups]);
+  /** 正在看的那一頁 */
+  const shown = cursor !== null && cursor < LOOSE ? cursor : slide ? index : -1;
+  /** 這一頁在畫面外的出處，往那個方向最近的一處 */
+  const goFar = (up: boolean) => {
+    const area = editor.scroller.getBoundingClientRect();
+    const all = groups.filter((g) => g.id === shown && (up ? editor.span(g.start, g.end).bottom < area.top + 8 : editor.span(g.start, g.end).top > area.bottom - 8));
+    const g = up ? all.at(-1) : all[0];
+    if (g) editor.show(g.start);
+  };
+  /** 點了頁或頁上的一塊，正文捲到它的出處；整頁的話，看得到其中一處就不動 */
+  const seek = (n: number, key?: string) => {
+    const i = originOf(blocks, places, n, slides[n], key);
+    if (i < 0 || editor.text() !== analysis.text) return;
+    const area = editor.scroller.getBoundingClientRect();
+    const near = key === undefined && groups.some((g) => g.id === n && editor.span(g.start, g.end).bottom > area.top + 20 && editor.span(g.start, g.end).top < area.bottom - 20);
+    if (!near) editor.show(blocks[i].start_line);
+  };
   const bonds = useBonds({
     editor,
     pane,
@@ -175,14 +205,28 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
       const page = card(p.id);
       return [(groups.find((g) => g.key === p.key)?.note && page?.querySelector(".notes")) || page];
     },
-    deps: [analysis, slides, current, width, groups],
+    deps: [analysis, slides, current, width, groups, span],
     place: (boxes, area) => {
+      const x = area.left + editor.scroller.clientWidth - 36;
       const at = new Map(boxes.map((b) => [b.key, b]));
       for (const e of plugs.current!.children as unknown as HTMLElement[]) {
+        if (e.dataset.way) {
+          const up = e.dataset.way === "up";
+          const far = boxes.some((b) => b.id === shown && (up ? b.bottom < area.top + 8 : b.top > area.bottom - 8));
+          e.style.visibility = far ? "visible" : "hidden";
+          e.style.transform = `translate(${x + 32}px, ${up ? area.top + 8 : area.bottom - 34}px)`;
+          continue;
+        }
+        if (e.dataset.span) {
+          const b = editor.span(blocks[span[0]].start_line, blocks[span.at(-1)!].end_line);
+          e.style.visibility = b.bottom > area.top + 30 && b.top < area.bottom - 24 ? "visible" : "hidden";
+          e.style.transform = `translate(${x}px, ${Math.max(b.top + 2, area.top + 6)}px)`;
+          continue;
+        }
         const b = at.get(Number(e.dataset.key));
         const seen = !!b && b.top >= area.top - 4 && b.top < area.bottom - 24;
         e.style.visibility = seen ? "visible" : "hidden";
-        if (seen) e.style.transform = `translate(${area.left + editor.scroller.clientWidth - 36}px, ${b.top + Math.min(b.bottom - b.top, 30) / 2 - 13}px)`;
+        if (seen) e.style.transform = `translate(${x}px, ${b.top + Math.min(b.bottom - b.top, 30) / 2 - 13}px)`;
       }
     },
   });
@@ -207,18 +251,46 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
     select(slides[n].id);
   };
 
-  /** 新頁依正文的順序就位：接在前一段所在的頁後面 */
-  const addPage = (i: number) => {
-    const to = relinking && slides.find((s) => s.id === relinking);
+  /** 重新選擇來源 */
+  const relinkTo = (i: number) => {
+    const to = slides.find((s) => s.id === relinking);
+    if (to) store.update(to.id, { ...adoptSource(to, blocks[i]), source: sourceOf(blocks[i]) });
     setOver(null);
-    if (relinking) {
-      if (to) store.update(to.id, { ...adoptSource(to, blocks[i]), source: sourceOf(blocks[i]) });
-      return setRelinking(null);
-    }
-    const before = pages.slice(0, i).findLast((n) => n >= 0);
-    const next = pages.slice(i + 1).find((n) => n >= 0);
-    const after = before ?? (next ? next - 1 : index);
-    select(store.insert([pickCard(blocks[i])], slides[after]?.id));
+    setRelinking(null);
+  };
+  /** 幾段正文放進第 n 頁；null 是合成新的一頁，依正文的順序就位。原本在別頁的會搬過來 */
+  const put = (list: number[], n: number | null) => {
+    const target = n === null ? null : slides[n];
+    let made = "";
+    setOver(null);
+    store.rework((all) => {
+      let next = all;
+      for (const i of list) {
+        const p = places[i];
+        const from = p.page < 0 || p.note || p.loose || slides[p.page] === target ? null : next.find((s) => s.id === slides[p.page].id);
+        const patch = from && eject(from, blocks[i], p);
+        const left = from && patch && { ...from, ...patch };
+        // 只剩自動帶上的章節標題，等於空了
+        const bare = !left || (!contentOf(left) && !mediaOf(left).length && !left.notes && (!left.title || left.title === blocks[i].heading_path.at(-1)));
+        if (from) next = next.flatMap((s) => (s !== from ? [s] : bare ? [] : [left]));
+      }
+      if (target) {
+        const fresh = list.filter((i) => slides[places[i].page] !== target || places[i].note);
+        return next.map((s) => (s.id === target.id ? fresh.reduce((page, i) => ({ ...page, ...inject(page, blocks[i]) }), s) : s));
+      }
+      const page = store.fresh(gather(list.map((i) => blocks[i])));
+      made = page.id;
+      const where = (n: number) => (n < 0 ? -1 : next.findIndex((s) => s.id === slides[n].id));
+      const before = Math.max(-1, where(pages.slice(0, list[0]).findLast((n) => where(n) >= 0) ?? -1));
+      const after = where(pages.slice(list.at(-1)! + 1).find((n) => where(n) >= 0) ?? -1);
+      return next.toSpliced(before >= 0 ? before + 1 : after >= 0 ? after : Math.min(index + 1, next.length), 0, page);
+    });
+    select(made || target!.id);
+    if (list.length > 1) editor.unchoose();
+  };
+  const putNotes = (list: number[], page: Slide) => {
+    store.update(page.id, list.reduce((s, i) => (!noteOf(blocks[i]) || holdsNote(s, blocks[i]) ? s : { ...s, ...note(s, blocks[i]) }), page));
+    if (list.length > 1) editor.unchoose();
   };
   /** 外面拖來或貼上的圖片，放進某一頁；沒有頁時新開一頁 */
   const takeImages = async (list: FileList | undefined, n: number) => {
@@ -242,9 +314,8 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
   const takeOut = (g: (typeof groups)[number]) => {
     setOver(null);
     let page: Slide = slides[g.id];
-    const bound = linkOf(page.id)?.block;
     for (let i = g.block; i < blocks.length && blocks[i].start_line <= g.end; i++) {
-      const patch = pages[i] === g.id && (g.note ? dropNote(page, blocks[i]) : eject(page, blocks[i], bound === i));
+      const patch = pages[i] === g.id && (g.note ? dropNote(page, blocks[i], places[i].part) : eject(page, blocks[i], places[i]));
       if (patch === null) return remove(g.id);
       if (patch) page = { ...page, ...patch };
     }
@@ -268,8 +339,8 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
         if (at === "out") store.update(from.id, dropPiece(from, what.piece.key));
         else if (slides[at] !== from) store.hand(from.id, slides[at].id, (a, b) => handOver(a, b, what.piece.key));
       } else if (at !== "out") {
-        store.update(slides[at].id, inject(slides[at], blocks[what.block]));
-        pick(at);
+        anchor.current = { id: slides[at].id, top: card(at)!.getBoundingClientRect().top };
+        put(what.blocks, at);
       }
     },
   });
@@ -289,25 +360,39 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
     >
       <svg className="bonds" ref={bonds} aria-hidden />
       <div className="plugs" ref={plugs} data-relinking={relinking !== null || undefined}>
-        {loose.map((g) => (
-          <div key={g.id} data-key={g.block} onPointerEnter={() => setOver(g.id)} onPointerLeave={() => setOver(null)}>
+        {(["up", "down"] as const).map((way) => (
+          <div key={way} data-way={way}>
+            <button className="far" aria-label="捲到這一頁的出處" title="捲到這一頁的出處" onClick={() => goFar(way === "up")}>
+              {way === "up" ? "↑" : "↓"}
+            </button>
+          </div>
+        ))}
+        {[...(span.length && !relinking ? [span] : []), ...loose.filter((g) => relinking || !span.includes(g.block)).map((g) => [g.block])].map((list) => (
+          <div
+            key={list.length > 1 ? "span" : list[0]}
+            data-key={list[0]}
+            data-span={list.length > 1 || undefined}
+            onPointerEnter={() => list.length === 1 && setOver(LOOSE + list[0])}
+            onPointerLeave={() => setOver(null)}
+          >
             <button
               aria-label={relinking ? "改用這一段" : "放進投影片"}
               title={relinking ? "改用這一段" : "放進投影片"}
-              data-open={plug?.block === g.block || undefined}
-              onPointerDown={(e) => !relinking && grab(e, { block: g.block }, plainText(blocks[g.block].source))}
+              data-open={plug?.blocks.join() === list.join() || undefined}
+              onPointerDown={(e) => !relinking && grab(e, { blocks: list }, plainText(blocks[list[0]].source))}
               onClick={(e) => {
+                if (relinking) return relinkTo(list[0]);
                 // 還沒有投影片時沒有別的去處
-                if (relinking || !slides.length) return addPage(g.block);
+                if (!slides.length) return put(list, null);
                 const box = e.currentTarget.getBoundingClientRect();
-                setPlug({ block: g.block, at: { x: box.right + 6, y: box.top - 8 } });
+                setPlug({ blocks: list, at: { x: box.right + 6, y: box.top - 8 } });
               }}
             >
               ＋
             </button>
           </div>
         ))}
-        {groups.filter((g) => g.id < LOOSE).map((g) => (
+        {groups.filter((g) => g.id < LOOSE && !span.includes(g.block)).map((g) => (
           <div key={`in-${g.block}`} data-key={g.block} onPointerEnter={() => setOver(g.id)} onPointerLeave={() => setOver(null)}>
             <button className="placed" aria-label={`從第 ${g.id + 1} 頁拿出來`} title={`從第 ${g.id + 1} 頁拿出來`} onClick={() => takeOut(g)}>
               <span>{g.id + 1}{g.note && <small>備註</small>}</span>
@@ -320,12 +405,12 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
         <Popup narrow at={plug.at} label="放進投影片" close={closePlug}>
           {(
             [
-              ["新的一頁", () => addPage(plug.block)],
-              [`第 ${index + 1} 頁的內容`, () => store.update(slide.id, inject(slide, blocks[plug.block]))],
-              [`第 ${index + 1} 頁的備註`, () => store.update(slide.id, addNote(slide, noteOf(blocks[plug.block])))],
+              [plug.blocks.length > 1 ? "合成一頁" : "新的一頁", () => put(plug.blocks, null)],
+              [`第 ${index + 1} 頁的內容`, () => put(plug.blocks, index)],
+              [`第 ${index + 1} 頁的備註`, () => putNotes(plug.blocks, slide)],
             ] as const
           ).map(([name, act]) => (
-            <button key={name} role="menuitem" disabled={name.endsWith("備註") && !noteOf(blocks[plug.block])} onClick={() => (closePlug(), act())}>
+            <button key={name} role="menuitem" disabled={name.endsWith("備註") && !plug.blocks.some((i) => noteOf(blocks[i]))} onClick={() => (closePlug(), act())}>
               {name}
             </button>
           ))}
@@ -368,7 +453,7 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
                   aria-label={[`第 ${i + 1} 頁`, s.title, news].filter(Boolean).join("，")}
                   title={news}
                   onPointerDown={(e) => !(e.target as Element).closest("textarea, button, input, .text-menu") && grab(e, { page: s.id }, `${i + 1}　${s.title}`)}
-                  onClick={() => pick(i)}
+                  onClick={() => (pick(i), seek(i))}
                   onKeyDown={(e) => {
                     const by = { ArrowUp: -1, ArrowDown: 1 }[e.key];
                     if (e.key === "Enter") newPage(s.id);
@@ -382,7 +467,7 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
                 >
                   <span className="number">{i + 1}</span>
                   {width > 0 && !on && <SlideView slide={s} width={Math.round(width * 0.5)} asset={asset} />}
-                  {width > 0 && on && <Current {...{ store, asset, follow, width, adder }} slide={s} grab={(e, p, label) => grab(e, { piece: p }, label)} />}
+                  {width > 0 && on && <Current {...{ store, asset, follow, width, adder }} slide={s} grab={(e, p, label) => grab(e, { piece: p }, label)} seek={(key) => seek(i, key)} />}
                 </div>
                 <button className="toss" aria-label={`刪除第 ${i + 1} 頁`} title="刪除這一頁" onClick={() => remove(i)}>
                   ✕
@@ -419,18 +504,23 @@ function handOver(from: Slide, to: Slide, key: string): [Partial<Slide>, Partial
       : key[0] === "m"
         ? addImages(to, [mediaOf(from)[Number(key.slice(1))]])
         : add(((u) => u.mark + u.text)(pieces(contentOf(from))[Number(key)]));
+  // 記著的來源跟著搬
+  const unit = /^\d/.test(key) ? pieces(contentOf(from))[Number(key)] : null;
+  const as = unit ? unit.mark + unit.text : key === "t" ? from.title : mediaOf(from)[Number(key.slice(1))];
+  const moved = (from.parts ?? []).filter((p) => p.at === (key === "t" ? "title" : unit ? "body" : "media") && (key === "t" || p.as === as));
+  if (moved.length) gain.parts = [...(to.parts ?? []), ...moved.map((p) => (key === "t" && to.title ? { ...p, at: "body" as const, as: `**${from.title}**` } : p))];
   return [dropPiece(from, key), gain];
 }
 
 /** 目前這頁：連結可以點，內容太多時可以拆開 */
-function Current({ store, slide, width, asset, follow, grab, adder }: { adder: RefObject<Adder | null>; grab: Grab; store: DeckStore; slide: Slide; width: number; asset: Asset; follow: (href: string) => void }) {
+function Current({ store, slide, width, asset, follow, grab, seek, adder }: { seek: (key: string) => void; adder: RefObject<Adder | null>; grab: Grab; store: DeckStore; slide: Slide; width: number; asset: Asset; follow: (href: string) => void }) {
   const [overflow, setOverflow] = useState(false);
   const halves = overflow ? halve(slide) : null;
   return (
     <>
       <div className="canvas">
         <SlideView slide={slide} width={width} asset={asset} onOverflow={setOverflow} follow={follow} />
-        <Pieces ref={adder} {...{ slide, width, follow, grab }} update={(patch, key) => store.update(slide.id, patch, key)} everyTitle={(title) => store.updateAll((s) => ({ looks: { ...s.looks, title } }))} />
+        <Pieces ref={adder} {...{ slide, width, follow, grab, seek }} update={(patch, key) => store.update(slide.id, patch, key)} everyTitle={(title) => store.updateAll((s) => ({ looks: { ...s.looks, title } }))} />
       </div>
       {overflow && (
         <div className="over" role="status">

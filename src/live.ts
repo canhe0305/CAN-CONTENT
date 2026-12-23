@@ -109,15 +109,15 @@ class Checkbox extends WidgetType {
 
 /** 標題的層級，掛在左側留白；點它就能改 */
 class Level extends WidgetType {
-  constructor(private level: number) {
+  constructor(private level: number, private here: boolean) {
     super();
   }
   eq(o: Level) {
-    return o.level === this.level;
+    return o.level === this.level && o.here === this.here;
   }
   toDOM() {
     const el = document.createElement("button");
-    el.className = "cm-level";
+    el.className = this.here ? "cm-level here" : "cm-level";
     el.tabIndex = -1;
     el.textContent = `H${this.level}`;
     el.setAttribute("aria-label", `標題 ${this.level}`);
@@ -193,7 +193,7 @@ function build(view: EditorView, asset: () => Asset): Built {
             if (from === parent?.from) {
               const end = skipSpace(to);
               if (end === to && to < state.doc.lineAt(to).to) break;
-              const deco = Decoration.replace({ widget: new Level(to - from) }).range(from, end);
+              const deco = Decoration.replace({ widget: new Level(to - from, lineActive(from)) }).range(from, end);
               out.push(deco);
               whole.push(deco);
             } else if (parent?.name.startsWith("Setext")) break;
@@ -201,7 +201,7 @@ function build(view: EditorView, asset: () => Asset): Built {
             break;
           case "SetextHeading1":
           case "SetextHeading2":
-            out.push(Decoration.widget({ widget: new Level(Number(name.at(-1))), side: -1 }).range(from));
+            out.push(Decoration.widget({ widget: new Level(Number(name.at(-1)), lineActive(from)), side: -1 }).range(from));
             break;
           case "EmphasisMark":
           case "StrikethroughMark":

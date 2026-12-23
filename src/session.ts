@@ -24,6 +24,8 @@ export class Session {
     disk: Content,
     private buffer: Buffer,
     private changed: () => void,
+    /** 畫面上的內容即將被別處寫的版本取代 */
+    private outside: () => void = () => {},
   ) {
     this.base = disk.sha;
   }
@@ -83,6 +85,7 @@ export class Session {
       return;
     }
     if (this.state === "saved" || text === this.buffer.text()) {
+      if (text !== this.buffer.text()) this.outside();
       this.adopt(text, sha);
     } else {
       clearTimeout(this.timer);
@@ -100,7 +103,9 @@ export class Session {
   }
 
   takeTheirs() {
-    if (this.theirs) this.adopt(this.theirs.text, this.theirs.sha);
+    if (!this.theirs) return;
+    this.outside();
+    this.adopt(this.theirs.text, this.theirs.sha);
   }
 
   keepMine() {

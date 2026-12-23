@@ -25,6 +25,8 @@ type Props = {
   /** 目前的投影片內容 */
   deck: string;
   asset: Asset;
+  /** 這是別的程式改動之前的內容：只列出改過的地方，← 就換回原本那段 */
+  before?: boolean;
   fail: (e: unknown) => void;
 };
 
@@ -56,7 +58,7 @@ const cleared = new Map<string, number[]>();
  * 正文旁邊的參考欄。左邊始終是正在寫的內容，這裡隨著它的改動即時變化。
  * 只有兩條規則：連在一起的就是對應的；紅字就是不同的字。整段都是新的或幾乎重寫的，墨色保持深黑。看完的可以刪掉，也可以放著不管。
  */
-export function Beside({ item, view, editor, deck, asset, fail }: Props) {
+export function Beside({ item, view, editor, deck, asset, before, fail }: Props) {
   const doc = view === "doc";
   const pane = useRef<HTMLDivElement>(null);
   const [live, setLive] = useState<{ text: string; data: Comparison } | null>(null);
@@ -64,6 +66,16 @@ export function Beside({ item, view, editor, deck, asset, fail }: Props) {
   const then = useMemo(() => (doc ? [] : slidesIn(item.slides ?? "")), [doc, item]);
   const data = doc ? live?.data : pages!;
   const right = data?.right ?? [];
+  /** 後來才有的段落（正文或頁的序號），依順序插在右邊各段之間；key 是它前面那一段 */
+  const added = useMemo(() => {
+    const out = new Map<number, number[]>();
+    if (!before || !data) return out;
+    const linked = new Map(data.right.flatMap((r, j) => (r.link === null ? [] : [[r.link, j] as const])));
+    let after = -1;
+    data.left.forEach((_, i) => (linked.has(i) ? (after = linked.get(i)!) : out.set(after, [...(out.get(after) ?? []), i])));
+    return out;
+  }, [before, data]);
+  const now = useMemo(() => (doc || !before ? [] : slidesIn(deck)), [doc, before, deck]);
 
   const key = `${item.id}:${view}`;
   const [gone, setGone] = useState<number[]>(() => cleared.get(key) ?? []);
@@ -79,6 +91,19 @@ export function Beside({ item, view, editor, deck, asset, fail }: Props) {
   const hot = over ?? cursor;
 
   const find = (j: number) => pane.current?.querySelector<HTMLElement>(`[data-index="${j}"]`) ?? null;
+  /** 後來才有的那些，收起時記成負數 */
+  const mark = (i: number) => -1 - i;
+
+  // 一打開就帶到第一處改動
+  const led = useRef(false);
+  useEffect(() => {
+    if (!before || !live || led.current) return;
+    led.current = true;
+    const { left, right } = live.data;
+    const same = new Set(right.flatMap((r) => (r.same && r.link !== null ? [r.link] : [])));
+    const first = left.findIndex((_, i) => !same.has(i));
+    if (first >= 0) editor.show(left[first].start);
+  }, [before, live, editor]);
 
   // 正文一改就重新比對
   useEffect(() => {
@@ -110,9 +135,15 @@ export function Beside({ item, view, editor, deck, asset, fail }: Props) {
       const line = editor.line();
       const i = live.data.left.findIndex((p) => p.start <= line && line <= p.end);
       setCursor(i < 0 ? null : i);
+      return i;
     };
     locate();
-    return editor.watch((edited) => !edited && locate());
+    return editor.watch((edited) => {
+      if (edited) return;
+      const i = locate();
+      const j = i < 0 ? -1 : live.data.right.findIndex((r) => r.link === i);
+      find(j >= 0 ? j : mark(i))?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+    });
   }, [doc, editor, live]);
   // 左邊的顏色
   const cache = useRef(new Map<string, [number, number][][]>());
@@ -136,13 +167,14 @@ export function Beside({ item, view, editor, deck, asset, fail }: Props) {
   useEffect(() => {
     if (!doc || !live || editor.text() !== live.text) return;
     const { left } = live.data;
-    editor.relate(
-      right.flatMap((r, j) => {
-        if (r.link === null || gone.includes(j)) return [];
+    editor.relate([
+      ...[...added.values()].flat().flatMap((i) => (gone.includes(mark(i)) ? [] : [{ id: i, start: left[i].start, end: left[i].end, differs: [[0, left[i].text.length]] as [number, number][] }])),
+      ...right.flatMap((r, j) => {
+        if (r.link === null || gone.includes(j) || (before && r.same)) return [];
         const { start, end, text } = left[r.link];
         return [{ id: r.link, start, end, differs: r.same ? null : rewritten(text, r.text) ? [] : differing(text, r.text)[0] }];
       }),
-    );
+    ]);
   }, [doc, editor, live, gone]);
   useEffect(() => {
     if (doc) editor.light(hot, over !== null);
@@ -164,7 +196,7 @@ export function Beside({ item, view, editor, deck, asset, fail }: Props) {
     editor,
     pane,
     hot,
-    targets: (p) => (doc ? right.flatMap((r, j) => (r.link === p.id ? [find(j)] : [])) : []),
+    targets: (p) => (doc ? right.flatMap((r, j) => (r.link === p.id ? [find(j)] : [])).concat(find(mark(p.id))) : []),
     deps: [live, gone, asset],
   });
 
@@ -173,14 +205,41 @@ export function Beside({ item, view, editor, deck, asset, fail }: Props) {
     const text = await bring(right[j].text, item.images);
     const now = editor.text();
     const { left, right: there } = now === live!.text ? live!.data : await api.compare(now, item.text);
-    const before = there.slice(0, j + 1).findLast((r) => r.link !== null && !r.moved);
+    const above = there.slice(0, j + 1).findLast((r) => r.link !== null && !r.moved);
     const after = there.slice(j).find((r) => r.link !== null && !r.moved);
     const own = there[j].link;
-    if (own !== null) editor.insert(left[own].end, text);
-    else if (before) editor.insert(left[before.link!].end, text);
+    if (before && own !== null) editor.swap(left[own].start, left[own].end, text);
+    else if (own !== null) editor.insert(left[own].end, text);
+    else if (above) editor.insert(left[above.link!].end, text);
     else if (after) editor.insert(left[after.link!].start - 1, text);
     else editor.insert(Infinity, text);
   };
+
+  /** 後來才有的段落 */
+  const extra = (after: number) =>
+    (added.get(after) ?? []).map((i) =>
+      gone.includes(mark(i)) ? null : (
+        <div
+          key={`+${i}`}
+          className="passage"
+          data-index={mark(i)}
+          data-kind={doc ? "added" : "only"}
+          data-hot={(doc && i === hot) || undefined}
+          onPointerEnter={() => doc && setOver(i)}
+          onClick={(e) => doc && !(e.target as Element).closest("button") && editor.align(i, find(mark(i))!.getBoundingClientRect().top)}
+        >
+          {doc && (
+            <button className="take" aria-label="拿掉新加的這段" title="拿掉新加的這段" onClick={() => editor.text() === live!.text && editor.swap(data!.left[i].start, data!.left[i].end, "")}>
+              ←
+            </button>
+          )}
+          {doc ? <div className="text">＋ {plainText(data!.left[i].text)}</div> : <Page slide={now[i]} asset={asset} notes />}
+          <button className="clear" aria-label="刪除" title="刪除" onClick={() => keep([...gone, mark(i)])}>
+            ✕
+          </button>
+        </div>
+      ),
+    );
 
   const touch = (j: number) => {
     const { link } = right[j];
@@ -203,8 +262,9 @@ export function Beside({ item, view, editor, deck, asset, fail }: Props) {
         if (gone.length) keep(gone.slice(0, -1));
       }}
     >
-      {right.map((r, j) =>
-        gone.includes(j) ? null : (
+      {extra(-1)}
+      {right.map((r, j) => [
+        gone.includes(j) || (before && r.same) ? null : (
           <div
             key={j}
             className="passage"
@@ -219,7 +279,7 @@ export function Beside({ item, view, editor, deck, asset, fail }: Props) {
             }}
           >
             {doc && !r.same && (
-              <button className="take" aria-label="抄進正文" title="抄進正文" onClick={() => void insert(j).catch(fail)}>
+              <button className="take" aria-label={before ? "換回這段" : "抄進正文"} title={before ? "換回這段" : "抄進正文"} onClick={() => void insert(j).catch(fail)}>
                 ←
               </button>
             )}
@@ -229,7 +289,8 @@ export function Beside({ item, view, editor, deck, asset, fail }: Props) {
             </button>
           </div>
         ),
-      )}
+        ...extra(j),
+      ])}
     </div>
     </>
   );

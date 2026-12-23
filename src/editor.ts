@@ -329,6 +329,43 @@ export class Editor {
     this.view.focus();
   }
 
+  /** 不在畫面裡才捲過去；游標與焦點都不動 */
+  show(line: number) {
+    const { doc } = this.view.state;
+    const at = doc.line(Math.min(line, doc.lines)).from;
+    const [area, box] = [this.scroller.getBoundingClientRect(), this.span(line, line)];
+    if (box.top < area.top + 8 || box.bottom > area.bottom - 8) this.view.dispatch({ effects: EditorView.scrollIntoView(at, { y: "center" }) });
+  }
+
+  /** 選取的字落在哪幾行；沒有選取時是 null */
+  chosen(): [number, number] | null {
+    const { doc, selection } = this.view.state;
+    const { from, to, empty } = selection.main;
+    if (empty) return null;
+    const [a, b] = [doc.lineAt(from), doc.lineAt(to)];
+    return [a.number, b.number > a.number && to === b.from ? b.number - 1 : b.number];
+  }
+  unchoose() {
+    this.view.dispatch({ selection: { anchor: this.view.state.selection.main.head } });
+  }
+
+  /** 幾行文字在視窗裡的上下緣 */
+  span(from: number, to: number) {
+    const { doc } = this.view.state;
+    const y = this.scroller.getBoundingClientRect().top - this.scroller.scrollTop + this.view.documentPadding.top;
+    const at = (n: number) => this.view.lineBlockAt(doc.line(Math.min(n, doc.lines)).from);
+    return { top: y + at(from).top, bottom: y + at(to).bottom };
+  }
+
+  /** 以另一段取代這幾行；空字串就是整段拿掉。和打字一樣可以撤銷 */
+  swap(start: number, end: number, text: string) {
+    const { doc } = this.view.state;
+    const from = doc.line(start).from;
+    let to = doc.line(end).to;
+    if (!text) for (let n = end + 1; n <= doc.lines && (to = doc.line(n).from) && !doc.line(n).text.trim(); n++) to = doc.line(n).to;
+    this.view.dispatch({ changes: { from, to, insert: text }, userEvent: "input.paste" });
+  }
+
   /** 內容或游標有變時通知；回傳取消函式 */
   watch(f: (edited: boolean) => void) {
     this.watchers.add(f);

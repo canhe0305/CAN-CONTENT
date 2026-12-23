@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { Block } from "../src/api";
-import { adoptSource, compareDecks, contentOf, DeckStore, detach, distillCard, halve, holds, inject, pickCard, repinSource, type Slide } from "../src/deck";
+import { adoptSource, compareDecks, contentOf, DeckStore, detach, distillCard, gather, halve, inject, pickCard, placesOf, repinSource, type Slide } from "../src/deck";
 import { langOf, plainText, renderMarkdown } from "../src/render";
 import { slideHtml } from "../src/slide";
 
@@ -112,6 +112,7 @@ test("content is added to the current page instead of piling up new ones", () =>
   const blank = { ...make({}), title: "", body: "", mode: "standalone" } as Slide;
   const a = block("第一段", "paragraph", "ha");
   const b = block("- 甲\n- 乙", "list", "hb");
+  const holds = (s: Slide, b: Block) => placesOf([b], [s], [])[0].page === 0;
   const one = { ...blank, ...inject(blank, a) } as Slide;
   expect([one.mode, contentOf(one), holds(one, a), holds(one, b)]).toEqual(["pick", "第一段", true, false]);
   const two = { ...one, ...inject(one, b) } as Slide;
@@ -120,4 +121,43 @@ test("content is added to the current page instead of piling up new ones", () =>
   const image = block("![](_assets/a.png)", "image", "hc");
   const three = { ...two, ...inject(two, image) } as Slide;
   expect([three.layout, three.media, holds(three, image)]).toEqual(["split", "_assets/a.png", true]);
+});
+
+const text = (...all: string[]): Block[] =>
+  all.map((source, i) => ({ ...block(source, source[0] === "#" ? "heading" : source.startsWith("![") ? "image" : "paragraph", `h${source}`), heading_path: [], ordinal: i, start_line: i * 2 + 1, end_line: i * 2 + 1 }));
+const page = (s: Partial<Slide>): Slide => ({ ...make({}), id: "s", ...s });
+const pagesOf = (blocks: Block[], ...slides: Slide[]) => placesOf(blocks, slides, []).map((p) => p.page);
+
+test("only the passage that was put in is linked, not the same words elsewhere", () => {
+  const blocks = text("# 作品", "# yang.com", "介紹", "yang.com", "Link: yang.com/works", "yang.com");
+  // 舊檔案：沒有記錄取自哪裡
+  const old = page({ ...pickCard(blocks[0]), mode: "distill", body: "**yang.com**" });
+  expect(pagesOf(blocks, old)).toEqual([0, 0, -1, -1, -1, -1]);
+  // 同樣的字出現兩次，放進去的是後面那一個
+  const last = page({ ...pickCard(blocks[2]) });
+  expect(pagesOf(blocks, { ...last, ...inject(last, blocks[5]) })).toEqual([-1, -1, 0, -1, -1, 0]);
+});
+
+test("a passage stays linked when its words are changed on the page, until it is removed", () => {
+  const blocks = text("甲", "乙", "丙");
+  const store = new DeckStore(() => "p", () => {});
+  const id = store.insert([gather(blocks)]);
+  const now = () => store.slides[0];
+  expect([contentOf(now()), now().parts!.length]).toEqual(["甲\n\n乙\n\n丙", 2]);
+  store.update(id, { body: "甲\n\n乙改過 \n\n丙" });
+  store.update(id, { body: "甲\n\n乙改過 了\n\n丙" });
+  expect(pagesOf(blocks, now())).toEqual([0, 0, 0]);
+  store.replace(store.text());
+  expect(pagesOf(blocks, now())).toEqual([0, 0, 0]);
+  store.update(id, { body: "甲\n\n丙" });
+  expect(pagesOf(blocks, now())).toEqual([0, -1, 0]);
+  expect(now().parts).toHaveLength(1);
+});
+
+test("several passages become one page: the first heading leads, the rest follow in order", () => {
+  const [a, title, b, pic, pic2] = text("前言", "# 題", "內容", "![](a.png)", "![](b.png)");
+  expect(gather([a, title, b])).toMatchObject({ title: "題", layout: "text", body: "前言\n\n內容" });
+  expect(gather([title, pic, b])).toMatchObject({ title: "題", layout: "split", media: "a.png", body: "內容" });
+  expect(gather([pic, pic2])).toMatchObject({ layout: "grid", media: ["a.png", "b.png"] });
+  expect(gather(text("# 大", "# 小"))).toMatchObject({ title: "大", layout: "cover", body: "**小**" });
 });
