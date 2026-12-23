@@ -14,11 +14,9 @@
   --del: light-dark(#f0cdc2, #4a2a21);
   /* 選中 */
   --mine: light-dark(#f3cb80, #74551d);
-  /* 對應：中性的紙色，左右兩段與中間的連接是同一塊。半透明版本用在編輯器裡，選取的底色才看得見 */
+  /* 對應：中性的紙色。左右兩段與中間的連接用同一個不透明的顏色，差一點點接縫就看得見 */
   --bond: light-dark(#e1dbcc, #39372d);
   --bond-hot: light-dark(#ccc2ab, #4d4837);
-  --bond-over: light-dark(rgb(138 116 66 / 0.24), rgb(201 178 122 / 0.14));
-  --bond-over-hot: light-dark(rgb(138 115 66 / 0.42), rgb(201 178 120 / 0.26));
   /* 不同的字 */
   --differ: light-dark(#ab473c, #e59a8f);
   --differ-mine: light-dark(#7a2e26, #f0c4ba);
@@ -51,29 +49,39 @@ button:disabled { color: var(--faint); }
 
 .app { height: 100vh; display: flex; flex-direction: column; }
 header {
-  display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr); align-items: center; gap: 12px; flex: none; height: 40px;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 12px; flex: none; height: 40px;
   padding: 0 12px;
   user-select: none; -webkit-user-select: none;
 }
 header > div { display: flex; align-items: center; gap: 2px; min-width: 0; height: 100%; }
 header > div:last-child { justify-content: flex-end; }
 header button { padding: 4px 9px; }
-header > div > button:not(.primary, .outlined, .brand), header .menu > button { color: var(--muted); }
+header > div > button:not(.primary, .outlined, .back), header .menu > button { color: var(--muted); }
 header button:is(:hover, [aria-pressed="true"]):not(.primary) { color: var(--text) !important; }
-.brand { font-size: 12px; font-weight: 650; letter-spacing: 0.04em; }
-span.brand { padding: 4px 9px; }
-.brand span { margin-right: 5px; color: var(--muted); }
+.brand { padding: 4px 9px; font-size: 12px; letter-spacing: 0.04em; }
+/* 兩邊各留一樣寬，名字才會在視窗正中央 */
+header { --beside: 260px; }
+header[data-side="slides"] { --beside: 420px; }
+.middle { position: relative; }
+.middle .back { position: absolute; right: 100%; padding: 2px 9px 4px; font-size: 16px; line-height: 1; }
+.tally { position: absolute; left: 100%; display: flex; align-items: baseline; font-size: 10.5px; }
 /* 名字多長，格子就多長 */
-.project { position: relative; min-width: 0; max-width: 34ch; overflow: hidden; border-radius: 6px; font-weight: 500; }
+.project { position: relative; min-width: 0; max-width: min(34ch, calc(100vw - 2 * var(--beside))); overflow: hidden; border-radius: 6px; font-weight: 500; }
 .project::after { content: attr(data-value); display: block; padding: 4px 9px; white-space: pre; visibility: hidden; }
 .project input { position: absolute; inset: 0; width: 100%; padding: 4px 9px; border: 0; border-radius: 6px; background: none; text-overflow: ellipsis; cursor: default; }
 .project input:hover { background: var(--tone); }
 .project input:focus { outline: none; background: var(--bg); cursor: text; }
-.mac header { padding-left: 78px; }
-.stats { margin-left: 4px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mac header:not(.mini header) > div:first-child { padding-left: 66px; }
+.stats { margin-left: 2px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .state { margin-left: 6px; color: var(--muted); white-space: nowrap; }
 header > div > :not(.project) { flex: none; }
-@media (max-width: 860px) { .stats { display: none; } header button { padding-inline: 8px; } }
+@media (max-width: 1000px) { header[data-side="slides"] { --beside: 340px; } header[data-side="slides"] :is(.stats, .state[data-state="dirty"]) { display: none; } }
+@media (max-width: 860px) {
+  header { --beside: 220px; } header[data-side="slides"] { --beside: 255px; }
+  .stats, .state[data-state="dirty"] { display: none; }
+  header button { padding-inline: 7px; }
+  .new-page { width: 26px; padding-inline: 0 !important; font-size: 0 !important; } .new-page::before { content: "＋"; font-size: 12px; }
+}
 .state[data-state="conflict"], .state[data-state="error"] { color: var(--accent); }
 
 .bar {
@@ -106,6 +114,9 @@ main:has(> :is(.slides, .beside)) .cm-scroller::-webkit-scrollbar { display: non
 /* 自己選的顏色與字號，蓋過連結、標題與語法的預設 */
 .cm-editor .ink-color, .cm-editor .ink-color * { color: var(--ink) !important; }
 .cm-editor .ink-size, .cm-editor .ink-size * { font-size: calc(var(--pt) * var(--ink-size)) !important; }
+/* 段落的底色是不透明的，所以選取畫在上面；薄而深，才不會蓋淡文字 */
+.cm-editor .cm-selectionLayer { z-index: 1 !important; pointer-events: none; }
+.cm-editor .cm-selectionBackground { background: light-dark(rgb(160 90 0 / 0.17), rgb(230 180 90 / 0.26)) !important; }
 .cm-editor .cm-placeholder { color: var(--faint); }
 .cm-editor .cm-panels { background: var(--panel); color: var(--text); border: 0; }
 
@@ -256,8 +267,8 @@ main > .history:not(.settings) { width: 190px; }
 .passage > .take { left: 2px; }
 .passage > .clear { right: 2px; }
 .passage:hover > button, .passage > button:focus-visible { opacity: 1; }
-.cm-editor .cm-line.cm-related { margin-inline: -34px -14px; padding-inline: 40px 16px; background: var(--bond-over); }
-.cm-editor .cm-line.cm-related.hot { background: var(--bond-over-hot); }
+.cm-editor .cm-line.cm-related { margin-inline: -34px -14px; padding-inline: 40px 16px; background: var(--bond); }
+.cm-editor .cm-line.cm-related.hot { background: var(--bond-hot); }
 .cm-editor .cm-line.reading { color: var(--muted); }
 .cm-editor .cm-line .cm-differs, .cm-editor .cm-line .cm-differs * { color: var(--differ-mine) !important; }
 .cm-editor .cm-line.cm-related.first { border-top-left-radius: 10px; }
@@ -305,11 +316,11 @@ main > .history:not(.settings) { width: 190px; }
 .cm-editor .cm-line.cm-codeblock.first { border-radius: 8px 8px 0 0; }
 .cm-editor .cm-line.cm-codeblock.last { border-radius: 0 0 8px 8px; }
 /* 連上的時候整段是同一塊底色 */
-.cm-editor .cm-line.cm-codeblock.cm-related { background: var(--bond-over); padding-inline: 50px 30px; border-radius: 0; }
+.cm-editor .cm-line.cm-codeblock.cm-related { background: var(--bond); padding-inline: 50px 30px; border-radius: 0; }
 .cm-editor .cm-line.cm-quote.cm-related { padding-left: calc(34px + 1.6em); }
-.cm-editor .cm-line.cm-codeblock.cm-related.hot { background: var(--bond-over-hot); }
-.cm-editor .cm-table.related { margin-inline: -34px -14px; padding-left: 40px; background: var(--bond-over); }
-.cm-editor .cm-table.related.hot { background: var(--bond-over-hot); }
+.cm-editor .cm-line.cm-codeblock.cm-related.hot { background: var(--bond-hot); }
+.cm-editor .cm-table.related { margin-inline: -34px -14px; padding-left: 40px; background: var(--bond); }
+.cm-editor .cm-table.related.hot { background: var(--bond-hot); }
 .cm-editor .cm-related.first, .cm-editor .cm-table.related.first { border-top-left-radius: 10px !important; }
 .cm-editor .cm-related.last, .cm-editor .cm-table.related.last { border-bottom-left-radius: 10px !important; }
 .cm-table { padding: 8px 6px 14px; overflow-x: auto; }

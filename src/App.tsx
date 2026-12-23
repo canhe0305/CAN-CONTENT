@@ -721,7 +721,7 @@ export function App() {
     <Marks value={marks}>
     <div className="app" data-dropping={dropping || undefined} inert={small} style={small ? size.current : undefined}>
       {/* 工具和視窗按鈕同一排，空白處可以拖動視窗 */}
-      <header data-tauri-drag-region>
+      <header data-tauri-drag-region data-side={(p && side) || undefined}>
         {!p && ready && (
           <>
             <div data-tauri-drag-region>
@@ -746,16 +746,17 @@ export function App() {
               {opener("settings", "設置")}
               {opener("history", "版本")}
             </div>
-            <div data-tauri-drag-region>
-              <button className="brand" title="回首頁" onClick={() => void goHome()}>
-                <span aria-hidden="true">‹</span>CAN-INPUT
-              </button>
+            {/* 名字永遠在視窗正中央；左右的東西掛在它兩邊，不佔位置 */}
+            <div className="middle" data-tauri-drag-region>
+              <button className="back" title="回首頁" aria-label="回首頁" onClick={() => void goHome()}>‹</button>
               <Title key={p.root} name={title} path={p.root} rename={(name) => editor.current!.rename(name)} />
+              <span className="tally" data-tauri-drag-region>
               <span className="stats" data-tauri-drag-region title={`約 ${stats.minutes} 分鐘`}>
                 {stats.words.toLocaleString()} 字
               </span>
               <span className="state" data-tauri-drag-region data-state={worst} role="status">
                 {STATE_TEXT[worst]}
+              </span>
               </span>
             </div>
             <div data-tauri-drag-region>
@@ -765,7 +766,7 @@ export function App() {
                 </button>
               )}
               {side === "slides" && (
-                <button className="outlined" onClick={() => newPage(current ?? store.current!.slides[0]?.id ?? null)}>
+                <button className="outlined new-page" aria-label="新增一頁" onClick={() => newPage(current ?? store.current!.slides[0]?.id ?? null)}>
                   新增一頁
                 </button>
               )}

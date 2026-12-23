@@ -5,8 +5,8 @@ import { apart, cap, lanes, necks, ribbon, steepness, type Neck } from "./ribbon
 /** 離得比這近就連著；連著的要再遠一點才放開，不會在邊界反覆 */
 const NEAR = 64;
 const LET_GO = 100;
-/** 連上或放開花多久（毫秒）。平常只有連著和分開，不會停在半透明 */
-const FADE = 170;
+/** 連上或放開花多久（毫秒）。平常只有連著和分開，而且從頭到尾都是實色 */
+const FADE = 150;
 
 type Options = {
   editor: Editor;
@@ -98,7 +98,11 @@ export function useBonds({ editor, pane, targets, hot, deps, place }: Options) {
       const lined = lanes(drawn);
       drawn.forEach(({ x1, a, x2, neck, radius, t, mark }, i) => {
         const d = ribbon(x1, a, x2, neck, radius, lined[i]);
-        out += `<path d="${d}"${mark}${t > 0 ? ` opacity="${(1 - t).toFixed(3)}"` : ""}/>`;
+        // 途中是實色的一段，從正文這邊伸出去或收回來
+        const to = x1 + 9 + (x2 + radius - x1 - 9) * (1 - t) ** 2;
+        const cut = t > 0 ? ` clip-path="url(#reach-${i})"` : "";
+        if (cut) out += `<clipPath id="reach-${i}"><rect x="0" y="-9999" width="${to.toFixed(1)}" height="29999"/></clipPath>`;
+        out += `<path d="${d}"${mark}${cut}/>`;
       });
       out = [...caps.values()].join("") + out;
       // 兩邊各自的上緣

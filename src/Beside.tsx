@@ -91,7 +91,9 @@ export function Beside({ item, view, editor, deck, asset, before, lead, fail }: 
   /** 滑鼠指著的，或游標所在的左邊段落 */
   const [over, setOver] = useState<number | null>(null);
   const [cursor, setCursor] = useState<number | null>(null);
-  const hot = over ?? cursor;
+  // 名字在頂欄，正文裡沒有這一段，游標不算在它上面
+  const named = doc && cursor === 0 && /^\s*# /.test(live?.text ?? "");
+  const hot = over ?? (named ? null : cursor);
 
   const find = (j: number) => pane.current?.querySelector<HTMLElement>(`[data-index="${j}"]`) ?? null;
   /** 後來才有的那些，收起時記成負數 */
