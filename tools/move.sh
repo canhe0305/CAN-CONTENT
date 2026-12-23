@@ -68,9 +68,13 @@ unset CARGO_TARGET_DIR INIT_CWD
 say '安裝'
 CI=true pnpm install --frozen-lockfile --prefer-offline
 say '檢查'
-pnpm exec tsc --noEmit
-pnpm exec vitest run --dir tests
-cargo test --workspace -q
+{ pnpm exec tsc --noEmit && pnpm exec vitest run --dir tests; } &
+front=$!
+good=yes
+cargo test --workspace -q || good=
+wait "$front" || good=
+[ -n "$good" ] || stop "新位置的檢查沒過，先不要用它；原來的沒動。新的那份在：$to"
+app=$(node -p 'JSON.parse(require("fs").readFileSync("src-tauri/tauri.conf.json", "utf8")).productName')
 
 say '好了，原來的還在原處，一個字都沒動'
 cat <<END
@@ -78,7 +82,7 @@ cat <<END
   1. cd "$to"
   2. pnpm tauri build
   3. 從選單完全結束舊的 App，再打開
-     open "$to/target/release/bundle/macos/CAN-INPUT.app"
+     open "$to/target/release/bundle/macos/$app.app"
      Dock 上的圖示也換成這一個
 都沒問題之後，舊的可以自己刪，會空出 $(du -sh "$from" | cut -f1 | tr -d ' ')：
   $from
