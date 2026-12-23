@@ -123,6 +123,10 @@ shared、editor  ←  plugins  ←  settings
 - `shelf.rs` 首頁清單；`daily.rs` Daily 的檔案
 - `AGENTS.md` 不是給你看的：它是 App 放進使用者資料夾、給其他 AI 工具看的檔案說明
 
+### `crates/word-original/src/` 「Word 原檔」插件的檔案邏輯，不依賴 Tauri，還沒接上介面
+
+- `lib.rs` 收著原檔、逐段說明、放回去；`package.rs` 只換主文件；`sheet.rs` 每個字在原檔哪裡；`inline.rs` 改了哪些字；`pair.rs` 哪一段對哪一段；`why.rs` 放不回去的原因
+
 ### `tools/` 測手感，不進 App
 
 - `feel/run.mjs` 一次跑完或挑幾組：`leaf` 圓與紙、`trip` 首頁進出、`flow` 設置、`agent` 插件、`pad` Daily、`bond` 連接的曲線、`quick` 紙開關的毫秒、`perf` 長文的停頓。圖片存在 `target/feel`

@@ -1,0 +1,17 @@
+[package]
+name = "can-word-original"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+can-input-core = { path = "../core" }
+pulldown-cmark = "0.13.6"
+roxmltree = "0.21.3"
+serde = { version = "1.0.230", features = ["derive"] }
+similar = "3.3.0"
+zip = { version = "9.10.0", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+fastrand = "2.5.0"
+tempfile = "3.27.0"
