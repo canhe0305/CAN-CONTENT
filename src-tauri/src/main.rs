@@ -156,7 +156,7 @@ fn main() {
             _ => {}
         })
         .build(tauri::generate_context!())
-        .expect("CAN-INPUT 啟動失敗")
+        .expect("CAN CONTENT 啟動失敗")
         .run(|_app, _event| {
             // 點 Dock 圖示
             #[cfg(target_os = "macos")]

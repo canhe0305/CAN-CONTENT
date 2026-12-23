@@ -57,7 +57,7 @@ function Shelf({ folders, loadFolders, fail, create, daily, folder, deck, file, 
         <Folders folders={folders} changed={loadFolders} create={create} fail={fail} />
       </div>
       <div data-tauri-drag-region>
-        <span className="brand" data-tauri-drag-region>CAN-INPUT</span>
+        <span className="brand" data-tauri-drag-region>CAN CONTENT</span>
       </div>
       <div data-tauri-drag-region>
         <button onClick={daily}>Daily</button>

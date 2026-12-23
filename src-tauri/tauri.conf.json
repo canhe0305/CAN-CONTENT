@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "CAN-INPUT",
+  "productName": "CAN CONTENT",
   "version": "0.1.0",
   "identifier": "app.can.input",
   "build": {
@@ -12,7 +12,7 @@
   "app": {
     "macOSPrivateApi": true,
     "windows": [
-      { "title": "CAN-INPUT", "width": 1200, "height": 800, "minWidth": 240, "minHeight": 200, "decorations": true, "dragDropEnabled": false, "titleBarStyle": "Overlay", "hiddenTitle": true, "trafficLightPosition": { "x": 16, "y": 22 } }
+      { "title": "CAN CONTENT", "width": 1200, "height": 800, "minWidth": 240, "minHeight": 200, "decorations": true, "dragDropEnabled": false, "titleBarStyle": "Overlay", "hiddenTitle": true, "trafficLightPosition": { "x": 16, "y": 22 } }
     ],
     "security": {
       "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: canasset: http://canasset.localhost; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' ipc: http://ipc.localhost data: blob: canasset: http://canasset.localhost",

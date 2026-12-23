@@ -97,9 +97,9 @@ export const LINES = lines({
   // Daily
   pin: ["一直置頂", "Keep on top"],
   unpin: ["取消一直置頂", "Stop keeping on top"],
-  openDailyHere: ["在 CAN-INPUT 打開 Daily", "Open Daily in CAN-INPUT"],
+  openDailyHere: ["在 CAN CONTENT 打開 Daily", "Open Daily in CAN CONTENT"],
   openDaily: ["打開 Daily", "Open Daily"],
-  openApp: ["打開 CAN-INPUT", "Open CAN-INPUT"],
+  openApp: ["打開 CAN CONTENT", "Open CAN CONTENT"],
   toCircle: ["縮成圓", "Shrink to a circle"],
   grow: ["放大", "Back to full size"],
   clear: ["清空", "Clear"],

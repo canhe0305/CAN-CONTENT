@@ -313,7 +313,7 @@ pub fn quit(app: AppHandle) {
 #[tauri::command(async)]
 pub fn ball_menu(app: AppHandle, window: WebviewWindow) -> tauri::Result<()> {
     use tauri::menu::MenuBuilder;
-    let menu = MenuBuilder::new(&app).text("whole", say("打開 CAN-INPUT", "Open CAN-INPUT")).separator().text("quit", say("完全結束", "Quit CAN-INPUT")).build()?;
+    let menu = MenuBuilder::new(&app).text("whole", say("打開 CAN CONTENT", "Open CAN CONTENT")).separator().text("quit", say("完全結束", "Quit CAN CONTENT")).build()?;
     window.popup_menu(&menu)
 }
 
@@ -392,7 +392,7 @@ pub fn note(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .build()
 }
 
-/// 正在 CAN-INPUT 裡就打開旁邊那一欄；收成圓時從圓打開；其他時候打開這張紙
+/// 正在 CAN CONTENT 裡就打開旁邊那一欄；收成圓時從圓打開；其他時候打開這張紙
 pub fn summon(app: &AppHandle) -> tauri::Result<()> {
     if app.get_webview_window("main").is_some_and(|w| w.is_focused().unwrap_or(false)) {
         return app.emit_to("main", "daily-key", ());

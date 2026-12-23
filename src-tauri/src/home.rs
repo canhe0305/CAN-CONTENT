@@ -17,7 +17,10 @@ pub fn libraries_file(app: &AppHandle) -> Result<PathBuf> {
 }
 
 pub fn library(app: &AppHandle) -> Result<Libraries> {
-    let home = app.path().document_dir().map_err(|e| e.to_string())?.join("CAN-INPUT");
+    let docs = app.path().document_dir().map_err(|e| e.to_string())?;
+    // 改名以前就在用的人，文件還在原來的地方
+    let old = docs.join("CAN-INPUT");
+    let home = if old.is_dir() { old } else { docs.join("CAN CONTENT") };
     let home = std::fs::canonicalize(&home).unwrap_or(home);
     Ok(Libraries::load(&libraries_file(app)?, &home, &shelf_file(app)?))
 }
