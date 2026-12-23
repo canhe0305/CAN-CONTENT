@@ -115,7 +115,7 @@ fn rich() -> Vec<u8> {
 }
 
 fn md(docx: &[u8]) -> String {
-    word::read(docx.to_vec(), &mut Media::new(Path::new("\0"))).unwrap().0
+    word::read(docx, &mut Media::new(Path::new("\0"))).unwrap().0
 }
 /// 註腳編號帶著檔案哈希，每個檔案不同；站內連結的網址跟著標題的字走
 fn tagless(md: &str) -> String {

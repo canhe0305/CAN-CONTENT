@@ -23,8 +23,8 @@ type Props = {
   /** 讀完就寫入，不問；出了問題才停下來讓人看 */
   auto?: boolean;
   close: () => void;
-  /** wrote：正文或投影片有變；beside：要放在旁邊對照的內容 */
-  done: (snap: Snapshot, wrote: boolean, beside: Reference[], text: string, warnings: string[], noise: Noise[]) => void;
+  /** wrote：正文或投影片有變；beside：要放在旁邊對照的內容；main：字進了正文的檔案 */
+  done: (snap: Snapshot, wrote: boolean, beside: Reference[], text: string, warnings: string[], noise: Noise[], main: string[]) => void;
 };
 
 export function Import({ paths, main, auto, close, done }: Props) {
@@ -145,7 +145,7 @@ export function Import({ paths, main, auto, close, done }: Props) {
       // PDF 在介面端解析，統計也在這裡
       const noises = steps.flatMap((s, i) => (s.dest === "skip" ? [] : [cache.current.get(files[i])?.noise ?? parsed[i].noise]));
       const wrote = result !== base || !!plan!.slides;
-      done(await api.importApply(targets(steps), base, result), wrote, beside, result, parsed.flatMap((p) => p.warnings), noises);
+      done(await api.importApply(targets(steps), base, result), wrote, beside, result, parsed.flatMap((p) => p.warnings), noises, files.filter((_, i) => steps[i].dest === "main"));
     } catch (e) {
       setError(message(e));
       setApplying(false);

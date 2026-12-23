@@ -15,7 +15,7 @@
 | 匯入與匯出 | `src/transfer/` | `transfer.rs` `print.rs` | `merge.rs` `office.rs` `word.rs` `powerpoint.rs` `docx.rs` `export.rs` | `pdf` `pptx` |
 | 首頁 | `src/home/` | `home.rs` | `shelf.rs` | `app` |
 | 設置 | `src/settings/` | — | — | `app` `language` |
-| 插件 | `src/plugins/`，每個插件一個資料夾 | `agent.rs` | `tidy.rs` | `plugins` `tidy` |
+| 插件 | `src/plugins/`，每個插件一個資料夾 | `agent.rs` `original.rs` | `tidy.rs`、`crates/word-original/` | `plugins` `tidy` `original` |
 | 組裝 | `src/app/` | `main.rs` | — | `app` |
 
 **大家共用、一次只能一個人改的**：`src/shared/`、`src/app/App.tsx`、`src/editor/editor.ts`、`src/settings/sections.ts`、`src/plugins/` 最上層的檔案、`src-tauri/src/main.rs` 的 `generate_handler`、`src/style.css` 的順序。要動它們就先單獨提交，再讓別人接著做。
@@ -36,9 +36,10 @@ shared、editor  ←  plugins  ←  settings
 ### `src/shared/` 共用，不認識任何一區
 
 - `api.ts` 所有桌面命令的唯一入口，和兩邊共用的型別
+- `extra.ts` 匯出選單多出來的一項長什麼樣，插件給、選單畫
 - `loose.ts` 中文緊貼標點的粗體；`render.ts` Markdown → HTML 與純文字
 - `language.ts` 介面的每一句話，中文與英文並排寫；畫面用 `say.…`，不直接寫字
-- `Setting.tsx` 設置裡的一列與選單框；`languages/index.ts` 別人翻譯的語言
+- `Setting.tsx` 設置裡的一列與選單框；`languages/index.ts` 別人翻譯的語言，怎麼加見 `languages/README.md`
 - `session.ts` 一份檔案的保存、重試與衝突
 - `weave.ts` 三方合併，兩邊的字都留；`edits.ts` 只找出真正不同的地方
 - `ink.ts` 顏色與字號；`today.ts` 日期小標題；`arrange.ts` 兩份文字的比對與標色
@@ -94,8 +95,9 @@ shared、editor  ←  plugins  ←  settings
 
 ### `src/plugins/` 可開可關的插件，怎麼加見 `src/plugins/README.md`
 
-- `index.ts` 有哪些插件，和匯入後輪流叫它們；`plugin.ts` 一個插件長什麼樣、開關與選擇記在哪裡；`Plugins.tsx` 設置裡的開關；`plugins.css`；`README.md`
+- `index.ts` 有哪些插件，和在匯入寫好、匯入後、打開匯出選單時輪流叫它們；`plugin.ts` 一個插件長什麼樣、開關與選擇記在哪裡；`Plugins.tsx` 設置裡的開關；`plugins.css`；`README.md`
 - Agent，匯入後請模型整理段落：`agent/index.ts` 登記用的說明；`agent/tidyImport.ts` 做完一段換一段；`agent/Options.tsx` 服務、網址、金鑰、模型與測試連線；`agent/words.ts` 它的字
+- Word 原檔，匯入時留著 .docx，改完把字存回去：`original/index.ts` 登記用的說明；`original/back.ts` 留下、檢查、存回；`original/words.ts` 它的字
 
 ### `src/app/` 組裝
 
@@ -110,7 +112,7 @@ shared、editor  ←  plugins  ←  settings
 ### `src-tauri/src/` 桌面命令，只轉接，不放檔案邏輯
 
 - `main.rs` 啟動、選單、登記命令
-- `language.rs` 選單與換語言；`agent.rs` Agent 插件連各家模型與鑰匙圈；`document.rs` 開著的文件；`daily.rs` Daily；`windows.rs` 圓、小紙、⌥D 與結束；`home.rs` 首頁；`transfer.rs` 匯入匯出
+- `language.rs` 選單與換語言；`agent.rs` Agent 插件連各家模型與鑰匙圈；`original.rs` Word 原檔插件的留下、檢查、存回；`document.rs` 開著的文件；`daily.rs` Daily；`windows.rs` 圓、小紙、⌥D 與結束；`home.rs` 首頁；`transfer.rs` 匯入匯出
 - `pour.rs` 視窗流進圓、從圓流出來的動畫（macOS）；`flow.rs` 它的曲線與時間（純計算）
 - `place.rs` 視窗擺放的系統呼叫；`board.rs` 剪貼簿；`print.rs` HTML → PDF
 
@@ -124,13 +126,14 @@ shared、editor  ←  plugins  ←  settings
 - `shelf.rs` 首頁清單；`daily.rs` Daily 的檔案
 - `AGENTS.md` 不是給你看的：它是 App 放進使用者資料夾、給其他 AI 工具看的檔案說明
 
-### `crates/word-original/src/` 「Word 原檔」插件的檔案邏輯，不依賴 Tauri，還沒接上介面
+### `crates/word-original/src/` 「Word 原檔」插件的檔案邏輯，不依賴 Tauri
 
 - `lib.rs` 收著原檔、逐段說明、放回去；`package.rs` 只換主文件；`sheet.rs` 每個字在原檔哪裡；`inline.rs` 改了哪些字；`pair.rs` 哪一段對哪一段；`why.rs` 放不回去的原因
+- `examples/sample.rs` 給真的 Word 開的樣本：`cargo run -p can-word-original --example sample -- <資料夾>`
 
 ### `tools/` 測手感，不進 App
 
-- `feel/run.mjs` 一次跑完或挑幾組：`leaf` 圓與紙、`trip` 首頁進出、`flow` 設置、`agent` 插件、`pad` Daily、`bond` 連接的曲線、`quick` 紙開關的毫秒、`perf` 長文的停頓。圖片存在 `target/feel`
+- `feel/run.mjs` 一次跑完或挑幾組：`leaf` 圓與紙、`trip` 首頁進出、`flow` 設置、`agent` 插件、`original` Word 原檔插件、`pad` Daily、`bond` 連接的曲線、`quick` 紙開關的毫秒、`perf` 長文的停頓。圖片存在 `target/feel`
 - `feel/home.cjs` `feel/paper.cjs` 是假的桌面；`feel/real.cjs` 接真的檔案邏輯（`crates/core/examples/bridge.rs`）
 - `film/` 逐格拍打包後的 App：`film.swift` 只拍指定程式自己的視窗，`jump.py` 找出跳動的格，`sheet.py` 排成一張
 - `move.sh` 把整個專案抄到別的磁碟並在那裡檢查：`pnpm move <資料夾>`，見 `HANDOFF.md`「換位置」
@@ -153,7 +156,8 @@ pnpm install
 pnpm exec tsc --noEmit && pnpm exec vitest run   # 前端
 cargo test -p can-input-core                     # 核心
 cargo check -p can-input                         # 桌面命令
-cargo test -p can-input                          # 流進圓裡的曲線
+cargo test -p can-input                          # 流進圓裡的曲線、Word 原檔從匯入到存回
+cargo test -p can-word-original                  # Word 原檔的檔案邏輯
 pnpm feel                                        # 手感：在 WebKit 裡操作一遍，量每格與反應；pnpm feel trip 只跑一組
 pnpm tauri build                                 # 打包，產物在 target/release/bundle/macos
 ```
@@ -163,6 +167,7 @@ App 會自動保存，試用前先把示範專案複製出去：`cp -R examples/
 ## 不能破的規矩
 
 - 打進去的字絕不能不見。Daily 的每次寫入先拿 `writing()`，再用 `wrote()` 告訴其他視窗。
+- `_word/` 是使用者匯入的 Word 原檔，只有「Word 原檔」插件會放進去，任何地方都不改、不刪。
 - `main.md` 是純 Markdown，不注入任何標記，也不從投影片反寫。不自動刪 `_assets/`。
 - 沒有資料庫。除了使用者自己打開的 Agent 插件，App 完全離線；插件也只給段落的排法，字一個都不能變（`tidy.rs` 逐字比對）。金鑰只進系統的鑰匙圈，不進檔案、不回到介面。
 - 正文永遠在左、永遠可編輯；開關右欄時，正在寫的那一行不動。

@@ -1,5 +1,6 @@
 import type { Dock } from "./dock";
 import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
+import type { Place } from "./extra";
 import type { Look, Style } from "./ink";
 import { say, type Language } from "./language";
 
@@ -191,6 +192,12 @@ export const api = {
   history: () => invoke<HistoryItem[]>("history"),
   historyCompare: (id: string) => invoke<VersionCompare>("history_compare", { id }),
   rollback: (id: string, mainOnly: boolean) => invoke<Snapshot>("rollback", { id, mainOnly }),
+  /** Word 原檔插件。留下剛匯入的那份；檔名與格式在 `src-tauri/src/original.rs` */
+  originalKeep: (root: string, path: string) => invoke<void>("original_keep", { root, path }),
+  originals: (root: string) => invoke<string[]>("originals", { root }),
+  originalCheck: (root: string, name: string, text: string) => invoke<{ locked: string | null; fits: number; stuck: Place[] }>("original_check", { root, name, text }),
+  /** 回傳有幾處仍是原檔的樣子 */
+  originalSave: (root: string, name: string, text: string, dest: string, partial: boolean) => invoke<number>("original_save", { root, name, text, dest, partial }),
   /** Agent 插件。金鑰只進不出 */
   agentReady: (maker: Maker) => invoke<boolean>("agent_ready", { maker }),
   agentKey: (maker: Maker, key: string) => invoke<void>("agent_key", { maker, key }),

@@ -17,7 +17,7 @@ enum ShapeKind {
     Image(String),
 }
 
-pub fn read(bytes: Vec<u8>, media: &mut Media) -> Result<(Vec<SlideDraft>, Vec<String>)> {
+pub fn read(bytes: &[u8], media: &mut Media) -> Result<(Vec<SlideDraft>, Vec<String>)> {
     let mut pkg = Package::open(bytes)?;
     let part = main_part(&mut pkg, "ppt/presentation.xml");
     let xml = pkg.text(&part).ok_or(say("找不到簡報內容", "This presentation has no content"))?;

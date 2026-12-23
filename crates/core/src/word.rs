@@ -19,7 +19,7 @@ struct Style {
 }
 
 struct Docx<'m> {
-    pkg: Package,
+    pkg: Package<'m>,
     rels: Rels,
     media: &'m mut Media,
     lossy: Lossy,
@@ -98,8 +98,8 @@ fn numbers(xml: Option<String>) -> HashMap<(String, usize), Option<bool>> {
     out
 }
 
-pub fn read(bytes: Vec<u8>, media: &mut Media) -> Result<(String, Vec<String>)> {
-    let tag = sha256(&bytes)[..4].to_string();
+pub fn read<'a>(bytes: &'a [u8], media: &'a mut Media) -> Result<(String, Vec<String>)> {
+    let tag = sha256(bytes)[..4].to_string();
     let mut pkg = Package::open(bytes)?;
     let part = main_part(&mut pkg, "word/document.xml");
     let xml = pkg.text(&part).ok_or(say("找不到 Word 正文", "This Word file has no text"))?;

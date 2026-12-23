@@ -65,7 +65,7 @@ fn li(level: usize, s: &str) -> String {
 
 fn parse(d: &Path, bytes: Vec<u8>) -> (String, Vec<String>, usize) {
     let mut draft = Draft::new(d);
-    let (md, w) = word::read(bytes, &mut draft.media).unwrap();
+    let (md, w) = word::read(&bytes, &mut draft.media).unwrap();
     (md, w, draft.media.files.len())
 }
 

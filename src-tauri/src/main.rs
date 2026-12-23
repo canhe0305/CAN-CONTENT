@@ -8,6 +8,7 @@ mod flow;
 mod home;
 mod agent;
 mod language;
+mod original;
 mod place;
 #[cfg(target_os = "macos")]
 mod pour;
@@ -136,6 +137,7 @@ fn main() {
             transfer::export_text, transfer::export_bytes, transfer::export_pdf, transfer::export_docx,
             transfer::reveal,
             agent::agent_ready, agent::agent_key, agent::agent_models, agent::agent_test, agent::agent_tidy, agent::agent_stop,
+            original::original_keep, original::originals, original::original_check, original::original_save,
         ])
         .on_menu_event(|app, e| chosen(app, e.id().as_ref()))
         .on_window_event(|w, e| match (w.label(), e) {

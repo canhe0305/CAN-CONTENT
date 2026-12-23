@@ -10,10 +10,10 @@ use std::io::{Cursor, Read};
 /// 單一部件解壓上限，避免惡意壓縮檔耗盡記憶體
 const PART_LIMIT: u64 = 256 << 20;
 
-pub(crate) struct Package(zip::ZipArchive<Cursor<Vec<u8>>>);
+pub(crate) struct Package<'a>(zip::ZipArchive<Cursor<&'a [u8]>>);
 
-impl Package {
-    pub(crate) fn open(bytes: Vec<u8>) -> Result<Self> {
+impl<'a> Package<'a> {
+    pub(crate) fn open(bytes: &'a [u8]) -> Result<Self> {
         if bytes.starts_with(&[0xD0, 0xCF, 0x11, 0xE0]) {
             return Err(say("檔案有密碼保護，或是舊版 Office 格式，請先另存為新格式", "This file is password-protected or in an old Office format. Save it in the current format first.").into());
         }

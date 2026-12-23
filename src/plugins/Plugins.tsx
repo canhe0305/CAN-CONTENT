@@ -22,7 +22,7 @@ function Row({ id, name, Options }: Plugin) {
         <span>{name()}</span>
         <i />
       </button>
-      {on && Options && <div className="options"><Options /></div>}
+      {on && Options && <div className="plugin-options"><Options /></div>}
     </div>
   );
 }

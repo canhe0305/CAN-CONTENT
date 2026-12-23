@@ -25,5 +25,6 @@ const init = () => {
 };
 let bad = 0; const ok = (n, v, x = "") => { if (!v) bad++; console.log(v ? "好" : "壞", n, v ? "" : x); };
 const open = async (b, { w = 1000, h = 640, scheme = "light", locale = "zh-TW", port = +process.env.PORT, doc } = {}) => { const p = await b.newPage({ viewport: { width: w, height: h }, colorScheme: scheme, locale }); p.setDefaultTimeout(4000); p.on("pageerror", (e) => (bad++, console.log("ERR", String(e)))); await p.addInitScript(init); await p.goto("http://localhost:" + port); await p.evaluate(() => document.documentElement.classList.add("mac")); await p.waitForSelector(".paper"); if (doc !== undefined) { await p.click(`.paper[data-path="/d/${doc}"]`); await p.waitForTimeout(700); } return p; };
-const set = async (p, n = "settings") => { await p.evaluate((n) => window.fire(n), n); await p.waitForTimeout(120); };
+/** 叫出設置；page 是左邊那一頁的名字 */
+const set = async (p, n = "settings", page) => { await p.evaluate((n) => window.fire(n), n); await p.waitForTimeout(120); if (page) { await p.click(`dialog.settings [role=tab] >> text=${page}`); await p.waitForTimeout(60); } };
 module.exports = { webkit, open, set, ok, bad: () => bad, dir: process.env.OUT };

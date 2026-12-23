@@ -39,12 +39,12 @@ test("every plug-in starts off, has a name in both languages and opens from its 
     const root = createRoot(host);
     await act(async () => root.render(<Plugins />));
     const row = () => host.querySelector<HTMLElement>("[role=switch]")!;
-    expect([row().textContent, row().getAttribute("aria-checked"), host.querySelector(".options")]).toEqual([p.name(), "false", null]);
+    expect([row().textContent, row().getAttribute("aria-checked"), host.querySelector(".plugin-options")]).toEqual([p.name(), "false", null]);
     await act(async () => row().click());
     expect([row().getAttribute("aria-checked"), isOn(p.id)]).toEqual(["true", true]);
-    expect(!!host.querySelector(".options")).toBe(!!p.Options);
+    expect(!!host.querySelector(".plugin-options")).toBe(!!p.Options);
     await act(async () => row().click());
-    expect([isOn(p.id), host.querySelector(".options")]).toEqual([false, null]);
+    expect([isOn(p.id), host.querySelector(".plugin-options")]).toEqual([false, null]);
     await act(async () => root.unmount());
     const zh = p.name();
     speak("en");

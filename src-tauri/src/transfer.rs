@@ -5,14 +5,14 @@ use crate::document::Current;
 use crate::print;
 use base64::Engine;
 use can_input_core::export::write_outside;
-use can_input_core::merge::{self, Draft, PdfItem, Plan, Target};
+use can_input_core::merge::{self, Draft, PdfItem, Plan, Source, Target};
 use can_input_core::noise::Noise;
 use can_input_core::project::Snapshot;
 use can_input_core::{docx, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 
@@ -43,7 +43,26 @@ pub fn stash(request: tauri::ipc::Request) -> Result<String> {
 
 /// 解析結果留在這裡，直到用戶確認或關閉匯入視窗
 #[derive(Default)]
-pub struct Importing(Mutex<Option<Draft>>);
+pub struct Importing {
+    draft: Mutex<Option<Draft>>,
+    /// 剛寫進正文的 Word 檔：（從哪裡來，讀到的那份內容）。匯入視窗一關就放掉
+    written: Mutex<Vec<(PathBuf, Vec<u8>)>>,
+}
+
+impl Importing {
+    fn draft(&self) -> MutexGuard<'_, Option<Draft>> {
+        self.draft.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    fn written(&self) -> MutexGuard<'_, Vec<(PathBuf, Vec<u8>)>> {
+        self.written.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    /// 拿走剛匯入的那份內容；檔案之後在外面被改或被刪都不影響
+    pub fn take(&self, path: &Path) -> Option<Vec<u8>> {
+        let mut all = self.written();
+        let at = all.iter().position(|(p, _)| p == path)?;
+        Some(all.swap_remove(at).1)
+    }
+}
 
 #[tauri::command(async)]
 pub fn import_scan(current: State<Current>) -> Result<Vec<PathBuf>> {
@@ -130,22 +149,28 @@ pub fn import_parse(current: State<Current>, importing: State<Importing>, files:
             noise: s.noise.clone(),
         })
         .collect();
-    *importing.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(draft);
+    *importing.draft() = Some(draft);
     Ok(out)
 }
 
 /// 尚未寫入 _assets 的圖片，供對照時預覽
 #[tauri::command(async)]
 pub fn import_image(importing: State<Importing>, path: String) -> Result<tauri::ipc::Response> {
-    let guard = importing.0.lock().unwrap_or_else(|e| e.into_inner());
+    let guard = importing.draft();
     let bytes = guard.as_ref().and_then(|d| d.media.files.get(&path)).ok_or(say("找不到圖片", "Can’t find the image"))?;
     Ok(tauri::ipc::Response::new(bytes.clone()))
 }
 
 #[tauri::command(async)]
 pub fn import_plan(current: State<Current>, importing: State<Importing>, targets: Vec<Target>, main: String) -> Result<Plan> {
-    let guard = importing.0.lock().unwrap_or_else(|e| e.into_inner());
+    let guard = importing.draft();
     current.get()?.plan_import(guard.as_ref().ok_or(say("請重新選擇檔案", "Please choose the files again"))?, &targets, &main)
+}
+
+/// 字進了正文的 Word 檔
+pub fn written(sources: Vec<Source>, targets: &[Target]) -> Vec<(PathBuf, Vec<u8>)> {
+    let main = sources.into_iter().zip(targets).filter(|(s, t)| **t == Target::Main && !s.original.is_empty());
+    main.map(|(s, _)| (s.path, s.original)).collect()
 }
 
 #[tauri::command(async)]
@@ -157,16 +182,18 @@ pub fn import_apply(
     main: String,
 ) -> Result<Snapshot> {
     let project = current.get()?;
-    let mut guard = importing.0.lock().unwrap_or_else(|e| e.into_inner());
+    let mut guard = importing.draft();
     project.apply_import(guard.as_ref().ok_or(say("請重新選擇檔案", "Please choose the files again"))?, &targets, &base, &main)?;
-    *guard = None;
+    let sources = guard.take().map(|d| d.sources).unwrap_or_default();
+    *importing.written() = written(sources, &targets);
     project.load()
 }
 
 #[tauri::command(async)]
 pub fn import_cancel(importing: State<Importing>) {
     let _ = std::fs::remove_dir_all(stash_dir());
-    *importing.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    *importing.draft() = None;
+    importing.written().clear();
 }
 
 #[tauri::command(async)]
