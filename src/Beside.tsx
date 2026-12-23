@@ -4,6 +4,7 @@ import { marks } from "./arrange";
 import { useBonds } from "./bonds";
 import { compareDecks, slidesIn, type Slide } from "./deck";
 import type { Editor } from "./editor";
+import { glide } from "./glide";
 import { plainText, renderMarkdown, type Asset } from "./render";
 import { SlideView } from "./SlideView";
 
@@ -27,6 +28,8 @@ type Props = {
   asset: Asset;
   /** 這是別的程式改動之前的內容：只列出改過的地方，← 就換回原本那段 */
   before?: boolean;
+  /** 一打開就到第一個不同的地方 */
+  lead?: boolean;
   fail: (e: unknown) => void;
 };
 
@@ -58,7 +61,7 @@ const cleared = new Map<string, number[]>();
  * 正文旁邊的參考欄。左邊始終是正在寫的內容，這裡隨著它的改動即時變化。
  * 只有兩條規則：連在一起的就是對應的；紅字就是不同的字。整段都是新的或幾乎重寫的，墨色保持深黑。看完的可以刪掉，也可以放著不管。
  */
-export function Beside({ item, view, editor, deck, asset, before, fail }: Props) {
+export function Beside({ item, view, editor, deck, asset, before, lead, fail }: Props) {
   const doc = view === "doc";
   const pane = useRef<HTMLDivElement>(null);
   const [live, setLive] = useState<{ text: string; data: Comparison } | null>(null);
@@ -96,10 +99,45 @@ export function Beside({ item, view, editor, deck, asset, before, fail }: Props)
 
   // 一打開就帶到第一處改動
   const led = useRef(false);
+  const middle = (r: DOMRect) => (r.top + r.bottom) / 2;
+  /** 右邊這一段滑到正中，太長的從頭看起；正文對應的那段跟到同一高度 */
+  const go = (j: number, link = live?.data.right[j]?.link ?? null) => {
+    glide(pane.current!, () => {
+      const [box, area] = [find(j)?.getBoundingClientRect(), pane.current?.getBoundingClientRect()];
+      return box && area ? box.top - Math.max(middle(area) - box.height / 2, area.top + 24) : 0;
+    });
+    const p = doc && link !== null ? live?.data.left[link] : null;
+    if (!p || editor.text() !== live!.text) return;
+    glide(editor.scroller, () => {
+      const box = find(j)?.getBoundingClientRect();
+      return box && editor.text() === live!.text ? editor.away(p.start, p.end, middle(box)) : 0;
+    });
+  };
+  /** 右邊這一段滑到和正文第 i 段同一高度 */
+  const level = (j: number, i: number) =>
+    glide(pane.current!, () => {
+      const box = find(j)?.getBoundingClientRect();
+      const p = live!.data.left[i];
+      return box && p && editor.text() === live!.text ? -editor.away(p.start, p.end, middle(box)) : 0;
+    });
+  /** 內容自己滑到游標底下不算；游標真的動了才算 */
+  const resting = useRef("");
+  const hover = (e: React.PointerEvent, link: number | null) => {
+    const at = `${e.screenX},${e.screenY}`;
+    if (at === resting.current) return;
+    resting.current = "";
+    setOver(link);
+  };
+
   useEffect(() => {
-    if (!before || !live || led.current) return;
+    if (!(before || lead) || !live || led.current) return;
     led.current = true;
     const { left, right } = live.data;
+    if (!before) {
+      const j = right.findIndex((r) => !r.same);
+      if (j >= 0) go(j);
+      return;
+    }
     const same = new Set(right.flatMap((r) => (r.same && r.link !== null ? [r.link] : [])));
     const first = left.findIndex((_, i) => !same.has(i));
     if (first >= 0) editor.show(left[first].start);
@@ -128,7 +166,7 @@ export function Beside({ item, view, editor, deck, asset, before, fail }: Props)
     };
   }, [doc, editor, item, fail]);
 
-  // 游標走到哪一段，右邊對應的段落就亮起來，不在畫面裡就捲過去
+  // 游標走到哪一段，右邊對應的段落就亮起來，滑到同一高度；正在寫的這邊不動
   useEffect(() => {
     if (!doc || !live) return;
     const locate = () => {
@@ -137,12 +175,14 @@ export function Beside({ item, view, editor, deck, asset, before, fail }: Props)
       setCursor(i < 0 ? null : i);
       return i;
     };
-    locate();
+    let last = locate();
     return editor.watch((edited) => {
       if (edited) return;
       const i = locate();
+      if (i === last) return;
+      last = i;
       const j = i < 0 ? -1 : live.data.right.findIndex((r) => r.link === i);
-      find(j >= 0 ? j : mark(i))?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+      if (i >= 0) level(j >= 0 ? j : mark(i), i);
     });
   }, [doc, editor, live]);
   // 左邊的顏色
@@ -225,8 +265,8 @@ export function Beside({ item, view, editor, deck, asset, before, fail }: Props)
           data-index={mark(i)}
           data-kind={doc ? "added" : "only"}
           data-hot={(doc && i === hot) || undefined}
-          onPointerEnter={() => doc && setOver(i)}
-          onClick={(e) => doc && !(e.target as Element).closest("button") && editor.align(i, find(mark(i))!.getBoundingClientRect().top)}
+          onPointerMove={(e) => doc && hover(e, i)}
+          onClick={(e) => !(e.target as Element).closest("button") && touch(e, mark(i), i)}
         >
           {doc && (
             <button className="take" aria-label="拿掉新加的這段" title="拿掉新加的這段" onClick={() => editor.text() === live!.text && editor.swap(data!.left[i].start, data!.left[i].end, "")}>
@@ -241,10 +281,11 @@ export function Beside({ item, view, editor, deck, asset, before, fail }: Props)
       ),
     );
 
-  const touch = (j: number) => {
-    const { link } = right[j];
-    if (!doc || link === null || !getSelection()?.isCollapsed) return;
-    editor.align(link, find(j)!.getBoundingClientRect().top);
+  const touch = (e: React.MouseEvent, j: number, link: number | null) => {
+    if (!getSelection()?.isCollapsed) return;
+    resting.current = `${e.screenX},${e.screenY}`;
+    if (doc) setOver(link);
+    go(j, link);
   };
 
   return (
@@ -272,10 +313,10 @@ export function Beside({ item, view, editor, deck, asset, before, fail }: Props)
             data-kind={r.same ? "same" : r.link !== null ? "similar" : "only"}
             data-rewritten={(doc && r.link !== null && !r.same && rewritten(data!.left[r.link].text, r.text)) || undefined}
             data-hot={(r.link !== null && r.link === hot) || undefined}
-            onPointerEnter={() => setOver(r.link)}
+            onPointerMove={(e) => hover(e, r.link)}
             onClick={(e) => {
               if ((e.target as Element).closest("a")) e.preventDefault();
-              if (!(e.target as Element).closest("button")) touch(j);
+              if (!(e.target as Element).closest("button")) touch(e, j, r.link);
             }}
           >
             {doc && !r.same && (

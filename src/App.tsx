@@ -67,7 +67,7 @@ export function App() {
     }
     seeAssets();
   }, []);
-  /** 放在旁邊參考的內容；version 有值代表是歷史版本 */
+  /** 放在旁邊參考的內容；version 有值代表是以前的版本 */
   const [beside, setBeside] = useState<{ items: Reference[]; at: number; version?: string; before?: boolean; tab?: "doc" | "slides" } | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
@@ -669,7 +669,7 @@ export function App() {
   const sideAsset = useImages(item?.images, asset);
 
   const toggle = (k: Side) => {
-    // 歷史版本只在歷史裡看；匯入時留在旁邊的稿子則一直在
+    // 以前的版本只在「版本」裡看；匯入時留在旁邊的稿子則一直在
     if (beside?.before) forget();
     if (beside?.version) setBeside(null);
     setSide(side === k ? null : k);
@@ -741,7 +741,7 @@ export function App() {
             />
             {(["daily", "slides", "history", "settings"] as const).map((k) => (
               <button key={k} aria-pressed={side === k} onClick={() => toggle(k)}>
-                {{ daily: "Daily", settings: "設置", history: "歷史", slides: "投影片" }[k]}
+                {{ daily: "Daily", settings: "設置", history: "版本", slides: "投影片" }[k]}
               </button>
             ))}
           </>
@@ -838,6 +838,7 @@ export function App() {
               editor={editor.current!}
               deck={store.current!.text()}
               before={beside!.before}
+              lead={!!beside!.version}
               asset={sideAsset}
               fail={fail}
             />

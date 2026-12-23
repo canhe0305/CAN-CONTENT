@@ -247,7 +247,7 @@ main:has(> :is(.slides, .beside)) .cm-scroller::-webkit-scrollbar { display: non
 .passage > .take { left: 2px; }
 .passage > .clear { right: 2px; }
 .passage:hover > button, .passage > button:focus-visible { opacity: 1; }
-.cm-editor .cm-line.cm-related { margin-inline: -34px -14px; padding-inline: 40px 14px; background: var(--bond-over); }
+.cm-editor .cm-line.cm-related { margin-inline: -34px -14px; padding-inline: 40px 16px; background: var(--bond-over); }
 .cm-editor .cm-line.cm-related.hot { background: var(--bond-over-hot); }
 .cm-editor .cm-line.reading { color: var(--muted); }
 .cm-editor .cm-line .cm-differs, .cm-editor .cm-line .cm-differs * { color: var(--differ-mine) !important; }
@@ -296,7 +296,8 @@ main:has(> :is(.slides, .beside)) .cm-scroller::-webkit-scrollbar { display: non
 .cm-editor .cm-line.cm-codeblock.first { border-radius: 8px 8px 0 0; }
 .cm-editor .cm-line.cm-codeblock.last { border-radius: 0 0 8px 8px; }
 /* 連上的時候整段是同一塊底色 */
-.cm-editor .cm-line.cm-codeblock.cm-related { background: var(--bond-over); padding-inline: 56px 30px; border-radius: 0; }
+.cm-editor .cm-line.cm-codeblock.cm-related { background: var(--bond-over); padding-inline: 50px 30px; border-radius: 0; }
+.cm-editor .cm-line.cm-quote.cm-related { padding-left: calc(34px + 1.6em); }
 .cm-editor .cm-line.cm-codeblock.cm-related.hot { background: var(--bond-over-hot); }
 .cm-editor .cm-table.related { margin-inline: -34px -14px; padding-left: 40px; background: var(--bond-over); }
 .cm-editor .cm-table.related.hot { background: var(--bond-over-hot); }

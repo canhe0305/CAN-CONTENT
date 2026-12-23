@@ -120,7 +120,7 @@ export function Settings({ revision, asset, settle, startImport, draft, changed,
             <button onClick={() => setConfirming(false)}>取消</button>
           </>
         ) : (
-          <button className="outlined" disabled={old <= 0} onClick={() => setConfirming(true)}>壓縮版本歷史</button>
+          <button className="outlined" disabled={old <= 0} onClick={() => setConfirming(true)}>壓縮舊版本</button>
         )}
         <div className="differ">
           <label>

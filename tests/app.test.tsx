@@ -52,7 +52,7 @@ test("the text stays put; the right side holds one thing at a time", async () =>
   const right = () => ["slides", "history:not(.settings)", "settings"].flatMap((c) => [...host.querySelectorAll(`main > .${c}`)].map(() => c.split(":")[0]));
   const text = host.querySelector(".cm-content");
   for (let i = 0; i < 3; i++) {
-    await click("歷史");
+    await click("版本");
     expect(right()).toEqual(["history"]);
     await click("投影片");
     expect(right()).toEqual(["slides"]);

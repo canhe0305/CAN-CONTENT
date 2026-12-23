@@ -34,7 +34,7 @@ export function History({ revision, save, rename, open, select, fail }: Props) {
   }, [revision]);
 
   return (
-    <aside className="history" aria-label="版本歷史">
+    <aside className="history" aria-label="版本">
       <form
         onSubmit={(e) => {
           e.preventDefault();
