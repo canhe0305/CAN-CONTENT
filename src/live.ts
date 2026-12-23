@@ -109,12 +109,32 @@ class Checkbox extends WidgetType {
 const hide = Decoration.replace({});
 const bullet = Decoration.replace({ widget: new Html("span", "cm-bullet", "•") });
 const rule = Decoration.replace({ widget: new Html("span", "cm-rule", "···") });
+const hang = Decoration.mark({ class: "cm-hang" });
 const linkMark = Decoration.mark({ class: "cm-link" });
 const codeMark = Decoration.mark({ class: "cm-code" });
 
 function touched(state: EditorState, from: number, to: number) {
   return state.selection.ranges.some((r) => r.from <= to && r.to >= from);
 }
+
+/**
+ * 按著滑鼠時先不現出原文，放開才現出。
+ * 否則一按下去標記就冒出來把字推開，點到、選到的都不是原本指著的地方。
+ */
+const setHeld = StateEffect.define<boolean>();
+const held = StateField.define<boolean>({
+  create: () => false,
+  update: (value, tr) => tr.effects.reduce((v, e) => (e.is(setHeld) ? e.value : v), value),
+});
+const holding = EditorView.domEventHandlers({
+  mousedown(e, view) {
+    if (e.button !== 0) return false;
+    view.dispatch({ effects: setHeld.of(true) });
+    addEventListener("mouseup", () => view.dispatch({ effects: setHeld.of(false) }), { once: true });
+    return false;
+  },
+});
+const released = (a: EditorState, b: EditorState) => a.field(held) && !b.field(held);
 
 type Built = { all: DecorationSet; pictures: DecorationSet };
 
@@ -148,7 +168,11 @@ function build(view: EditorView, asset: () => Asset): Built {
         const parent = ref.node.parent;
         switch (name) {
           case "HeaderMark":
-            if (lineActive(from)) break;
+            if (lineActive(from)) {
+              // 開頭的 # 掛到左側留白，標題文字不會被推動
+              if (from === parent?.from) out.push(hang.range(from, to));
+              break;
+            }
             // 開頭的 # 連同空格；結尾的 # 連同前面的空格
             if (from === parent?.from) conceal(from, skipSpace(to));
             else conceal(/\s/.test(state.sliceDoc(from - 1, from)) && state.doc.lineAt(from).from < from ? from - 1 : from, to);
@@ -233,7 +257,7 @@ function tables(asset: () => Asset) {
   return StateField.define<DecorationSet>({
     create: compute,
     update: (value, tr) =>
-      tr.docChanged || tr.selection || reload(tr) || syntaxTree(tr.state) !== syntaxTree(tr.startState)
+      tr.docChanged || (tr.selection && !tr.state.field(held)) || released(tr.startState, tr.state) || reload(tr) || syntaxTree(tr.state) !== syntaxTree(tr.startState)
         ? compute(tr.state)
         : value,
     provide: (f) => EditorView.decorations.from(f),
@@ -261,6 +285,8 @@ function links(open: (href: string) => void) {
 
 export function livePreview(asset: () => Asset, open: (href: string) => void): Extension {
   return [
+    held,
+    holding,
     ViewPlugin.fromClass(
       class {
         built: Built;
@@ -269,7 +295,8 @@ export function livePreview(asset: () => Asset, open: (href: string) => void): E
         }
         update(u: ViewUpdate) {
           if (
-            u.docChanged || u.viewportChanged || u.selectionSet || u.focusChanged ||
+            u.docChanged || u.viewportChanged || released(u.startState, u.state) ||
+            ((u.selectionSet || u.focusChanged) && !u.state.field(held)) ||
             u.transactions.some(reload) ||
             syntaxTree(u.state) !== syntaxTree(u.startState)
           )

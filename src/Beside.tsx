@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, type Comparison } from "./api";
 import { marks } from "./arrange";
+import { useBonds } from "./bonds";
 import { compareDecks, slidesIn, type Slide } from "./deck";
 import type { Editor } from "./editor";
 import { plainText, renderMarkdown, type Asset } from "./render";
@@ -21,10 +22,8 @@ type Props = {
   item: Reference;
   view: "doc" | "slides";
   editor: Editor;
-  /** 目前的投影片內容與選中的頁 */
+  /** 目前的投影片內容 */
   deck: string;
-  current: number;
-  select: (page: number) => void;
   asset: Asset;
   fail: (e: unknown) => void;
 };
@@ -57,7 +56,7 @@ const cleared = new Map<string, number[]>();
  * 正文旁邊的參考欄。左邊始終是正在寫的內容，這裡隨著它的改動即時變化。
  * 只有兩條規則：連在一起的就是對應的；紅字就是不同的字。整段都是新的或幾乎重寫的，墨色保持深黑。看完的可以刪掉，也可以放著不管。
  */
-export function Beside({ item, view, editor, deck, current, select, asset, fail }: Props) {
+export function Beside({ item, view, editor, deck, asset, fail }: Props) {
   const doc = view === "doc";
   const pane = useRef<HTMLDivElement>(null);
   const [live, setLive] = useState<{ text: string; data: Comparison } | null>(null);
@@ -77,7 +76,7 @@ export function Beside({ item, view, editor, deck, current, select, asset, fail 
   /** 滑鼠指著的，或游標所在的左邊段落 */
   const [over, setOver] = useState<number | null>(null);
   const [cursor, setCursor] = useState<number | null>(null);
-  const hot = over ?? (doc ? cursor : current);
+  const hot = over ?? cursor;
 
   const find = (j: number) => pane.current?.querySelector<HTMLElement>(`[data-index="${j}"]`) ?? null;
 
@@ -161,50 +160,13 @@ export function Beside({ item, view, editor, deck, current, select, asset, fail 
     return () => void CSS.highlights.delete("differs");
   }, [data, gone, asset]);
 
-  // 對應的兩段連成一塊；捲動與改字時跟著變形
-  const bonds = useRef<SVGSVGElement>(null);
-  useLayoutEffect(() => {
-    if (!doc || !live) return;
-    const p = pane.current!;
-    let frame = 0;
-    const draw = () => {
-      frame = 0;
-      if (editor.text() !== live.text) return; // 重新比對後會再畫
-      const [a, b] = [editor.scroller.getBoundingClientRect(), p.getBoundingClientRect()];
-      const paths = right.map((r, j) => {
-        const e = r.link !== null && (!r.same || r.link === hot) && find(j);
-        if (!e) return "";
-        const { start, end } = live.data.left[r.link!];
-        const l = editor.box(start, end);
-        const q = e.getBoundingClientRect();
-        const clamp = (y: number, area: DOMRect) => Math.min(Math.max(y, area.top), area.bottom);
-        const [t1, b1, t2, b2] = [clamp(l.top, a), clamp(l.bottom, a), clamp(q.top, b), clamp(q.bottom, b)];
-        if (b1 - t1 < 1 && b2 - t2 < 1) return "";
-        const [x1, x2] = [l.right + 14, q.left];
-        const m = (x1 + x2) / 2;
-        const d = `M${x1},${t1}C${m},${t1} ${m},${t2} ${x2},${t2}V${b2}C${m},${b2} ${m},${b1} ${x1},${b1}Z`;
-        return `<path d="${d}"${r.link === hot ? ' class="hot"' : ""}/>`;
-      });
-      bonds.current!.innerHTML = paths.join("");
-    };
-    const later = () => (frame ||= requestAnimationFrame(draw));
-    draw();
-    const off = editor.onLayout(later);
-    const size = new ResizeObserver(later);
-    size.observe(p);
-    size.observe(editor.scroller);
-    editor.scroller.addEventListener("scroll", later);
-    p.addEventListener("scroll", later);
-    p.addEventListener("load", later, true);
-    return () => {
-      cancelAnimationFrame(frame);
-      off();
-      size.disconnect();
-      editor.scroller.removeEventListener("scroll", later);
-      p.removeEventListener("scroll", later);
-      p.removeEventListener("load", later, true);
-    };
-  }, [doc, editor, live, gone, hot, asset]);
+  const bonds = useBonds({
+    editor,
+    pane,
+    hot,
+    targets: (p) => (doc ? right.flatMap((r, j) => (r.link === p.id ? [find(j)] : [])) : []),
+    deps: [live, gone, asset],
+  });
 
   /** 把這段抄進正文，接在它對應或前一段的後面；正文原有的字一個都不動 */
   const insert = async (j: number) => {
@@ -222,15 +184,13 @@ export function Beside({ item, view, editor, deck, current, select, asset, fail 
 
   const touch = (j: number) => {
     const { link } = right[j];
-    if (link === null || !getSelection()?.isCollapsed) return;
-    if (!doc) return select(link);
-    const { start, end } = data!.left[link];
-    editor.scroller.scrollTop += editor.box(start, end).top - find(j)!.getBoundingClientRect().top;
+    if (!doc || link === null || !getSelection()?.isCollapsed) return;
+    editor.align(link, find(j)!.getBoundingClientRect().top);
   };
 
   return (
     <>
-    {doc && <svg className="bonds" ref={bonds} aria-hidden />}
+    <svg className="bonds" ref={bonds} aria-hidden />
     <div
       className="passages"
       ref={pane}

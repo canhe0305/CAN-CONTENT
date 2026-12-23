@@ -20,11 +20,12 @@ const LAST = "last-project";
 const ASKED = "import-asked:";
 const STATE_TEXT = { saved: "", dirty: "儲存中", conflict: "未儲存", error: "儲存失敗" };
 const FILE = { main: "main.md", slides: "slides.json" };
-const NOTHING: Analysis = { blocks: [], stats: { words: 0, minutes: 0 }, links: [] };
+const NOTHING: Analysis & { text: string } = { text: "", blocks: [], stats: { words: 0, minutes: 0 }, links: [] };
 const tick = (n: number) => n + 1;
 
 type Project = { root: string; name: string; main: Session; slides: Session };
-type View = "doc" | "slides";
+/** 正文右邊放什麼；一次只有一樣 */
+type Side = "slides" | "history" | "settings" | null;
 
 export function App() {
   const host = useRef<HTMLDivElement>(null);
@@ -35,14 +36,13 @@ export function App() {
   const [{ text: notice, undo }, putNotice] = useState<{ text: string; undo?: () => void }>({ text: "" });
   const setNotice = useCallback((text: string, undo?: () => void) => putNotice({ text, undo }), []);
   const [slidesError, setSlidesError] = useState(false);
-  const [drawer, setDrawer] = useState<"history" | "settings" | null>(null);
+  const [side, setSide] = useState<Side>(null);
   const [importing, setImporting] = useState<{ paths: string[] } | null>(null);
   const [revision, bump] = useReducer(tick, 0);
   const [assetRevision, bumpAssets] = useReducer((_: number) => Date.now(), 0);
   /** 放在旁邊參考的內容；version 有值代表是歷史版本 */
-  const [beside, setBeside] = useState<{ items: Reference[]; at: number; version?: string } | null>(null);
+  const [beside, setBeside] = useState<{ items: Reference[]; at: number; version?: string; tab?: "doc" | "slides" } | null>(null);
   const [ready, setReady] = useState(false);
-  const [view, setView] = useState<View>("doc");
   const [current, setCurrent] = useState<string | null>(null);
   const [presenting, setPresenting] = useState(false);
   const [exported, setExported] = useState<{ path: string; note: string } | null>(null);
@@ -58,7 +58,8 @@ export function App() {
     analyzeTimer.current = window.setTimeout(() => {
       const seq = ++analyzeSeq.current;
       const cards = store.current!.slides.map(({ id, title, source, snapshot }) => ({ id, title, source, snapshot }));
-      api.analyze(editor.current!.text(), cards).then((a) => seq === analyzeSeq.current && setAnalysis(a), fail);
+      const text = editor.current!.text();
+      api.analyze(text, cards).then((a) => seq === analyzeSeq.current && setAnalysis({ ...a, text }), fail);
     }, 120);
   }, [fail]);
 
@@ -109,8 +110,8 @@ export function App() {
         setCurrent(null);
         setPeek(null);
         setBeside(null);
-        // 只有投影片、沒有正文的專案直接進投影片
-        setView(snap.main.text === null && snap.slides.text !== null ? "slides" : "doc");
+        // 只有投影片、沒有正文的專案直接打開投影片
+        setSide(snap.main.text === null && snap.slides.text !== null ? "slides" : null);
         bumpAssets();
         changed();
         setImporting(null);
@@ -137,22 +138,21 @@ export function App() {
       if (!quick || !project.current) return;
       if (!store.current!.slides.length)
         setCurrent(store.current!.insert([{ layout: "cover", valign: "middle", title: project.current.name }]));
-      setView("slides");
+      setSide("slides");
     },
     [openPath],
   );
 
   const reveal = useCallback((line: number) => {
-    setView("doc");
     requestAnimationFrame(() => editor.current!.goToLine(line));
   }, []);
 
   /** 全應用唯一的連結規則：#slug 先找投影頁，找不到再看正文；其餘交給系統瀏覽器 */
-  const follow = (href: string) => {
+  const follow = (href: string, from: "text" | "slides" = "slides") => {
     if (!href.startsWith("#")) return void api.openLink(href).catch(fail);
     const slug = slugOf(href);
     const at = analysis.blocks.findIndex((b) => b.heading?.slug === slug);
-    if (view === "doc") {
+    if (from === "text") {
       if (at >= 0) reveal(analysis.blocks[at].start_line);
       else setNotice(`找不到 #${slug}`);
       return;
@@ -174,7 +174,7 @@ export function App() {
     editor.current = new Editor(host.current!, {
       edited: () => project.current?.main.edited(),
       asset: (href) => assetRef.current(href),
-      open: (href) => followRef.current(href),
+      open: (href) => followRef.current(href, "text"),
       paste: async (image) => {
         try {
           return await api.importBytes(new Uint8Array(await image.arrayBuffer()));
@@ -256,8 +256,7 @@ export function App() {
     if (!(await settle())) return;
     try {
       const v = await api.historyCompare(item.id);
-      setBeside({ version: item.id, at: 0, items: [{ id: item.id, name: nameOf(item), text: v.main_then, slides: v.slides_then }] });
-      if (v.main_changed !== v.slides_changed) setView(v.main_changed ? "doc" : "slides");
+      setBeside({ version: item.id, at: 0, tab: v.slides_changed && !v.main_changed ? "slides" : "doc", items: [{ id: item.id, name: nameOf(item), text: v.main_then, slides: v.slides_changed ? v.slides_then : undefined }] });
     } catch (e) {
       fail(e);
     }
@@ -294,8 +293,8 @@ export function App() {
     p.slides.adopt(snap.slides.text ?? "", snap.slides.sha);
     setImporting(null);
     setBeside(items.length ? { items, at: 0 } : null);
-    if (items.length) setView("doc");
-    else if (snap.main.text === null) setView("slides");
+    if (items.length) setSide(null);
+    else if (store.current!.slides.length > pages) setSide("slides");
     setCurrent(store.current!.slides[pages]?.id ?? null);
     bumpAssets();
     bump();
@@ -305,7 +304,6 @@ export function App() {
   };
   const writeDraft = () => {
     editor.current!.replace(draftOf(store.current!.slides), true);
-    setView("doc");
   };
 
   useEffect(() => {
@@ -315,14 +313,14 @@ export function App() {
       const key = e.key.toLowerCase();
       if (key === "s" && !e.shiftKey) void settle();
       else if (key === "o" && !e.shiftKey) void choose();
-      else if (key === "z" && view === "slides" && !(e.target as Element).closest?.(".history"))
+      else if (key === "z" && side === "slides" && !(e.target as Element).closest?.(".cm-editor"))
         store.current!.step(e.shiftKey ? "redo" : "undo");
       else return;
       e.preventDefault();
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
-  }, [choose, settle, view, importing]);
+  }, [choose, settle, side, importing]);
 
   useEffect(() => {
     if (!peek) return;
@@ -336,12 +334,19 @@ export function App() {
     [peek, asset],
   );
 
-  const side = beside?.items[beside.at];
+  const item = beside?.items[beside.at];
   const labels = useMemo(
     () => beside?.items.map((x, i) => (beside.version ? x.name : telling([...beside.items.map((y) => y.text), editor.current!.text()], i) || x.name)),
     [beside],
   );
-  const sideAsset = useImages(side?.images, asset);
+  const sideAsset = useImages(item?.images, asset);
+
+  const toggle = (k: Side) => {
+    // 歷史版本只在歷史裡看；匯入時留在旁邊的稿子則一直在
+    if (beside?.version) setBeside(null);
+    setSide(side === k ? null : k);
+  };
+  const tab = beside?.tab ?? "doc";
 
   const p = project.current;
   const sessions = p ? [p.main, p.slides] : [];
@@ -359,20 +364,17 @@ export function App() {
           <button className="project" onClick={() => void choose()} title={`${p.root}\n點擊以開啟其他資料夾`}>
             {p.name}
           </button>
-          <div className="tabs" role="group" aria-label="視圖">
-            <button aria-pressed={view === "doc"} onClick={() => setView("doc")}>
-              文檔
-            </button>
-            <button aria-pressed={view === "slides"} onClick={() => setView("slides")}>
-              投影片
-            </button>
-          </div>
           <span className="stats" title={`約 ${stats.minutes} 分鐘`}>
             {stats.words.toLocaleString()} 字
           </span>
           <span className="state" data-state={worst} role="status">
             {STATE_TEXT[worst]}
           </span>
+          {side === "slides" && store.current!.slides.length > 0 && (
+            <button className="primary" onClick={() => setPresenting(true)}>
+              放映
+            </button>
+          )}
           <ExportMenu
             name={p.name}
             text={() => editor.current!.text()}
@@ -381,12 +383,11 @@ export function App() {
             notify={setNotice}
             exported={setExported}
           />
-          <button aria-pressed={drawer === "history"} onClick={() => setDrawer(drawer === "history" ? null : "history")}>
-            歷史
-          </button>
-          <button aria-pressed={drawer === "settings"} onClick={() => setDrawer(drawer === "settings" ? null : "settings")}>
-            設置
-          </button>
+          {(["settings", "history", "slides"] as const).map((k) => (
+            <button key={k} aria-pressed={side === k} onClick={() => toggle(k)}>
+              {{ settings: "設置", history: "歷史", slides: "投影片" }[k]}
+            </button>
+          ))}
         </header>
       )}
       {sessions.map((s) =>
@@ -429,33 +430,39 @@ export function App() {
         </div>
       )}
       <main lang={lang}>
-        <div className="editor" ref={host} hidden={!p || view !== "doc"} />
-        {p && view === "slides" && (
+        <div className="editor" ref={host} hidden={!p} />
+        {p && side === "slides" && (
           <Slides
             key={`slides:${p.root}`}
             store={store.current!}
+            editor={editor.current!}
             analysis={analysis}
             asset={asset}
             current={current}
             select={setCurrent}
-            follow={follow}
-            present={() => setPresenting(true)}
+            follow={(href) => follow(href)}
             fail={fail}
           />
         )}
-        {p && side && (view === "doc" || side.slides !== undefined) && (
-          <aside className="beside" data-view={view} aria-label="參考">
+        {p && item && (side === null || side === "history") && (
+          <aside className="beside" data-view={tab} aria-label="參考">
             <div className="page-name">
               {beside!.items.map((x, i) => (
-                <button key={x.id} aria-pressed={x === side} title={beside!.version ? undefined : x.name} onClick={() => setBeside({ ...beside!, at: i })}>
+                <button key={x.id} aria-pressed={x === item} title={beside!.version ? undefined : x.name} onClick={() => setBeside({ ...beside!, at: i })}>
                   {labels![i]}
                 </button>
               ))}
+              {item.slides !== undefined &&
+                (["doc", "slides"] as const).map((t) => (
+                  <button key={t} aria-pressed={tab === t} onClick={() => setBeside({ ...beside!, tab: t })}>
+                    {t === "doc" ? "正文" : "投影片"}
+                  </button>
+                ))}
               <span />
               {beside!.version && (
-                <button onClick={() => void restore(beside!.version!, view === "doc")}>{view === "doc" ? "還原" : "全部還原"}</button>
+                <button onClick={() => void restore(beside!.version!, tab === "doc")}>{tab === "doc" ? "還原" : "全部還原"}</button>
               )}
-              {!beside!.version && view === "doc" && (
+              {!beside!.version && (
                 <button aria-label="和正文對調" title="和正文對調" onClick={() => void swap()}>
                   ⇄
                 </button>
@@ -465,13 +472,11 @@ export function App() {
               </button>
             </div>
             <Beside
-              key={`${side.id}:${view}`}
-              item={side}
-              view={view}
+              key={`${item.id}:${tab}`}
+              item={item}
+              view={tab}
               editor={editor.current!}
               deck={store.current!.text()}
-              current={Math.max(0, store.current!.slides.findIndex((s) => s.id === current))}
-              select={(n) => setCurrent(store.current!.slides[n]?.id ?? null)}
               asset={sideAsset}
               fail={fail}
             />
@@ -488,7 +493,7 @@ export function App() {
             </button>
           </div>
         )}
-        {p && drawer === "settings" && (
+        {p && side === "settings" && (
           <Settings
             key={`settings:${p.root}`}
             revision={revision}
@@ -500,7 +505,7 @@ export function App() {
             notify={setNotice}
           />
         )}
-        {p && drawer === "history" && <History key={`history:${p.root}`} revision={revision} save={save} open={beside?.version ?? null} select={(i) => void openVersion(i)} fail={fail} />}
+        {p && side === "history" && <History key={`history:${p.root}`} revision={revision} save={save} open={beside?.version ?? null} select={(i) => void openVersion(i)} fail={fail} />}
       </main>
       {p && importing && (
         <Import key={p.root} {...importing} main={editor.current!.text()} close={() => setImporting(null)} done={(...a) => void imported(...a).catch(fail)} />

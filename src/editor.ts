@@ -19,8 +19,8 @@ export type EditorHooks = {
 const fromDisk = Annotation.define<boolean>();
 
 /** 與旁邊參考內容對得上的段落。differs 是段落內寫法不同的字；null 代表完全相同。 */
-export type Related = { id: number; start: number; end: number; differs: [number, number][] | null };
-type Placed = { id: number; from: number; to: number; same: boolean; differs: { from: number; to: number }[] };
+export type Related = { id: number; start: number; end: number; differs: [number, number][] | null; label?: string };
+export type Placed = { id: number; from: number; to: number; same: boolean; label?: string; differs: { from: number; to: number }[] };
 
 const setRelated = StateEffect.define<Placed[]>();
 const setLight = StateEffect.define<{ id: number | null; reading: boolean }>();
@@ -48,7 +48,7 @@ const related = StateField.define<{ list: Placed[]; hot: number | null; reading:
       const [a, b] = [doc.lineAt(p.from).number, doc.lineAt(p.to).number];
       for (let n = a; n <= b; n++) {
         const c = ["cm-related", n === a && "first", n === b && "last", p.id === hot && "hot", p.id === hot && reading && !p.same && "reading"].filter(Boolean).join(" ");
-        out.push(Decoration.line({ class: c }).range(doc.line(n).from));
+        out.push(Decoration.line({ class: c, attributes: p.label && n === a ? { "data-label": p.label } : undefined }).range(doc.line(n).from));
       }
       for (const d of p.differs) if (d.from < d.to) out.push(Decoration.mark({ class: "cm-differs" }).range(d.from, d.to));
     }
@@ -134,23 +134,30 @@ export class Editor {
     return () => void this.watchers.delete(f);
   }
 
+  /** 上了色的段落目前在視窗裡的位置；隨文字移動，所以打字途中也是準的 */
+  boxes() {
+    const { scrollDOM, contentDOM, documentPadding } = this.view;
+    const area = scrollDOM.getBoundingClientRect();
+    const y = area.top - scrollDOM.scrollTop + documentPadding.top;
+    const right = contentDOM.getBoundingClientRect().right - parseFloat(getComputedStyle(contentDOM).paddingRight);
+    return this.view.state.field(related).list.map((p) => ({
+      ...p,
+      top: y + this.view.lineBlockAt(p.from).top,
+      bottom: y + this.view.lineBlockAt(p.to).bottom,
+      right,
+    }));
+  }
+
+  /** 捲到讓某段的上緣落在視窗的 y */
+  align(id: number, y: number) {
+    const box = this.boxes().find((b) => b.id === id);
+    if (box) this.scroller.scrollTop += box.top - y;
+  }
+
   /** 排版有變時通知；回傳取消函式 */
   onLayout(f: () => void) {
     this.layouts.add(f);
     return () => void this.layouts.delete(f);
-  }
-
-  /** 幾行文字在視窗裡佔的範圍，與文字欄右緣 */
-  box(start: number, end: number) {
-    const { doc } = this.view.state;
-    const { scrollDOM, contentDOM } = this.view;
-    const last = this.view.lineBlockAt(doc.line(Math.min(end, doc.lines)).from);
-    const y = scrollDOM.getBoundingClientRect().top - scrollDOM.scrollTop;
-    return {
-      top: y + this.top(start),
-      bottom: y + last.bottom + this.view.documentPadding.top,
-      right: contentDOM.getBoundingClientRect().right - parseFloat(getComputedStyle(contentDOM).paddingRight),
-    };
   }
 
   get scroller() {
@@ -163,23 +170,19 @@ export class Editor {
     return doc.lineAt(selection.main.head).number;
   }
 
-  /** 某一行在捲動區裡的高度位置 */
-  top(line: number) {
-    const { doc } = this.view.state;
-    return this.view.lineBlockAt(doc.line(Math.min(line, doc.lines)).from).top + this.view.documentPadding.top;
-  }
-
   relate(list: Related[]) {
     const { doc } = this.view.state;
-    const placed = list.map(({ id, start, end, differs }) => {
+    const placed = list.map(({ id, start, end, differs, label }) => {
       const from = doc.line(start).from;
-      return { id, from, to: doc.line(end).to, same: !differs, differs: (differs ?? []).map(([a, b]) => ({ from: from + a, to: from + b })) };
+      return { id, from, to: doc.line(end).to, same: !differs, label, differs: (differs ?? []).map(([a, b]) => ({ from: from + a, to: from + b })) };
     });
     this.view.dispatch({ effects: setRelated.of(placed) });
   }
 
   /** 點亮一段；reading 時相同的字退淡，只留下不同的 */
   light(id: number | null, reading = false) {
+    const now = this.view.state.field(related);
+    if (now.hot === id && now.reading === reading) return;
     this.view.dispatch({ effects: setLight.of({ id, reading }) });
   }
 

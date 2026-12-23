@@ -24,23 +24,28 @@ beforeAll(() => {
   Object.assign(document, { fonts: { ready: Promise.resolve() } });
 });
 
-test("switching views with a drawer open never leaves panels behind", async () => {
+test("the text stays put; the right side holds one thing at a time", async () => {
   const errors = vi.spyOn(console, "error");
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   await act(async () => root.render(<App />));
   const click = (name: string) =>
     act(async () => [...host.querySelectorAll<HTMLElement>("header button")].find((b) => b.textContent === name)!.click());
-  const panels = () => ["slides", "history", "settings"].map((c) => host.querySelectorAll(`main > .${c}`).length);
-  for (const drawer of ["歷史", "設置"]) {
-    await click(drawer);
-    for (let i = 0; i < 3; i++) {
-      await click("投影片");
-      await act(async () => host.querySelectorAll<HTMLElement>(".thumb")[i % 2].click());
-      expect(panels()[0]).toBe(1);
-      await click("文檔");
-      expect(panels()[0]).toBe(0);
-    }
+  const right = () => ["slides", "history:not(.settings)", "settings"].flatMap((c) => [...host.querySelectorAll(`main > .${c}`)].map(() => c.split(":")[0]));
+  const text = host.querySelector(".cm-content");
+  for (let i = 0; i < 3; i++) {
+    await click("歷史");
+    expect(right()).toEqual(["history"]);
+    await click("投影片");
+    expect(right()).toEqual(["slides"]);
+    await act(async () => host.querySelectorAll<HTMLElement>(".thumb")[i % 2].click());
+    await click("設置");
+    expect(right()).toEqual(["settings"]);
+    await click("設置");
+    expect(right()).toEqual([]);
+    // 始終是同一個可以編輯的正文
+    expect(host.querySelector(".cm-content")).toBe(text);
+    expect(host.querySelector<HTMLElement>(".editor")!.hidden).toBe(false);
   }
   expect(errors.mock.calls.filter((c) => /same key/.test(String(c[0])))).toEqual([]);
   await act(async () => root.unmount());

@@ -44,7 +44,7 @@ test("reference: the left stays the live editor; the right is only copied from o
   const editor = new Editor(document.body.appendChild(document.createElement("div")), { edited() {}, asset: () => null, open() {}, paste: async () => null });
   editor.reset("甲\n\n乙\n\n丙\n");
   const { host } = await show(
-    <Beside item={{ id: "1", name: "舊", text: "" }} view="doc" editor={editor} deck="" current={-1} select={() => {}} asset={() => null} fail={(e) => { throw e; }} />,
+    <Beside item={{ id: "1", name: "舊", text: "" }} view="doc" editor={editor} deck="" asset={() => null} fail={(e) => { throw e; }} />,
   );
   const right = () => [...host.querySelectorAll<HTMLElement>(".passage")].map((e) => `${e.querySelector(".text")!.textContent}:${e.dataset.kind}`);
   const press = (n: number, name: string) => act(async () => host.querySelectorAll(".passage")[n].querySelector<HTMLElement>(name)!.click());
@@ -61,40 +61,47 @@ test("reference: the left stays the live editor; the right is only copied from o
   expect(right()).toEqual(["甲:same", "乙改:similar", "新:same"]);
 });
 
-test("slides: the text beside the pages shows what is on which page, and adds to either", async () => {
+test("slides: passages join the page they are on, loose ones get a plug, and the text stays editable", async () => {
   const block = (source: string, n: number): Block => ({
-    source, block_type: "paragraph", hash: `h${n}`, heading_path: ["章"], ordinal: n, start_line: n, end_line: n,
+    source, block_type: "paragraph", hash: `h${source}`, heading_path: ["章"], ordinal: n, start_line: n * 2 + 1, end_line: n * 2 + 1,
   });
-  const analysis: Analysis = { blocks: [block("第一段", 0), block("第二段", 1), block("第三段", 2)], stats: { words: 0, minutes: 0 }, links: [] };
+  const text = "第一段\n\n第二段\n\n第三段\n";
+  const editor = new Editor(document.body.appendChild(document.createElement("div")), { edited() {}, asset: () => null, open() {}, paste: async () => null });
+  editor.reset(text);
+  let analysis = { text, blocks: ["第一段", "第二段", "第三段"].map(block), stats: { words: 0, minutes: 0 }, links: [] } as Analysis & { text: string };
   const store = new DeckStore(() => "p", () => {});
   let current: string | null = store.insert([{ title: "封面", layout: "cover" }]);
   const view = () => (
-    <Slides store={store} analysis={analysis} asset={() => null} current={current} select={(id) => (current = id)} follow={() => {}} present={() => {}} fail={() => {}} />
+    <Slides store={store} editor={editor} analysis={analysis} asset={() => null} current={current} select={(id) => (current = id)} follow={() => {}} fail={() => {}} />
   );
   const { host, root } = await show(view());
   const again = () => act(async () => root.render(view()));
-  const press = async (i: number, name: string) => {
-    await act(async () => host.querySelectorAll(".script li > div")[i].querySelector<HTMLElement>(name)!.click());
-    await again();
-  };
-  /** 每個框：頁碼與裡面的段落 */
-  const frames = () => [...host.querySelectorAll<HTMLElement>(".script li")].map((e) => [e.dataset.page, ...[...e.querySelectorAll(".block")].map((b) => b.textContent)]);
-  await press(2, ".new");
-  expect(frames()).toEqual([[undefined, "第一段"], [undefined, "第二段"], ["2", "第三段"]]);
-  // 新頁依正文順序就位，不是接在目前這頁後面
-  await press(0, ".new");
-  expect(store.slides.map((s) => contentOf(s))).toEqual(["", "第一段", "第三段"]);
-  await press(1, ".here");
-  expect(store.slides).toHaveLength(3);
-  expect(contentOf(store.slides[1])).toBe("第一段\n\n第二段");
-  expect(frames()).toEqual([["2", "第一段", "第二段"], ["3", "第三段"]]);
-  // 原文改過、內容已對不上時，框仍屬於取自它的那頁
-  analysis.blocks[2] = block("第三段改寫", 9);
-  analysis.links = [{ id: store.slides[2].id, status: "modified", block: 2 } as Analysis["links"][number]];
+  const plugs = () => [...host.querySelectorAll<HTMLElement>(".plugs button")];
+  const joined = () => editor.boxes().filter((b) => !b.same).map((b) => [b.id + 1, text.slice(b.from, b.to)]);
+  await act(async () => plugs()[2].click());
   await again();
-  expect(frames()[1]).toEqual(["3", "第三段改寫"]);
-  // 已在這頁的不能再加一次；點別頁的框就過去
-  expect(host.querySelectorAll('.script li[data-on] :is(.here, .new)')).toHaveLength(0);
-  await press(2, ".block");
+  expect(joined()).toEqual([[2, "第三段"]]);
+  // 新頁依正文順序就位，不是接在目前這頁後面
+  await act(async () => plugs()[0].click());
+  await again();
+  expect(store.slides.map((s) => contentOf(s))).toEqual(["", "第一段", "第三段"]);
+  expect(current).toBe(store.slides[1].id);
+  // 拖到某一頁裡
+  const drag = (type: string, on: Element) => {
+    const e = new Event(type, { bubbles: true, cancelable: true });
+    Object.assign(e, { dataTransfer: { setData() {} } });
+    return act(async () => void on.dispatchEvent(e));
+  };
+  await drag("dragstart", plugs()[0]);
+  await drag("drop", host.querySelector('[data-page="1"]')!);
+  await again();
+  expect(contentOf(store.slides[1])).toBe("第一段\n\n第二段");
+  expect(joined()).toEqual([[2, "第一段\n\n第二段"], [3, "第三段"]]);
+  expect(plugs()).toHaveLength(0);
+  // 原文改過、內容已對不上時，仍連到取自它的那頁
+  analysis = { ...analysis, blocks: [...analysis.blocks.slice(0, 2), block("第三段改寫", 2)], links: [{ id: store.slides[2].id, status: "modified", block: 2 } as Analysis["links"][number]] };
+  await again();
+  expect(joined()).toHaveLength(2);
+  await act(async () => host.querySelector<HTMLElement>('[data-page="2"] .thumb')!.click());
   expect(current).toBe(store.slides[2].id);
 });
