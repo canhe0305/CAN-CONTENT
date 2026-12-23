@@ -99,6 +99,8 @@ export type Paper = { path: string; name: string; text: string; cover: string; m
 export const DOCUMENTS = [{ get name() { return say.documents; }, extensions: ["docx", "pptx", "pdf", "md", "markdown", "txt"] }];
 export const isDocument = (path: string) => DOCUMENTS[0].extensions.includes(path.split(".").pop()!.toLowerCase());
 
+/** 圓的視窗要裝下什麼 */
+export type Shape = "idle" | "wide" | "down" | "up";
 export const api = {
   libraries: () => invoke<Library[]>("libraries"),
   isLibrary: (path: string) => invoke<boolean>("is_library", { path }),
@@ -142,7 +144,7 @@ export const api = {
   /** 收成一顆圓，或在圓旁邊打開小紙 */
   ball: (dock: Dock) => invoke<void>("ball", { dock }),
   /** 圓的視窗要裝下什麼；down、up 是紙往下或往上打開，會一起拿到鍵盤 */
-  ballSize: (shape: "idle" | "wide" | "down" | "up", right: boolean) => invoke<void>("ball_size", { shape, right }),
+  ballSize: (shape: Shape, right: boolean, focus = false) => invoke<void>("ball_size", { shape, right, focus }),
   ballGone: () => invoke<void>("ball_gone"),
   /** 回到剛才在用的程式 */
   ballBack: () => invoke<void>("ball_back"),

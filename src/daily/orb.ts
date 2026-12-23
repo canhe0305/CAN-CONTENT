@@ -64,7 +64,7 @@ export class Orb {
   private g: CanvasRenderingContext2D;
   private frame = 0;
   private last = 0;
-  private r = new Spring(0, 24);
+  private r = new Spring(0, 24, 420, 30);
   private base = 24;
   private x: Spring;
   private open = new Spring(0, 0, 160, 21);
@@ -84,7 +84,7 @@ export class Orb {
     canvas.width = canvas.height = SIZE * k;
     this.g = canvas.getContext("2d")!;
     this.g.scale(k, k);
-    this.x = new Spring(edge, edge, 150, 18);
+    this.x = new Spring(edge, edge, 420, 34);
     this.wake();
   }
 

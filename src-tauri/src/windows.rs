@@ -137,13 +137,14 @@ pub fn ball_menu(app: AppHandle, window: WebviewWindow) -> tauri::Result<()> {
     window.popup_menu(&menu)
 }
 
-#[tauri::command(async)]
-pub fn ball_size(window: WebviewWindow, shape: Shape, right: bool) -> tauri::Result<()> {
+/// 直接在主執行緒上做：不用來回排隊，連著叫幾次也一定照順序。focus：要開始打字了
+#[tauri::command]
+pub fn ball_size(window: WebviewWindow, shape: Shape, right: bool, focus: bool) -> tauri::Result<()> {
     // 滑鼠一靠近就先記住正在用的程式，點下去時前面已經是我們了
     remember_front(&window)?;
     let cy = *CENTER.lock().unwrap_or_else(|e| e.into_inner());
     place::put(&window, berth(place::area(&window)?, right, cy, shape))?;
-    if matches!(shape, Shape::Down | Shape::Up) {
+    if focus {
         window.set_focus()?;
     }
     Ok(())

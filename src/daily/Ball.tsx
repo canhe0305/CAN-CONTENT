@@ -1,6 +1,6 @@
 import { emitTo, listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState } from "react";
-import { api, assetUrl, type Wrote } from "../shared/api";
+import { api, assetUrl, type Shape, type Wrote } from "../shared/api";
 import { docked, keepDock, keepProblem } from "../shared/dock";
 import { read, take, type Grabbed } from "./grab";
 import { answerSave, journal } from "./journal";
@@ -35,7 +35,7 @@ async function look(g: Grabbed): Promise<Meal | null> {
 const pageOf = (lines: string[]): Meal => ({ kind: "page", lines: lines.filter((l) => l.trim()).slice(0, 6).map((l) => Math.min(1, l.length / 60)) });
 
 /** 紙縮回圓裡要多久，和 daily.css 一致 */
-const FOLD = matchMedia?.("(prefers-reduced-motion: reduce)").matches ? 0 : 320;
+const FOLD = matchMedia?.("(prefers-reduced-motion: reduce)").matches ? 0 : 200;
 const PIN = "daily-pin";
 
 /**
@@ -51,7 +51,7 @@ export function Ball() {
   const [pinned, setPinned] = useState(() => localStorage.getItem(PIN) === "1");
   const pin = useRef(pinned);
   pin.current = pinned;
-  const act = useRef<Record<"leave" | "enter" | "exit" | "toggle" | "drag" | "whole" | "daily", () => void> & { close: (back: boolean) => void } & { drop: (g: Grabbed, x: number, y: number) => void; reach: (x: number, y: number) => void }>(null!);
+  const act = useRef<Record<"leave" | "enter" | "exit" | "press" | "cancel" | "toggle" | "drag" | "whole" | "daily", () => void> & { close: (back: boolean) => void } & { drop: (g: Grabbed, x: number, y: number) => void; reach: (x: number, y: number) => void }>(null!);
 
   useEffect(() => {
     const el = canvas.current!;
@@ -61,7 +61,13 @@ export function Ball() {
     side();
     const orb = new Orb(el, edgeOf(dock.right), matchMedia?.("(prefers-reduced-motion: reduce)").matches);
     /** 視窗平時只有露出來的那麼大，才不會擋到旁邊；動起來才放大 */
-    let wide = false;
+    let shape: Shape = "idle";
+    let sized: Promise<unknown> = Promise.resolve();
+    const fit = (to: Shape, focus = false) => (shape === to && !focus ? sized : ((shape = to), (sized = api.ballSize(to, dock.right, focus))));
+    /** 紙往哪邊打開；下面放不下就往上 */
+    const way = () => (dock.y * screen.availHeight + 340 > screen.availHeight - 16 ? "up" : "down");
+    /** 按著，還不知道是要打開還是要拖 */
+    let pressed = false;
     let inside = false;
     let hovering = 0;
     let away = 0;
@@ -72,18 +78,18 @@ export function Ball() {
     let folding = 0;
     const come = () => {
       clearTimeout(away);
-      if (!wide) (wide = true), void api.ballSize("wide", dock.right);
+      if (shape === "idle") void fit("wide");
       orb.place(true);
     };
     const go = (after = 420) => {
       clearTimeout(away);
       away = window.setTimeout(() => {
-        if (inside || busy || dragging || opened || folding) return;
+        if (inside || pressed || busy || dragging || opened || folding) return;
         orb.place(false);
       }, after);
     };
     orb.rest = () => {
-      if (!orb.out && wide && !inside && !opened && !folding) (wide = false), void api.ballSize("idle", dock.right);
+      if (!orb.out && !inside && !pressed && !opened && !folding) void fit("idle");
     };
 
     const url = (path: string) => assetUrl(`~daily/${path.replace(/^\.\//, "")}`, () => 0);
@@ -148,7 +154,8 @@ export function Ball() {
       clearTimeout(folding);
       clearTimeout(away);
       folding = 0;
-      opened = wide = true;
+      opened = true;
+      pressed = false;
       // 圓可能還在邊上：紙從它現在的位置長出來，不是從它要去的地方
       const leaf = root.current!.querySelector<HTMLElement>(".leaf")!;
       if (getComputedStyle(leaf).visibility === "hidden") {
@@ -159,10 +166,11 @@ export function Ball() {
       }
       orb.place(true);
       orb.size(14);
-      // 下面放不下就往上打開
-      const up = dock.y * screen.availHeight + 340 > screen.availHeight - 16;
-      root.current!.toggleAttribute("data-up", up);
-      await api.ballSize(up ? "up" : "down", dock.right);
+      // 按下去時視窗已經備好了，放開就直接長；從快捷鍵來的才要等
+      const ready = shape === way() ? sized : null;
+      root.current!.toggleAttribute("data-up", way() === "up");
+      const front = fit(way(), true);
+      await (ready ?? front);
       if (!opened) return;
       root.current!.dataset.open = "";
       leaf.style.setProperty("--lag", "0px");
@@ -178,7 +186,7 @@ export function Ball() {
       clearTimeout(folding);
       folding = window.setTimeout(() => {
         folding = 0;
-        void api.ballSize("wide", dock.right);
+        void fit("wide");
         go(500);
       }, FOLD);
     };
@@ -200,7 +208,18 @@ export function Ball() {
       }),
     ];
     act.current = {
-      toggle: () => (opened ? close(true) : void queue.then(open)),
+      // 打開著：一按就收。收著：一按就把視窗備好、圓跟著一沉，放開才打開，因為也可能是要拖
+      press: () => {
+        if (opened) return;
+        pressed = true;
+        clearTimeout(away);
+        orb.place(true);
+        orb.size(21);
+        root.current!.toggleAttribute("data-up", way() === "up");
+        void fit(way());
+      },
+      cancel: () => ((pressed = false), !opened && !folding && (void fit("wide"), orb.size(inside ? 27 : 24), go())),
+      toggle: () => (opened ? close(true) : void open()),
       close,
       whole: () => void whole(),
       daily: () => void journal.flush().then((ok) => (ok ? emitTo("main", "open-daily") : undefined)),
@@ -218,7 +237,9 @@ export function Ball() {
       drag: () => {
         if (opened || folding) return;
         dragging = true;
-        void api.ballDrag().then((d) => {
+        pressed = false;
+        orb.size(27);
+        void fit("wide").then(() => api.ballDrag()).then((d) => {
           dragging = false;
           if (d) {
             keepDock((dock = d));
@@ -277,7 +298,15 @@ export function Ball() {
         onPointerLeave={() => act.current.exit()}
         onContextMenu={(e) => (e.preventDefault(), void api.ballMenu())}
         onMouseDown={(e) => e.preventDefault()}
-        onPointerDown={(e) => (from.current = e.button === 0 ? { x: e.screenX, y: e.screenY } : null)}
+        onPointerDown={(e) => {
+          from.current = null;
+          if (e.button !== 0) return;
+          if (root.current!.dataset.open !== undefined) return act.current.close(true);
+          from.current = { x: e.screenX, y: e.screenY };
+          e.currentTarget.setPointerCapture(e.pointerId);
+          act.current.press();
+        }}
+        onPointerCancel={() => from.current && ((from.current = null), act.current.cancel())}
         onPointerMove={(e) => {
           const p = from.current;
           if (!p || Math.hypot(e.screenX - p.x, e.screenY - p.y) < 5) return;

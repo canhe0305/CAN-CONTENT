@@ -43,31 +43,30 @@
   /* 自成一層，標題列才不會蓋住圓、把點擊吃掉 */
   isolation: isolate; position: absolute; top: 56px; right: calc(22px - var(--lag, 0px)); width: 48px; height: 48px; overflow: hidden; border-radius: 24px; visibility: hidden;
   background: light-dark(#fcfbf7, #3a3b35); box-shadow: 0 1px 4px rgb(0 0 0 / 0.2);
-  --fold: 320ms cubic-bezier(0.5, 0, 0.12, 1);
-  transition: width var(--fold), height var(--fold), top var(--fold), bottom var(--fold), left var(--fold), right var(--fold), border-radius var(--fold), background var(--fold), box-shadow var(--fold), visibility 0s 320ms;
+  --fold: 200ms cubic-bezier(0.3, 0.1, 0.1, 1);
+  transition: width var(--fold), height var(--fold), top var(--fold), bottom var(--fold), left var(--fold), right var(--fold), border-radius var(--fold), background var(--fold), box-shadow var(--fold), visibility 0s 200ms;
 }
 .ball[data-side="left"] .leaf { right: auto; left: calc(22px - var(--lag, 0px)); }
 .ball[data-up] .leaf { top: auto; bottom: 56px; }
 .ball[data-open] .leaf {
-  --fold: 220ms cubic-bezier(0.16, 1, 0.3, 1);
+  --fold: 170ms cubic-bezier(0.1, 0.9, 0.2, 1);
   top: 58px; right: 24px; width: 300px; height: 340px; border-radius: 16px; visibility: visible; background: var(--bg); box-shadow: 0 8px 26px rgb(0 0 0 / 0.24);
   transition-delay: 0s;
 }
 .ball[data-open][data-side="left"] .leaf { right: auto; left: 24px; }
 .ball[data-open][data-up] .leaf { top: auto; bottom: 58px; }
-/* 裡面的內容不跟著擠，只是被露出來 */
-.ball .mini { position: absolute; inset: 0 0 auto auto; width: 300px; height: 340px; background: none; opacity: 0; transition: opacity 120ms; user-select: text; -webkit-user-select: text; }
+/* 裡面的內容不跟著擠，也不淡入：紙到哪裡，字就在哪裡 */
+.ball .mini { position: absolute; inset: 0 0 auto auto; width: 300px; height: 340px; background: none; user-select: text; -webkit-user-select: text; }
 .ball[data-side="left"] .mini { inset: 0 auto auto 0; }
 .ball[data-up] .mini { inset: auto 0 0 auto; flex-direction: column-reverse; }
 .ball[data-up][data-side="left"] .mini { inset: auto auto 0 0; }
-.ball[data-open] .mini { opacity: 1; transition: opacity 160ms 50ms; }
 .ball .mini header { flex: none; align-items: center; height: 44px; padding: 0 46px 0 18px !important; }
 .ball[data-side="left"] .mini header { padding: 0 8px 0 46px !important; }
 .ball .mini header > span { align-self: auto; }
 .pin { width: 28px; height: 26px; padding: 0 !important; line-height: 0 !important; }
 .pin svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linejoin: round; stroke-linecap: round; rotate: 38deg; transition: rotate 0.18s; }
 .pin[aria-pressed="true"] svg { fill: currentColor; rotate: 0deg; }
-@media (prefers-reduced-motion: reduce) { .leaf, .ball .mini, .pin svg { transition: none !important; } }
+@media (prefers-reduced-motion: reduce) { .leaf, .pin svg { transition: none !important; } }
 
 /* mini：整個視窗就是一張紙 */
 .mini { position: fixed; inset: 0; z-index: 30; display: flex; flex-direction: column; background: var(--bg); }
