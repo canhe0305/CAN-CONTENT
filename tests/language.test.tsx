@@ -89,6 +89,12 @@ test("until chosen, the language follows the system", async () => {
   expect([await at("zh-TW"), await at("zh-Hans-CN"), await at("en-GB"), await at("fr-FR"), await at("en-US", "zh"), await at("zh-TW", "en")]).toEqual(["zh", "zh", "en", "en", "zh", "en"]);
   // 系統是英文、但也讀中文的人
   expect([await at("en-US", undefined, ["en-US", "en-GB", "zh-Hant-GB"]), await at("en-US", undefined, ["en-US", "fr-FR"])]).toEqual(["zh", "en"]);
+  // 真機：網頁只看得到第一個，由系統那邊說
+  vi.stubGlobal("readsChinese", true);
+  expect([await at("en-US"), await at("en-US", "en")]).toEqual(["zh", "en"]);
+  vi.stubGlobal("readsChinese", false);
+  expect(await at("en-US")).toBe("en");
+  vi.stubGlobal("readsChinese", undefined);
 });
 
 test("the editor changes language without touching text, caret, undo or the search", () => {

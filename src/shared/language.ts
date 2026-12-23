@@ -306,7 +306,10 @@ function chosen(): Language {
   } catch {
     /* 沒有地方記 */
   }
-  // 會讀中文的人常把系統設成英文：清單裡有中文就用中文
+  // 會讀中文的人常把系統設成英文：清單裡有中文就用中文。
+  // 真機的網頁只拿得到第一個語言，整份清單由 `src-tauri/src/language.rs` 先看過
+  const told = (globalThis as { readsChinese?: boolean }).readsChinese;
+  if (told !== undefined) return told ? "zh" : "en";
   const reads = globalThis.navigator?.languages ?? [globalThis.navigator?.language ?? ""];
   return reads.some((l) => /^zh\b/i.test(l)) ? "zh" : "en";
 }

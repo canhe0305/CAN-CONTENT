@@ -20,12 +20,26 @@ pub fn language(app: AppHandle, to: Language) -> tauri::Result<()> {
     app.emit("language", to)
 }
 
+/// 系統的語言清單裡有沒有中文。會讀中文的人常把系統設成英文，所以看整份，不只看第一個
+#[cfg(target_os = "macos")]
+fn reads_chinese() -> bool {
+    objc2_foundation::NSLocale::preferredLanguages().iter().any(|l| l.to_string().starts_with("zh"))
+}
+
+/// 網頁只問得到系統的第一個語言，所以在每個視窗的介面跑起來之前先告訴它
+pub fn hint<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    #[cfg(target_os = "macos")]
+    let script = format!("window.readsChinese = {};", reads_chinese());
+    #[cfg(not(target_os = "macos"))]
+    let script = String::new();
+    tauri::plugin::Builder::new("language-hint").js_init_script(script).build()
+}
+
 /// 視窗出現之前先有選單
 pub fn start(_app: &AppHandle) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
     {
-        let first = objc2_foundation::NSLocale::preferredLanguages().firstObject();
-        use_english(!first.is_some_and(|l| l.to_string().starts_with("zh")));
+        use_english(!reads_chinese());
         install_menu(_app)?;
     }
     Ok(())
