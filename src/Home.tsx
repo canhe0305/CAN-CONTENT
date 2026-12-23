@@ -13,15 +13,11 @@ function when(ms: number) {
 
 type Props = {
   open: (path: string) => void;
-  create: () => void;
-  createDeck: () => void;
-  importFiles: () => void;
-  openFolder: () => void;
   notify: (text: string, undo?: () => void) => void;
 };
 
 /** 首頁：每份文件是一張紙，看得到開頭的內容 */
-export function Home({ open, create, createDeck, importFiles, openFolder, notify }: Props) {
+export function Home({ open, notify }: Props) {
   const [papers, setPapers] = useState<Paper[]>([]);
   const load = () => api.papers().then(setPapers, (e) => notify(String(e)));
   useEffect(() => {
@@ -45,13 +41,6 @@ export function Home({ open, create, createDeck, importFiles, openFolder, notify
 
   return (
     <div className="home">
-      <div className="home-top">
-        <h1>CAN-INPUT</h1>
-        <button onClick={openFolder}>開啟資料夾</button>
-        <button onClick={createDeck}>新簡報</button>
-        <button className="outlined" onClick={importFiles}>匯入</button>
-        <button className="primary" onClick={create}>新文件</button>
-      </div>
       <ul className="papers">
         {papers.map((p) => (
           <li key={p.path}>

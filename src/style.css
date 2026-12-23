@@ -59,6 +59,7 @@ header button { padding: 4px 9px; }
 header > button:not(.primary, .outlined, .brand), header .menu > button { color: var(--muted); }
 header button:is(:hover, [aria-pressed="true"]):not(.primary) { color: var(--text) !important; }
 .brand { font-size: 12px; font-weight: 650; letter-spacing: 0.04em; }
+span.brand { padding: 4px 9px; }
 .brand span { margin-right: 5px; color: var(--muted); }
 .project { min-width: 0; max-width: 34ch; margin-left: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mac header { padding-left: 78px; }
@@ -101,11 +102,9 @@ main:has(> :is(.slides, .beside)) .cm-scroller::-webkit-scrollbar { display: non
 .cm-editor .cm-panels { background: var(--panel); color: var(--text); border: 0; }
 
 /* 首頁：一份文件是一張紙 */
-.home { flex: 1; overflow-y: auto; padding: 44px 48px 64px; }
+.home { flex: 1; overflow-y: auto; padding: 28px 48px 64px; }
 .home > * { max-width: 1000px; margin-inline: auto; }
-.home-top { display: flex; align-items: center; gap: 6px; margin-bottom: 34px; }
-.home-top h1 { flex: 1; margin: 0; font-size: 19px; font-weight: 650; letter-spacing: 0.04em; }
-.papers { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 32px 28px; list-style: none; padding: 0; }
+.papers { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 32px 28px; list-style: none; margin-block: 0; padding: 0; }
 .papers li { position: relative; min-width: 0; }
 .paper { display: block; width: 100%; padding: 0; text-align: left; background: none !important; }
 .paper:focus-visible { outline-offset: 6px; }

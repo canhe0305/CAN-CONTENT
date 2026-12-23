@@ -478,6 +478,16 @@ export function App() {
     <div className="app">
       {/* 工具和視窗按鈕同一排，空白處可以拖動視窗 */}
       <header data-tauri-drag-region>
+        {!p && ready && (
+          <>
+            <span className="brand" data-tauri-drag-region><span style={{ visibility: "hidden" }}>‹</span>CAN-INPUT</span>
+            <span className="state" data-tauri-drag-region />
+            <button onClick={() => void choose()}>開啟資料夾</button>
+            <button onClick={() => void createDeck()}>新簡報</button>
+            <button onClick={() => void pickImport()}>匯入</button>
+            <button className="primary" onClick={() => void createDoc()}>新文件</button>
+          </>
+        )}
         {p && (
           <>
             <button className="brand" title="回首頁" onClick={() => void goHome()}>
@@ -616,14 +626,7 @@ export function App() {
           </aside>
         )}
         {!p && ready && (
-          <Home
-            open={(path) => void openPath(path)}
-            create={() => void createDoc()}
-            createDeck={() => void createDeck()}
-            importFiles={() => void pickImport()}
-            openFolder={() => void choose()}
-            notify={setNotice}
-          />
+          <Home open={(path) => void openPath(path)} notify={setNotice} />
         )}
         {p && side === "settings" && (
           <Settings
