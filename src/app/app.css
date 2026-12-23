@@ -1,0 +1,47 @@
+.app { height: 100vh; display: flex; flex-direction: column; }
+header {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 12px; flex: none; height: 40px;
+  padding: 0 12px;
+  user-select: none; -webkit-user-select: none;
+}
+header > div { display: flex; align-items: center; gap: 2px; min-width: 0; height: 100%; }
+header > div:last-child { justify-content: flex-end; }
+header button { padding: 4px 9px; }
+header > div > button:not(.primary, .outlined, .back), header .menu > button { color: var(--muted); }
+header button:is(:hover, [aria-pressed="true"]):not(.primary) { color: var(--text) !important; }
+.brand { padding: 4px 9px; font-size: 12px; letter-spacing: 0.04em; }
+/* 兩邊各留一樣寬，名字才會在視窗正中央 */
+header { --beside: 260px; }
+header[data-side="slides"] { --beside: 420px; }
+.middle { position: relative; }
+.middle .back { position: absolute; right: 100%; padding: 2px 9px 4px; font-size: 16px; line-height: 1; }
+.tally { position: absolute; left: 100%; display: flex; align-items: baseline; font-size: 10.5px; }
+/* 名字多長，格子就多長 */
+.project { position: relative; min-width: 0; max-width: min(34ch, calc(100vw - 2 * var(--beside))); overflow: hidden; border-radius: 6px; font-weight: 500; }
+.project::after { content: attr(data-value); display: block; padding: 4px 9px; white-space: pre; visibility: hidden; }
+.project input { position: absolute; inset: 0; width: 100%; padding: 4px 9px; border: 0; border-radius: 6px; background: none; text-overflow: ellipsis; cursor: default; }
+.project input:hover { background: var(--tone); }
+.project input:focus { outline: none; background: var(--bg); cursor: text; }
+.mac header:not(.mini header) > div:first-child { padding-left: 66px; }
+.stats { margin-left: 2px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.state { margin-left: 6px; color: var(--muted); white-space: nowrap; }
+header > div > :not(.project) { flex: none; }
+@media (max-width: 1000px) { header[data-side="slides"] { --beside: 340px; } header[data-side="slides"] :is(.stats, .state[data-state="dirty"]) { display: none; } }
+@media (max-width: 860px) {
+  header { --beside: 220px; } header[data-side="slides"] { --beside: 255px; }
+  .stats, .state[data-state="dirty"] { display: none; }
+  header button { padding-inline: 7px; }
+  .new-page { width: 26px; padding-inline: 0 !important; font-size: 0 !important; } .new-page::before { content: "＋"; font-size: 12px; }
+}
+.state[data-state="conflict"], .state[data-state="error"] { color: var(--accent); }
+
+/* 說話時浮在下面，不推動正在寫的東西 */
+.notices { position: fixed; z-index: 25; left: 0; right: 0; bottom: 18px; display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
+.bar { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 18px; background: var(--panel); border-radius: 10px; }
+.notices .bar { max-width: min(620px, calc(100vw - 48px)); pointer-events: auto; box-shadow: 0 6px 22px rgb(0 0 0 / 0.2); }
+/* 存得很快就不必說 */
+.state[data-state="dirty"] { animation: overdue 0s 3s both; }
+@keyframes overdue { from { visibility: hidden; } to { visibility: visible; } }
+.notices .bar.warn { background: var(--warn); }
+.notices .bar.danger, .bar.danger { background: var(--del); }
+.bar span { flex: 1; }

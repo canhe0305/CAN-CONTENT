@@ -1,0 +1,48 @@
+:root {
+  color-scheme: light dark;
+  /* 不用線分割：環境是中間調，紙面最亮，輸入處略沉；區分靠明度、冷暖與間距 */
+  --ground: light-dark(#e8e4da, #151614);
+  --bg: light-dark(#fcfbf7, #222320);
+  --panel: light-dark(#f1eee6, #2b2c28);
+  --text: light-dark(#23241f, #e6e5de);
+  --muted: light-dark(#62635a, #a3a49a);
+  --faint: light-dark(#a9a89f, #6c6d66);
+  --accent: light-dark(#a83f1f, #e98a68);
+  --tone: color-mix(in srgb, var(--text) 7%, transparent);
+  --tone-2: color-mix(in srgb, var(--text) 13%, transparent);
+  --warn: light-dark(#f3dfae, #453a1e);
+  --del: light-dark(#f0cdc2, #4a2a21);
+  /* 選中 */
+  --mine: light-dark(#f3cb80, #74551d);
+  /* 對應：中性的紙色。左右兩段與中間的連接用同一個不透明的顏色，差一點點接縫就看得見 */
+  --bond: light-dark(#e1dbcc, #39372d);
+  --bond-hot: light-dark(#ccc2ab, #4d4837);
+  /* 不同的字 */
+  --differ: light-dark(#ab473c, #e59a8f);
+  --differ-mine: light-dark(#7a2e26, #f0c4ba);
+  /* 兩邊都有的字 */
+  --shared: light-dark(#7d7e73, #8f9086);
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, "PingFang TC", monospace;
+  font: 13px/1.5 system-ui, "PingFang TC", "Microsoft JhengHei", sans-serif;
+  color: var(--text);
+  background: var(--ground);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; overflow: hidden; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button {
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  padding: 5px 11px;
+  white-space: nowrap;
+}
+button:hover:not(:disabled) { background: var(--tone); }
+button[aria-pressed="true"] { background: var(--tone-2); }
+button:disabled { color: var(--faint); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+:is(.outlined, .bar button, .add) { background: var(--tone); }
+:is(.outlined, .bar button, .add):hover:not(:disabled) { background: var(--tone-2); }
+.primary { background: var(--text); color: var(--bg); }
+.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 85%, var(--bg)); }

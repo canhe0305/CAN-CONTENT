@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { expect, test } from "vitest";
-import { fromPlain, toMarkdown } from "../src/grab";
+import { fromPlain, toMarkdown } from "../src/daily/grab";
 
 const md = (html: string) => toMarkdown(html, (src) => `![](${src})`);
 test("what is dragged in from a web page keeps its shape", () => {

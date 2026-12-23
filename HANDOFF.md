@@ -2,7 +2,8 @@
 
 更新於 2026-12-23。寫給接手的 agent（Gemini 或其他）；你看不到先前的對話，需要知道的都在這裡。
 
-- 產品是什麼、目錄結構、與白皮書的差異：`README.md`
+- 檔案在哪裡、怎麼分工、不能破的規矩：`AGENTS.md`（先讀這份）
+- 產品是什麼、與白皮書的差異：`README.md`
 - 原始需求：`docs/WHITEPAPER.md`（當時叫 CAN CONTENT，使用者後來定名 CAN-INPUT）
 
 ## 進度
@@ -19,25 +20,11 @@
 
 ## 跑起來
 
-需要 Rust、Node、pnpm。已在 macOS（Darwin 25）、Rust 1.96 上驗證。
-
-```sh
-pnpm install
-pnpm exec tsc                       # 型別檢查
-pnpm exec vitest run                # 26 項，另有 1 項需設 PDF_SAMPLE=某檔.pdf 才執行
-cargo test -p can-input-core        # 33 項
-pnpm tauri build                    # target/release/bundle/macos/CAN-INPUT.app
-
-# 示範專案請先複製出去再開，App 會自動保存
-cp -R examples/demo /tmp/can-demo
-open -n target/release/bundle/macos/CAN-INPUT.app --args /tmp/can-demo
-```
-
-示範專案刻意包含壞連結、溢出頁、表格、巢狀列表、圖片。匯出時提示「1 個內部連結找不到」是預期結果。
+指令見 `AGENTS.md`「檢查」。示範專案刻意包含壞連結、溢出頁、表格、巢狀列表、圖片；匯出時提示「1 個內部連結找不到」是預期結果。
 
 ## 已驗證
 
-- 自動測試 59 項全過，正式版 6.4 MB（PDF.js 與中日文字型對照表約佔 1.8 MB）。
+- 自動測試全過，正式版 7.1 MB（PDF.js 與中日文字型對照表約佔 1.8 MB）。
 - 真機：首次開啟雜亂資料夾自動詢問且只問一次、四種檔案混合匯入、相似段落取捨、體檢與移到垃圾桶。
 - 真機：熱重載、自動保存、快照與還原、漂移處理、五套布局、溢出、鍵盤放映。
 - 六種匯出都產生成功，匯出前後專案檔案的雜湊一致。PPTX 用 PowerPoint、DOCX 用 Word 開過，沒有修復提示；可放映網頁用 Chrome 測過鍵盤翻頁。
@@ -63,7 +50,7 @@ open -n target/release/bundle/macos/CAN-INPUT.app --args /tmp/can-demo
 
 ## 踩過的坑
 
-- **格式檢查器零錯誤不代表 PowerPoint 能開。** PptxGenJS 讓備註母版與投影片母版共用主題檔，檢查器查不出來，PowerPoint 卻要求修復。修正在 `src/export.ts` 的 `repair`，測試在 `tests/pptx.test.ts`。改動匯出後要用真的 Office 開一次。
+- **格式檢查器零錯誤不代表 PowerPoint 能開。** PptxGenJS 讓備註母版與投影片母版共用主題檔，檢查器查不出來，PowerPoint 卻要求修復。修正在 `src/transfer/export.ts` 的 `repair`，測試在 `tests/pptx.test.ts`。改動匯出後要用真的 Office 開一次。
 - **不要用 docx-rs。** 它輸出的元素順序不合規範，因此 `crates/core/src/docx.rs` 直接寫 OOXML。
 - **WebKit 列印**不理會 `break-after: avoid`，也不認得非 ASCII 錨點。所以列印版把標題與下一塊包在 `.keep`，並改用 `h0`、`h1` 當錨點。
 - **PPTX 座標**是從排好版的 DOM 量出來的，不是另外計算。改 `slide.css` 會同時影響畫面與所有匯出。

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { sourceAt } from "../src/Pieces";
+import { sourceAt } from "../src/slides/Pieces";
 
 const at = (source: string, shown: string, fresh = false) => {
   const i = sourceAt(source, shown, fresh)!;

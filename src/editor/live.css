@@ -1,0 +1,38 @@
+/* 即時預覽 */
+.cm-editor .cm-bullet { color: var(--muted); }
+.cm-editor .cm-link { color: var(--c-a, var(--accent)); }
+.cm-editor .cm-code { background: color-mix(in srgb, var(--text) 8%, transparent); border-radius: 4px; padding: 1px 4px; }
+.cm-editor .cm-rule { display: inline-block; width: 100%; text-align: center; color: var(--faint); letter-spacing: 0.8em; text-indent: 0.8em; }
+:is(.passage, .prose) hr { border: 0; height: 1.6em; margin: 0; }
+.cm-editor .cm-image img { max-width: 100%; max-height: 420px; border-radius: 6px; vertical-align: top; }
+.cm-editor .cm-image { cursor: default; }
+.cm-editor .cm-image.selected :is(img, .no-image) { background: var(--mine); box-shadow: 0 0 0 10px var(--mine); }
+.cm-editor .no-image { color: var(--muted); background: var(--tone); border-radius: 6px; padding: 4px 10px; }
+.cm-editor .cm-line.cm-quote { padding-left: 1.6em; }
+.cm-editor .cm-line.cm-codeblock { background: var(--panel); padding-inline: 16px; }
+.cm-editor .cm-line.cm-codeblock.first { border-radius: 8px 8px 0 0; }
+.cm-editor .cm-line.cm-codeblock.last { border-radius: 0 0 8px 8px; }
+/* 連上的時候整段是同一塊底色 */
+.cm-editor .cm-line.cm-codeblock.cm-related { background: var(--bond); padding-inline: 50px 30px; border-radius: 0; }
+.cm-editor .cm-line.cm-quote.cm-related { padding-left: calc(34px + 1.6em); }
+.cm-editor .cm-line.cm-codeblock.cm-related.hot { background: var(--bond-hot); }
+.cm-editor .cm-table.related { margin-inline: -34px -14px; padding-left: 40px; background: var(--bond); }
+.cm-editor .cm-table.related.hot { background: var(--bond-hot); }
+.cm-editor .cm-related.first, .cm-editor .cm-table.related.first { border-top-left-radius: 10px !important; }
+.cm-editor .cm-related.last, .cm-editor .cm-table.related.last { border-bottom-left-radius: 10px !important; }
+.cm-table { padding: 8px 6px 14px; overflow-x: auto; }
+.cm-table > div { position: relative; width: fit-content; padding: 0 20px 20px 0; }
+.cm-table :is(td, th) { min-width: 56px; height: 34px; cursor: text; }
+.cm-table :is(td, th):focus { outline: none; background: var(--tone-2); border-radius: 6px; }
+.cm-table .found { background: var(--mine); border-radius: 6px; }
+.cm-table :is(td, th) img { max-height: 160px; max-width: 220px; border-radius: 4px; }
+.cm-table button { position: absolute; padding: 0; line-height: 16px; font-size: 11px; color: var(--muted); background: var(--tone); opacity: 0; }
+.cm-table > div:hover > button { opacity: 1; }
+.cm-table .more-row { left: 0; right: 20px; bottom: 0; height: 16px; }
+.cm-table .more-col { top: 0; bottom: 20px; right: 0; width: 16px; }
+:is(.cm-table, .prose, .passage) table { border-collapse: separate; border-spacing: 0; }
+:is(.cm-table, .prose, .passage) :is(th, td) { padding: 5px 16px; text-align: left; vertical-align: top; }
+:is(.cm-table, .prose, .passage) tbody tr:nth-child(odd) { background: var(--tone); }
+:is(.cm-table, .prose, .passage) td:first-child { border-radius: 6px 0 0 6px; }
+:is(.cm-table, .prose, .passage) td:last-child { border-radius: 0 6px 6px 0; }
+:is(.cm-table, .prose, .passage) th { font-weight: 650; }

@@ -1,8 +1,8 @@
 import { expect, test } from "vitest";
-import type { Block } from "../src/api";
-import { adoptSource, compareDecks, contentOf, DeckStore, detach, distillCard, gather, halve, inject, pickCard, placesOf, repinSource, type Slide } from "../src/deck";
-import { langOf, plainText, renderMarkdown } from "../src/render";
-import { slideHtml } from "../src/slide";
+import type { Block } from "../src/shared/api";
+import { adoptSource, compareDecks, contentOf, DeckStore, detach, distillCard, gather, halve, inject, movePiece, pickCard, placesOf, repinSource, type Slide } from "../src/slides/deck";
+import { langOf, plainText, renderMarkdown } from "../src/shared/render";
+import { slideHtml } from "../src/slides/slide";
 
 const asset = (h: string) => `x:${h}`;
 const block = (source: string, block_type: Block["block_type"] = "paragraph", hash = "h1"): Block => ({
@@ -169,4 +169,24 @@ test("finding where thousands of passages went stays instant", () => {
   const got = placesOf(blocks, slides, []);
   expect(performance.now() - start).toBeLessThan(300);
   expect(got.filter((p) => p.page >= 0).length).toBeGreaterThan(100);
+});
+
+test("a piece moves within its page, taking its look and its link with it", () => {
+  const store = new DeckStore(() => "", () => {});
+  const id = store.insert([{ mode: "standalone", body: "甲\n\n乙\n\n丙", looks: { body: [{ size: 30 }] }, parts: [{ source: { hash: "h" } as never, snapshot: "甲", at: "body", as: "甲" }] }]);
+  const now = () => store.slides.find((s) => s.id === id)!;
+  store.update(id, movePiece(now(), 0, 3)!);
+  expect(contentOf(now())).toBe("乙\n\n丙\n\n甲");
+  expect(now().looks).toEqual({ body: [null, null, { size: 30 }] });
+  expect(now().parts?.[0].as).toBe("甲");
+  store.step("undo");
+  expect(contentOf(now())).toBe("甲\n\n乙\n\n丙");
+  expect(movePiece(now(), 1, 1)).toBeNull();
+  expect(movePiece(now(), 1, 2)).toBeNull();
+  store.update(id, { body: "1. 甲\n2. 乙\n3. 丙", looks: undefined, parts: [{ source: { hash: "h" } as never, snapshot: "", at: "body", as: "1. 甲\n2. 乙\n3. 丙" }] });
+  store.update(id, movePiece(now(), 2, 0)!);
+  expect(contentOf(now())).toBe("1. 丙\n2. 甲\n3. 乙");
+  expect(now().parts?.[0].as).toBe("1. 丙\n2. 甲\n3. 乙");
+  // 搬開之後兩張清單會黏成一張
+  expect(movePiece({ ...now(), body: "- 甲\n\n中間\n\n- 乙" }, 1, 0)).toBeNull();
 });

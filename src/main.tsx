@@ -1,10 +1,10 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { createRoot } from "react-dom/client";
-import { App } from "./App";
-import { Note } from "./Pad";
-import { Ball } from "./Ball";
-import { applyDiffer } from "./Settings";
-import "./slide.css";
+import { App } from "./app/App";
+import { Note } from "./daily/Pad";
+import { Ball } from "./daily/Ball";
+import { applyDiffer } from "./app/Settings";
+import "./slides/slide.css";
 import "./style.css";
 
 const { label } = getCurrentWindow();

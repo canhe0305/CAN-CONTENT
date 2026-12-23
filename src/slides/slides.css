@@ -1,0 +1,83 @@
+/* 投影片：和正文連成一塊的是取自正文的頁，沒有連接的是獨立的頁 */
+.slides { position: relative; flex: 1; min-width: 0; margin-left: 56px; outline: none; }
+.deck { height: 100%; overflow-y: auto; padding: 0 12px 40vh 0; }
+.deck > ol { list-style: none; margin: 0; padding: 0; }
+.deck > ol > li { position: relative; margin-bottom: 10px; padding: 10px; border-radius: 12px; width: fit-content; }
+.deck > ol > li[data-linked] { background: var(--bond); border-radius: 12px; }
+.deck > ol > li[data-hot] { background: var(--tone); }
+.deck > ol > li[data-linked][data-hot] { background: var(--bond-hot); }
+.deck > ol > li[data-target] { background: var(--mine) !important; }
+.thumb { display: flex; flex-wrap: wrap; gap: 6px; border-radius: 6px; }
+.thumb[aria-current="true"] .stage { box-shadow: 0 6px 22px rgb(0 0 0 / 0.22); }
+.number { width: 20px; height: 20px; line-height: 20px; flex: none; color: var(--muted); font-size: 12px; text-align: center; font-variant-numeric: tabular-nums; border-radius: 5px; }
+.thumb[aria-current="true"] .number { color: var(--text); font-weight: 700; }
+li[data-status] .number { background: var(--mine); color: var(--text); }
+li[data-status="missing"] .number { background: var(--del); }
+.over { display: flex; align-items: center; gap: 8px; margin-left: 26px; color: var(--accent); }
+.deck .add { font-size: 17px; height: 56px; border-radius: 12px; }
+.deck > ol > li { padding-bottom: 14px; }
+.deck .gap { position: absolute; z-index: 2; left: 50%; bottom: -19px; width: 44px; height: 26px; margin-left: -9px; padding: 0; border-radius: 13px; color: var(--muted); background: var(--panel); font-size: 15px; line-height: 26px; }
+.deck .gap:hover { background: var(--text) !important; color: var(--bg); }
+.stage { position: relative; overflow: hidden; flex: none; border-radius: 3px; }
+
+/* 還沒上投影片的段落，在兩欄之間有一個接口 */
+.plugs { position: fixed; inset: 0 auto auto 0; z-index: 2; width: 0; height: 0; }
+.plugs > div { position: absolute; visibility: hidden; }
+.plugs button { background: var(--tone); width: 26px; height: 26px; padding: 0; border-radius: 13px; color: var(--muted); font-size: 15px; line-height: 26px; }
+.plugs button:hover:not(:disabled) { background: var(--text); color: var(--bg); }
+.plugs .placed { background: none; font-size: 12px; font-variant-numeric: tabular-nums; }
+.plugs .placed span:last-child, .plugs .placed:hover span:first-child { display: none; }
+.plugs .placed:hover span:last-child { display: inline; }
+.plugs button[data-open] { background: var(--text); color: var(--bg); }
+.plugs .placed small { position: absolute; left: -7px; top: 20px; width: 40px; font-size: 10px; line-height: 14px; }
+.plugs [data-span] button { background: var(--text); color: var(--bg); }
+.plugs .far { font-size: 13px; }
+.plugs[data-relinking] button { background: var(--mine); color: var(--text); }
+
+.tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+/* 投影片上的每一塊：點了就改，✕ 或拖出去就拿掉 */
+/* 拖著的東西；移到投影片以外就是拿掉 */
+.ghost { position: fixed; left: 0; top: 0; z-index: 30; pointer-events: none; max-width: 260px; padding: 8px 14px; border-radius: 10px; background: var(--bg); box-shadow: 0 8px 26px rgb(0 0 0 / 0.28); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ghost.out { background: var(--del); opacity: 0.85; }
+.dragging, .dragging * { cursor: grabbing !important; }
+.dragging .piece > button, .dragging .toss { opacity: 0 !important; }
+:is(.deck, .plugs) { user-select: none; -webkit-user-select: none; }
+.deck textarea, .deck input { user-select: text; -webkit-user-select: text; }
+.canvas { position: relative; }
+.pieces { position: absolute; inset: 0 auto auto 0; pointer-events: none; }
+.piece { position: absolute; pointer-events: auto; border-radius: 4px; cursor: text; }
+.piece:hover, .piece[data-editing] { background: rgb(214 160 60 / 0.16); box-shadow: 0 0 0 5px rgb(214 160 60 / 0.16); }
+.piece textarea { position: absolute; inset: 0 auto auto 0; width: 100%; min-height: max(100%, 1.5em); padding: 0; border: 0; border-radius: 4px; outline: none; resize: none; overflow: hidden; color: #1d1e1a; background: #fdf6e6; }
+.piece textarea::placeholder { color: #a9a08a; }
+.piece > button, .toss { position: absolute; width: 22px; height: 22px; padding: 0; border-radius: 11px; font-size: 11px; line-height: 22px; background: var(--text); color: var(--bg); opacity: 0; }
+.piece[data-held] { background: rgb(214 160 60 / 0.16); }
+.settle { position: absolute; z-index: 2; border-radius: 2px; background: #d6a03c; }
+.piece > button { top: -11px; right: -11px; z-index: 1; }
+.piece > button:hover, .toss:hover { background: var(--accent) !important; }
+.piece:hover > button, .piece > button:focus-visible, .deck > ol > li:hover > .toss, .thumb[aria-current="true"] ~ .toss, .toss:focus-visible { opacity: 1; }
+.toss { left: 9px; top: 34px; z-index: 2; }
+.paints { display: flex; align-items: center; gap: 5px; }
+.paints label { position: relative; width: 26px; height: 26px; border-radius: 7px; overflow: hidden; background: var(--now); }
+.paints .color { background: var(--paper); }
+.paints .color::before { content: "A"; position: absolute; inset: 0; text-align: center; font-weight: 700; line-height: 26px; color: var(--now); }
+:is(.paints, .wheel) input { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; opacity: 0; }
+:is(.paints label, .wheel):focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+.options { display: flex; gap: 3px; }
+.options button { display: flex; align-items: center; justify-content: center; min-width: 32px; height: 32px; padding: 0 5px; color: var(--muted); }
+.options svg { fill: currentColor; }
+.options button[aria-checked="true"] { background: var(--bg); color: var(--text); }
+.size-S { font-size: 12px; } .size-M { font-size: 16px; } .size-L { font-size: 21px; }
+.place { display: grid; grid-template-columns: repeat(3, 17px); gap: 2px; margin: 0 6px; }
+.place button { height: 11px; padding: 0; border-radius: 3px; background: var(--tone); }
+.place button:hover:not(:disabled) { background: var(--tone-2); }
+.place button[aria-checked="true"] { background: var(--text); }
+.fields :is(input, textarea) { color: var(--text); background: var(--bg); border: 0; border-radius: 8px; padding: 7px 12px; min-width: 0; }
+.fields .notes { color: var(--muted); background: var(--tone); }
+.fields { padding: 10px 0 0 26px; display: grid; gap: 7px; }
+.fields :is(input, textarea):focus { outline: 2px solid var(--faint); outline-offset: 0; }
+.fields ::placeholder { color: var(--muted); opacity: 0.8; }
+.fields textarea { resize: vertical; line-height: 1.5; }
+.slice, .media { color: var(--muted); display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.slice input { width: 4em; text-align: center; }
+.chip { display: inline-flex; align-items: center; gap: 4px; }
+.chip img { width: 56px; height: 36px; object-fit: contain; background: #fff; border-radius: 4px; }

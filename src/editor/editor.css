@@ -1,0 +1,33 @@
+main { flex: 1; min-height: 0; display: flex; }
+.editor { flex: 1; min-width: 0; margin: 0 12px; background: var(--bg); border-radius: 12px 12px 0 0; overflow: hidden; }
+.cm-editor { height: 100%; }
+.cm-editor.cm-focused { outline: none; }
+.cm-editor .cm-scroller { --pt: calc(15px / 11); font: calc(var(--pt) * var(--s-p, 11))/1.8 system-ui, "PingFang TC", "Microsoft JhengHei", sans-serif; }
+.cm-editor .cm-content { max-width: 728px; margin: 0 auto; padding: 44px 44px 40vh; color: var(--c-p, var(--text)); caret-color: var(--accent); }
+.cm-editor .cm-cursor { border-left: 2px solid var(--accent); }
+/* 右邊有東西時，連接會跨過捲軸的位置 */
+main:has(> :is(.slides, .beside)) .cm-scroller { scrollbar-width: none; }
+main:has(> :is(.slides, .beside)) .cm-scroller::-webkit-scrollbar { display: none; }
+/* 游標滑過去，不是跳過去 */
+@media (prefers-reduced-motion: no-preference) {
+  .cm-editor .cm-cursor-primary { transition: left 70ms ease-out, top 70ms ease-out; }
+}
+/* 標題層級掛在留白裡，點它就能改 */
+.cm-editor .cm-level { position: absolute; top: 0; bottom: 0; transform: translateX(calc(-100% - 3px)); padding: 0 5px; border-radius: 6px; color: var(--muted); font: 600 11px/1 system-ui; opacity: 0; }
+.cm-editor .cm-line:hover > .cm-level, .cm-editor .cm-level.here { opacity: 1; }
+.cm-editor .cm-line:has(.cm-level) { position: relative; }
+.cm-editor .cm-level:hover { color: var(--text); background: var(--tone-2); }
+/* 自己選的顏色與字號，蓋過連結、標題與語法的預設 */
+.cm-editor .ink-color, .cm-editor .ink-color * { color: var(--ink) !important; }
+.cm-editor .ink-size, .cm-editor .ink-size * { font-size: calc(var(--pt) * var(--ink-size)) !important; }
+/* 段落的底色是不透明的，所以選取畫在上面；薄而深，才不會蓋淡文字 */
+.cm-editor .cm-selectionLayer { z-index: 1 !important; pointer-events: none; }
+.cm-editor .cm-selectionBackground { background: light-dark(rgb(160 90 0 / 0.17), rgb(230 180 90 / 0.26)) !important; }
+.cm-editor .cm-placeholder { color: var(--faint); }
+.cm-editor .cm-panels { background: var(--panel); color: var(--text); border: 0; }
+.cm-editor .cm-search { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 8px 40px 8px 14px; font: 12px/1.4 system-ui, "PingFang TC", sans-serif; }
+.cm-editor .cm-search :is(label, br, [name="select"]) { display: none; }
+.cm-editor .cm-search input { flex: 1 1 90px; min-width: 0; margin: 0; padding: 5px 10px; border: 0; border-radius: 6px; background: var(--bg); color: inherit; font: inherit; outline: none; }
+.cm-editor .cm-search button { margin: 0; padding: 4px 9px; border: 0; border-radius: 6px; background: none; color: var(--muted); font: inherit; }
+.cm-editor .cm-search button:hover { color: var(--text); background: var(--tone); }
+.cm-editor .cm-search [name="close"] { top: 8px; right: 10px; font-size: 16px; }

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
-import { layout, ringsOf, toneOf } from "../src/orb";
-import { dated, todayOf } from "../src/today";
+import { layout, ringsOf, toneOf } from "../src/daily/orb";
+import { dated, todayOf } from "../src/shared/today";
 
 test("every thing collected in a day is one ring, in order", () => {
   const rings = ringsOf("# 12 月 23 日\n\n一段話。\n\n![](_assets/a.png)\n\n- 買紙\n- 打樣\n\n[a.com](https://a.com)\n\n## 筆記\n");

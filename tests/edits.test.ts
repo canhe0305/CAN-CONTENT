@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { edits } from "../src/edits";
+import { edits } from "../src/shared/edits";
 
 const apply = (s: string, list: ReturnType<typeof edits>) => list.toReversed().reduce((t, e) => t.slice(0, e.from) + e.insert + t.slice(e.to), s);
 

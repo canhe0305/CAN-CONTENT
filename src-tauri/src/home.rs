@@ -1,0 +1,151 @@
+//! 首頁：資料夾清單、瀏覽、建立與移除文件。
+
+use can_input_core::shelf::{self, Libraries, Listing, Paper};
+use can_input_core::Result;
+use serde::Serialize;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use tauri::{AppHandle, Manager};
+
+pub fn shelf_file(app: &AppHandle) -> Result<PathBuf> {
+    app.path().app_data_dir().map(|d| d.join("recent.json")).map_err(|e| e.to_string())
+}
+
+pub fn libraries_file(app: &AppHandle) -> Result<PathBuf> {
+    app.path().app_data_dir().map(|d| d.join("folders.json")).map_err(|e| e.to_string())
+}
+
+pub fn library(app: &AppHandle) -> Result<Libraries> {
+    let home = app.path().document_dir().map_err(|e| e.to_string())?.join("CAN-INPUT");
+    let home = std::fs::canonicalize(&home).unwrap_or(home);
+    Ok(Libraries::load(&libraries_file(app)?, &home, &shelf_file(app)?))
+}
+
+pub fn change_library(app: &AppHandle, change: impl FnOnce(&mut Libraries)) -> Result<()> {
+    // 讀、改、寫是一件事，兩邊同時改不會互相蓋掉；沒變就不寫
+    static LOCK: Mutex<()> = Mutex::new(());
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let file = libraries_file(app)?;
+    let mut l = library(app)?;
+    let was = l.clone();
+    change(&mut l);
+    if l != was || !file.exists() {
+        l.save(&file)?;
+    }
+    Ok(())
+}
+
+#[derive(Serialize)]
+pub struct Folder {
+    path: PathBuf,
+    name: String,
+    missing: bool,
+    current: bool,
+}
+
+/// 第一個是預設的
+#[tauri::command(async)]
+pub fn libraries(app: AppHandle) -> Result<Vec<Folder>> {
+    let l = library(&app)?;
+    Ok(l.all
+        .iter()
+        .enumerate()
+        .map(|(i, p)| Folder {
+            path: p.clone(),
+            name: p.file_name().unwrap_or(p.as_os_str()).to_string_lossy().into(),
+            // 預設的在第一份文件建立時才產生
+            missing: i > 0 && !p.is_dir(),
+            current: *p == l.current,
+        })
+        .collect())
+}
+
+#[tauri::command(async)]
+pub fn is_library(path: PathBuf) -> bool {
+    shelf::is_library(&path)
+}
+
+#[tauri::command(async)]
+pub fn browse(path: PathBuf) -> Result<Listing> {
+    shelf::browse(&path)
+}
+
+/// 常去的地方：家目錄底下的幾個與外接磁碟
+#[tauri::command(async)]
+pub fn places(app: AppHandle) -> Vec<(String, PathBuf)> {
+    let p = app.path();
+    let mut out: Vec<(String, PathBuf)> = [("桌面", p.desktop_dir()), ("文件", p.document_dir()), ("下載", p.download_dir()), ("個人", p.home_dir())]
+        .into_iter()
+        .filter_map(|(n, d)| Some((n.into(), d.ok()?)))
+        .collect();
+    #[cfg(target_os = "macos")]
+    out.extend(std::fs::read_dir("/Volumes").into_iter().flatten().flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| (e.file_name().to_string_lossy().into(), e.path())));
+    #[cfg(windows)]
+    out.extend(('C'..='Z').map(|c| (format!("{c}:"), PathBuf::from(format!("{c}:\\")))).filter(|(_, p)| p.is_dir()));
+    out
+}
+
+/// 在這裡開一個新的資料夾並換過去
+#[tauri::command(async)]
+pub fn new_library(app: AppHandle, parent: PathBuf, name: String) -> Result<()> {
+    enter_library(app, shelf::create(&parent, &name)?, true)
+}
+
+/// 換到這個資料夾；create 時不存在就建立，既有的內容不動
+#[tauri::command(async)]
+pub fn enter_library(app: AppHandle, path: PathBuf, create: bool) -> Result<()> {
+    if create {
+        std::fs::create_dir_all(&path).map_err(|e| format!("無法建立資料夾：{e}"))?;
+        shelf::guide(&path);
+    }
+    let path = std::fs::canonicalize(&path).unwrap_or(path);
+    change_library(&app, |l| l.enter(&path))
+}
+
+#[tauri::command(async)]
+pub fn leave_library(app: AppHandle, path: PathBuf) -> Result<()> {
+    change_library(&app, |l| l.leave(&path))
+}
+
+#[tauri::command(async)]
+pub fn papers(app: AppHandle) -> Result<Vec<Paper>> {
+    Ok(library(&app)?.papers(&shelf_file(&app)?))
+}
+
+#[tauri::command(async)]
+pub fn remember(app: AppHandle, path: PathBuf) -> Result<()> {
+    change_library(&app, |l| l.hidden.retain(|p| *p != path))?;
+    shelf::remember(&shelf_file(&app)?, &path)
+}
+
+#[tauri::command(async)]
+pub fn forget(app: AppHandle, path: PathBuf) -> Result<()> {
+    change_library(&app, |l| {
+        if l.owns(&path) && !l.hidden.contains(&path) {
+            l.hidden.push(path.clone());
+        }
+    })?;
+    shelf::forget(&shelf_file(&app)?, &path)
+}
+
+/// 新文件放在目前的資料夾，不必先想好位置
+#[tauri::command(async)]
+pub fn create_project(app: AppHandle, name: String) -> Result<String> {
+    let l = library(&app)?;
+    // 外接磁碟拔掉時不要在原處造出一個空的
+    if l.current != l.all[0] && !l.current.is_dir() {
+        return Err(format!("找不到資料夾 {}", l.current.display()));
+    }
+    let path = shelf::create(&l.current, &name)?;
+    shelf::guide(&l.current);
+    Ok(path.to_string_lossy().into())
+}
+
+/// 取消匯入時收回剛建立的資料夾；remove_dir 只在裡面是空的時候才會成功
+#[tauri::command(async)]
+pub fn drop_empty(app: AppHandle, path: PathBuf) -> Result<()> {
+    if std::fs::remove_dir(&path).is_ok() {
+        shelf::forget(&shelf_file(&app)?, &path)?;
+    }
+    Ok(())
+}

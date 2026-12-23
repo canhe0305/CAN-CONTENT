@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { EditorView, runScopeHandlers } from "@codemirror/view";
 import { expect, test } from "vitest";
-import { Editor } from "../src/editor";
+import { Editor } from "../src/editor/editor";
 
 // jsdom 沒有排版，給 CodeMirror 量測用的替身
 Range.prototype.getClientRects = () => [] as unknown as DOMRectList;

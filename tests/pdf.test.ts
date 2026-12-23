@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
 import { expect, test } from "vitest";
-import { readPdf, structure, type Line, type Page } from "../src/pdf";
+import { readPdf, structure, type Line, type Page } from "../src/transfer/pdf";
 
 const line = (text: string, y: number, o: Partial<Line> = {}): Line => ({ text, x: 72, end: 520, y, size: 11, bold: false, ...o });
 const page = (lines: Line[], pictures: Page<string>["pictures"] = []): Page<string> => ({ width: 595, height: 842, lines, pictures });

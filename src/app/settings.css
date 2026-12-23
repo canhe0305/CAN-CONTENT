@@ -1,0 +1,7 @@
+.settings section > button { display: block; width: 100%; margin: 0 0 8px; text-align: left; }
+.settings :is(h3, h4), .import h3 { font-size: 14px; margin: 12px 0 2px; }
+.settings p { margin: 0 0 8px; color: var(--muted); }
+.assets label { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
+.assets img { width: 44px; height: 30px; flex: none; object-fit: contain; background: #fff; border-radius: 4px; }
+.assets span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.assets + button { margin-top: 10px; }

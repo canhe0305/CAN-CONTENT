@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { apart, flow, lanes, necks, ribbon } from "../src/ribbon";
+import { apart, flow, lanes, necks, ribbon } from "../src/editor/ribbon";
 
 test("a passage lands level with itself, and several keep their order inside the card", () => {
   expect(necks([{ top: 40, bottom: 60 }], { top: 0, bottom: 100 })[0]).toMatchObject({ top: 40, bottom: 60, above: 40, below: 40 });

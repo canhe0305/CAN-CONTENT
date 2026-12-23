@@ -1,0 +1,131 @@
+# 給接手的 agent
+
+本地離線的寫作桌面 App。先讀這份，再讀你要改的那一區。產品的取捨與理由在 `README.md`，原始需求在 `docs/WHITEPAPER.md`，還沒做的在 `HANDOFF.md`。
+
+## 分工
+
+一個 agent 認領一區，只改那個資料夾、它的樣式和它的測試，彼此就不會撞到。
+
+| 區 | 前端 | 桌面命令 | 核心（檔案邏輯） | 測試 |
+|---|---|---|---|---|
+| 正文 | `src/editor/` | `document.rs` | `blocks.rs` `project.rs` `assets.rs` | `editor` `titled` `ribbon` `ink` |
+| 投影片 | `src/slides/` | — | `drift.rs` | `deck` `caret` `ink` `ui` |
+| 版本與對照 | `src/versions/` | `document.rs` | `history.rs` `align.rs` | `ui` `arrange` |
+| Daily | `src/daily/` | `daily.rs` `windows.rs` | `daily.rs` | `orb` `grab` `weave` `session` |
+| 匯入與匯出 | `src/transfer/` | `transfer.rs` `print.rs` | `merge.rs` `office.rs` `docx.rs` `export.rs` | `pdf` `pptx` |
+| 首頁 | `src/home/` | `home.rs` | `shelf.rs` | `app` |
+| 組裝 | `src/app/` | `main.rs` | — | `app` |
+
+**大家共用、一次只能一個人改的**：`src/shared/`、`src/app/App.tsx`、`src/editor/editor.ts`、`src-tauri/src/main.rs` 的 `generate_handler`、`src/style.css` 的順序。要動它們就先單獨提交，再讓別人接著做。
+
+## 誰可以用誰
+
+```
+shared  ←  editor  ←  slides  ←  versions  ←  transfer  ←  daily
+shared  ←  home
+全部    ←  app
+```
+
+箭頭右邊的可以用左邊的，反過來不行。兩區都要用的東西放 `shared/`。`tests/structure.test.ts` 會檢查，也會檢查每個檔案都寫在下面這張地圖裡；新增檔案就補一行。
+
+## 地圖
+
+### `src/shared/` 共用，不認識任何一區
+
+- `api.ts` 所有桌面命令的唯一入口，和兩邊共用的型別
+- `render.ts` Markdown → HTML 與純文字
+- `session.ts` 一份檔案的保存、重試與衝突
+- `weave.ts` 三方合併，兩邊的字都留；`edits.ts` 只找出真正不同的地方
+- `ink.ts` 顏色與字號；`today.ts` 日期小標題；`arrange.ts` 兩份文字的比對與標色
+- `drag.ts` 拖放；`glide.ts` 滑動；`grow.ts` 清單分批畫；`dock.ts` 圓靠在哪裡
+- `Popup.tsx` 選單與字號顏色；`Pair.tsx` 兩段並排挑一段
+- `base.css` 色調變數、按鈕；`menus.css` 選單
+
+### `src/editor/` 正文
+
+- `editor.ts` 編輯器本體：開檔、游標與捲動位置、插入、標記段落
+- `live.ts` 隱藏 Markdown 標記；`table.ts` 表格直接改格子；`titled.ts` 大標題放到頂欄；`inks.ts` 上色
+- `bonds.ts` 正文和右欄連成一塊；`ribbon.ts` 連接的曲線（純計算）
+- `TextMenu.tsx` 右鍵選單
+- `editor.css` `live.css`
+
+### `src/slides/` 投影片
+
+- `deck.ts` 資料與所有改動，純函式加上 `DeckStore`（撤銷在這裡）
+- `slide.ts` 一頁的 HTML，畫面、放映、匯出共用；`slide.css` 固定畫布 1280×720
+- `SlideView.tsx` 顯示一頁；`Slides.tsx` 整欄；`Pieces.tsx` 直接在頁上改字、拖動、換順序；`Present.tsx` 放映
+- `slides.css` `present.css`
+
+### `src/versions/` 版本與對照
+
+- `History.tsx` 每一版的清單；`Reading.tsx` 右欄外框與動作；`Beside.tsx` 逐段對照
+- `versions.css`
+
+### `src/daily/` Daily
+
+- `Pad.tsx` 那張紙，右欄、小紙與 ⌥D 都是它；`journal.ts` 每個視窗一份的讀寫佇列
+- `Days.tsx` 右欄；`Mini.tsx` 小紙；`Ball.tsx` 螢幕邊的圓；`orb.ts` 圓的畫法
+- `grab.ts` 把拖來或貼上的東西變成 Markdown
+- `daily.css`
+
+### `src/transfer/` 匯入與匯出
+
+- `Import.tsx` 匯入視窗；`pdf.ts` 讀 PDF；`Devour.tsx` 匯入時的動畫
+- `ExportMenu.tsx` 匯出選單；`export.ts` 六種匯出；`export.css` 網頁與 PDF 的樣式
+- `transfer.css`
+
+### `src/home/` 首頁
+
+- `Home.tsx` 文件清單；`Folders.tsx` 切換資料夾；`Browse.tsx` 選位置
+- `home.css` `folders.css`
+
+### `src/app/` 組裝
+
+- `App.tsx` 只負責把各區接起來：開檔、離開、切換右欄。新功能不要寫在這裡
+- `Header.tsx` 頂欄；`Title.tsx` 文件名；`Notices.tsx` 下方的提示；`Peek.tsx` 偷看原文；`Settings.tsx` 設置
+- `small.ts` 縮成小紙與圓；`fileDrop.ts` 檔案扔進視窗；`guards.ts` 整個視窗共用的按鍵與焦點防護
+- `app.css` `settings.css` `drop.css`
+
+### `src-tauri/src/` 桌面命令，只轉接，不放檔案邏輯
+
+- `main.rs` 啟動、選單、登記命令
+- `document.rs` 開著的文件；`daily.rs` Daily；`windows.rs` 圓、小紙、⌥D 與結束；`home.rs` 首頁；`transfer.rs` 匯入匯出
+- `place.rs` 視窗擺放的系統呼叫；`board.rs` 剪貼簿；`print.rs` HTML → PDF
+
+### `crates/core/src/` 檔案邏輯，不依賴 Tauri
+
+- `lib.rs` 入口；`project.rs` 讀寫與還原；`fsio.rs` 原子寫入；`watch.rs` 監看外部改動
+- `blocks.rs` 段落索引；`align.rs` 兩版對齊；`drift.rs` 投影片的來源有沒有變；`history.rs` 版本；`assets.rs` 圖片；`audit.rs` 資產體檢
+- `merge.rs` 匯入；`office.rs` 讀 Word 與 PowerPoint；`noise.rs` 匯入時丟掉的格式；`docx.rs` 產生 Word；`export.rs` 只能寫到專案外
+- `shelf.rs` 首頁清單；`daily.rs` Daily 的檔案
+- `AGENTS.md` 不是給你看的：它是 App 放進使用者資料夾、給其他 AI 工具看的檔案說明
+
+## 常見的改動
+
+- **新增一個桌面命令**：邏輯寫在 `crates/core` 並加測試 → 對應的 `src-tauri/src/*.rs` 加一個函式 → `main.rs` 登記 → `src/shared/api.ts` 加一行。
+- **右邊多一種欄**：`Header.tsx` 的 `Side` 加一個名字，元件寫在自己那一區，`App.tsx` 只接一行。
+- **改樣式**：改那一區的 `.css`。顏色一律用 `base.css` 開頭的變數。
+- **改投影片的樣子**：`slide.css` 同時影響畫面與所有匯出，改完要用真的 PowerPoint 開一次。
+
+## 檢查
+
+```sh
+pnpm install
+pnpm exec tsc --noEmit && pnpm exec vitest run   # 前端
+cargo test -p can-input-core                     # 核心
+cargo check -p can-input                         # 桌面命令
+pnpm tauri build                                 # 打包，產物在 target/release/bundle/macos
+```
+
+App 會自動保存，試用前先把示範專案複製出去：`cp -R examples/demo /tmp/can-demo`，再用 `--args /tmp/can-demo` 打開。Daily 在 `~/Documents/CAN-INPUT/Daily`，是使用者真的內容；測試時換一個 `HOME`，不要碰它。
+
+## 不能破的規矩
+
+- 打進去的字絕不能不見。Daily 的每次寫入先拿 `writing()`，再用 `wrote()` 告訴其他視窗。
+- `main.md` 是純 Markdown，不注入任何標記，也不從投影片反寫。不自動刪 `_assets/`。
+- App 裡沒有 AI、沒有資料庫。
+- 正文永遠在左、永遠可編輯；開關右欄時，正在寫的那一行不動。
+- 介面不用分割線、圖例、說明句，連接永遠是實色。文字用繁體中文。
+- 關掉視窗是收成 Daily，不是結束。
+- 手感的數字在 `README.md`「手感的標準」。
+- 不要改隔壁的 `CAN-CONTENT`。沒有被要求就不要推送。

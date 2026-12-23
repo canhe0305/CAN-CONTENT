@@ -1,6 +1,6 @@
 import { EditorState } from "@codemirror/state";
 import { expect, test } from "vitest";
-import { bodyStart, rename, titled } from "../src/titled";
+import { bodyStart, rename, titled } from "../src/editor/titled";
 
 const make = (doc: string) => EditorState.create({ doc, extensions: titled });
 

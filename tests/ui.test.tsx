@@ -3,9 +3,9 @@ import { EditorView } from "@codemirror/view";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
-import type { Analysis, Block, Comparison } from "../src/api";
-import { Editor } from "../src/editor";
-import { DeckStore, contentOf } from "../src/deck";
+import type { Analysis, Block, Comparison } from "../src/shared/api";
+import { Editor } from "../src/editor/editor";
+import { DeckStore, contentOf } from "../src/slides/deck";
 
 const main: Comparison = {
   related: true,
@@ -14,9 +14,9 @@ const main: Comparison = {
     { text: "甲", link: 0, same: true }, { text: "乙改", link: 1, same: false }, { text: "新", link: null, same: false },
   ].map((r, i) => ({ ...r, start: i, end: i, level: null, moved: false })),
 };
-vi.mock("../src/api", () => ({ api: { compare: async (text: string) => ({ ...main, right: main.right.map((r) => ({ ...r, same: r.same || text.includes(r.text) })) }) } }));
-const { Beside } = await import("../src/Beside");
-const { Slides } = await import("../src/Slides");
+vi.mock("../src/shared/api", () => ({ api: { compare: async (text: string) => ({ ...main, right: main.right.map((r) => ({ ...r, same: r.same || text.includes(r.text) })) }) } }));
+const { Beside } = await import("../src/versions/Beside");
+const { Slides } = await import("../src/slides/Slides");
 
 beforeAll(() => {
   Range.prototype.getClientRects = () => [] as unknown as DOMRectList;

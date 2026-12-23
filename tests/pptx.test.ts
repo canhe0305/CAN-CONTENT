@@ -2,8 +2,8 @@ import JSZip from "jszip";
 import Pptx from "pptxgenjs";
 import { expect, test, vi } from "vitest";
 
-vi.mock("../src/api", () => ({ api: {} }));
-const { repair } = await import("../src/export");
+vi.mock("../src/shared/api", () => ({ api: {} }));
+const { repair } = await import("../src/transfer/export");
 
 test("repaired package is structurally sound for PowerPoint", async () => {
   const p = new Pptx();

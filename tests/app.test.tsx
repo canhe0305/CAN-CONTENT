@@ -11,8 +11,8 @@ const slides = JSON.stringify({ schema_version: 1, slides: [{ id: "s-001", title
 vi.mock("@tauri-apps/api/event", () => ({ listen: async () => () => {} }));
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ onCloseRequested: async () => () => {} }) }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: async () => null, save: async () => "/work/課程" }));
-vi.mock("../src/api", async (original) => ({
-  ...(await original<typeof import("../src/api")>()),
+vi.mock("../src/shared/api", async (original) => ({
+  ...(await original<typeof import("../src/shared/api")>()),
   assetUrl: () => null,
   api: {
     initialPath: async () => start,
@@ -36,7 +36,7 @@ vi.mock("../src/api", async (original) => ({
     hotkey: async () => true,
   },
 }));
-const { App } = await import("../src/App");
+const { App } = await import("../src/app/App");
 
 beforeAll(() => {
   Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
@@ -103,7 +103,7 @@ test("home is where it starts, and the way back", async () => {
 });
 
 test("what an import leaves behind is shown, then gets out of the way", async () => {
-  const { Devour, together } = await import("../src/Devour");
+  const { Devour, together } = await import("../src/transfer/Devour");
   const noise = { total: 900_000, kept: 30_000, images: 2, fonts: ["A"], sizes: 3, colors: [], styles: 5, sample: [['<w:color w:val="FF0000"/>', false], ["甲", true]] as [string, boolean][] };
   expect(together([])).toBeNull();
   expect(together([noise, { ...noise, fonts: ["A", "B"] }])).toMatchObject({ total: 1_800_000, images: 4, fonts: ["A", "B"], sizes: 3 });

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
-import type { Comparison } from "../src/api";
-import { append, marks, telling } from "../src/arrange";
+import type { Comparison } from "../src/shared/api";
+import { append, marks, telling } from "../src/shared/arrange";
 
 /** 右邊每段寫成 [文字, 對應左邊第幾段]；文字相同即為相同 */
 function compare(text: string, right: [string, number | null][]): Comparison {

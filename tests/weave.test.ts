@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { weave } from "../src/weave";
+import { weave } from "../src/shared/weave";
 
 test("both sides wrote at the end: both stay, each its own paragraph, one date", () => {
   const base = "# Daily\n\n## 2026 年 12 月 22 日\n\n昨天\n";

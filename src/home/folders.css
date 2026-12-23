@@ -1,0 +1,8 @@
+.folder { display: flex; align-items: center; gap: 5px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+.folder span { color: var(--muted); font-size: 10px; }
+.folder-row { display: flex; align-items: center; }
+.folder-row > :first-child { flex: 1; min-width: 0; max-width: 260px; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.folder-row > :first-child[data-on] { font-weight: 650; }
+.folder-row > :nth-child(2) { width: 24px !important; padding: 4px 0 !important; text-align: center; font-size: 10px; color: var(--muted); opacity: 0; }
+.folder-row:hover > :nth-child(2), .folder-row > :nth-child(2):focus-visible { opacity: 1; }
+.folder-new { margin-top: 8px; }

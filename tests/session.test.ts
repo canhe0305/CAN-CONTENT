@@ -1,9 +1,9 @@
 import { beforeEach, expect, test, vi } from "vitest";
-import { weave } from "../src/weave";
+import { weave } from "../src/shared/weave";
 
 const disk = { text: "base", sha: "sha:base" };
 vi.stubGlobal("window", globalThis);
-vi.mock("../src/api", () => ({
+vi.mock("../src/shared/api", () => ({
   api: {
     save: async (_r: string, _d: string, text: string, base: string | null) => {
       await Promise.resolve();
@@ -13,7 +13,7 @@ vi.mock("../src/api", () => ({
     },
   },
 }));
-const { Session } = await import("../src/session");
+const { Session } = await import("../src/shared/session");
 
 function open() {
   const buf = { value: "base", text: () => buf.value, replace: (t: string) => void (buf.value = t) };

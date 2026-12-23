@@ -1,0 +1,42 @@
+/* Daily：一張一直往下接的紙。右欄、小紙與 ⌥D 都是它 */
+.pad { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; --s-p: 11; --s-h1: 16; --s-h2: 13.5; --s-h3: 12; --c-p: initial; --c-h1: initial; --c-h2: initial; --c-h3: initial; --c-a: initial; }
+.sheet-host { flex: 1; min-height: 0; }
+.pad .cm-scroller { --pt: calc(13.5px / 11); }
+.pad .cm-content { max-width: none; padding: 4px 26px 38vh 36px; }
+.pad .cm-image img { max-height: 240px; }
+.pad .cm-placeholder { display: none; }
+:is(.pad, [data-daily]) .cm-line.cm-date, :is(.pad, [data-daily]) .cm-line.cm-date * { font-size: 11px !important; font-weight: 400 !important; color: var(--muted) !important; line-height: 2.2; }
+:is(.pad, [data-daily]) .cm-date .cm-level { display: none; }
+.pad > p { flex: none; margin: 0 26px 8px 36px; color: var(--differ); font-size: 12px; }
+.pad > p button { margin-left: 6px; padding: 2px 8px; }
+.days .page-name { padding-left: 25px; }
+.days > .take { position: fixed; z-index: 4; opacity: 1; }
+.landing[data-busy] { animation: waiting 0.7s ease-in-out infinite alternate; }
+@keyframes waiting { to { scale: 0.86 1; } }
+.to-round { flex: none; padding: 3px !important; line-height: 0 !important; }
+.to-round svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1; }
+.to-round circle:first-child { fill: var(--bg); stroke: none; }
+.to-round circle:last-child { fill: currentColor; }
+.mini .to-round svg { width: 17px; height: 17px; }
+.landing { position: fixed; z-index: 5; height: 6px; margin-top: -3px; border-radius: 3px; background: var(--mine); pointer-events: none; }
+
+/* Daily 收起來是一顆靠在螢幕邊上的圓。視窗平時只有 64，動起來是 160；畫布始終對齊螢幕的邊，視窗怎麼變它都不動 */
+.round, .round body { background: transparent; }
+.ball { position: fixed; inset: 0; outline: none; user-select: none; -webkit-user-select: none; }
+.ball canvas {
+  position: absolute; width: 160px; height: 160px; top: calc(50vh - 80px); left: calc((100vw - 160px) * 112 / 96);
+  color: var(--text); caret-color: light-dark(#fcfbf7, #3a3b35); outline-color: var(--del); column-rule-color: var(--accent);
+}
+.ball canvas[data-side="left"] { left: calc((160px - 100vw) * 16 / 96); }
+
+/* mini：整個視窗就是一張紙 */
+.mini { position: fixed; inset: 0; z-index: 30; display: flex; flex-direction: column; background: var(--bg); }
+.mini header { display: flex; gap: 2px; height: 36px; padding: 0 6px 0 18px !important; }
+.mini header .state { font-size: 13px; color: var(--text); font-weight: 650; padding-inline: 0; }
+.mini header span { flex: 1; align-self: stretch; }
+.mini header button { font-size: 15px; line-height: 1; }
+.mini header button:not(.state) { font-size: 15px; }
+.mini .cm-content { padding: 0 18px 20vh; }
+.mini .pad > p { margin-inline: 18px; }
+.note { border-radius: 14px; overflow: hidden; }
+.note header { height: 18px; }

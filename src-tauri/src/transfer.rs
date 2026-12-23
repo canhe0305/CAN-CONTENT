@@ -1,0 +1,220 @@
+//! 匯入（讀檔、預覽、套用）與匯出（PDF、Word、網頁、PowerPoint）。
+
+use crate::document::Current;
+use crate::print;
+use base64::Engine;
+use can_input_core::export::write_outside;
+use can_input_core::merge::{self, Draft, PdfItem, Plan, Target};
+use can_input_core::noise::Noise;
+use can_input_core::project::Snapshot;
+use can_input_core::{docx, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use tauri::{AppHandle, State};
+use tauri_plugin_opener::OpenerExt;
+
+/// 拖進視窗的檔案，介面只拿得到內容、拿不到路徑；先放在暫存資料夾，匯入結束就清掉
+pub fn stash_dir() -> PathBuf {
+    std::env::temp_dir().join(format!("can-input-{}", std::process::id()))
+}
+
+#[tauri::command(async)]
+pub fn stash(request: tauri::ipc::Request) -> Result<String> {
+    let header = |k: &str| {
+        let v = request.headers().get(k).and_then(|v| v.to_str().ok()).ok_or("缺少檔名")?;
+        Ok::<_, String>(percent_encoding::percent_decode_str(v).decode_utf8_lossy().into_owned())
+    };
+    let (name, slot) = (header("name")?, header("slot")?);
+    let name = Path::new(&name).file_name().ok_or("檔名不正確")?.to_owned();
+    let slot: u32 = slot.parse().map_err(|_| "檔名不正確")?;
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("檔案資料格式不符".into());
+    };
+    // 不同資料夾可能有同名檔案，各放一格
+    let dir = stash_dir().join(slot.to_string());
+    std::fs::create_dir_all(&dir).map_err(|e| format!("無法暫存檔案：{e}"))?;
+    let path = dir.join(name);
+    std::fs::write(&path, bytes).map_err(|e| format!("無法暫存檔案：{e}"))?;
+    Ok(path.to_string_lossy().into())
+}
+
+/// 解析結果留在這裡，直到用戶確認或關閉匯入視窗
+#[derive(Default)]
+pub struct Importing(Mutex<Option<Draft>>);
+
+#[tauri::command(async)]
+pub fn import_scan(current: State<Current>) -> Result<Vec<PathBuf>> {
+    merge::scan(current.get()?.root())
+}
+
+/// 只供 PDF 解析使用；PDF.js 在介面端執行，需要原始位元組
+#[tauri::command(async)]
+pub fn read_pdf(path: PathBuf) -> Result<tauri::ipc::Response> {
+    if merge::kind_of(&path) != Some("pdf") {
+        return Err("不是 PDF 檔案".into());
+    }
+    std::fs::read(&path).map(tauri::ipc::Response::new).map_err(|e| format!("無法讀取：{e}"))
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PdfPart {
+    Heading { level: usize, text: String },
+    Paragraph { text: String },
+    Item { text: String },
+    Image { base64: String },
+}
+
+#[derive(Deserialize)]
+pub struct Incoming {
+    path: PathBuf,
+    #[serde(default)]
+    items: Vec<PdfPart>,
+    #[serde(default)]
+    warnings: Vec<String>,
+    error: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct Parsed {
+    name: String,
+    kind: &'static str,
+    slides: usize,
+    /// 併入正文時的內容
+    text: String,
+    warnings: Vec<String>,
+    error: Option<String>,
+    noise: Noise,
+}
+
+pub fn draft_of(root: &Path, files: Vec<Incoming>) -> (Draft, Vec<&'static str>) {
+    let mut draft = Draft::new(root);
+    let kinds: Vec<_> = files.iter().map(|f| merge::kind_of(&f.path).unwrap_or("")).collect();
+    for (f, kind) in files.into_iter().zip(&kinds) {
+        if *kind != "pdf" {
+            draft.office(&f.path);
+            continue;
+        }
+        let items = f.items.into_iter().filter_map(|i| {
+            Some(match i {
+                PdfPart::Heading { level, text } => PdfItem::Heading { level, text },
+                PdfPart::Paragraph { text } => PdfItem::Paragraph { text },
+                PdfPart::Item { text } => PdfItem::Item { text },
+                PdfPart::Image { base64 } => {
+                    PdfItem::Image { bytes: base64::engine::general_purpose::STANDARD.decode(base64).ok()? }
+                }
+            })
+        });
+        draft.pdf(&f.path, items.collect(), f.warnings, f.error);
+    }
+    (draft, kinds)
+}
+
+#[tauri::command(async)]
+pub fn import_parse(current: State<Current>, importing: State<Importing>, files: Vec<Incoming>) -> Result<Vec<Parsed>> {
+    let (draft, kinds) = draft_of(current.get()?.root(), files);
+    let out = draft
+        .sources
+        .iter()
+        .zip(kinds)
+        .map(|(s, kind)| Parsed {
+            name: s.name.clone(),
+            kind,
+            slides: s.slides.len(),
+            text: s.text(),
+            warnings: s.warnings.clone(),
+            error: s.error.clone(),
+            noise: s.noise.clone(),
+        })
+        .collect();
+    *importing.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(draft);
+    Ok(out)
+}
+
+/// 尚未寫入 _assets 的圖片，供對照時預覽
+#[tauri::command(async)]
+pub fn import_image(importing: State<Importing>, path: String) -> Result<tauri::ipc::Response> {
+    let guard = importing.0.lock().unwrap_or_else(|e| e.into_inner());
+    let bytes = guard.as_ref().and_then(|d| d.media.files.get(&path)).ok_or("找不到圖片")?;
+    Ok(tauri::ipc::Response::new(bytes.clone()))
+}
+
+#[tauri::command(async)]
+pub fn import_plan(current: State<Current>, importing: State<Importing>, targets: Vec<Target>, main: String) -> Result<Plan> {
+    let guard = importing.0.lock().unwrap_or_else(|e| e.into_inner());
+    current.get()?.plan_import(guard.as_ref().ok_or("請重新選擇檔案")?, &targets, &main)
+}
+
+#[tauri::command(async)]
+pub fn import_apply(
+    current: State<Current>,
+    importing: State<Importing>,
+    targets: Vec<Target>,
+    base: String,
+    main: String,
+) -> Result<Snapshot> {
+    let project = current.get()?;
+    let mut guard = importing.0.lock().unwrap_or_else(|e| e.into_inner());
+    project.apply_import(guard.as_ref().ok_or("請重新選擇檔案")?, &targets, &base, &main)?;
+    *guard = None;
+    project.load()
+}
+
+#[tauri::command(async)]
+pub fn import_cancel(importing: State<Importing>) {
+    let _ = std::fs::remove_dir_all(stash_dir());
+    *importing.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+#[tauri::command(async)]
+pub fn export_text(current: State<Current>, dest: String, text: String) -> Result<()> {
+    write_outside(current.get()?.root(), Path::new(&dest), text.as_bytes())
+}
+
+/// 二進位內容走原始通道；目標路徑經百分號編碼放在標頭
+#[tauri::command(async)]
+pub fn export_bytes(current: State<Current>, request: tauri::ipc::Request) -> Result<()> {
+    let dest = request.headers().get("dest").and_then(|v| v.to_str().ok()).ok_or("缺少目標路徑")?;
+    let dest = percent_encoding::percent_decode_str(dest).decode_utf8_lossy();
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("匯出資料格式不符".into());
+    };
+    write_outside(current.get()?.root(), Path::new(dest.as_ref()), bytes)
+}
+
+#[tauri::command(async)]
+pub fn export_pdf(app: AppHandle, current: State<Current>, dest: String, html: String, slides: bool) -> Result<()> {
+    let page = if slides {
+        print::Page { width: 960.0, height: 540.0, margin: 0.0 }
+    } else {
+        print::Page { width: 595.0, height: 842.0, margin: 64.0 }
+    };
+    let project = current.get()?;
+    write_outside(project.root(), Path::new(&dest), &print::to_pdf(&app, html, page)?)
+}
+
+#[derive(Deserialize)]
+pub struct Png {
+    base64: String,
+    width: u32,
+    height: u32,
+}
+
+#[tauri::command(async)]
+pub fn export_docx(current: State<Current>, dest: String, text: String, images: HashMap<String, Png>, looks: docx::Looks) -> Result<()> {
+    let images = images
+        .into_iter()
+        .map(|(k, i)| {
+            let png = base64::engine::general_purpose::STANDARD.decode(i.base64).map_err(|e| e.to_string())?;
+            Ok((k, docx::Image { png, width: i.width, height: i.height }))
+        })
+        .collect::<Result<_>>()?;
+    write_outside(current.get()?.root(), Path::new(&dest), &docx::build(&text, &images, &looks)?)
+}
+
+#[tauri::command(async)]
+pub fn reveal(app: AppHandle, path: String) -> Result<()> {
+    app.opener().reveal_item_in_dir(path).map_err(|e| e.to_string())
+}

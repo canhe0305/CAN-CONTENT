@@ -1,0 +1,34 @@
+.menu { position: relative; }
+.popover {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 5; min-width: 180px; padding: 6px;
+  background: var(--bg); border-radius: 12px; box-shadow: 0 8px 28px rgb(0 0 0 / 0.22);
+}
+.popover small { display: block; padding: 6px 10px 2px; color: var(--muted); }
+.popover button { display: block; width: 100%; text-align: left; }
+
+/* 文字選單 */
+.text-menu {
+  position: fixed; z-index: 8; width: 252px; padding: 8px; display: grid; gap: 4px;
+  background: var(--bg); border-radius: 14px; box-shadow: 0 10px 34px rgb(0 0 0 / 0.26);
+  user-select: none; -webkit-user-select: none;
+}
+.text-menu[data-narrow] { width: auto; min-width: 150px; }
+.menu-host { pointer-events: auto; }
+.text-menu > button { text-align: left; }
+.levels { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; align-items: center; }
+.levels button { height: 40px; padding: 0; font-weight: 650; }
+.levels .level-1 { font-size: 21px; } .levels .level-2 { font-size: 17px; } .levels .level-3 { font-size: 15px; } .levels .level-0 { font-weight: 400; }
+.levels button[aria-checked="true"] { background: var(--tone-2); }
+.sizes { display: grid; grid-template-columns: 1fr 1.2fr 1fr; gap: 3px; align-items: center; }
+.sizes button { height: 34px; padding: 0; } .sizes button:first-child { font-size: 12px; } .sizes button:last-child { font-size: 19px; }
+.sizes input { min-width: 0; height: 30px; text-align: center; border: 0; border-radius: 8px; background: var(--tone); font-variant-numeric: tabular-nums; }
+.swatches { display: grid; grid-template-columns: repeat(7, 24px); gap: 8px 10px; padding: 8px 4px; }
+.swatches > * { position: relative; width: 24px; height: 24px; padding: 0; border-radius: 12px; overflow: hidden; }
+.swatches > button:hover { filter: brightness(1.12); }
+.swatches .none { background: var(--text) !important; }
+.swatches [aria-checked="true"], .wheel[data-on] { box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--text); overflow: visible; }
+.wheel { background: conic-gradient(#d2503f, #d9a13a, #6fa35c, #3f8f9b, #4c6fb5, #8a5fa8, #d2503f); }
+.clip { display: grid; grid-template-columns: repeat(3, 1fr); }
+.differ { display: flex; align-items: center; justify-content: space-between; margin: 12px 0 0; }
+.differ label { display: flex; align-items: center; gap: 10px; }
+.differ input { width: 30px; height: 26px; padding: 0; border: 0; background: none; }

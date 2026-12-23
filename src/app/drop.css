@@ -1,0 +1,5 @@
+/* 檔案拖到視窗上 */
+.blank .sheet { background: var(--mine); }
+.app[data-dropping] .editor { background: color-mix(in srgb, var(--mine) 16%, var(--bg)); }
+.editor { transition: background 0.15s; }
+.cm-editor .cm-dropCursor { border-left: 0; height: 3px !important; width: 180px; margin-top: 1.5em; border-radius: 2px; background: var(--accent); }

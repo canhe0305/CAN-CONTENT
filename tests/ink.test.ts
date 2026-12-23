@@ -2,13 +2,13 @@
 import { EditorView } from "@codemirror/view";
 import { undo } from "@codemirror/commands";
 import { expect, test } from "vitest";
-import type { Block } from "../src/api";
-import { addImages, addNote, contentOf, dropNote, placesOf, withLook, DeckStore, eject, pickCard, withoutPiece, withPiece, type Slide } from "../src/deck";
-import { Editor } from "../src/editor";
-import { inked } from "../src/export";
-import { paint, readStyle, spread, textRanges, toMarks, toSpans } from "../src/ink";
-import { renderMarkdown } from "../src/render";
-import { slideHtml } from "../src/slide";
+import type { Block } from "../src/shared/api";
+import { addImages, addNote, contentOf, dropNote, placesOf, withLook, DeckStore, eject, pickCard, withoutPiece, withPiece, type Slide } from "../src/slides/deck";
+import { Editor } from "../src/editor/editor";
+import { inked } from "../src/transfer/export";
+import { paint, readStyle, spread, textRanges, toMarks, toSpans } from "../src/shared/ink";
+import { renderMarkdown } from "../src/shared/render";
+import { slideHtml } from "../src/slides/slide";
 
 Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
 const RED = "#b23a2a";
