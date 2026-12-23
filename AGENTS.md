@@ -1,6 +1,6 @@
 # 給接手的 agent
 
-本地離線的寫作桌面 App。先讀這份，再讀你要改的那一區。產品的取捨與理由在 `README.md`，原始需求在 `docs/WHITEPAPER.md`，還沒做的在 `HANDOFF.md`。
+本地離線的寫作桌面 App。先讀這份，再讀你要改的那一區。產品的取捨與理由在 `README.md`，原始需求在 `docs/WHITEPAPER.md`，還沒做的在 `HANDOFF.md`。使用者定下的設計原則在 `docs/PRINCIPLES.md`，改介面前先讀。
 
 ## 分工
 
@@ -116,6 +116,7 @@ shared  ←  home
 - `feel/run.mjs` 一次跑完或挑幾組：`leaf` 圓與紙、`trip` 首頁進出、`flow` 設置、`agent` 插件、`pad` Daily、`bond` 連接的曲線、`quick` 紙開關的毫秒、`perf` 長文的停頓。圖片存在 `target/feel`
 - `feel/home.cjs` `feel/paper.cjs` 是假的桌面；`feel/real.cjs` 接真的檔案邏輯（`crates/core/examples/bridge.rs`）
 - `film/` 逐格拍打包後的 App：`film.swift` 只拍指定程式自己的視窗，`jump.py` 找出跳動的格，`sheet.py` 排成一張
+- `move.sh` 把整個專案抄到別的磁碟並在那裡檢查：`pnpm move <資料夾>`，見 `HANDOFF.md`「換位置」
 
 ## 常見的改動
 
