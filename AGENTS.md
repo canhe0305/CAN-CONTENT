@@ -38,7 +38,7 @@ shared  ←  home
 - `session.ts` 一份檔案的保存、重試與衝突
 - `weave.ts` 三方合併，兩邊的字都留；`edits.ts` 只找出真正不同的地方
 - `ink.ts` 顏色與字號；`today.ts` 日期小標題；`arrange.ts` 兩份文字的比對與標色
-- `drag.ts` 拖放；`glide.ts` 滑動；`grow.ts` 清單分批畫；`dock.ts` 圓靠在哪裡
+- `ask.ts` 系統的選檔視窗，知道它是不是開著；`drag.ts` 拖放；`glide.ts` 滑動；`grow.ts` 清單分批畫；`dock.ts` 圓靠在哪裡
 - `Popup.tsx` 選單與字號顏色；`Pair.tsx` 兩段並排挑一段
 - `base.css` 色調變數、按鈕；`menus.css` 選單
 

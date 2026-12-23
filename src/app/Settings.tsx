@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { EditorView } from "@codemirror/view";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { api, type AssetInfo } from "../shared/api";
 import { choose, language, NAMES, say, useLanguage, type Language } from "../shared/language";
 
@@ -17,6 +18,24 @@ export function applyDiffer(value = localStorage.getItem(DIFFER)) {
   for (const k of ["--differ", "--differ-mine"]) value ? style.setProperty(k, value) : style.removeProperty(k);
 }
 
+/** 記住現在寫到哪裡；叫一次就回去 */
+function caret() {
+  const was = document.activeElement as HTMLElement | null;
+  const field = was instanceof HTMLTextAreaElement || (was instanceof HTMLInputElement && was.type === "text") ? was : null;
+  const at = field && ([field.selectionStart, field.selectionEnd] as const);
+  const range = !field && was?.closest(".cm-table") && getSelection()?.rangeCount ? getSelection()!.getRangeAt(0).cloneRange() : null;
+  const view = (el: Element | null | undefined) => (el ? EditorView.findFromDOM(el as HTMLElement) : null);
+  return () => {
+    if (!was || was === document.body) return;
+    // 原來的格子不在了，就回正文
+    if (!was.isConnected) return view(document.querySelector(".editor .cm-editor"))?.focus();
+    if (was.matches(".cm-content")) return view(was)?.focus();
+    was.focus({ preventScroll: true });
+    if (at) field.setSelectionRange(...at);
+    if (range && was.contains(range.startContainer)) getSelection()!.setBaseAndExtent(range.startContainer, range.startOffset, range.endContainer, range.endOffset);
+  };
+}
+
 type Tools = {
   revision: number;
   asset: (href: string) => string | null;
@@ -29,10 +48,46 @@ type Tools = {
 };
 
 /** 從選單列打開，在哪裡叫出來都一樣：整個軟件的偏好；開著文件時，下面多出這份文件的整理 */
-export function Settings({ tools, close, fail }: { tools: Tools | null; close: () => void; fail: (e: unknown) => void }) {
+export function Settings({ tools, close, fail, notices }: { tools: Tools | null; close: () => void; fail: (e: unknown) => void; notices?: ReactNode }) {
   useLanguage();
   const box = useRef<HTMLDialogElement>(null);
-  useEffect(() => box.current!.showModal(), []);
+  /** 關掉，游標馬上回到原來的地方；之後要去別處的自己再移 */
+  const shut = useRef(() => {});
+  useLayoutEffect(() => {
+    const el = box.current!;
+    const back = caret();
+    shut.current = () => {
+      if (!el.open) return;
+      el.close();
+      back();
+    };
+    el.showModal();
+    // 不圈任何一個，按 Tab 才開始
+    el.focus();
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" && e.key !== "Tab") return;
+      // 下面的東西聽不到
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.key === "Escape") return shut.current();
+      // 系統可能設成 Tab 只走輸入格，所以自己走；到底就繞回來
+      const all = [...el.querySelectorAll<HTMLElement>("button:enabled, input:enabled")].filter((x) => x.tabIndex >= 0);
+      const at = all.indexOf(document.activeElement as HTMLElement);
+      all.at(e.shiftKey ? (at < 0 ? -1 : at - 1) : (at + 1) % all.length)?.focus();
+    };
+    addEventListener("keydown", key, true);
+    return () => {
+      removeEventListener("keydown", key, true);
+      shut.current();
+    };
+  }, []);
+  /** 按下與放開都在外面才算；捲軸和提示也在這個框裡，所以看位置 */
+  const outside = (e: { target: EventTarget; clientX: number; clientY: number }) => {
+    const r = box.current!.getBoundingClientRect();
+    return e.target === box.current && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom);
+  };
+  const pressed = useRef(false);
+  const speakIn = (l: Language) => (choose(l), void api.language(l).catch(fail));
   const [differ, setDiffer] = useState(localStorage.getItem(DIFFER));
   const paintDiffer = (value: string | null) => {
     if (value) localStorage.setItem(DIFFER, value);
@@ -41,11 +96,24 @@ export function Settings({ tools, close, fail }: { tools: Tools | null; close: (
     applyDiffer(value);
   };
   return (
-    <dialog ref={box} className="settings" aria-label={say.settings} onClose={close} onPointerDown={(e) => e.target === box.current && box.current.close()}>
+    <dialog ref={box} className="settings" aria-label={say.settings} tabIndex={-1} onClose={(e) => e.target === box.current && close()} onPointerDown={(e) => (pressed.current = outside(e))} onClick={(e) => pressed.current && outside(e) && shut.current()}>
       <section>
-        <div className="languages" role="radiogroup" aria-label={say.language}>
+        <div
+          className="languages"
+          role="radiogroup"
+          aria-label={say.language}
+          onKeyDown={(e) => {
+            const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+            if (!step) return;
+            e.preventDefault();
+            const all = Object.keys(NAMES) as Language[];
+            const to = (all.indexOf(language()) + step + all.length) % all.length;
+            speakIn(all[to]);
+            (e.currentTarget.children[to] as HTMLElement).focus();
+          }}
+        >
           {(Object.keys(NAMES) as Language[]).map((l) => (
-            <button key={l} role="radio" aria-checked={language() === l} lang={l === "zh" ? "zh-Hant" : "en"} onClick={() => (choose(l), void api.language(l).catch(fail))}>
+            <button key={l} role="radio" aria-checked={language() === l} tabIndex={language() === l ? 0 : -1} lang={l === "zh" ? "zh-Hant" : "en"} onClick={() => speakIn(l)}>
               {NAMES[l]}
             </button>
           ))}
@@ -57,8 +125,9 @@ export function Settings({ tools, close, fail }: { tools: Tools | null; close: (
           </label>
           {differ && <button onClick={() => paintDiffer(null)}>{say.originalColor}</button>}
         </div>
-        {tools && <Upkeep {...tools} close={() => box.current!.close()} fail={fail} />}
+        {tools && <Upkeep {...tools} close={() => shut.current()} fail={fail} />}
       </section>
+      {notices}
     </dialog>
   );
 }
@@ -129,7 +198,7 @@ function Upkeep({ revision, asset, settle, startImport, draft, changed, notify, 
                   list.map((a) => (
                     <label key={a.path} title={a.path}>
                       <input type="checkbox" checked={picked.has(a.path)} onChange={() => toggle(a.path)} />
-                      <img src={asset(encodeURI(a.path)) ?? undefined} alt="" />
+                      <img loading="lazy" src={asset(encodeURI(a.path)) ?? undefined} alt="" />
                       <span>{a.path.replace("_assets/", "")}</span>
                     </label>
                   ))}
@@ -144,7 +213,7 @@ function Upkeep({ revision, asset, settle, startImport, draft, changed, notify, 
         {confirming ? (
           <>
             <button className="outlined" onClick={() => void compact()}>{say.compactNow(old)}</button>{" "}
-            <button onClick={() => setConfirming(false)}>{say.cancel}</button>
+            <button autoFocus onClick={() => setConfirming(false)}>{say.cancel}</button>
           </>
         ) : (
           <button className="outlined" disabled={old <= 0} onClick={() => setConfirming(true)}>{say.compact}</button>

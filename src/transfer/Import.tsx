@@ -1,4 +1,4 @@
-import { open as pickFiles } from "@tauri-apps/plugin-dialog";
+import { pick as pickFiles } from "../shared/ask";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, DOCUMENTS, type Comparison, type Noise, type ImportPlan, type Incoming, type Parsed, type Snapshot, type Target } from "../shared/api";
 import { append, telling } from "../shared/arrange";

@@ -1,10 +1,11 @@
-.settings { width: 320px; max-height: calc(100vh - 120px); padding: 0; border: 0; border-radius: 14px; background: var(--bg); color: var(--text); box-shadow: 0 18px 60px rgb(0 0 0 / 0.28); overflow-y: auto; }
-.settings::backdrop { background: rgb(0 0 0 / 0.12); }
-.settings > section { padding: 16px; }
+/* 深色時紙是暗的，浮在上面的要更亮，影子也更重 */
+.settings { width: 320px; padding: 0; border: 0; border-radius: 14px; outline: none; background: light-dark(var(--bg), #353631); color: var(--text); box-shadow: 0 18px 60px light-dark(rgb(0 0 0 / 0.28), rgb(0 0 0 / 0.6)); overflow: visible; }
+.settings::backdrop { background: light-dark(rgb(0 0 0 / 0.12), rgb(0 0 0 / 0.3)); }
+.settings > section { max-height: calc(100vh - 120px); padding: 16px; border-radius: inherit; overflow-y: auto; overscroll-behavior: contain; }
 .upkeep { margin-top: 22px; }
 .upkeep > button:last-child { margin-bottom: 0; }
 .upkeep > button { display: block; width: 100%; margin: 0 0 8px; text-align: left; }
-.settings :is(h3, h4), .import h3 { font-size: 14px; margin: 12px 0 2px; }
+.settings h4, .import h3 { font-size: 14px; margin: 12px 0 2px; }
 .settings p { margin: 0 0 8px; color: var(--muted); }
 .assets label { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
 .assets img { width: 44px; height: 30px; flex: none; object-fit: contain; background: #fff; border-radius: 4px; }

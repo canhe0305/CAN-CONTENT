@@ -1,6 +1,5 @@
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { open as pickFolder } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { api, assetUrl, DOCUMENTS, isDocument, type Analysis, type Block, type External, type HistoryItem, type Library, type Noise, type Snapshot, type Wrote } from "../shared/api";
 import { telling } from "../shared/arrange";
@@ -31,6 +30,7 @@ import { today } from "../shared/today";
 import { Present } from "../slides/Present";
 import { langOf, titleOf } from "../shared/render";
 import { Session } from "../shared/session";
+import { asking, pick as pickFolder } from "../shared/ask";
 import { Settings } from "./Settings";
 import { Slides } from "../slides/Slides";
 import { say, useLanguage } from "../shared/language";
@@ -418,12 +418,14 @@ export function App() {
         // 關掉視窗不是結束：收成 Daily，留在螢幕邊上
         e.preventDefault();
         if (project.current?.root === made.current && !editor.current!.text().trim() && !store.current!.slides.length) await goHome();
+        // 收起來就不留著設置
+        setSetting(false);
         await roundRef.current();
       }),
       // 圓裡的紙點了 Daily
       listen("open-daily", () => void api.whole().then(openDaily)),
       // 選單列的「設置」
-      listen("settings", () => setSetting(true)),
+      listen("settings", () => asking() || setSetting(true)),
       listen("quit", async () => {
         // 存不進去就打開視窗說明，不會丟掉
         if (!(await settle()) || !(await everyoneSaved())) return void (await api.whole());
@@ -633,7 +635,7 @@ export function App() {
 
   // ⌘Enter：從這一頁開始放映
   useEffect(() => {
-    if (side !== "slides" || presenting || small || importing) return;
+    if (side !== "slides" || presenting || small || importing || setting) return;
     const show = (e: KeyboardEvent) => {
       if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey) || e.isComposing || !store.current!.slides.length) return;
       e.preventDefault();
@@ -642,11 +644,13 @@ export function App() {
     };
     addEventListener("keydown", show, true);
     return () => removeEventListener("keydown", show, true);
-  }, [side, presenting, small, importing]);
+  }, [side, presenting, small, importing, setting]);
 
   /** 正在匯入、放映或選檔案時不打斷，也不留到之後才跳出來 */
-  const occupied = !!importing || presenting || !!browsing;
+  const occupied = busy || !!browsing;
   useEffect(() => { if (occupied) setSetting(false); }, [occupied, setting]);
+  useEffect(() => { if (small) setSetting(false); }, [small]);
+  const showing = setting && ready && !small && !occupied;
   const item = beside?.items[beside.at];
   const labels = useMemo(
     () => beside?.items.map((x, i) => (beside.version ? x.name : telling([...beside.items.map((y) => y.text), editor.current!.text()], i) || x.name)),
@@ -702,7 +706,7 @@ export function App() {
   /** ⌘D：到 Daily，再按一次回來 */
   const pad = useRef<PadHandle>(null);
   const hop = () => {
-    if (small) return;
+    if (small || setting) return;
     if (!p) return void openDaily();
     if (onDaily) return void goHome();
     if (side !== "daily") return toggle("daily");
@@ -716,6 +720,19 @@ export function App() {
     const off = listen("daily-key", () => hopRef.current());
     return () => void off.then((f) => f());
   }, []);
+  /** 設置開著時放進它裡面，才看得清楚也按得到 */
+  const notices = (
+    <Notices
+      sessions={sessions}
+      slidesError={slidesError}
+      notice={notice}
+      undo={undo}
+      dismiss={() => setNotice("")}
+      exported={exported}
+      shut={() => setExported(null)}
+      fail={fail}
+    />
+  );
   return (
     <Marks value={marks}>
     <div className="app" data-daily={onDaily || undefined} data-dropping={dropping || undefined} inert={small} style={small ? size.current : undefined}>
@@ -747,16 +764,7 @@ export function App() {
           },
         }}
       />
-      <Notices
-        sessions={sessions}
-        slidesError={slidesError}
-        notice={notice}
-        undo={undo}
-        dismiss={() => setNotice("")}
-        exported={exported}
-        shut={() => setExported(null)}
-        fail={fail}
-      />
+      {!showing && notices}
       <main lang={lang}>
         <div className="editor" ref={host} hidden={!p} />
         {p && side === "slides" && (
@@ -807,9 +815,10 @@ export function App() {
         <Import key={p.root} {...importing} main={editor.current!.text()} close={() => void cancelImport()} done={(...a) => void imported(...a).catch(fail)} />
       )}
       {p && menu && <TextMenu at={menu} editor={editor.current!} picture={insertPicture} close={closeMenu} fail={fail} />}
-      {setting && ready && !small && !occupied && (
+      {showing && (
         <Settings
           close={() => setSetting(false)}
+          notices={notices}
           fail={fail}
           tools={p && {
             revision, asset, settle,
