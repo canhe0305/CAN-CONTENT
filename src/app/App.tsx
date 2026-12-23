@@ -13,6 +13,7 @@ import { Devour, together } from "../transfer/Devour";
 import { cardsOf, DeckStore, draftOf, pageFor, slugOf, type Slide } from "../slides/deck";
 import { Editor, type Place } from "../editor/editor";
 import { Header, type Side } from "./Header";
+import { enter, leave } from "./passage";
 import { Notices, FILE } from "./Notices";
 import { Peek } from "./Peek";
 import { useFileDrop } from "./fileDrop";
@@ -184,6 +185,7 @@ export function App() {
   const openPath = useCallback(
     async (path: string) => {
       if (!(await settle())) return false;
+      const trip = project.current ? null : enter(path);
       try {
         const snap = await api.open(path);
         forget();
@@ -211,6 +213,7 @@ export function App() {
         bumpAssets();
         changed();
         arriving();
+        trip?.ready();
         setImporting(null);
         // 只有還沒整理過的資料夾才主動詢問，而且只問一次
         if (snap.main.text === null && snap.slides.sha === null && !localStorage.getItem(ASKED + snap.root)) {
@@ -222,6 +225,7 @@ export function App() {
         }
         return true;
       } catch (e) {
+        trip?.cancel();
         fail(e);
         return false;
       }
@@ -250,6 +254,7 @@ export function App() {
     if (!(await settle())) return;
     const p = project.current;
     if (p && p.root === made.current) await api.dropEmpty(p.root).catch(fail);
+    const trip = p && leave();
     forget();
     leavePlace();
     project.current?.main.dispose();
@@ -264,6 +269,7 @@ export function App() {
     setNotice("");
     await loadFolders();
     redraw();
+    trip?.ready(p!.root);
   }, [fail, forget, loadFolders, settle, setNotice]);
 
   const { small, size, round, grow } = useSmall({ settle, fail, open: () => !!project.current, back: loadFolders });
@@ -782,7 +788,7 @@ export function App() {
           />
         )}
         {!p && ready && (
-          <Home key={folders.find((f) => f.current)?.path} open={openPath} notify={setNotice} dropping={dropping} />
+          <Home key={folders.find((f) => f.current)?.path} folder={folders.find((f) => f.current)?.path ?? ""} open={openPath} notify={setNotice} dropping={dropping} />
         )}
         {p && side === "daily" && !small && (
           <Days key={`daily:${p.root}`} editor={editor.current!} pad={pad} open={() => void openDaily()} round={() => void round()} fail={fail} />
