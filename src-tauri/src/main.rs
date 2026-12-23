@@ -215,8 +215,16 @@ fn daily_dir(app: &AppHandle) -> Result<PathBuf> {
             l.hidden.retain(|p| !old.contains(p));
         })?;
     }
+    *DAILY_AT.lock().unwrap_or_else(|e| e.into_inner()) = Some(dir.clone());
     Ok(dir)
 }
+
+/// Daily 有好幾個視窗在寫，比對與寫入要一次一個
+static WRITING: Mutex<()> = Mutex::new(());
+fn writing() -> std::sync::MutexGuard<'static, ()> {
+    WRITING.lock().unwrap_or_else(|e| e.into_inner())
+}
+static DAILY_AT: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 /// 正好開著時用同一個，自己寫的才不會被當成外部修改
 fn the_daily(app: &AppHandle) -> Result<Arc<Project>> {
@@ -228,12 +236,18 @@ fn the_daily(app: &AppHandle) -> Result<Arc<Project>> {
 struct Daily {
     root: PathBuf,
     text: String,
+    sha: Option<String>,
 }
 
 #[tauri::command(async)]
 fn daily(app: AppHandle) -> Result<Daily> {
     let root = daily_dir(&app)?;
-    Ok(Daily { text: daily::read(&root)?, root })
+    // 還沒開始的時候只是看看，不建立任何東西
+    if !root.is_dir() {
+        return Ok(Daily { root, text: String::new(), sha: None });
+    }
+    let now = the_daily(&app)?.load()?.main;
+    Ok(Daily { root, text: now.text.unwrap_or_default(), sha: now.sha })
 }
 
 /// 把 Daily 裡的一張圖片抄進開著的文件
@@ -250,35 +264,48 @@ fn daily_open(app: AppHandle, day: String) -> Result<String> {
     Ok(p.root().to_string_lossy().into())
 }
 
-#[derive(Serialize)]
-struct Added {
+/// 寫好的內容，其他視窗也要跟上；from 是哪個視窗寫的
+#[derive(Clone, Serialize)]
+struct Wrote {
     root: PathBuf,
     text: Option<String>,
     sha: Option<String>,
-    before: String,
+    from: String,
+    /// 剛清掉的內容
+    was: Option<String>,
+}
+
+fn wrote(window: &WebviewWindow, p: &Project, now: Content) -> Wrote {
+    let w = Wrote { root: p.root().into(), text: now.text, sha: now.sha, from: window.label().into(), was: None };
+    let _ = window.emit("daily", w.clone());
+    w
 }
 
 #[tauri::command(async)]
-fn daily_add(app: AppHandle, day: String, text: String) -> Result<Added> {
+fn daily_add(app: AppHandle, window: WebviewWindow, day: String, text: String) -> Result<Wrote> {
     let p = the_daily(&app)?;
-    let (before, now) = daily::append(&p, &day, &text)?;
-    Ok(Added { root: p.root().into(), text: now.text, sha: now.sha, before })
+    let _one = writing();
+    let (_, now) = daily::append(&p, &day, &text)?;
+    Ok(wrote(&window, &p, now))
 }
 
 #[tauri::command(async)]
-fn daily_clear(app: AppHandle) -> Result<Added> {
+fn daily_clear(app: AppHandle, window: WebviewWindow) -> Result<Wrote> {
     let p = the_daily(&app)?;
-    let (before, now) = daily::clear(&p)?;
-    Ok(Added { root: p.root().into(), text: now.text, sha: now.sha, before })
+    let _one = writing();
+    let (was, now) = daily::clear(&p)?;
+    Ok(Wrote { was: Some(was), ..wrote(&window, &p, now) })
 }
 
-/// 收回剛才那一筆；之後又有別的改動就不收，免得蓋掉
 #[tauri::command(async)]
-fn daily_back(app: AppHandle, before: String, sha: String) -> Result<Content> {
-    match the_daily(&app)?.save(Doc::Main, &before, Some(&sha))? {
-        SaveResult::Saved { sha } => Ok(Content { text: Some(before), sha: Some(sha) }),
-        SaveResult::Conflict { .. } => Err("後來又有別的改動，請打開 Daily 自己改".into()),
+fn daily_save(app: AppHandle, window: WebviewWindow, text: String, base: Option<String>) -> Result<SaveResult> {
+    let p = the_daily(&app)?;
+    let _one = writing();
+    let done = p.save(Doc::Main, &text, base.as_deref())?;
+    if let SaveResult::Saved { sha } = &done {
+        wrote(&window, &p, Content { text: Some(text), sha: Some(sha.clone()) });
     }
+    Ok(done)
 }
 
 #[tauri::command(async)]
@@ -443,6 +470,70 @@ fn ball_drag(window: WebviewWindow) -> tauri::Result<Dock> {
     Ok(Dock { right, y: ((to.y + to.h / 2.0 - area.y) / area.h).clamp(0.0, 1.0) })
 }
 
+/// 在任何地方按 ⌥D 打開的那張紙。先備好藏著，按下去才不用等
+const NOTE: (f64, f64) = (420.0, 380.0);
+/// 打開之前在用的程式，收起來時還給它
+static BEFORE: Mutex<Option<i32>> = Mutex::new(None);
+
+fn note(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+    if let Some(w) = app.get_webview_window("note") {
+        return Ok(w);
+    }
+    WebviewWindowBuilder::new(app, "note", WebviewUrl::App("index.html".into()))
+        .title("Daily")
+        .inner_size(NOTE.0, NOTE.1)
+        .visible(false)
+        .focused(false)
+        .decorations(false)
+        .transparent(true)
+        .resizable(false)
+        .skip_taskbar(true)
+        .always_on_top(true)
+        .visible_on_all_workspaces(true)
+        .disable_drag_drop_handler()
+        .build()
+}
+
+/// 正在 CAN-INPUT 裡就打開旁邊那一欄；縮成圓時打開圓旁的小紙；其他時候打開這張紙
+fn summon(app: &AppHandle) -> tauri::Result<()> {
+    if app.get_webview_window("ball").is_some() {
+        return unball(app);
+    }
+    if let Some(w) = app.get_webview_window("note").filter(|w| w.is_visible().unwrap_or(false)) {
+        return put_away(&w, true);
+    }
+    if app.get_webview_window("main").is_some_and(|w| w.is_focused().unwrap_or(false)) {
+        return app.emit_to("main", "daily-key", ());
+    }
+    let w = note(app)?;
+    *BEFORE.lock().unwrap_or_else(|e| e.into_inner()) = place::front(&w)?;
+    let area = place::here(&w)?;
+    place::put(&w, Rect { x: area.x + (area.w - NOTE.0) / 2.0, y: area.y + (area.h - NOTE.1) * 0.3, w: NOTE.0, h: NOTE.1 })?;
+    w.show()?;
+    w.set_focus()
+}
+
+fn put_away(w: &WebviewWindow, back: bool) -> tauri::Result<()> {
+    w.hide()?;
+    match BEFORE.lock().unwrap_or_else(|e| e.into_inner()).take().filter(|_| back) {
+        Some(pid) => place::give_back(w, pid),
+        None => Ok(()),
+    }
+}
+
+#[tauri::command(async)]
+fn note_hide(window: WebviewWindow) -> tauri::Result<()> {
+    put_away(&window, true)
+}
+
+/// 快捷鍵有沒有拿到；被別的程式先用掉時要說
+#[tauri::command]
+fn hotkey(app: AppHandle) -> bool {
+    use tauri_plugin_global_shortcut::GlobalShortcutExt;
+    app.global_shortcut().is_registered(KEY)
+}
+const KEY: &str = "Alt+KeyD";
+
 /// 浮在別的程式上面，換桌面也跟著
 #[tauri::command(async)]
 fn float(window: WebviewWindow, on: bool) -> tauri::Result<()> {
@@ -492,12 +583,18 @@ fn after_open(app: &AppHandle, project: Arc<Project>) {
 }
 
 #[tauri::command(async)]
-fn save(current: State<Current>, root: String, doc: Doc, text: String, base: Option<String>) -> Result<SaveResult> {
+fn save(window: WebviewWindow, current: State<Current>, root: String, doc: Doc, text: String, base: Option<String>) -> Result<SaveResult> {
     let project = current.get()?;
     if project.root() != Path::new(&root) {
         return Err("專案已切換，未寫入".into());
     }
-    project.save(doc, &text, base.as_deref())
+    let _one = writing();
+    let done = project.save(doc, &text, base.as_deref())?;
+    let daily = DAILY_AT.lock().unwrap_or_else(|e| e.into_inner()).as_deref() == Some(project.root());
+    if let (true, Doc::Main, SaveResult::Saved { sha }) = (daily, doc, &done) {
+        wrote(&window, &project, Content { text: Some(text), sha: Some(sha.clone()) });
+    }
+    Ok(done)
 }
 
 #[derive(Serialize)]
@@ -870,6 +967,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(Current::default())
         .manage(Importing::default())
         .register_asynchronous_uri_scheme_protocol("canasset", |ctx, request, responder| {
@@ -886,10 +984,26 @@ fn main() {
             install_menu(_app)?;
             // 併不了就先照舊，用到 Daily 時會說明原因
             let _ = daily_dir(_app.handle());
+            {
+                use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+                // 拿不到時由介面說明
+                let _ = _app.global_shortcut().on_shortcut(KEY, |app, _, e| {
+                    if e.state == ShortcutState::Pressed {
+                        let app = app.clone();
+                        std::thread::spawn(move || summon(&app));
+                    }
+                });
+                let app = _app.handle().clone();
+                std::thread::spawn(move || {
+                    // 等主視窗先畫好
+                    std::thread::sleep(std::time::Duration::from_millis(1500));
+                    let _ = note(&app);
+                });
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            initial_path, libraries, daily, daily_clear, daily_use, daily_open, daily_add, daily_back, daily_image, daily_fetch, daily_board, daily_source, daily_file, grow, ball, ball_size, ball_drag, float,
+            initial_path, libraries, daily, daily_clear, daily_save, daily_use, daily_open, daily_add, note_hide, hotkey, daily_image, daily_fetch, daily_board, daily_source, daily_file, grow, ball, ball_size, ball_drag, float,
             is_library, browse, places, new_library, enter_library, leave_library, papers, remember, forget, create_project, drop_empty, open_project, save, analyze, compare, import_file, import_bytes, stash, open_link, snapshot, rename_version, keep,
             history, history_compare, rollback, import_scan, read_pdf, import_parse, import_image, import_plan, import_apply,
             import_cancel, audit_assets, discard_assets, compact_history, export_text, export_bytes, export_pdf, export_docx, reveal
@@ -899,6 +1013,14 @@ fn main() {
             ("ball", WindowEvent::CloseRequested { api, .. }) => {
                 api.prevent_close();
                 let _ = unball(w.app_handle());
+            }
+            // 點到別處就收起來
+            ("note", WindowEvent::Focused(false)) => {
+                let _ = w.hide();
+            }
+            ("note", WindowEvent::CloseRequested { api, .. }) => {
+                api.prevent_close();
+                let _ = w.hide();
             }
             ("main", WindowEvent::Destroyed) => w.app_handle().exit(0),
             _ => {}

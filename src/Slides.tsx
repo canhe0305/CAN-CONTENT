@@ -257,7 +257,24 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
     if (from?.id !== slide.id || from.go) center(slide.id);
     if (from?.go) seek(index);
   }, [slide?.id, slides.length]);
+  // 刪掉一頁後，鍵盤接著在下一頁上
+  const handing = useRef(false);
+  useLayoutEffect(() => {
+    // 撤銷、放映回來時換了頁：鍵盤要跟著到那一頁，下一個鍵才不會動到別頁
+    const at = document.activeElement;
+    const astray = at?.matches(".thumb") ? at.getAttribute("aria-current") !== "true" : at === document.body && inside.current;
+    if (!handing.current && !astray) return;
+    handing.current = false;
+    (card(index)?.querySelector<HTMLElement>(".thumb") ?? deckRef.current)?.focus({ preventScroll: true });
+  }, [slide?.id, slides.length]);
+  const inside = useRef(false);
+  useEffect(() => {
+    const track = (e: FocusEvent) => void (inside.current = !!deckRef.current?.contains(e.target as Node));
+    addEventListener("focusin", track);
+    return () => removeEventListener("focusin", track);
+  }, []);
   const remove = (n: number) => {
+    handing.current = true;
     select((slides[n + 1] ?? slides[n - 1])?.id ?? null);
     store.remove(slides[n].id);
   };
@@ -351,7 +368,7 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
   const grab = useDrag<Held>({
     pane: () => pane.current!,
     spot: (e) => {
-      const page = e?.closest<HTMLElement>(".deck li");
+      const page = e?.closest<HTMLElement>(".deck li[data-page]");
       return page ? Number(page.dataset.page) : e && !deckRef.current!.contains(e) ? "out" : null;
     },
     over: (_, at) => setTarget(typeof at === "number" ? at : null),
@@ -381,6 +398,11 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
       onPaste={(e) => {
         if ((e.target as Element).closest("input, textarea") && e.clipboardData.types.includes("text/plain")) return;
         if (e.clipboardData.files.length) (e.preventDefault(), void takeImages(e.clipboardData.files, slide ? index : -1));
+      }}
+      onKeyDown={(e) => {
+        if (e.key !== "Escape" || !(e.target as Element).matches("input, textarea")) return;
+        e.preventDefault();
+        card(index)?.querySelector<HTMLElement>(".thumb")?.focus({ preventScroll: true });
       }}
       onPointerDown={(e) => !(e.target as Element).closest("input, textarea, button") && e.currentTarget.focus({ preventScroll: true })}
     >

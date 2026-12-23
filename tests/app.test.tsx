@@ -32,7 +32,8 @@ vi.mock("../src/api", async (original) => ({
     open: async () => ({ root: "/p", name: "p", main: { text: "# 甲\n", sha: "a" }, slides: { text: slides, sha: "b" }, slides_error: null }),
     analyze: async () => ({ blocks: [], stats: { words: 0, minutes: 0 }, links: [] }),
     history: async () => [],
-    daily: async () => ({ root: "/docs/CAN-INPUT/Daily", text: "" }),
+    daily: async () => ({ root: "/docs/CAN-INPUT/Daily", text: "", sha: null }),
+    hotkey: async () => true,
   },
 }));
 const { App } = await import("../src/App");

@@ -1,6 +1,6 @@
-import { emitTo } from "@tauri-apps/api/event";
+import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef } from "react";
-import { api, assetUrl } from "./api";
+import { api, assetUrl, type Wrote } from "./api";
 import { docked, keepDock, keepProblem } from "./dock";
 import { read, take, type Grabbed } from "./grab";
 import { Orb, ringsOf, SIZE, toneOf, type Meal } from "./orb";
@@ -91,6 +91,8 @@ export function Ball() {
       void api.daily().then((d) => day === now && show(d.text, true), () => {});
     };
     load();
+    // 別的視窗寫了，也多一圈
+    const off = listen<Wrote>("daily", ({ payload: d }) => d.from !== "ball" && show(d.text, true));
     const midnight = setInterval(load, 30_000);
     // 先整顆出現，讓人看見它去了哪裡
     come();
@@ -115,7 +117,6 @@ export function Ball() {
           if (src) await picture(src).then((p) => bite.shape({ kind: "image", picture: p }), () => {});
           bite.shape(pageOf(tokenize(got.text).map((t) => plainText(t.raw))));
           const done = await api.dailyAdd(day, got.text);
-          void emitTo("main", "daily", done);
           await bite.end(true);
           show(done.text, true);
         })
@@ -150,7 +151,7 @@ export function Ball() {
         });
       },
     };
-    return () => (clearInterval(midnight), clearTimeout(away), clearTimeout(hovering), orb.stop());
+    return () => (void off.then((f) => f()), clearInterval(midnight), clearTimeout(away), clearTimeout(hovering), orb.stop());
   }, []);
 
   const from = useRef<{ x: number; y: number } | null>(null);

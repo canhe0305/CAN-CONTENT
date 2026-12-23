@@ -1,7 +1,11 @@
+import { weave } from "./weave";
 import { api, type Content, type DocKind } from "./api";
 
 export type SaveState = "saved" | "dirty" | "conflict" | "error";
 const AUTOSAVE_MS = 300;
+/** 一直寫不停手時，最多隔這麼久也存一次 */
+const AT_MOST_MS = 2000;
+const RETRY_MS = 3000;
 
 /** 可被保存的內容：正文編輯器或投影清單 */
 export interface Buffer {
@@ -14,8 +18,11 @@ export class Session {
   state: SaveState = "saved";
   error = "";
   private base: string | null;
+  /** base 那時的內容 */
+  private baseText: string;
   private theirs: { text: string; sha: string | null } | null = null;
   private timer = 0;
+  private since = 0;
   private running: Promise<void> | null = null;
 
   constructor(
@@ -26,8 +33,50 @@ export class Session {
     private changed: () => void,
     /** 畫面上的內容即將被別處寫的版本取代 */
     private outside: () => void = () => {},
+    /** Daily 有好幾個地方在寫：有 merge 就不問，把別處的改動併進來，兩邊都留下 */
+    private how: { write?: (text: string, base: string | null) => ReturnType<typeof api.save>; merge?: (base: string, theirs: string) => void } = {},
   ) {
     this.base = disk.sha;
+    this.baseText = disk.text ?? "";
+  }
+
+  /** 和存檔排在同一列裡讀磁碟，讀到的一定不比手上的舊。已經有 sha 那一版就不必讀 */
+  async sync(read: () => Promise<{ text: string; sha: string | null }>, sha?: string) {
+    while (this.running) await this.running;
+    if (sha !== undefined && sha === this.base) return;
+    let failed: unknown;
+    this.running = read()
+      .then((d) => this.external(d.text, d.sha), (e) => (failed = e))
+      .then(() => void (this.running = null));
+    await this.running;
+    if (failed) throw failed;
+  }
+
+  /** 把 was 收好再清掉。畫面已經換成空的，這段時間寫的都留在新的那一份 */
+  async clear(was: string, wipe: () => Promise<{ text: string; sha: string | null; was?: string | null }>) {
+    clearTimeout(this.timer);
+    while (this.running) await this.running;
+    let old = was;
+    let failed: unknown;
+    this.running = (async () => {
+      while (old !== this.baseText) {
+        const r = await this.how.write!(old, this.base);
+        if (r.status !== "conflict") [this.base, this.baseText] = [r.sha, old];
+        else {
+          old = weave(this.baseText, old, r.text ?? "");
+          [this.base, this.baseText] = [r.sha, r.text ?? ""];
+        }
+      }
+      const d = await wipe();
+      old = d.was ?? old;
+      [this.base, this.baseText] = [d.sha, d.text];
+      this.set("saved");
+    })()
+      .catch((e) => (failed = e))
+      .then(() => void (this.running = null));
+    await this.running;
+    // 沒清成時，old 可能已經併進別處寫的，要拿這一份放回去
+    return { was: old, failed };
   }
 
   private set(state: SaveState, error = "") {
@@ -38,32 +87,40 @@ export class Session {
 
   edited() {
     if (this.state === "conflict") return this.changed(); // 不自動保存，但畫面要跟上輸入
+    this.since ||= Date.now();
     this.set("dirty");
     clearTimeout(this.timer);
-    this.timer = window.setTimeout(() => void this.flush(), AUTOSAVE_MS);
+    this.timer = window.setTimeout(() => void this.flush(), Math.max(0, Math.min(AUTOSAVE_MS, this.since + AT_MOST_MS - Date.now())));
   }
 
   /** 把未落盤的內容寫入；回傳 true 代表磁碟已與編輯器一致。 */
   async flush(): Promise<boolean> {
     clearTimeout(this.timer);
     while (this.state === "dirty" || this.state === "error" || this.running) {
-      this.running ??= this.save().finally(() => (this.running = null));
+      if (this.running) {
+        await this.running;
+        continue;
+      }
+      this.running = this.save().finally(() => (this.running = null));
       await this.running;
-      if (this.state === "error") return false;
+      if ((this.state as SaveState) === "error") return false;
     }
     return this.state === "saved";
   }
 
   private async save() {
     const text = this.buffer.text();
+    this.since = 0;
     try {
-      const r = await api.save(this.root, this.doc, text, this.base);
+      const r = await (this.how.write?.(text, this.base) ?? api.save(this.root, this.doc, text, this.base));
       if (r.status === "conflict") return this.external(r.text, r.sha);
       this.base = r.sha;
+      this.baseText = text;
       this.theirs = null;
       this.set(this.buffer.text() === text ? "saved" : "dirty");
     } catch (e) {
       this.set("error", String(e));
+      if (this.how.merge) this.timer = window.setTimeout(() => void this.flush(), RETRY_MS);
     }
   }
 
@@ -77,6 +134,15 @@ export class Session {
         void this.flush();
       }
       return;
+    }
+    if (this.how.merge && text !== null) {
+      const was = this.baseText;
+      [this.base, this.baseText] = [sha, text];
+      const mine = this.state !== "saved";
+      this.how.merge(was, text);
+      // 併出來的和磁碟上不同，就要存回去，每個視窗才會一樣
+      if (mine || this.buffer.text().trimEnd() !== text.trimEnd()) this.edited();
+      return this.changed();
     }
     if (text === null) {
       // 檔案被刪：保留畫面內容，下次編輯時會重新建立
@@ -97,6 +163,7 @@ export class Session {
   adopt(text: string, sha: string | null) {
     clearTimeout(this.timer);
     this.base = sha;
+    this.baseText = text;
     this.theirs = null;
     this.buffer.replace(text);
     this.set("saved");

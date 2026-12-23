@@ -1,16 +1,21 @@
-import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { defaultKeymap, history, historyKeymap, indentWithTab, undo } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { search, searchKeymap } from "@codemirror/search";
 import { syntaxTree } from "@codemirror/language";
 import { EditorState, Prec, StateEffect, StateField, Transaction, type Range } from "@codemirror/state";
-import { Decoration, drawSelection, dropCursor, EditorView, keymap, placeholder, type DecorationSet } from "@codemirror/view";
+import { Decoration, drawSelection, dropCursor, EditorView, keymap, placeholder, ViewPlugin, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import { tags as t } from "@lezer/highlight";
 import { SIZE, type Kind, type Look, type Style } from "./ink";
 import { fromDisk, inks, setInks, spread, styleOf, textRanges, toSpans } from "./inks";
 import { assetsChanged, livePreview } from "./live";
 import type { Asset } from "./render";
+import { edits } from "./edits";
 import { bodyStart, rename, titled } from "./titled";
+import { MARK } from "./today";
+
+/** 離開時的游標與捲動位置 */
+export type Place = { text: string; selection: EditorState["selection"]; scroll: ReturnType<EditorView["scrollSnapshot"]> };
 
 export type EditorHooks = {
   edited: () => void;
@@ -87,6 +92,32 @@ export type Target = {
   own: boolean;
 };
 
+/** 一整段，和它在視窗裡的位置；日期代表的是那一天 */
+export type Piece = { text: string; left: number; top: number };
+
+/** Daily 內文裡的日期只是小字 */
+const dates = ViewPlugin.fromClass(
+  class {
+    decorations: DecorationSet;
+    constructor(view: EditorView) {
+      this.decorations = this.find(view);
+    }
+    update(u: ViewUpdate) {
+      if (u.docChanged || u.viewportChanged) this.decorations = this.find(u.view);
+    }
+    find({ state, visibleRanges }: EditorView) {
+      const out: Range<Decoration>[] = [];
+      for (const { from, to } of visibleRanges)
+        for (let n = state.doc.lineAt(from).number; n <= state.doc.lineAt(to).number; n++) {
+          const line = state.doc.line(n);
+          if (MARK.test(line.text)) out.push(Decoration.line({ class: "cm-date" }).range(line.from));
+        }
+      return Decoration.set(out, true);
+    }
+  },
+  { decorations: (v) => v.decorations },
+);
+
 const imagesIn = (data: DataTransfer | null) => [...(data?.files ?? [])].filter((f) => f.type.startsWith("image/"));
 
 /** 行首 # 之後，文字開始的位置；不是標題則為 null */
@@ -100,6 +131,10 @@ function headingStart(state: EditorState, pos: number): number | null {
 export class Editor {
   private view: EditorView;
   private layouts = new Set<() => void>();
+  private landing: Place | "top" | null = null;
+  /** 游標那一排離它那一段的上緣多遠 */
+  private row = 0;
+  private pins = new Set<{ at: number }>();
   private watchers = new Set<(edited: boolean) => void>();
 
   constructor(
@@ -116,13 +151,16 @@ export class Editor {
         history(),
         drawSelection(),
         search({ top: true }),
-        keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
+        EditorState.phrases.of({ Find: "尋找", Replace: "取代", next: "↓", previous: "↑", all: "全選", replace: "取代", "replace all": "全部取代", close: "關閉" }),
+        // ⌘D 是到 Daily
+        keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap.filter((k) => k.key !== "Mod-d"), indentWithTab]),
         markdown({ base: markdownLanguage }),
         syntaxHighlighting(highlight),
         EditorView.lineWrapping,
         inks,
         related,
         titled,
+        dates,
         // 游標不停在看不見的 # 前面
         EditorState.transactionFilter.of((tr) => {
           if (!tr.selection || tr.docChanged || !tr.newSelection.main.empty) return tr;
@@ -141,6 +179,18 @@ export class Editor {
         livePreview(() => this.hooks.asset, this.hooks.open),
         dropCursor(),
         EditorView.domEventHandlers({
+          // 最後一塊是表格時，後面沒有能放游標的地方：要打字才補一行，只看不會動到檔案
+          keydown: (e, view) => {
+            if (e.metaKey || e.ctrlKey || e.altKey || (e.key.length !== 1 && e.keyCode !== 229 && e.key !== "Enter") || (e.target as Element).closest?.(".cm-table")) return false;
+            const { doc, selection } = view.state;
+            const last = doc.line(doc.lines);
+            if (!last.text.trim() || !selection.main.empty || selection.main.head < last.from) return false;
+            let n = syntaxTree(view.state).resolveInner(last.to, -1);
+            while (n.parent && n.name !== "Table") n = n.parent;
+            if (n.name !== "Table") return false;
+            view.dispatch({ changes: { from: doc.length, insert: "\n\n" }, selection: { anchor: doc.length + 2 }, scrollIntoView: true, userEvent: "input" });
+            return e.key === "Enter";
+          },
           paste: (e, view) => this.paste(e, view),
           dragover: (e) => !!e.dataTransfer?.types.includes("Files") && (e.preventDefault(), true),
           drop: (e, view) => {
@@ -185,6 +235,16 @@ export class Editor {
             for (const [c, on] of [["related", !!p], ["hot", !!p && p.id === hot], ["first", !!p && p.from >= at], ["last", !!p && p.to <= end]] as const) el.classList.toggle(c, on);
           }
           if (u.geometryChanged) this.layouts.forEach((f) => f());
+          if (u.docChanged || u.selectionSet || u.geometryChanged)
+            u.view.requestMeasure({
+              key: this,
+              read: (v) => {
+                const { head } = v.state.selection.main;
+                const at = v.coordsAtPos(head);
+                if (at) this.row = at.top - v.documentTop - v.lineBlockAt(head).top;
+              },
+            });
+          if (u.docChanged) this.pins.forEach((p) => (p.at = u.changes.mapPos(p.at, 1)));
           if (u.docChanged || u.selectionSet) this.watchers.forEach((f) => f(u.docChanged));
         }),
       ],
@@ -330,16 +390,72 @@ export class Editor {
   }
 
   /** 接著寫的地方 */
-  toEnd() {
+  toEnd(y: "center" | "end" = "center", focus = true) {
+    this.landing = null;
     const end = this.view.state.doc.length;
-    this.view.dispatch({ selection: { anchor: end }, effects: EditorView.scrollIntoView(end, { y: "center" }) });
+    this.view.dispatch({ selection: { anchor: end }, effects: EditorView.scrollIntoView(end, { y, yMargin: 24 }) });
+    if (focus) this.focus();
+  }
+  /** 游標停在最後的空行，等著接著寫，而且看得到 */
+  resting() {
+    const { doc, selection } = this.view.state;
+    const { scrollTop, clientHeight } = this.scroller;
+    const end = this.view.lineBlockAt(doc.length);
+    return selection.main.empty && !doc.sliceString(selection.main.head).trim() && !doc.lineAt(selection.main.head).text.trim() && end.top < scrollTop + clientHeight && end.bottom > scrollTop;
+  }
+  /** 後面已經沒有字了 */
+  trailing() {
+    const { doc, selection } = this.view.state;
+    return selection.main.empty && !doc.sliceString(selection.main.head).trim();
+  }
+  /** 別處寫的併進來：不進撤銷，正等著接著寫的游標跟到最後 */
+  absorb(next: string) {
+    const resting = this.resting();
+    this.replace(resting ? `${next.trimEnd()}\n\n` : next, false, true);
+    if (resting) this.toEnd("end", false);
+  }
+  /** 記住一個地方，之後怎麼改都還是它；用完要放開 */
+  pin(line: number) {
+    const { doc } = this.view.state;
+    const p = { at: line < 1 ? 0 : doc.line(Math.min(line, doc.lines)).to };
+    this.pins.add(p);
+    return { line: () => (line < 1 && !p.at ? 0 : this.view.state.doc.lineAt(p.at).number), free: () => void this.pins.delete(p) };
+  }
+  /** 貼上會取代選取的字 */
+  cut() {
+    const { main } = this.view.state.selection;
+    if (!main.empty) this.view.dispatch({ changes: { from: main.from, to: main.to }, userEvent: "delete.cut" });
+  }
+  undo() {
+    undo(this.view);
     this.focus();
+  }
+
+  /** 視窗的 y 指著的那一段；不給 y 就是游標那一段。選取了一部分就只拿那一部分 */
+  piece(y?: number): Piece | null {
+    const { state } = this.view;
+    const { doc, selection } = state;
+    const top = this.view.documentTop;
+    const { from, to, empty } = selection.main;
+    const at = y === undefined ? selection.main.head : this.view.lineBlockAtHeight(y - top).from;
+    const b = this.blockAt(at);
+    if (b.empty || b.to <= bodyStart(state)) return null;
+    const box = this.view.contentDOM.getBoundingClientRect();
+    const place = { left: box.left + (parseFloat(getComputedStyle(this.view.contentDOM).paddingLeft) || 0), top: top + this.view.lineBlockAt(b.from).top };
+    if (!empty && from < b.to && to > b.from) return { ...place, text: state.sliceDoc(from, to).trim() };
+    const line = doc.lineAt(b.from);
+    if (!MARK.test(line.text)) return { ...place, text: state.sliceDoc(b.from, b.to).trim() };
+    let n = line.number + 1;
+    while (n <= doc.lines && !MARK.test(doc.line(n).text)) n++;
+    const text = state.sliceDoc(line.to, n > doc.lines ? doc.length : doc.line(n).from).trim();
+    return text ? { ...place, text } : null;
   }
   focus() {
     this.view.focus();
   }
 
   goToLine(line: number) {
+    this.landing = null;
     const at = this.view.state.doc.line(Math.min(line, this.view.state.doc.lines)).from;
     this.view.dispatch({ selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: "start", yMargin: 48 }) });
     this.view.focus();
@@ -443,19 +559,17 @@ export class Editor {
   }
 
   /** 上了色的段落目前在視窗裡的位置；隨文字移動，所以打字途中也是準的 */
-  boxes() {
+  boxes(margin = Infinity) {
     const { scrollDOM, contentDOM, documentPadding } = this.view;
     const area = scrollDOM.getBoundingClientRect();
     const y = area.top - scrollDOM.scrollTop + documentPadding.top;
     // 底色由瀏覽器對齊到整個像素，連接也要，接縫才不會差一格
     const whole = (v: number) => Math.round(v * devicePixelRatio) / devicePixelRatio;
     const right = whole(contentDOM.getBoundingClientRect().right - parseFloat(getComputedStyle(contentDOM).paddingRight));
-    return this.view.state.field(related).list.map((p) => ({
-      ...p,
-      top: whole(y + this.view.lineBlockAt(p.from).top),
-      bottom: whole(y + this.view.lineBlockAt(p.to).bottom),
-      right,
-    }));
+    return this.view.state.field(related).list.flatMap((p) => {
+      const [top, bottom] = [y + this.view.lineBlockAt(p.from).top, y + this.view.lineBlockAt(p.to).bottom];
+      return bottom < area.top - margin || top > area.bottom + margin ? [] : [{ ...p, top: whole(top), bottom: whole(bottom), right }];
+    });
   }
 
   /** 捲到讓某段的上緣落在視窗的 y */
@@ -496,8 +610,8 @@ export class Editor {
     this.view.dispatch({ effects: setLight.of({ id, reading }) });
   }
 
-  /** 在某一行之後放進一段，前後各留一個空行；0 是開頭。和打字一樣可以撤銷。 */
-  insert(line: number, text: string) {
+  /** 在某一行之後放進一段，前後各留一個空行；0 是開頭。和打字一樣可以撤銷。follow 時游標跟到它後面。回傳它在第幾行 */
+  insert(line: number, text: string, follow = false) {
     const { doc } = this.view.state;
     const n = Math.min(line, doc.lines);
     const next = n < doc.lines && doc.line(n + 1).text.trim() ? "\n" : "";
@@ -506,8 +620,16 @@ export class Editor {
       : n < 1
         ? [bodyStart(this.view.state), `${text}\n\n`]
         : [doc.line(n).to, `${doc.line(n).text.trim() ? "\n\n" : "\n"}${text}${next}`];
-    this.view.dispatch({ changes: { from: at, insert: change }, userEvent: "input.paste" });
+    const start = at + change.indexOf(text);
+    this.view.dispatch({ changes: { from: at, insert: change }, selection: follow ? { anchor: start + text.length } : undefined, userEvent: "input.paste" });
+    // 圖片和表格後面另起一段，接著打字才不會黏上去
+    if (follow && /^\s*(!\[|\|)/.test(text.split("\n").at(-1)!)) {
+      const to = start + text.length;
+      const rest = this.view.state.sliceDoc(to, to + 2);
+      this.view.dispatch({ changes: { from: to, insert: "\n".repeat(rest === "\n\n" ? 1 : 2) }, selection: { anchor: to + 2 }, userEvent: "input.paste" });
+    }
     this.view.dispatch({ effects: EditorView.scrollIntoView(at + change.length, { y: "nearest", yMargin: 80 }) });
+    return this.view.state.doc.lineAt(start).number;
   }
 
   /** 圖片檔案有變：重建裝飾以載入新版本，文件、游標與撤銷歷史都不動 */
@@ -519,23 +641,63 @@ export class Editor {
     return this.view.state.doc.toString();
   }
 
-  /** 換專案：全新文件與撤銷歷史 */
-  reset(doc: string) {
+  /** 換專案：全新文件與撤銷歷史。回到之前離開的地方，沒來過就從頭看 */
+  reset(doc: string, place?: Place) {
     this.view.setState(this.state(doc));
+    const back = place?.text === doc ? place : null;
+    if (back) this.view.dispatch({ selection: back.selection });
+    this.landing = back ?? "top";
+  }
+  /** 從首頁打開時編輯器還藏著，捲動要等它出現才算數 */
+  arrive() {
+    const to = this.landing;
+    this.landing = null;
+    if (to === "top") this.scroller.scrollTop = 0;
+    else this.view.dispatch({ effects: to ? to.scroll : EditorView.scrollIntoView(this.view.state.selection.main.head, { y: "center" }) });
+    this.focus();
+  }
+  /** 現在在哪裡 */
+  place(): Place {
+    return { text: this.text(), selection: this.view.state.selection, scroll: this.view.scrollSnapshot() };
+  }
+
+  /** 寬度剛變：文字重新換行，但看著的那一行留在原來的高度。畫面更新前就要叫 */
+  hold() {
+    const { state, scrollDOM } = this.view;
+    const [top, height] = [scrollDOM.scrollTop, scrollDOM.clientHeight];
+    if (!height) return;
+    // 這時編輯器記得的還是換行前的位置
+    const caret = this.view.lineBlockAt(state.selection.main.head);
+    const row = caret.top + this.row - top;
+    const seen = row > -20 && row < height;
+    const at = seen ? caret.from : this.view.lineBlockAtHeight(top).from;
+    const was = seen ? row : this.view.lineBlockAt(at).top - top;
+    const { view } = this as unknown as { view: { measure(): void } };
+    view.measure();
+    if (top < 1 && !seen) return;
+    const now = seen ? this.view.coordsAtPos(state.selection.main.head) : null;
+    scrollDOM.scrollTop = Math.max(0, (now ? now.top - this.view.documentTop : this.view.lineBlockAt(at).top) - was);
+    view.measure();
+  }
+
+  /** 正看著的那一行：游標在畫面裡就是游標，否則是畫面中間；還在開頭時是 null */
+  watching() {
+    const { doc, selection } = this.view.state;
+    const { scrollTop, clientHeight } = this.scroller;
+    if (scrollTop < 8) return null;
+    const caret = this.view.lineBlockAt(selection.main.head);
+    const at = caret.bottom > scrollTop && caret.top < scrollTop + clientHeight ? caret : this.view.lineBlockAtHeight(scrollTop + clientHeight / 2);
+    return doc.lineAt(at.from).number;
   }
 
   /** 只替換真正變動的區間，游標、選區與捲動位置因此保持不動。byUser 的改動會觸發儲存。 */
-  replace(next: string, byUser = false) {
+  /** quiet：別處寫的，⌘Z 不會把它收走 */
+  replace(next: string, byUser = false, quiet = false) {
     const now = this.text();
     if (now === next) return;
-    const max = Math.min(now.length, next.length);
-    let a = 0;
-    while (a < max && now[a] === next[a]) a++;
-    let b = 0;
-    while (b < max - a && now[now.length - 1 - b] === next[next.length - 1 - b]) b++;
     this.view.dispatch({
-      changes: { from: a, to: now.length - b, insert: next.slice(a, next.length - b) },
-      annotations: byUser ? [] : fromDisk.of(true),
+      changes: edits(now, next),
+      annotations: [...(byUser ? [] : [fromDisk.of(true)]), ...(quiet ? [Transaction.addToHistory.of(false)] : [])],
     });
   }
 

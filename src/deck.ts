@@ -197,6 +197,15 @@ const UNDO_LIMIT = 50;
 const COALESCE_MS = 800;
 
 /** slides.json 的記憶體狀態與 50 步撤銷。沒有投影片時 deck 為 null，也就不會產生檔案。 */
+/** 順序變了：是哪一頁被移動 */
+function moved(was: Slide[], now: Slide[]) {
+  const i = now.findIndex((s, i) => was[i] !== s);
+  if (i < 0) return undefined;
+  const rest = (list: Slide[], s: Slide) => list.filter((x) => x !== s);
+  const still = rest(now, was[i]);
+  return rest(was, was[i]).every((s, k) => s === still[k]) ? was[i] : now[i];
+}
+
 export class DeckStore implements Buffer {
   deck: Deck | null = null;
   private past: (Deck | null)[] = [];
@@ -258,10 +267,15 @@ export class DeckStore implements Buffer {
     this.edited();
   }
 
-  step(direction: "undo" | "redo") {
+  /** 回傳剛回來或改變的那一頁，畫面就到那裡 */
+  step(direction: "undo" | "redo"): string | null {
+    const was = this.slides;
     const [from, to] = direction === "undo" ? [this.past, this.future] : [this.future, this.past];
-    if (!from.length) return;
+    if (!from.length) return null;
     const empty = this.deck && { ...this.deck, slides: [] };
+    // 看不出差別的一步不算一步
+    const same = JSON.stringify(was);
+    while (from.length > 1 && JSON.stringify(from.at(-1)?.slides ?? []) === same) to.push(from.pop()!);
     to.push(this.deck);
     // 檔案已經存在，撤銷到最初時寫回空清單，而不是讓檔案停在舊內容
     const style = this.deck?.style;
@@ -269,6 +283,12 @@ export class DeckStore implements Buffer {
     if (this.deck && this.deck.style !== style) this.deck = { ...this.deck, style };
     this.lastKey = "";
     this.edited();
+    const now = this.slides;
+    const ids = new Set(now.map((s) => s.id));
+    const lost = was.findIndex((s) => !ids.has(s.id));
+    const before = new Set(was);
+    const page = now.find((s) => !before.has(s)) ?? (lost >= 0 ? now[Math.max(0, lost - 1)] : moved(was, now));
+    return page?.id ?? null;
   }
 
   /** 插在 after 之後，回傳新頁的 id */

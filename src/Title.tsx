@@ -1,7 +1,7 @@
 import { useState } from "react";
 
 /** 頂欄中間的文檔名字：點下去直接改 */
-export function Title({ name, path, rename }: { name: string; path: string; rename: (name: string) => void }) {
+export function Title({ name, path, rename, done }: { name: string; path: string; rename: (name: string) => void; /** 按 Enter 或 Esc 之後接著寫 */ done: () => void }) {
   const [draft, setDraft] = useState<string | null>(null);
   const shown = draft ?? name;
   return (
@@ -10,6 +10,12 @@ export function Title({ name, path, rename }: { name: string; path: string; rena
         aria-label="文檔的名字"
         value={shown}
         spellCheck={false}
+        onMouseDown={(e) => {
+          // 第一下選起整個名字，再點才是放游標
+          if (document.activeElement === e.currentTarget) return;
+          e.preventDefault();
+          e.currentTarget.focus();
+        }}
         onFocus={(e) => (setDraft(name), e.target.select())}
         onChange={(e) => setDraft(e.target.value.replace(/\n/g, " "))}
         onBlur={() => {
@@ -19,9 +25,9 @@ export function Title({ name, path, rename }: { name: string; path: string; rena
         }}
         onKeyDown={(e) => {
           if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-          if (e.key === "Enter") e.currentTarget.blur();
+          if (e.key === "Enter") (e.preventDefault(), e.currentTarget.blur(), done());
           // 先還原再離開，才不會被存下來
-          if (e.key === "Escape") (setDraft(name), requestAnimationFrame(((el) => () => el.blur())(e.currentTarget)));
+          if (e.key === "Escape") (setDraft(name), requestAnimationFrame(((el) => () => (el.blur(), done()))(e.currentTarget)));
         }}
       />
     </span>

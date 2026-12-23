@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useGrowing } from "./grow";
 import { api, type Paper } from "./api";
 import { langOf, renderMarkdown, titleOf } from "./render";
@@ -25,6 +25,26 @@ export function Home({ open, dropping, notify }: Props) {
   const load = () =>
     api.papers().then((next) => setPapers((old) => (JSON.stringify(old) === JSON.stringify(next) ? old : next)), (e) => notify(String(e)));
   const shown = useGrowing(papers.length, 24);
+  const list = useRef<HTMLUListElement>(null);
+  const back = useRef<(() => void) | null>(null);
+  // 方向鍵選，Enter 打開，⌘Z 放回剛拿掉的
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || (e.target as Element).closest?.("input, textarea, [role=menu]")) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" && back.current) return (e.preventDefault(), back.current());
+      const step = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: 0, ArrowUp: 0 }[e.key];
+      if (step === undefined || e.metaKey || e.ctrlKey || e.altKey) return;
+      const all = [...list.current!.querySelectorAll<HTMLElement>(".paper")];
+      if (!all.length) return;
+      e.preventDefault();
+      const at = all.indexOf(document.activeElement as HTMLElement);
+      const row = all.filter((x) => x.getBoundingClientRect().top === all[0].getBoundingClientRect().top).length;
+      const to = at < 0 ? 0 : at + (step || (e.key === "ArrowDown" ? row : -row));
+      all[to]?.focus();
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, []);
   useEffect(() => {
     void load();
     addEventListener("focus", load);
@@ -34,10 +54,12 @@ export function Home({ open, dropping, notify }: Props) {
   const forget = async (p: Paper) => {
     try {
       await api.forget(p.path);
-      notify(`已從首頁拿掉「${titleOf(p.text) || p.cover || p.name}」，檔案還在原處`, () => {
+      back.current = () => {
+        back.current = null;
         notify("");
         void api.remember(p.path).then(load, (e) => notify(String(e)));
-      });
+      };
+      notify(`已從首頁拿掉「${titleOf(p.text) || p.cover || p.name}」，檔案還在原處`, back.current);
     } catch (e) {
       notify(String(e));
     }
@@ -46,7 +68,7 @@ export function Home({ open, dropping, notify }: Props) {
 
   return (
     <div className="home">
-      <ul className="papers">
+      <ul className="papers" ref={list}>
         {dropping && <li className="blank"><span className="sheet" /></li>}
         {papers.slice(0, shown).map((p) => (
           <li key={p.path}>

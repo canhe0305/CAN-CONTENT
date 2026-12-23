@@ -2,7 +2,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as pickFolder } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
-import { api, assetUrl, DOCUMENTS, isDocument, type Added, type Analysis, type Block, type External, type HistoryItem, type Library, type Noise, type Snapshot } from "./api";
+import { api, assetUrl, DOCUMENTS, isDocument, type Analysis, type Block, type External, type HistoryItem, type Library, type Noise, type Snapshot, type Wrote } from "./api";
 import { telling } from "./arrange";
 import { Browse, type Wanted } from "./Browse";
 import { Beside, bring, useImages, type Reference } from "./Beside";
@@ -11,7 +11,7 @@ import { Marks } from "./SlideView";
 import { Days } from "./Days";
 import { Devour, together } from "./Devour";
 import { cardsOf, DeckStore, draftOf, pageFor, slugOf, type Slide } from "./deck";
-import { Editor } from "./editor";
+import { Editor, type Place } from "./editor";
 import { Folders } from "./Folders";
 import { ExportMenu } from "./ExportMenu";
 import { History, nameOf, Version } from "./History";
@@ -19,6 +19,9 @@ import { Home } from "./Home";
 import { Import } from "./Import";
 import { docked } from "./dock";
 import { Mini, Round } from "./Mini";
+import { journal } from "./journal";
+import type { PadHandle } from "./Pad";
+import { weave } from "./weave";
 import { Title } from "./Title";
 import { today } from "./today";
 import { Present } from "./Present";
@@ -48,7 +51,7 @@ export function App() {
   const made = useRef<string>(null);
   const [, redraw] = useReducer(tick, 0);
   const [analysis, setAnalysis] = useState(NOTHING);
-  const [{ text: notice, undo }, putNotice] = useState<{ text: string; undo?: () => void }>({ text: "" });
+  const [{ text: notice, undo, lasting }, putNotice] = useState<{ text: string; undo?: () => void; lasting?: boolean }>({ text: "" });
   const setNotice = useCallback((text: string, undo?: () => void) => putNotice({ text, undo }), []);
   const [folders, setFolders] = useState<Library[]>([]);
   const [slidesError, setSlidesError] = useState(false);
@@ -82,7 +85,7 @@ export function App() {
   const [eaten, setEaten] = useState<Noise | null>(null);
   const [peek, setPeek] = useState<Block[] | null>(null);
 
-  const fail = useCallback((e: unknown) => setNotice(String(e)), [setNotice]);
+  const fail = useCallback((e: unknown) => putNotice({ text: String(e), lasting: true }), []);
   const asset = useCallback((href: string) => assetUrl(href, (n) => versions.current.names.get(n) ?? (/^img-[\da-f]{8,}\.\w+$/.test(n) ? 0 : versions.current.base)), [assetRevision]);
 
   const keepStyleRef = useRef(() => {});
@@ -169,8 +172,16 @@ export function App() {
       );
       return false;
     }
-    return true;
+    if (await journal.flush()) return true;
+    setNotice(`Daily 儲存失敗：${journal.error}`);
+    return false;
   }, []);
+
+  const [visit, arriving] = useReducer(tick, 0);
+  const dailyAt = useRef("");
+  /** 每份文件離開時在哪裡 */
+  const places = useRef(new Map<string, Place>());
+  const leavePlace = () => void (project.current && places.current.set(project.current.root, editor.current!.place()));
 
   const openPath = useCallback(
     async (path: string) => {
@@ -178,14 +189,18 @@ export function App() {
       try {
         const snap = await api.open(path);
         forget();
+        leavePlace();
         project.current?.main.dispose();
         project.current?.slides.dispose();
-        editor.current!.reset(snap.main.text ?? "");
+        editor.current!.reset(snap.main.text ?? "", places.current.get(snap.root));
         store.current!.replace(snap.slides.text ?? "");
         project.current = {
           root: snap.root,
           name: snap.name,
-          main: new Session(snap.root, "main", snap.main, editor.current!, changed, outside),
+          main: new Session(snap.root, "main", snap.main, editor.current!, changed, outside, {
+            // Daily 開在正文時，別的視窗也還在往裡面寫
+            merge: snap.root === dailyAt.current ? (base, theirs) => editor.current!.absorb(weave(base, editor.current!.text(), theirs)) : undefined,
+          }),
           slides: new Session(snap.root, "slides", snap.slides, store.current!, changed, outside),
         };
         setSlidesError(snap.slides_error !== null);
@@ -197,6 +212,7 @@ export function App() {
         setSide(snap.main.text === null && snap.slides.text !== null ? "slides" : null);
         bumpAssets();
         changed();
+        arriving();
         setImporting(null);
         // 只有還沒整理過的資料夾才主動詢問，而且只問一次
         if (snap.main.text === null && snap.slides.sha === null && !localStorage.getItem(ASKED + snap.root)) {
@@ -216,7 +232,8 @@ export function App() {
   );
 
   /** Daily 是一份文件；知道是哪一份，才不會在它旁邊再放一次 */
-  const [dailyRoot, setDailyRoot] = useState("");
+  const [dailyRoot, putDailyRoot] = useState("");
+  const setDailyRoot = (root: string) => putDailyRoot((dailyAt.current = root));
   useEffect(() => void api.daily().then((d) => setDailyRoot(d.root), () => {}), []);
   const openDaily = useCallback(async () => {
     try {
@@ -236,6 +253,7 @@ export function App() {
     const p = project.current;
     if (p && p.root === made.current) await api.dropEmpty(p.root).catch(fail);
     forget();
+    leavePlace();
     project.current?.main.dispose();
     project.current?.slides.dispose();
     project.current = null;
@@ -272,16 +290,13 @@ export function App() {
   /** 小紙是從圓打開的：看完去做別的事，它就回到圓 */
   const fromBall = useRef(false);
   const grow = () => ((fromBall.current = false), api.grow().catch(fail));
-  /** 開著的正好是今天那份：先存好，寫完畫面直接跟上 */
-  const sync = async (root: string, text: string, sha: string | null) => {
-    const p = project.current;
-    if (p?.root === root) p.main.adopt(text, sha);
-  };
-  const syncRef = useRef(sync);
-  syncRef.current = sync;
   useEffect(() => {
-    // 縮成圓的時候收進來的
-    const off = listen<Added>("daily", ({ payload: d }) => void syncRef.current(d.root, d.text, d.sha));
+    // 開著的正好是 Daily，而它在別處被寫了
+    const off = listen<Wrote>("daily", ({ payload: d }) => {
+      const p = project.current;
+      if (p?.root === d.root) void p.main.sync(api.daily, d.sha).catch(fail);
+    });
+    void api.hotkey().then((ok) => ok || setNotice("⌥D 已經被別的程式用掉"), () => {});
     return () => void off.then((f) => f());
   }, []);
   const rounding = useRef(false);
@@ -307,25 +322,6 @@ export function App() {
     addEventListener("blur", leave);
     return () => removeEventListener("blur", leave);
   }, [small]);
-  const addDaily = async (day: string, text: string): Promise<Added> => {
-    if (project.current && !(await settle())) throw "請先處理正文還沒儲存的內容";
-    const done = await api.dailyAdd(day, text);
-    await sync(done.root, done.text, done.sha);
-    return done;
-  };
-  const clearDaily = async (): Promise<Added> => {
-    if (project.current && !(await settle())) throw "請先處理正文還沒儲存的內容";
-    const done = await api.dailyClear();
-    await sync(done.root, done.text, done.sha);
-    return done;
-  };
-  const backDaily = async (last: Added) => {
-    if (project.current && !(await settle())) throw "請先處理正文還沒儲存的內容";
-    const now = await api.dailyBack(last.before, last.sha);
-    await sync(last.root, now.text ?? "", now.sha);
-    return now.text ?? "";
-  };
-
   /** 正在選位置 */
   const [browsing, setBrowsing] = useState<Wanted | null>(null);
   const choose = useCallback(() => setBrowsing("folder"), []);
@@ -504,6 +500,7 @@ export function App() {
         if (!mainOnly) project.current!.slides.adopt(snap.slides.text ?? "", snap.slides.sha);
         forget();
         setBeside((b) => (b?.before ? null : b));
+        editor.current!.focus();
         const before = (await api.history())[1]?.id;
         setNotice("已還原", before ? () => void restoreRef.current(before, mainOnly) : undefined);
         bump();
@@ -595,7 +592,7 @@ export function App() {
     const over = (e: DragEvent) => {
       if (!has(e)) return;
       e.preventDefault();
-      setDropping(!dropRef.current.busy);
+      setDropping(!dropRef.current.busy && !(e.target as Element).closest?.(".deck, .days"));
     };
     const leave = (e: DragEvent) => !e.relatedTarget && setDropping(false);
     // 有文件時由這裡整批接手；只有圖片時先讓正文與投影片決定放在哪裡
@@ -673,18 +670,66 @@ export function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (importing || small) return;
+      // Esc 一層一層退：這一版 → 每一版 → 正文
+      if (e.key === "Escape" && !e.defaultPrevented && !e.isComposing && e.keyCode !== 229 && project.current && (side === "history" || side === "settings") && !menu && !peek && !browsing && !document.querySelector(".cm-search, .popover, .text-menu")) {
+        if (beside?.version && side === "history") setBeside(null);
+        else setSide(null);
+        return editor.current!.focus();
+      }
       if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
       const key = e.key.toLowerCase();
       if (key === "s" && !e.shiftKey) void settle();
       else if (key === "o" && !e.shiftKey) void choose();
+      else if (key === "d" && !e.shiftKey) hopRef.current();
       else if (key === "z" && side === "slides" && !(e.target as Element).closest?.(".cm-editor"))
-        store.current!.step(e.shiftKey ? "redo" : "undo");
+        ((id) => id && setCurrent(id))(store.current!.step(e.shiftKey ? "redo" : "undo"));
       else return;
       e.preventDefault();
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
-  }, [choose, settle, side, importing, small]);
+  }, [choose, settle, side, importing, small, beside, menu, peek, browsing]);
+
+  useEffect(() => {
+    // 按上面的按鈕不會打斷正在寫的游標
+    const keep = (e: MouseEvent) => {
+      const at = e.target as Element;
+      if (document.activeElement?.closest(".cm-editor") && at.closest?.("header button, .page-name button, .history .row, .bar button")) e.preventDefault();
+    };
+    addEventListener("mousedown", keep);
+    // 瀏覽器自己的右鍵選單裡有「重新載入」，不該出現在這裡
+    const plain = (e: MouseEvent) => !(e.target as Element).closest?.("input, textarea") && e.preventDefault();
+    addEventListener("contextmenu", plain);
+    // 焦點離開編輯器後，WebKit 還會把鍵送到留在裡面的選取，字就打進正文；離開就放掉，回來時編輯器自己會還原
+    const leave = (e: FocusEvent) => {
+      const at = getSelection();
+      const from = at?.anchorNode?.parentElement?.closest(".cm-editor");
+      if (from && !from.contains(e.target as Node)) at!.removeAllRanges();
+    };
+    addEventListener("focusin", leave);
+    // 不在打字的地方按 Backspace，瀏覽器會當成上一頁
+    const back = (e: KeyboardEvent) => e.key === "Backspace" && !(e.target as Element).closest?.("input, textarea, [contenteditable=true]") && e.preventDefault();
+    addEventListener("keydown", back);
+    return () => {
+      removeEventListener("mousedown", keep);
+      removeEventListener("contextmenu", plain);
+      removeEventListener("focusin", leave);
+      removeEventListener("keydown", back);
+    };
+  }, []);
+
+  // ⌘Enter：從這一頁開始放映
+  useEffect(() => {
+    if (side !== "slides" || presenting || small || importing) return;
+    const show = (e: KeyboardEvent) => {
+      if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey) || e.isComposing || !store.current!.slides.length) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setPresenting(true);
+    };
+    addEventListener("keydown", show, true);
+    return () => removeEventListener("keydown", show, true);
+  }, [side, presenting, small, importing]);
 
   useEffect(() => {
     if (!peek) return;
@@ -710,8 +755,34 @@ export function App() {
     if (beside?.before) forget();
     if (beside?.version) setBeside(null);
     setSide(side === k ? null : k);
+    // 剛改完名字就按了別處：游標回正文
+    requestAnimationFrame(() => document.activeElement === document.body && editor.current?.focus());
   };
   const tab = beside?.tab ?? "doc";
+  // 右邊開了或收了：正在寫的那一行不動
+  const shape = `${!!project.current}:${side}:${!!beside}`;
+  const here = useRef(0);
+  useLayoutEffect(() => {
+    if (!project.current) return;
+    if (here.current === visit) return editor.current?.hold();
+    here.current = visit;
+    editor.current?.arrive();
+  }, [shape, visit]);
+  // 匯入完接著寫
+  const importedOnce = useRef(false);
+  useEffect(() => {
+    if (importing) importedOnce.current = true;
+    else if (importedOnce.current) {
+      importedOnce.current = false;
+      if (document.activeElement === document.body) editor.current?.focus();
+    }
+  }, [importing]);
+  // 說完就自己收起來；出錯的留著
+  useEffect(() => {
+    if (!notice || lasting) return;
+    const timer = setTimeout(() => setNotice(""), undo ? 8000 : 4000);
+    return () => clearTimeout(timer);
+  }, [notice, undo, lasting]);
 
   const p = project.current;
   const onDaily = !!p && p.root === dailyRoot;
@@ -726,6 +797,23 @@ export function App() {
 
   const marks = useMemo(() => store.current!.style.marks, [store.current!.deck?.style]);
 
+  /** ⌘D：到 Daily，再按一次回來 */
+  const pad = useRef<PadHandle>(null);
+  const hop = () => {
+    if (small) return;
+    if (!p) return void openDaily();
+    if (onDaily) return void goHome();
+    if (side !== "daily") return toggle("daily");
+    if (!document.activeElement?.closest(".days")) return pad.current?.focus();
+    toggle("daily");
+    editor.current!.focus();
+  };
+  const hopRef = useRef(hop);
+  hopRef.current = hop;
+  useEffect(() => {
+    const off = listen("daily-key", () => hopRef.current());
+    return () => void off.then((f) => f());
+  }, []);
   const opener = (k: NonNullable<Side>, name: string) => (
     <button aria-pressed={side === k} onClick={() => toggle(k)}>
       {name}
@@ -733,7 +821,7 @@ export function App() {
   );
   return (
     <Marks value={marks}>
-    <div className="app" data-dropping={dropping || undefined} inert={small} style={small ? size.current : undefined}>
+    <div className="app" data-daily={onDaily || undefined} data-dropping={dropping || undefined} inert={small} style={small ? size.current : undefined}>
       {/* 工具和視窗按鈕同一排，空白處可以拖動視窗 */}
       <header data-tauri-drag-region data-side={(p && side) || undefined}>
         {!p && ready && (
@@ -762,7 +850,7 @@ export function App() {
             {/* 名字永遠在視窗正中央；左右的東西掛在它兩邊，不佔位置 */}
             <div className="middle" data-tauri-drag-region>
               <button className="back" title="回首頁" aria-label="回首頁" onClick={() => void goHome()}>‹</button>
-              <Title key={p.root} name={title} path={p.root} rename={(name) => editor.current!.rename(name)} />
+              <Title key={p.root} name={title} path={p.root} rename={(name) => editor.current!.rename(name)} done={() => editor.current!.focus()} />
               <span className="tally" data-tauri-drag-region>
               <span className="stats" data-tauri-drag-region title={`約 ${stats.minutes} 分鐘`}>
                 {stats.words.toLocaleString()} 字
@@ -799,6 +887,7 @@ export function App() {
           </>
         )}
       </header>
+      <div className="notices">
       {sessions.map((s) =>
         s.state === "conflict" ? (
           <div key={s.doc} className="bar warn" role="alert">
@@ -838,6 +927,7 @@ export function App() {
           <button aria-label="關閉" onClick={() => setExported(null)}>✕</button>
         </div>
       )}
+      </div>
       <main lang={lang}>
         <div className="editor" ref={host} hidden={!p} />
         {p && side === "slides" && (
@@ -860,7 +950,7 @@ export function App() {
           <aside className="beside" data-view={tab} aria-label="參考">
             <div className="page-name">
               {side === "history" && beside!.version && (
-                <Version id={beside!.version} revision={revision} rename={rename} select={(i) => void openVersion(i)} back={() => setBeside(null)} fail={fail} />
+                <Version id={beside!.version} revision={revision} rename={rename} select={(i) => void openVersion(i)} back={() => setBeside(null)} done={() => editor.current!.focus()} fail={fail} />
               )}
               {!(side === "history" && beside!.version) && beside!.items.map((x, i) => (
                 <button key={x.id} aria-pressed={x === item} title={beside!.version ? undefined : x.name} onClick={() => setBeside({ ...beside!, at: i })}>
@@ -904,8 +994,8 @@ export function App() {
         {!p && ready && (
           <Home key={folders.find((f) => f.current)?.path} open={openPath} notify={setNotice} dropping={dropping} />
         )}
-        {p && side === "daily" && (
-          <Days key={`daily:${p.root}`} editor={editor.current!} revision={revision} open={() => void openDaily()} add={addDaily} back={backDaily} clear={clearDaily} round={() => void round()} fail={fail} />
+        {p && side === "daily" && !small && (
+          <Days key={`daily:${p.root}`} editor={editor.current!} pad={pad} open={() => void openDaily()} round={() => void round()} fail={fail} />
         )}
         {p && side === "settings" && (
           <Settings
@@ -967,7 +1057,7 @@ export function App() {
         </aside>
       )}
     </div>
-    {small && ready && <Mini add={addDaily} back={backDaily} clear={clearDaily} grow={() => void grow()} round={() => void round()} open={() => void grow().then(() => openDaily())} />}
+    {small && ready && <Mini grow={() => void grow()} round={() => void round()} open={() => void grow().then(() => openDaily())} />}
     </Marks>
   );
 }

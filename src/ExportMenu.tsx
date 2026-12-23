@@ -2,6 +2,7 @@ import { save } from "@tauri-apps/plugin-dialog";
 import { useEffect, useRef, useState } from "react";
 import { api, assetUrl } from "./api";
 import type { Slide } from "./deck";
+import { walk } from "./Popup";
 import type { Style } from "./ink";
 import { deckHtml, deckPptx, docHtml, docImages, inked, type Report } from "./export";
 
@@ -32,14 +33,23 @@ export function ExportMenu({ name, text, slides, style, settle, notify, exported
 
   useEffect(() => {
     if (!open) return;
+    const was = document.activeElement as HTMLElement | null;
+    const list = root.current!.querySelector<HTMLElement>(".popover")!;
+    list.focus();
     const away = (e: Event) => {
-      if (e instanceof KeyboardEvent ? e.key === "Escape" : !root.current?.contains(e.target as Node)) setOpen(false);
+      if (!(e instanceof KeyboardEvent)) return void (root.current?.contains(e.target as Node) || setOpen(false));
+      if (e.key === "Escape") setOpen(false);
+      else if (!walk(list, e.key)) return;
+      e.preventDefault();
+      e.stopPropagation();
     };
     addEventListener("pointerdown", away);
-    addEventListener("keydown", away);
+    addEventListener("keydown", away, true);
     return () => {
       removeEventListener("pointerdown", away);
-      removeEventListener("keydown", away);
+      removeEventListener("keydown", away, true);
+      if (list.contains(document.activeElement) || document.activeElement === document.body)
+        (was && was !== document.body ? was : document.querySelector<HTMLElement>(".editor .cm-content"))?.focus?.({ preventScroll: true });
     };
   }, [open]);
 
@@ -100,7 +110,7 @@ export function ExportMenu({ name, text, slides, style, settle, notify, exported
         {busy ? "匯出中…" : "匯出"}
       </button>
       {open && (
-        <div className="popover">
+        <div className="popover" tabIndex={-1}>
           {(["正文", "投影片"] as const).map((g) => (
             <div key={g} role="group" aria-label={g}>
               <small>{g}</small>

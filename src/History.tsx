@@ -66,7 +66,7 @@ export function History({ revision, save, select, fail }: Props) {
 }
 
 /** 正在對照的這一版：回清單、直接改名字、換前後一版。留空的名字就回到時間 */
-export function Version({ id, revision, rename, select, back, fail }: Pick<Props, "revision" | "select" | "fail"> & { id: string; rename: (id: string, label: string) => Promise<void>; back: () => void }) {
+export function Version({ id, revision, rename, select, back, done, fail }: Pick<Props, "revision" | "select" | "fail"> & { id: string; rename: (id: string, label: string) => Promise<void>; back: () => void; /** 改完名字接著寫 */ done: () => void }) {
   const items = useHistory(revision, fail);
   const at = items.findIndex((i) => i.id === id);
   const item = items[at];
@@ -86,7 +86,11 @@ export function Version({ id, revision, rename, select, back, fail }: Pick<Props
         title={item && when(item)}
         aria-label="改這一版的名稱"
         onBlur={(e) => item && e.target.value.trim() !== item.label && void rename(id, e.target.value.trim())}
-        onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && e.currentTarget.blur()}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+          if (e.key === "Escape") (e.preventDefault(), (e.currentTarget.value = item?.label ?? ""));
+          if (e.key === "Enter" || e.key === "Escape") (e.preventDefault(), e.currentTarget.blur(), done());
+        }}
       />
       <button aria-label="新一版" title="新一版" disabled={!newer} onClick={() => select(newer!)}>↑</button>
       <button aria-label="舊一版" title="舊一版" disabled={!older} onClick={() => select(older!)}>↓</button>

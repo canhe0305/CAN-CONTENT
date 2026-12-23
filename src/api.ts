@@ -83,8 +83,8 @@ export type Entry = { name: string; path: string; document: boolean };
 /** 選資料夾時看到的一層 */
 export type Listing = { path: string; trail: Entry[]; folders: Entry[]; files: Entry[] };
 
-/** 剛記進今天的；before 與 sha 用來收回 */
-export type Added = { root: string; text: string; sha: string; before: string };
+/** 哪個視窗把 Daily 寫成什麼樣子 */
+export type Wrote = { root: string; text: string; sha: string; from: string; /** 剛清掉的內容 */ was?: string | null };
 
 /** 首頁上的一份文件；cover 是第一頁投影片的標題 */
 export type Paper = { path: string; name: string; text: string; cover: string; modified: number };
@@ -107,14 +107,16 @@ export const api = {
   create: (name: string) => invoke<string>("create_project", { name }),
   dropEmpty: (path: string) => invoke<void>("drop_empty", { path }),
   /** 整個 Daily 是一份文件 */
-  daily: () => invoke<{ root: string; text: string }>("daily"),
+  daily: () => invoke<{ root: string; text: string; sha: string | null }>("daily"),
   /** 把 Daily 裡的圖片抄一份到開著的文件，回傳新的路徑 */
   dailyUse: (path: string) => invoke<string>("daily_use", { path }),
   dailyOpen: (day: string) => invoke<string>("daily_open", { day }),
-  dailyAdd: (day: string, text: string) => invoke<Added>("daily_add", { day, text }),
-  dailyBack: (before: string, sha: string) => invoke<Content>("daily_back", { before, sha }),
+  dailyAdd: (day: string, text: string) => invoke<Wrote>("daily_add", { day, text }),
+  dailySave: (text: string, base: string | null) => invoke<SaveResult>("daily_save", { text, base }),
+  noteHide: () => invoke<void>("note_hide"),
+  hotkey: () => invoke<boolean>("hotkey"),
   /** 清空前的樣子留在版本裡 */
-  dailyClear: () => invoke<Added>("daily_clear"),
+  dailyClear: () => invoke<Wrote>("daily_clear"),
   dailyImage: (bytes: Uint8Array) => invoke<string>("daily_image", bytes),
   dailyFetch: (url: string) => invoke<string>("daily_fetch", { url }),
   dailyFile: (file: Incoming) => invoke<string>("daily_file", { file }),

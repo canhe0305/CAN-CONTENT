@@ -8,6 +8,17 @@ export const SWATCHES = [
 
 export type Point = { x: number; y: number };
 
+/** 選單裡用方向鍵走。處理了就回傳 true */
+export function walk(root: HTMLElement | null, key: string) {
+  if (!root || document.activeElement?.matches("input, textarea")) return false;
+  const all = [...root.querySelectorAll<HTMLElement>("button:not(:disabled)")];
+  const at = all.indexOf(document.activeElement as HTMLElement);
+  const to = { ArrowDown: at + 1, ArrowRight: at + 1, ArrowUp: at < 0 ? all.length - 1 : at - 1, ArrowLeft: at < 0 ? all.length - 1 : at - 1, Home: 0, End: all.length - 1 }[key];
+  if (to === undefined || !all.length) return false;
+  all[(to + all.length) % all.length].focus();
+  return true;
+}
+
 /** 浮在某一點旁邊的選單：不超出視窗，點別處或按 Esc 就收起 */
 export function Popup({ at, label, close, narrow, children }: { at: Point; label: string; close: () => void; narrow?: boolean; children: ReactNode }) {
   const root = useRef<HTMLDivElement>(null);
@@ -16,19 +27,32 @@ export function Popup({ at, label, close, narrow, children }: { at: Point; label
     const { width, height } = root.current!.getBoundingClientRect();
     setPlace({ x: Math.max(8, Math.min(at.x, innerWidth - width - 8)), y: Math.max(8, Math.min(at.y, innerHeight - height - 8)) });
   }, [at.x, at.y]);
+  // 開著時鍵盤歸選單，收起後還回去
+  useLayoutEffect(() => {
+    const was = document.activeElement as HTMLElement | null;
+    root.current!.focus({ preventScroll: true });
+    const own = root.current!;
+    return () => {
+      if (own.contains(document.activeElement) || document.activeElement === document.body) was?.focus?.({ preventScroll: true });
+    };
+  }, []);
   useEffect(() => {
     const away = (e: Event) => {
-      if (e instanceof KeyboardEvent ? e.key === "Escape" : !root.current?.contains(e.target as Node)) close();
+      if (!(e instanceof KeyboardEvent)) return void (root.current?.contains(e.target as Node) || close());
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      close();
     };
     addEventListener("pointerdown", away, true);
-    addEventListener("keydown", away);
+    addEventListener("keydown", away, true);
     return () => {
       removeEventListener("pointerdown", away, true);
-      removeEventListener("keydown", away);
+      removeEventListener("keydown", away, true);
     };
   }, [close]);
   return (
-    <div ref={root} className="text-menu" data-narrow={narrow || undefined} role="menu" aria-label={label} style={{ left: place.x, top: place.y }} onContextMenu={(e) => e.preventDefault()}>
+    <div ref={root} tabIndex={-1} onClick={() => root.current?.contains(document.activeElement) || root.current?.focus({ preventScroll: true })} onKeyDown={(e) => (e.stopPropagation(), (walk(root.current, e.key) || (e.key === "Backspace" && !(e.target as Element).matches("input"))) && e.preventDefault())} className="text-menu" data-narrow={narrow || undefined} role="menu" aria-label={label} style={{ left: place.x, top: place.y }} onContextMenu={(e) => e.preventDefault()}>
       {children}
     </div>
   );

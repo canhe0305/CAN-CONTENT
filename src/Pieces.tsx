@@ -32,11 +32,36 @@ export const drop = (s: Slide, key: string): Partial<Slide> => {
   return { media: media.length > 1 ? media : media[0], ...(media.length === 0 && { layout: "text" as const }) };
 };
 
+/** 原文裡畫面上看不到的部分 */
+const HIDDEN = /^```.*$|^[ \t]*(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?|^[ \t]*(?:#{1,6}|>)[ \t]+|!\[[^\]]*\]\((?:[^()]|\([^()]*\))*\)|\]\((?:[^()]|\([^()]*\))*\)|\[(?=[^\]]*\]\()|\*+(?=\S)|(?<=\S)\*+|(?<!\w)_+(?=\S)|(?<=\S)_+(?!\w)|~~|`|\\(?=[^\w\s])/gm;
+/** 畫面上在 shown 之後的那個位置，是原文的哪裡 */
+export function sourceAt(source: string, shown: string, fresh: boolean) {
+  const hidden = new Set<number>();
+  for (const m of source.matchAll(HIDDEN)) for (let k = 0; k < m[0].length; k++) hidden.add(m.index + k);
+  const seen = shown.replace(/\s+/g, " ").trimStart();
+  let i = 0;
+  let n = 0;
+  while (i < source.length && n < seen.length) {
+    if (hidden.has(i)) i++;
+    else if (seen[n] === " " && !/\s/.test(source[i])) n++;
+    else if (seen[n] !== " " && /\s/.test(source[i])) i++;
+    else {
+      const gap = seen[n] === " ";
+      if (gap || source[i] === seen[n]) n++;
+      i++;
+      while (gap && i < source.length && !hidden.has(i) && /\s/.test(source[i])) i++;
+    }
+  }
+  if (n < seen.length) return undefined;
+  if (fresh || !n) while (i < source.length && (hidden.has(i) || /^[ \t]*\n/.test(source.slice(i, i + 40)))) i++;
+  return i;
+}
+
 /** 直接在這一頁的畫面上改字、拿掉、拖走。只動這一頁，不動正文。 */
 export function Pieces({ ref, slide, width, update, everyTitle, follow, grab, seek }: Props) {
   const [boxes, setBoxes] = useState<Box[]>([]);
   /** 正在改的一塊。每次都從開始時的內容 base 重算，打到一半清空、換段都不會錯認成別的一塊 */
-  const [edit, setEdit] = useState<{ key: string; base: Slide; draft: string } | null>(null);
+  const [edit, setEdit] = useState<{ key: string; base: Slide; draft: string; caret?: number } | null>(null);
   const editing = edit?.key ?? null;
   const [menu, setMenu] = useState<{ key: string; at: Point } | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
@@ -68,21 +93,49 @@ export function Pieces({ ref, slide, width, update, everyTitle, follow, grab, se
     const f = field.current;
     if (!f) return;
     f.focus();
-    f.setSelectionRange(f.value.length, f.value.length);
+    const at = edit!.caret ?? f.value.length;
+    f.setSelectionRange(at, at);
   }, [editing]);
+  // 打幾行就多高
+  useLayoutEffect(() => {
+    const f = field.current;
+    if (!f) return;
+    f.style.height = "0";
+    f.style.height = `${f.scrollHeight}px`;
+  });
 
   const list = pieces(contentOf(slide));
-  const start = (key: string) => setEdit({ key, base: slide, draft: textOf(key) });
+  const start = (key: string, caret?: number) => setEdit({ key, base: slide, draft: textOf(key), caret });
+  /** 點在哪個字，游標就在哪個字。畫面上沒有 Markdown 的標記，逐字對回原文 */
+  const caretAt = (key: string, x: number, y: number) => {
+    const root = layer.current!.parentElement!.querySelector(".slide");
+    const el = root && elements(root, slide).find(([k]) => k === key)?.[1];
+    if (!el || !document.caretRangeFromPoint) return undefined;
+    layer.current!.style.visibility = "hidden";
+    const hit = document.caretRangeFromPoint(x, y);
+    layer.current!.style.visibility = "";
+    if (!hit || !el.contains(hit.startContainer)) return undefined;
+    const upTo = document.createRange();
+    upTo.selectNodeContents(el);
+    upTo.setEnd(hit.startContainer, hit.startOffset);
+    // 落在一段字的開頭時，是它前面的標記之後，不是上一段的結尾
+    return sourceAt(textOf(key), upTo.toString(), hit.startOffset === 0);
+  };
   const textOf = (key: string) => (key === "t" ? slide.title : (list[Number(key)]?.text ?? ""));
   const type = (draft: string) => {
     const { key, base } = edit!;
     setEdit({ ...edit!, draft });
-    if (draft.trim()) update(key === "t" ? { title: draft.replace(/\n/g, " ") } : withPiece(base, Number(key), draft), `on-slide-${key}`);
+    if (draft.trim() || key === "t") update(key === "t" ? { title: draft.replace(/\n/g, " ") } : withPiece(base, Number(key), draft), `on-slide-${key}`);
   };
   const finish = () => {
     const { key, base, draft } = edit!;
     setEdit(null);
-    if (draft.trim()) return;
+    const write = `on-slide-${key}`;
+    if (draft.trim()) {
+      const text = draft.trimEnd();
+      if (text !== draft) update(key === "t" ? { title: text } : withPiece(base, Number(key), text), write);
+      return;
+    }
     const { title, body, mode, source, snapshot } = base;
     const fresh = key === "t" ? !title : Number(key) >= pieces(contentOf(base)).length;
     if (!fresh) update({ body, mode, source, snapshot, ...drop(base, key) });
@@ -141,7 +194,7 @@ export function Pieces({ ref, slide, width, update, everyTitle, follow, grab, se
           key={b.key}
           className="piece"
           data-editing={editing === b.key || undefined}
-          style={{ left: b.left, top: b.top, width: b.width, height: b.height }}
+          style={{ left: b.left, top: b.top, width: b.width, height: editing === b.key ? b.height : Math.min(b.height, Math.max(0, (width * 9) / 16 - b.top)) }}
           onPointerDown={(e) => {
             e.stopPropagation();
             if (editing !== b.key && !(e.target as Element).closest("button")) grab(e, { page: slide.id, key: b.key }, b.key[0] === "m" ? "圖片" : plainText(textOf(b.key)));
@@ -156,7 +209,7 @@ export function Pieces({ ref, slide, width, update, everyTitle, follow, grab, se
             const a = document.elementsFromPoint(e.clientX, e.clientY).find((x) => x.tagName === "A");
             if (a && (e.metaKey || e.ctrlKey)) return follow(a.getAttribute("href")!);
             seek(b.key);
-            if (b.key[0] !== "m" && editing !== b.key) start(b.key);
+            if (b.key[0] !== "m" && editing !== b.key) start(b.key, caretAt(b.key, e.clientX, e.clientY));
           }}
         >
           {editing === b.key ? (
@@ -169,8 +222,22 @@ export function Pieces({ ref, slide, width, update, everyTitle, follow, grab, se
               onChange={(e) => type(e.target.value)}
               onBlur={finish}
               onKeyDown={(e) => {
+                // 這裡還沒打字：⌘Z 收回的是上一步，例如剛新增的這一頁
+                if (e.key.toLowerCase() === "z" && (e.metaKey || e.ctrlKey) && !e.shiftKey && edit!.draft === (edit!.key === "t" ? edit!.base.title : (pieces(contentOf(edit!.base))[Number(edit!.key)]?.text ?? ""))) return setEdit(null);
                 e.stopPropagation();
-                if (e.key === "Escape" || (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing)) e.currentTarget.blur();
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                if (e.key === "Enter" && e.shiftKey) {
+                  // Markdown 的換行，看不見的兩個空格
+                  e.preventDefault();
+                  document.execCommand("insertText", false, edit!.key === "t" ? " " : "  \n");
+                  return;
+                }
+                const thumb = e.currentTarget.closest<HTMLElement>(".thumb");
+                if (e.key === "Escape" || e.key === "Enter") {
+                  e.preventDefault();
+                  e.currentTarget.blur();
+                  thumb?.focus({ preventScroll: true });
+                }
               }}
             />
           ) : (

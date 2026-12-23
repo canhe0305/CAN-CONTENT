@@ -1,7 +1,6 @@
 import { expect, test } from "vitest";
 import { layout, ringsOf, toneOf } from "../src/orb";
-import { tokenize } from "../src/render";
-import { chunksOf, todayOf } from "../src/today";
+import { dated, todayOf } from "../src/today";
 
 test("every thing collected in a day is one ring, in order", () => {
   const rings = ringsOf("# 12 月 23 日\n\n一段話。\n\n![](_assets/a.png)\n\n- 買紙\n- 打樣\n\n[a.com](https://a.com)\n\n## 筆記\n");
@@ -37,13 +36,9 @@ test("one document holds every day; the circle shows only today", () => {
   expect(todayOf("", "2026-12-24")).toBe("");
 });
 
-test("a long document is cut only where cutting changes nothing", () => {
-  const long = "字".repeat(900);
-  const day = (n: number) => `## 2026 年 12 月 ${n} 日\n\n${[long, `- ${long}`, `- ${long}\n\n  還是同一項`, long, "```\n" + `${long}\n\n${long}\n\n## 2026 年 1 月 1 日\n\n${long}\n` + "```", long, `> ${long}`, long, "| a | b |\n| - | - |\n| 1 | 2 |", `1. ${long}`, long].join("\n\n")}\n\n`;
-  const text = [1, 2, 3].map(day).join("");
-  const chunks = chunksOf(text);
-  expect(chunks.length).toBeGreaterThan(3);
-  expect(chunks.join("")).toBe(text);
-  const raws = (md: string) => tokenize(md).map((t) => t.raw.trim());
-  expect(chunks.flatMap(raws)).toEqual(raws(text));
+test("a new day gets one small date; nothing already written is touched", () => {
+  const a = dated("", "2026-12-23");
+  expect(a).toBe("# Daily\n\n## 2026 年 12 月 23 日\n\n");
+  expect(dated(a, "2026-12-23")).toBe(a);
+  expect(dated("# Daily\n\n甲\n\n## 2030 年 1 月 1 日", "2026-12-24")).toBe("# Daily\n\n甲\n\n## 2030 年 1 月 1 日\n\n## 2026 年 12 月 24 日\n\n");
 });

@@ -14,10 +14,11 @@ percent-encoding = "2.3.2"
 serde = { version = "1.0.230", features = ["derive"] }
 tauri = { version = "2.13.1", features = ["macos-private-api"] }
 tauri-plugin-dialog = "2.9.0"
+tauri-plugin-global-shortcut = "2.4.1"
 tauri-plugin-opener = "2.7.3"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-foundation = "0.3"
-objc2-app-kit = { version = "0.3", features = ["NSPasteboard", "NSBitmapImageRep", "NSImageRep", "NSPrintInfo", "NSPrintOperation", "NSResponder", "NSView", "NSWindow", "NSGraphics", "NSScreen", "NSEvent", "NSControl", "NSButton"] }
+objc2-app-kit = { version = "0.3", features = ["NSPasteboard", "NSBitmapImageRep", "NSImageRep", "NSPrintInfo", "NSPrintOperation", "NSResponder", "NSView", "NSWindow", "NSGraphics", "NSScreen", "NSEvent", "NSControl", "NSButton", "NSWorkspace", "NSRunningApplication"] }
 objc2-web-kit = { version = "0.3", features = ["WKWebView", "objc2-app-kit"] }

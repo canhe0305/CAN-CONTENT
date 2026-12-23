@@ -151,6 +151,11 @@ export function Import({ paths, main, auto, close, done }: Props) {
   };
   const beside = steps.filter((s) => s.dest === "beside").length;
   const nothing = !plan || (result === base && !plan.slides && !beside);
+  // 準備好了，Enter 就匯入
+  const ready = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!busy && !nothing && !document.activeElement?.matches("select, input")) ready.current?.focus();
+  }, [busy, nothing]);
   const started = useRef(false);
   useEffect(() => {
     if (!auto || started.current || busy || nothing || error || parsed.some((p) => p.error)) return;
@@ -233,7 +238,7 @@ export function Import({ paths, main, auto, close, done }: Props) {
         <button disabled={busy === APPLYING} onClick={close}>
           取消
         </button>
-        <button className="primary" disabled={!!busy || nothing} onClick={() => void apply()}>
+        <button className="primary" ref={ready} disabled={!!busy || nothing} onClick={() => void apply()}>
           匯入
         </button>
       </footer>

@@ -56,11 +56,11 @@ export function useDrag<T>(options: Options<T>) {
       }
       look();
     };
-    const end = () => {
+    const end = (held = false) => {
       cancelAnimationFrame(frame);
       removeEventListener("pointermove", move);
       removeEventListener("pointerup", up);
-      removeEventListener("pointercancel", end);
+      removeEventListener("pointercancel", lost);
       removeEventListener("keydown", key, true);
       removeEventListener("selectstart", still);
       document.documentElement.classList.remove("dragging");
@@ -71,8 +71,12 @@ export function useDrag<T>(options: Options<T>) {
       // 放開時的那一下不算點擊
       const mute = (c: Event) => (c.stopPropagation(), c.preventDefault());
       addEventListener("click", mute, { capture: true, once: true });
-      setTimeout(() => removeEventListener("click", mute, true));
+      // 按 Esc 取消時手還沒放開，等放開的那一下過了才算數
+      const free = () => setTimeout(() => removeEventListener("click", mute, true));
+      if (held === true) addEventListener("pointerup", free, { capture: true, once: true });
+      else free();
     };
+    const lost = () => end();
     const up = () => {
       const moved = !!ghost;
       const spot = at;
@@ -81,16 +85,17 @@ export function useDrag<T>(options: Options<T>) {
     };
     const key = (k: KeyboardEvent) => {
       if (k.key !== "Escape" || !ghost) return;
+      k.preventDefault();
       k.stopPropagation();
-      end();
+      end(true);
     };
     // 拖過文字時不要反白
     const still = (s: Event) => s.preventDefault();
     addEventListener("selectstart", still);
     addEventListener("pointermove", move);
     addEventListener("pointerup", up);
-    addEventListener("pointercancel", end);
+    addEventListener("pointercancel", lost);
     addEventListener("keydown", key, true);
-    stop.current = end;
+    stop.current = lost;
   };
 }

@@ -35,7 +35,8 @@ export function useBonds({ editor, pane, targets, hot, deps, place }: Options) {
     let frame = 0;
     let last = 0;
     /** 每一條目前連著多少 */
-    const held = new WeakMap<Element, Map<number, { on: boolean; shown: number }>>();
+    const held = new WeakMap<Element, Map<number, { on: boolean; shown: number; turn: number }>>();
+    let turn = 0;
     const still = matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     const draw = () => {
       cancelAnimationFrame(frame);
@@ -43,7 +44,9 @@ export function useBonds({ editor, pane, targets, hot, deps, place }: Options) {
       if (!editor.scroller.isConnected) return;
       const { targets, hot, place } = latest.current;
       const [a, b] = [editor.scroller.getBoundingClientRect(), p.getBoundingClientRect()];
-      const boxes = editor.boxes();
+      turn++;
+      // 離畫面太遠的不可能連著
+      const boxes = editor.boxes(LET_GO * 2);
       const seen = new Map<Element, typeof boxes>();
       const caps = new Map<(typeof boxes)[number], string>();
       for (const box of boxes) {
@@ -68,15 +71,16 @@ export function useBonds({ editor, pane, targets, hot, deps, place }: Options) {
         const q = { left: whole.left, top: Math.max(whole.top, b.top), bottom: Math.min(whole.bottom, b.bottom) };
         const there = q.bottom - q.top >= Math.min(28, whole.height * 0.9);
         const all = [...from].sort((x, y) => x.top - y.top);
-        const levels = held.get(e) ?? new Map<number, { on: boolean; shown: number }>();
+        const levels = held.get(e) ?? new Map<number, { on: boolean; shown: number; turn: number }>();
         held.set(e, levels);
         const loose = all.map((box) => {
           const key = box.key ?? box.id;
-          const was = levels.get(key);
+          const old = levels.get(key);
+          const was = old && old.turn >= turn - 1 ? old : undefined;
           const on = there && apart(box, q) < (was?.on ? LET_GO : NEAR);
           // 第一次看到的直接就位，之後才有過程
           const shown = !was || still ? +on : Math.max(0, Math.min(1, was.shown + (on ? passed : -passed)));
-          levels.set(key, { on, shown });
+          levels.set(key, { on, shown, turn });
           if (shown !== +on) moving = true;
           return 1 - shown;
         });

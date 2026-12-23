@@ -95,6 +95,14 @@ export function Beside({ item, view, editor, deck, asset, before, lead, fail }: 
   const named = doc && cursor === 0 && /^\s*# /.test(live?.text ?? "");
   const hot = over ?? (named ? null : cursor);
 
+  // 只換標記，不必把每一段重畫一次
+  useLayoutEffect(() => {
+    if (hot === null) return;
+    const on = pane.current!.querySelectorAll<HTMLElement>(`[data-link="${hot}"]`);
+    on.forEach((e) => (e.dataset.hot = ""));
+    return () => on.forEach((e) => delete e.dataset.hot);
+  });
+
   const find = (j: number) => pane.current?.querySelector<HTMLElement>(`[data-index="${j}"]`) ?? null;
   /** 後來才有的那些，收起時記成負數 */
   const mark = (i: number) => -1 - i;
@@ -136,13 +144,18 @@ export function Beside({ item, view, editor, deck, asset, before, lead, fail }: 
     led.current = true;
     const { left, right } = live.data;
     if (!before) {
-      const j = right.findIndex((r) => !r.same);
-      if (j >= 0) go(j);
+      // 還在開頭就看第一處改動；已經寫到某處就讓右邊過來，正在寫的這邊不動
+      const line = editor.watching();
+      const i = line === null ? -1 : left.findIndex((p) => p.start <= line && line <= p.end);
+      const j = right.findIndex((r) => (i < 0 ? !r.same : r.link === i));
+      if (i < 0 && j >= 0) go(j);
+      else if (i >= 0) level(j >= 0 ? j : mark(i), i);
       return;
     }
     const same = new Set(right.flatMap((r) => (r.same && r.link !== null ? [r.link] : [])));
     const first = left.findIndex((_, i) => !same.has(i));
-    if (first >= 0) editor.show(left[first].start);
+    // 正在看別處就不帶走；按右邊的任何一段才過去
+    if (first >= 0 && editor.watching() === null) editor.show(left[first].start);
   }, [before, live, editor]);
 
   // 正文一改就重新比對
@@ -225,8 +238,9 @@ export function Beside({ item, view, editor, deck, asset, before, lead, fail }: 
   // 右邊不同的字；不改動 DOM，因此粗體、連結照常顯示
   useLayoutEffect(() => {
     if (!doc || !data || typeof CSS === "undefined" || !CSS.highlights) return;
+    const all = new Map([...pane.current!.children].map((e) => [(e as HTMLElement).dataset.index, e]));
     const ranges = right.flatMap((r, j) => {
-      const e = r.link !== null && !r.same && find(j)?.querySelector(".text");
+      const e = r.link !== null && !r.same && all.get(String(j))?.querySelector(".text");
       if (!e || rewritten(data.left[r.link!].text, r.text)) return [];
       return differing(plainText(data.left[r.link!].text), e.textContent!)[1].flatMap(([a, b]) => rangesIn(e, a, b));
     });
@@ -255,6 +269,7 @@ export function Beside({ item, view, editor, deck, asset, before, lead, fail }: 
     else if (above) editor.insert(left[above.link!].end, text);
     else if (after) editor.insert(left[after.link!].start - 1, text);
     else editor.insert(Infinity, text);
+    editor.focus();
   };
 
   /** 後來才有的段落 */
@@ -266,12 +281,12 @@ export function Beside({ item, view, editor, deck, asset, before, lead, fail }: 
           className="passage"
           data-index={mark(i)}
           data-kind={doc ? "added" : "only"}
-          data-hot={(doc && i === hot) || undefined}
+          data-link={doc ? i : undefined}
           onPointerMove={(e) => doc && hover(e, i)}
           onClick={(e) => !(e.target as Element).closest("button") && touch(e, mark(i), i)}
         >
           {doc && (
-            <button className="take" aria-label="拿掉新加的這段" title="拿掉新加的這段" onClick={() => editor.text() === live!.text && editor.swap(data!.left[i].start, data!.left[i].end, "")}>
+            <button className="take" aria-label="拿掉新加的這段" title="拿掉新加的這段" onClick={() => editor.text() === live!.text && (editor.swap(data!.left[i].start, data!.left[i].end, ""), editor.focus())}>
               ←
             </button>
           )}
@@ -290,23 +305,11 @@ export function Beside({ item, view, editor, deck, asset, before, lead, fail }: 
     go(j, link);
   };
 
-  return (
-    <>
-    <svg className="bonds" ref={bonds} aria-hidden />
-    <div
-      className="passages"
-      ref={pane}
-      tabIndex={-1}
-      onPointerLeave={() => setOver(null)}
-      onKeyDown={(e) => {
-        if (e.key.toLowerCase() !== "z" || e.shiftKey || !(e.metaKey || e.ctrlKey)) return;
-        e.preventDefault();
-        e.stopPropagation();
-        if (gone.length) keep(gone.slice(0, -1));
-      }}
-    >
-      {extra(-1)}
-      {right.map((r, j) => [
+  // 游標換一段時內容沒變，三千段也不重畫
+  const list = useMemo(
+    () => [
+      extra(-1),
+      ...right.map((r, j) => [
         gone.includes(j) || (before && r.same) ? null : (
           <div
             key={j}
@@ -314,7 +317,7 @@ export function Beside({ item, view, editor, deck, asset, before, lead, fail }: 
             data-index={j}
             data-kind={r.same ? "same" : r.link !== null ? "similar" : "only"}
             data-rewritten={(doc && r.link !== null && !r.same && rewritten(data!.left[r.link].text, r.text)) || undefined}
-            data-hot={(r.link !== null && r.link === hot) || undefined}
+            data-link={r.link ?? undefined}
             onPointerMove={(e) => hover(e, r.link)}
             onClick={(e) => {
               if ((e.target as Element).closest("a")) e.preventDefault();
@@ -333,7 +336,27 @@ export function Beside({ item, view, editor, deck, asset, before, lead, fail }: 
           </div>
         ),
         ...extra(j),
-      ])}
+      ]),
+    ],
+    [live, data, gone, added, item, asset, before, doc, editor, now, then],
+  );
+
+  return (
+    <>
+    <svg className="bonds" ref={bonds} aria-hidden />
+    <div
+      className="passages"
+      ref={pane}
+      tabIndex={-1}
+      onPointerLeave={() => setOver(null)}
+      onKeyDown={(e) => {
+        if (e.key.toLowerCase() !== "z" || e.shiftKey || !(e.metaKey || e.ctrlKey)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (gone.length) keep(gone.slice(0, -1));
+      }}
+    >
+      {list}
     </div>
     </>
   );

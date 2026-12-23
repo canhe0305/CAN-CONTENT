@@ -1,4 +1,5 @@
 import { beforeEach, expect, test, vi } from "vitest";
+import { weave } from "../src/weave";
 
 const disk = { text: "base", sha: "sha:base" };
 vi.stubGlobal("window", globalThis);
@@ -70,4 +71,18 @@ test("typing during a save is not lost", async () => {
   type("ab");
   expect(await f).toBe(true);
   expect(disk.text).toBe("ab");
+});
+
+test("when another window adds to the same document, both sides are kept", async () => {
+  let text = "甲\n\n我寫的";
+  const buf = { text: () => text, replace: (t: string) => void (text = t) };
+  const wrote: [string, string | null][] = [];
+  const s = new Session("/d", "main", { text: "甲", sha: "1" }, buf, () => {}, () => {}, {
+    write: async (t, base) => (wrote.push([t, base]), { status: "saved", sha: "3" }) as never,
+    merge: (base, theirs) => void (text = weave(base, text, theirs)),
+  });
+  s.edited();
+  await s.sync(async () => ({ text: "甲\n\n別處寫的", sha: "2" }));
+  expect(await s.flush()).toBe(true);
+  expect(wrote.at(-1)).toEqual(["甲\n\n我寫的\n\n別處寫的", "2"]);
 });

@@ -16,7 +16,7 @@ pub use os::*;
 mod os {
     use super::*;
     use objc2::MainThreadMarker;
-    use objc2_app_kit::{NSEvent, NSScreen, NSWindow, NSWindowButton};
+    use objc2_app_kit::{NSApplicationActivationOptions, NSEvent, NSRunningApplication, NSScreen, NSWindow, NSWindowButton, NSWorkspace};
     use objc2_foundation::{NSPoint, NSRect, NSSize};
     use std::time::Duration;
 
@@ -80,6 +80,32 @@ mod os {
         }
         Ok(())
     }
+    /// 滑鼠所在的螢幕
+    pub fn here(window: &WebviewWindow) -> tauri::Result<Rect> {
+        on_main(window, |_, mtm| {
+            let m = NSEvent::mouseLocation();
+            let screens = NSScreen::screens(mtm);
+            let own = screens.iter().find(|s| {
+                let r = s.frame();
+                (r.origin.x..=r.origin.x + r.size.width).contains(&m.x) && (r.origin.y..=r.origin.y + r.size.height).contains(&m.y)
+            });
+            own.or_else(|| NSScreen::mainScreen(mtm)).map_or(Rect { x: 0.0, y: 0.0, w: 1200.0, h: 800.0 }, |s| flip(s.visibleFrame(), top(mtm)))
+        })
+    }
+    /// 正在用的程式
+    pub fn front(window: &WebviewWindow) -> tauri::Result<Option<i32>> {
+        on_main(window, |_, _| {
+            let pid = NSWorkspace::sharedWorkspace().frontmostApplication().map(|a| a.processIdentifier());
+            pid.filter(|p| *p != std::process::id() as i32)
+        })
+    }
+    pub fn give_back(window: &WebviewWindow, pid: i32) -> tauri::Result<()> {
+        on_main(window, move |_, _| {
+            if let Some(a) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) {
+                a.activateWithOptions(NSApplicationActivationOptions::empty());
+            }
+        })
+    }
     /// 小紙不需要紅黃綠三顆
     pub fn bare(window: &WebviewWindow, on: bool) -> tauri::Result<()> {
         on_main(window, move |w, _| {
@@ -123,6 +149,15 @@ mod os {
             still = if now == last { still + 1 } else { 0 };
             last = now;
         }
+        Ok(())
+    }
+    pub fn here(window: &WebviewWindow) -> tauri::Result<Rect> {
+        area(window)
+    }
+    pub fn front(_: &WebviewWindow) -> tauri::Result<Option<i32>> {
+        Ok(None)
+    }
+    pub fn give_back(_: &WebviewWindow, _: i32) -> tauri::Result<()> {
         Ok(())
     }
     pub fn bare(_: &WebviewWindow, _: bool) -> tauri::Result<()> {
