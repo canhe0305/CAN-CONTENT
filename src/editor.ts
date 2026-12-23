@@ -174,6 +174,14 @@ export class Editor {
         EditorView.updateListener.of((u) => {
           if (u.docChanged && !u.transactions.some((tr) => tr.annotation(fromDisk))) this.hooks.edited();
           if (u.transactions.some((tr) => !tr.annotation(fromDisk) && tr.effects.some((e) => e.is(setInks)))) this.hooks.inked?.();
+          // 表格是整塊的，不是一行一行，底色另外加
+          for (const el of u.view.contentDOM.querySelectorAll(".cm-table")) {
+            const { list, hot } = u.state.field(related);
+            const at = u.view.posAtDOM(el);
+            const p = list.find((p) => p.from <= at && at <= p.to && !(p.same && p.id !== hot));
+            const end = u.view.lineBlockAt(at).to;
+            for (const [c, on] of [["related", !!p], ["hot", !!p && p.id === hot], ["first", !!p && p.from >= at], ["last", !!p && p.to <= end]] as const) el.classList.toggle(c, on);
+          }
           if (u.geometryChanged) this.layouts.forEach((f) => f());
           if (u.docChanged || u.selectionSet) this.watchers.forEach((f) => f(u.docChanged));
         }),
@@ -329,6 +337,48 @@ export class Editor {
     this.view.focus();
   }
 
+  /** 在這一段後面放一個空的表格，游標在第一格 */
+  addTable() {
+    const row = "|  |  |  |";
+    const from = this.view.state.doc.line(this.here()).to;
+    this.insert(this.here(), [row, "| --- | --- | --- |", row, row].join("\n"));
+    requestAnimationFrame(() => {
+      const all = [...this.view.contentDOM.querySelectorAll<HTMLElement>(".cm-table")];
+      all.find((e) => this.view.posAtDOM(e) >= from)?.querySelector<HTMLElement>("th")?.focus();
+    });
+  }
+
+  /** 某個位置所在的整段；空行就是那一行自己 */
+  private blockAt(pos: number) {
+    const { doc } = this.view.state;
+    const line = doc.lineAt(pos);
+    if (!line.text.trim()) return { from: line.from, to: line.to, empty: true };
+    const tree = syntaxTree(this.view.state);
+    let n = tree.resolve(line.from + line.text.search(/\S/), 1);
+    if (n === tree.topNode) return { from: line.from, to: line.to, empty: false };
+    while (n.parent && n.parent.parent) n = n.parent;
+    return { from: n.from, to: n.to, empty: false };
+  }
+
+  /** 游標所在那一段的最後一行 */
+  here() {
+    const { doc, selection } = this.view.state;
+    return doc.lineAt(this.blockAt(selection.main.head).to).number;
+  }
+
+  /** 拖到視窗的 y 時會放在哪一行後面，以及那個空隙在畫面上的位置 */
+  gap(y: number) {
+    const { doc } = this.view.state;
+    const top = this.view.documentTop;
+    const b = this.blockAt(this.view.lineBlockAtHeight(y - top).from);
+    const [up, down] = [top + this.view.lineBlockAt(b.from).top, top + this.view.lineBlockAt(b.to).bottom];
+    const box = this.view.contentDOM.getBoundingClientRect();
+    const pad = parseFloat(getComputedStyle(this.view.contentDOM).paddingLeft) || 0;
+    const place = { left: box.left + pad, width: box.width - pad * 2 };
+    if (b.empty) return { ...place, line: doc.lineAt(b.to).number, y: (up + down) / 2 };
+    return y > (up + down) / 2 ? { ...place, line: doc.lineAt(b.to).number, y: down } : { ...place, line: doc.lineAt(b.from).number - 1, y: up };
+  }
+
   /** 不在畫面裡才捲過去；游標與焦點都不動 */
   show(line: number) {
     const { doc } = this.view.state;
@@ -384,11 +434,13 @@ export class Editor {
     const { scrollDOM, contentDOM, documentPadding } = this.view;
     const area = scrollDOM.getBoundingClientRect();
     const y = area.top - scrollDOM.scrollTop + documentPadding.top;
+    // 底色由瀏覽器對齊到整個像素，連接也要，接縫才不會差一格
+    const whole = (v: number) => Math.round(v * devicePixelRatio) / devicePixelRatio;
     const right = contentDOM.getBoundingClientRect().right - parseFloat(getComputedStyle(contentDOM).paddingRight);
     return this.view.state.field(related).list.map((p) => ({
       ...p,
-      top: y + this.view.lineBlockAt(p.from).top,
-      bottom: y + this.view.lineBlockAt(p.to).bottom,
+      top: whole(y + this.view.lineBlockAt(p.from).top),
+      bottom: whole(y + this.view.lineBlockAt(p.to).bottom),
       right,
     }));
   }

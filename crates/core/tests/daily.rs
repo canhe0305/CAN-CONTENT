@@ -20,6 +20,14 @@ fn a_day_is_an_ordinary_document_that_grows() {
     assert!(p.poll(Doc::Main).is_none(), "自己寫的不算外部修改");
     assert!(matches!(p.save(Doc::Main, &before, now.sha.as_deref()).unwrap(), SaveResult::Saved { .. }));
     assert_eq!(read(&d, "2026-12-23").unwrap(), "# 2026 年 12 月 23 日\n\n一件事\n");
+    open(&d, "2026-12-24").unwrap();
+    open(&d, "2026-12-01").unwrap().append("舊", "早一點的").unwrap();
+    let list = days(&d);
+    assert_eq!(list.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["2026-12-23", "2026-12-01"], "新的在前，空的不列");
+    std::fs::create_dir_all(d.join("2026-12-01/_assets")).unwrap();
+    std::fs::write(d.join("2026-12-01/_assets/a.png"), b"x").unwrap();
+    assert_eq!(picture(&d, "2026-12-01", "_assets/a.png").unwrap(), b"x");
+    assert!(picture(&d, "2026-12-01", "../2026-12-23/main.md").is_err() && picture(&d, "..", "a.png").is_err());
     assert!(d.join("AGENTS.md").exists() && can_input_core::shelf::is_library(&d));
     std::fs::remove_dir_all(&home).unwrap();
 }

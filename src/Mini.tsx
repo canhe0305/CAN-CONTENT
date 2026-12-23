@@ -14,10 +14,12 @@ type Props = {
   /** 回到原本的大小 */
   grow: () => void;
   open: () => void;
+  /** 再縮成一顆圓 */
+  round: () => void;
 };
 
 /** 縮小的視窗：浮在別的程式上面，拖進來、貼上或寫下的都收進今天 */
-export function Mini({ add, back, grow, open }: Props) {
+export function Mini({ add, back, grow, open, round }: Props) {
   const [day, setDay] = useState(today);
   const [text, setText] = useState("");
   const [draft, setDraft] = useState("");
@@ -103,6 +105,7 @@ export function Mini({ add, back, grow, open }: Props) {
     >
       <header data-tauri-drag-region>
         <span className="state" data-tauri-drag-region>{month} 月 {date} 日</span>
+        <button aria-label="縮成圓" title="縮成圓" onClick={round}>●</button>
         <button aria-label="放大" title="放大" onClick={grow}>⤢</button>
       </header>
       <div className="mini-page" ref={page} role="button" tabIndex={0} title="打開今天" data-busy={busy > 0 || undefined} onClick={open} onKeyDown={(e) => e.key === "Enter" && open()}>

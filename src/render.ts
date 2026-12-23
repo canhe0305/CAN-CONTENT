@@ -1,4 +1,4 @@
-import { lexer, type Token, type Tokens } from "marked";
+import { Lexer, lexer, type Token, type Tokens } from "marked";
 
 /** 圖片路徑 → 可顯示網址；null 代表不載入 */
 export type Asset = (href: string) => string | null;
@@ -94,6 +94,8 @@ export function blocks(tokens: Token[], asset: Asset, slugs?: string[]): string 
 
 /** slugs 依序對應頂層標題，由 Rust 索引提供 */
 export const renderMarkdown = (md: string, asset: Asset, slugs?: string[]) => blocks(tokenize(md), asset, slugs);
+/** 只有一行的內容，例如表格的一格；開頭的 # 或 - 就只是字 */
+export const renderInline = (md: string, asset: Asset) => inline(Lexer.lexInline(md, { gfm: true }), asset);
 export { escapeAll, escapeText };
 
 /** 去掉所有標記的純文字，用於清單摘要 */

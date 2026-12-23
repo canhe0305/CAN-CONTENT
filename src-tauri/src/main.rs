@@ -22,7 +22,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use tauri::http::{header, Response, StatusCode};
-use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_opener::OpenerExt;
 
 #[derive(Default)]
@@ -214,6 +214,24 @@ fn daily(app: AppHandle, day: String) -> Result<String> {
     daily::read(&daily_dir(&app)?, &day)
 }
 
+#[derive(Serialize)]
+struct Day {
+    day: String,
+    text: String,
+}
+
+#[tauri::command(async)]
+fn daily_days(app: AppHandle) -> Result<Vec<Day>> {
+    Ok(daily::days(&daily_dir(&app)?).into_iter().map(|(day, text)| Day { day, text }).collect())
+}
+
+/// 把 Daily 裡的一張圖片抄進開著的文件
+#[tauri::command(async)]
+fn daily_use(app: AppHandle, day: String, path: String) -> Result<String> {
+    let bytes = daily::picture(&daily_dir(&app)?, &day, &path)?;
+    assets::import(app.state::<Current>().get()?.root(), &bytes)
+}
+
 #[tauri::command(async)]
 fn daily_open(app: AppHandle, day: String) -> Result<String> {
     let p = day_of(&app, &day)?;
@@ -322,6 +340,53 @@ fn mini(window: WebviewWindow, on: bool) -> tauri::Result<()> {
             None => window.set_size(LogicalSize::new(1200.0, 800.0)),
         }
     }
+}
+
+const BALL: f64 = 88.0;
+
+/// 縮成一顆圓：另外開一個透明的小視窗，原本的藏起來；打開時在圓的位置展開
+#[tauri::command(async)]
+fn ball(app: AppHandle, on: bool) -> tauri::Result<()> {
+    let Some(main) = app.get_webview_window("main") else { return Ok(()) };
+    if !on {
+        return unball(&app);
+    }
+    if app.get_webview_window("ball").is_some() {
+        return Ok(());
+    }
+    let scale = main.scale_factor()?;
+    let (at, size) = (main.outer_position()?.to_logical::<f64>(scale), main.outer_size()?.to_logical::<f64>(scale));
+    WebviewWindowBuilder::new(&app, "ball", WebviewUrl::App("index.html".into()))
+        .title("Daily")
+        .inner_size(BALL, BALL)
+        .position(at.x + size.width - BALL, at.y)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .resizable(false)
+        .always_on_top(true)
+        .visible_on_all_workspaces(true)
+        .accept_first_mouse(true)
+        .disable_drag_drop_handler()
+        .build()?;
+    main.hide()
+}
+
+fn unball(app: &AppHandle) -> tauri::Result<()> {
+    let (Some(main), Some(ball)) = (app.get_webview_window("main"), app.get_webview_window("ball")) else { return Ok(()) };
+    let (at, wide) = (ball.outer_position()?, ball.outer_size()?.width as i32);
+    let size = main.outer_size()?;
+    let (mut x, mut y) = (at.x + wide - size.width as i32, at.y);
+    // 圓可以停在螢幕邊上，展開時要整個看得見
+    if let Some(m) = ball.current_monitor()? {
+        let (o, s) = (m.position(), m.size());
+        x = x.min(o.x + s.width as i32 - size.width as i32).max(o.x);
+        y = y.min(o.y + s.height as i32 - size.height as i32).max(o.y);
+    }
+    main.set_position(PhysicalPosition::new(x, y))?;
+    main.show()?;
+    main.set_focus()?;
+    ball.destroy()
 }
 
 /// 浮在別的程式上面，換桌面也跟著
@@ -767,11 +832,27 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            initial_path, libraries, daily, daily_open, daily_add, daily_back, daily_image, daily_fetch, daily_board, daily_source, daily_file, mini, float,
+            initial_path, libraries, daily, daily_days, daily_use, daily_open, daily_add, daily_back, daily_image, daily_fetch, daily_board, daily_source, daily_file, mini, ball, float,
             is_library, browse, places, new_library, enter_library, leave_library, papers, remember, forget, create_project, drop_empty, open_project, save, analyze, compare, import_file, import_bytes, stash, open_link, snapshot, rename_version, keep,
             history, history_compare, rollback, import_scan, read_pdf, import_parse, import_image, import_plan, import_apply,
             import_cancel, audit_assets, discard_assets, compact_history, export_text, export_bytes, export_pdf, export_docx, reveal
         ])
-        .run(tauri::generate_context!())
-        .expect("CAN-INPUT 啟動失敗");
+        .on_window_event(|w, e| match (w.label(), e) {
+            // 關掉圓就是把它打開，不會留下一個看不見的程式
+            ("ball", WindowEvent::CloseRequested { api, .. }) => {
+                api.prevent_close();
+                let _ = unball(w.app_handle());
+            }
+            ("main", WindowEvent::Destroyed) => w.app_handle().exit(0),
+            _ => {}
+        })
+        .build(tauri::generate_context!())
+        .expect("CAN-INPUT 啟動失敗")
+        .run(|_app, _event| {
+            // 點 Dock 圖示
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _event {
+                let _ = unball(_app);
+            }
+        });
 }

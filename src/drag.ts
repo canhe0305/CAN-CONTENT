@@ -6,7 +6,7 @@ export type Spot = number | "out" | null;
 type Options<T> = {
   /** 會隨拖動捲動的那一欄 */
   pane: () => HTMLElement;
-  spot: (e: Element | null) => Spot;
+  spot: (e: Element | null, y: number) => Spot;
   /** 拖動途中目標改變；what 為 null 代表結束 */
   over: (what: T | null, at: Spot) => void;
   drop: (what: T, at: Spot) => void;
@@ -31,7 +31,7 @@ export function useDrag<T>(options: Options<T>) {
     let [x, y, frame] = [x0, y0, 0];
 
     const look = () => {
-      const next = latest.current.spot(document.elementFromPoint(x, y));
+      const next = latest.current.spot(document.elementFromPoint(x, y), y);
       if (next !== at) latest.current.over(what, (at = next));
       ghost!.classList.toggle("out", at === "out");
       ghost!.style.transform = `translate(${x + 12}px, ${y + 10}px)`;
@@ -40,7 +40,7 @@ export function useDrag<T>(options: Options<T>) {
     const roll = () => {
       const pane = latest.current.pane();
       const box = pane.getBoundingClientRect();
-      const by = x < box.left ? 0 : y < box.top + 50 ? -9 : y > box.bottom - 50 ? 9 : 0;
+      const by = x < box.left || x > box.right ? 0 : y < box.top + 50 ? -9 : y > box.bottom - 50 ? 9 : 0;
       if (by) (pane.scrollTop += by), look();
       frame = requestAnimationFrame(roll);
     };

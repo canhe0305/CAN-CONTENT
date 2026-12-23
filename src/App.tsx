@@ -8,6 +8,7 @@ import { Browse, type Wanted } from "./Browse";
 import { Beside, bring, useImages, type Reference } from "./Beside";
 import { TextMenu } from "./TextMenu";
 import { Marks } from "./SlideView";
+import { Days } from "./Days";
 import { Devour, together } from "./Devour";
 import { cardsOf, DeckStore, draftOf, pageFor, slugOf, type Slide } from "./deck";
 import { Editor } from "./editor";
@@ -34,7 +35,7 @@ const tick = (n: number) => n + 1;
 
 type Project = { root: string; name: string; main: Session; slides: Session };
 /** 正文右邊放什麼；一次只有一樣 */
-type Side = "slides" | "history" | "settings" | null;
+type Side = "slides" | "daily" | "history" | "settings" | null;
 
 export function App() {
   const host = useRef<HTMLDivElement>(null);
@@ -211,9 +212,9 @@ export function App() {
     [changed, fail, forget, outside, settle],
   );
 
-  const openDaily = useCallback(async () => {
+  const openDaily = useCallback(async (day = today()) => {
     try {
-      await openPath(await api.dailyOpen(today()));
+      await openPath(await api.dailyOpen(day));
     } catch (e) {
       fail(e);
     }
@@ -263,6 +264,17 @@ export function App() {
   const sync = async (root: string, text: string, sha: string | null) => {
     const p = project.current;
     if (p?.root === root) p.main.adopt(text, sha);
+  };
+  const syncRef = useRef(sync);
+  syncRef.current = sync;
+  useEffect(() => {
+    // 縮成圓的時候收進來的
+    const off = listen<Added>("daily", ({ payload: d }) => void syncRef.current(d.root, d.text, d.sha));
+    return () => void off.then((f) => f());
+  }, []);
+  const round = async () => {
+    if (project.current && !(await settle())) return void resize(false);
+    await api.ball(true).catch(fail);
   };
   const addDaily = async (day: string, text: string): Promise<Added> => {
     if (project.current && !(await settle())) throw "請先放大視窗，處理還沒儲存的內容";
@@ -665,7 +677,7 @@ export function App() {
   const tab = beside?.tab ?? "doc";
 
   const p = project.current;
-  const inToday = !!p && p.root.split(/[\\/]/).slice(-2).join("/") === `Daily/${today()}`;
+  const onDay = p ? (/[\\/]Daily[\\/](\d{4}-\d\d-\d\d)$/.exec(p.root)?.[1] ?? null) : null;
   const sessions = p ? [p.main, p.slides] : [];
   const worst = (["conflict", "error", "dirty"] as const).find((k) => sessions.some((s) => s.state === k)) ?? "saved";
   const { stats } = analysis;
@@ -727,11 +739,9 @@ export function App() {
               notify={setNotice}
               exported={setExported}
             />
-            {/* Daily 只有一個：在別處是打開今天，已經在今天就是把它縮小 */}
-            {inToday ? <button onClick={() => void resize(true)}>縮小</button> : <button onClick={() => void openDaily()}>Daily</button>}
-            {(["slides", "history", "settings"] as const).map((k) => (
+            {(["daily", "slides", "history", "settings"] as const).map((k) => (
               <button key={k} aria-pressed={side === k} onClick={() => toggle(k)}>
-                {{ settings: "設置", history: "歷史", slides: "投影片" }[k]}
+                {{ daily: "Daily", settings: "設置", history: "歷史", slides: "投影片" }[k]}
               </button>
             ))}
           </>
@@ -836,6 +846,9 @@ export function App() {
         {!p && ready && (
           <Home key={folders.find((f) => f.current)?.path} open={openPath} notify={setNotice} dropping={dropping} />
         )}
+        {p && side === "daily" && (
+          <Days key={`daily:${p.root}`} editor={editor.current!} except={onDay} revision={revision} open={(day) => void openDaily(day)} shrink={() => void resize(true)} fail={fail} />
+        )}
         {p && side === "settings" && (
           <Settings
             key={`settings:${p.root}`}
@@ -896,7 +909,7 @@ export function App() {
         </aside>
       )}
     </div>
-    {small && ready && <Mini add={addDaily} back={backDaily} grow={() => void resize(false)} open={() => void resize(false).then(openDaily)} />}
+    {small && ready && <Mini add={addDaily} back={backDaily} grow={() => void resize(false)} round={() => void round()} open={() => void resize(false).then(() => openDaily())} />}
     </Marks>
   );
 }

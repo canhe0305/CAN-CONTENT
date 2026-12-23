@@ -2,8 +2,8 @@ import { syntaxTree } from "@codemirror/language";
 import { StateEffect, StateField, type EditorState, type Extension, type Range } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
-import { inkedHtml, inks } from "./inks";
 import { renderMarkdown, type Asset } from "./render";
+import { tables } from "./table";
 
 /**
  * 即時預覽：只在畫面上隱藏 Markdown 標記，文件內容一個字元都不動。
@@ -269,27 +269,6 @@ function build(view: EditorView, asset: () => Asset): Built {
   return { all: Decoration.set(out, true), whole: Decoration.set(whole, true) };
 }
 
-/** 表格跨越多行，CodeMirror 要求這類替換由 StateField 提供 */
-function tables(asset: () => Asset) {
-  const compute = (state: EditorState): DecorationSet => {
-    const out: Range<Decoration>[] = [];
-    for (let n: SyntaxNode | null = syntaxTree(state).topNode.firstChild; n; n = n.nextSibling) {
-      if (n.name !== "Table" || touched(state, n.from, n.to)) continue;
-      const html = inkedHtml(state, n.from, n.to, (md) => renderMarkdown(md, asset()));
-      out.push(Decoration.replace({ widget: new Html("div", "cm-table", html), block: true }).range(n.from, n.to));
-    }
-    return Decoration.set(out);
-  };
-  return StateField.define<DecorationSet>({
-    create: compute,
-    update: (value, tr) =>
-      tr.docChanged || (tr.selection && !tr.state.field(held)) || released(tr.startState, tr.state) || reload(tr) || tr.state.field(inks) !== tr.startState.field(inks) || syntaxTree(tr.state) !== syntaxTree(tr.startState)
-        ? compute(tr.state)
-        : value,
-    provide: (f) => EditorView.decorations.from(f),
-  });
-}
-
 /** Cmd / Ctrl + 點擊開啟連結 */
 function links(open: (href: string) => void) {
   return EditorView.domEventHandlers({
@@ -334,7 +313,7 @@ export function livePreview(asset: () => Asset, open: (href: string) => void): E
         provide: (p) => EditorView.atomicRanges.of((view) => view.plugin(p)?.built.whole ?? Decoration.none),
       },
     ),
-    tables(asset),
+    tables(asset, open, reload),
     links(open),
   ];
 }

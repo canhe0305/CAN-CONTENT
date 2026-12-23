@@ -39,6 +39,7 @@ export function TextMenu({ at, editor, picture, close, fail }: Props) {
         </button>
       )}
       <button role="menuitem" onClick={() => done(picture)}>插入圖片</button>
+      <button role="menuitem" onClick={() => done(() => editor.addTable())}>插入表格</button>
       <div className="clip">
         <button role="menuitem" disabled={!chosen} onClick={() => done(async () => (await navigator.clipboard.writeText(chosen), editor.type("")))}>剪下</button>
         <button role="menuitem" disabled={!chosen} onClick={() => done(() => navigator.clipboard.writeText(chosen))}>拷貝</button>

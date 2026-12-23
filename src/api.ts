@@ -92,6 +92,8 @@ export type Paper = { path: string; name: string; text: string; cover: string; m
 export const DOCUMENTS = [{ name: "文件", extensions: ["docx", "pptx", "pdf", "md", "markdown", "txt"] }];
 export const isDocument = (path: string) => DOCUMENTS[0].extensions.includes(path.split(".").pop()!.toLowerCase());
 
+export type Day = { day: string; text: string };
+
 export const api = {
   libraries: () => invoke<Library[]>("libraries"),
   isLibrary: (path: string) => invoke<boolean>("is_library", { path }),
@@ -106,6 +108,9 @@ export const api = {
   create: (name: string) => invoke<string>("create_project", { name }),
   dropEmpty: (path: string) => invoke<void>("drop_empty", { path }),
   daily: (day: string) => invoke<string>("daily", { day }),
+  dailyDays: () => invoke<Day[]>("daily_days"),
+  /** 把 Daily 裡的圖片抄一份到開著的文件，回傳新的路徑 */
+  dailyUse: (day: string, path: string) => invoke<string>("daily_use", { day, path }),
   dailyOpen: (day: string) => invoke<string>("daily_open", { day }),
   dailyAdd: (day: string, text: string) => invoke<Added>("daily_add", { day, text }),
   dailyBack: (day: string, before: string, sha: string) => invoke<Content>("daily_back", { day, before, sha }),
@@ -117,6 +122,7 @@ export const api = {
   /** 內容來自哪個網頁；不是每個瀏覽器都會說 */
   dailySource: (drag: boolean) => invoke<string | null>("daily_source", { drag }),
   mini: (on: boolean) => invoke<void>("mini", { on }),
+  ball: (on: boolean) => invoke<void>("ball", { on }),
   float: (on: boolean) => invoke<void>("float", { on }),
   initialPath: () => invoke<string | null>("initial_path"),
   open: (path: string) => invoke<Snapshot>("open_project", { path }),

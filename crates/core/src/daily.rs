@@ -33,6 +33,29 @@ pub fn open(dir: &Path, day: &str) -> Result<Project> {
     Project::open(&root)
 }
 
+/// 寫過東西的每一天，新的在前
+pub fn days(dir: &Path) -> Vec<(String, String)> {
+    let names = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    let mut all: Vec<_> = names
+        .filter_map(|e| {
+            let day = e.file_name().into_string().ok()?;
+            let text = read(dir, &day).ok()?;
+            let wrote = text.lines().any(|l| !l.trim().is_empty() && !l.starts_with("# "));
+            wrote.then_some((day, text))
+        })
+        .collect();
+    all.sort_by(|a, b| b.0.cmp(&a.0));
+    all
+}
+
+/// 這一天的一張圖片
+pub fn picture(dir: &Path, day: &str, path: &str) -> Result<Vec<u8>> {
+    parts(day)?;
+    let root = std::fs::canonicalize(dir.join(day)).map_err(|e| e.to_string())?;
+    let path = crate::assets::locate(&root, path).ok_or_else(|| format!("找不到 {path}"))?;
+    std::fs::read(&path).map_err(|e| e.to_string())
+}
+
 /// 這一天寫了什麼；還沒開始就是空的，不建立任何東西
 pub fn read(dir: &Path, day: &str) -> Result<String> {
     parts(day)?;

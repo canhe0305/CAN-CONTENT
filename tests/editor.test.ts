@@ -70,3 +70,27 @@ test("colours follow the text while typing and are not part of the document", ()
   expect(coloured()).toEqual(["甲乙", "丙丁"]);
   expect(editor.text()).toBe("開頭\n\n甲乙\n\n丙丁\n");
 });
+
+test("a table is written in place: only that cell changes in the file", () => {
+  const { editor, view } = open();
+  const doc = "前\n\n| 名 | 值 |\n|:--|--:|\n| a \\| b | **粗** 字 |\n| 短 |\n\n後";
+  editor.reset(doc);
+  const cell = (r: number, c: number) => view.contentDOM.querySelectorAll("tr")[r].children[c] as HTMLElement;
+  const type = (el: HTMLElement, html: string) => (el.focus(), (el.innerHTML = html), el.dispatchEvent(new InputEvent("input", { bubbles: true })));
+  expect(view.contentDOM.textContent).not.toContain("|--");
+  view.dispatch({ selection: { anchor: doc.indexOf("**粗") } });
+  expect(view.contentDOM.textContent).not.toContain("**");
+  type(cell(1, 1), "<strong>粗</strong> 字甲|乙");
+  expect(editor.text()).toBe(doc.replace("**粗** 字", "**粗** 字甲\\|乙"));
+  expect(document.activeElement).toBe(cell(1, 1));
+  type(cell(2, 1), "補");
+  expect(editor.text()).toContain("| 短 | 補 |\n");
+  const key = (el: HTMLElement, k: string, more = {}) => el.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...more }));
+  key(cell(2, 1), "Tab");
+  expect(editor.text()).toContain("| 短 | 補 |\n|  |  |\n\n後");
+  expect(document.activeElement).toBe(cell(3, 0));
+  key(cell(3, 0), "z", { metaKey: true });
+  expect(editor.text()).not.toContain("|  |  |");
+  view.contentDOM.querySelector<HTMLElement>(".more-col")!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+  expect(editor.text()).toContain("| 名 | 值 |  |\n| :-- | --: | --- |\n| a \\| b |");
+});
