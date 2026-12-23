@@ -665,6 +665,7 @@ export function App() {
   const tab = beside?.tab ?? "doc";
 
   const p = project.current;
+  const inToday = !!p && p.root.split(/[\\/]/).slice(-2).join("/") === `Daily/${today()}`;
   const sessions = p ? [p.main, p.slides] : [];
   const worst = (["conflict", "error", "dirty"] as const).find((k) => sessions.some((s) => s.state === k)) ?? "saved";
   const { stats } = analysis;
@@ -687,7 +688,6 @@ export function App() {
             <Folders folders={folders} changed={loadFolders} create={() => setBrowsing("create")} fail={fail} />
             <span className="state" data-tauri-drag-region />
             <button onClick={() => void openDaily()}>Daily</button>
-            <button title="縮成小視窗，把東西拖進今天" onClick={() => void resize(true)}>mini</button>
             <button onClick={() => void choose()}>開啟資料夾</button>
             <button onClick={() => void createDeck()}>新簡報</button>
             <button onClick={() => setBrowsing("file")}>匯入</button>
@@ -727,7 +727,8 @@ export function App() {
               notify={setNotice}
               exported={setExported}
             />
-            <button title="縮成小視窗，把東西拖進今天" onClick={() => void resize(true)}>mini</button>
+            {/* Daily 只有一個：在別處是打開今天，已經在今天就是把它縮小 */}
+            {inToday ? <button onClick={() => void resize(true)}>縮小</button> : <button onClick={() => void openDaily()}>Daily</button>}
             {(["slides", "history", "settings"] as const).map((k) => (
               <button key={k} aria-pressed={side === k} onClick={() => toggle(k)}>
                 {{ settings: "設置", history: "歷史", slides: "投影片" }[k]}
