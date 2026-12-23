@@ -5,7 +5,7 @@
 ## 2026-12-24 · GitHub Releases 四代版本歸檔（`v0.1.1` 首個全平台版）
 
 - 已於遠端 `canhe0305/CAN-CONTENT` 正式發布 **`v0.1.1`（`CAN CONTENT 0.1.1`，`Latest`，`b78f9b2`）**：由 GitHub Actions（run `51462303845`）產出 Windows x64（NSIS `.exe`、`.msi`）、Linux x64 / arm64（`.deb`、`.AppImage`、`.rpm`）與本機編譯的 macOS arm64（`.dmg`、`.zip`，ad-hoc 簽名，`app.can.content`），共 14 份產物含各平台 `SHA256SUMS-*.txt`；`target/release/bundle/macos/CAN CONTENT.app` 暫存副本已依紀律移除。
-- 既有 `v0.1.0`（`d10d5e2`，舊 `app.can.input` 世代）、`v0.0.2`（`6a09fa5`）、`v0.0.1`（`0c0c737`）全數保留未動。
+- 既有 `v0.1.0`（`d10d5e2`，舊識別碼世代）、`v0.0.2`（`6a09fa5`）、`v0.0.1`（`0c0c737`）全數保留未動。
 
 ## 2026-12-23 · 本機收口（圖示統一、正式安裝與快取治理）
 
