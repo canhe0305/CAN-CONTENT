@@ -1,3 +1,4 @@
+import type { Noise } from "./api";
 import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 
 export type PdfItem =
@@ -5,7 +6,7 @@ export type PdfItem =
   | { kind: "paragraph"; text: string }
   | { kind: "item"; text: string }
   | { kind: "image"; base64: string };
-export type PdfResult = { items: PdfItem[]; warnings: string[] };
+export type PdfResult = { items: PdfItem[]; warnings: string[]; noise?: Noise };
 
 /** 頁面上的一行字；y 向上遞增，與 PDF 座標一致 */
 export type Line = { text: string; x: number; end: number; y: number; size: number; bold: boolean };
@@ -209,7 +210,7 @@ async function readPage(page: PDFPageProxy, OPS: Record<string, number>, shared:
   }
   const fonts = [...new Set((content.items as TextItem[]).map((i) => i.fontName))].map(font);
   const math = fonts.some((f) => /cmmi|cmsy|cmex|math|mtmi|mtsy/i.test(f));
-  return { width, height, lines, pictures, paths, math };
+  return { width, height, lines, pictures, paths, math, fonts, text: content.items as TextItem[] };
 }
 
 /** 逐頁讀取。圖片怎麼編碼由呼叫端決定，因此可在瀏覽器外測試。 */
@@ -222,9 +223,18 @@ export async function readPdf(
   const pages: Page<string>[] = [];
   const hits = { scanned: [] as number[], math: [] as number[], vector: [] as number[] };
   let lost = 0;
+  const [names, sizes] = [new Set<string>(), new Set<number>()];
+  const sample: Noise["sample"] = [];
   for (let n = 1; n <= doc.numPages; n++) {
     const page = await doc.getPage(n);
-    const { paths, math, ...p } = await readPage(page, OPS, shared);
+    const { paths, math, fonts, text, ...p } = await readPage(page, OPS, shared);
+    for (const f of fonts) if (f) names.add(f.replace(/^[A-Z]{6}\+/, ""));
+    for (const t of text) {
+      if (!t.str?.trim()) continue;
+      const m = t.transform.map((v) => +v.toFixed(2));
+      sizes.add(Math.round(Math.hypot(m[2], m[3])));
+      if (sample.length < 140) sample.push([`${m.join(" ")} Tm /${t.fontName} Tf `, false], [t.str + (t.hasEOL ? "\n" : " "), true]);
+    }
     const hasText = p.lines.reduce((s, l) => s + l.text.length, 0) > 20;
     if (p.pictures.some((x) => x.full) || (!hasText && p.pictures.length)) hits.scanned.push(n);
     if (math) hits.math.push(n);
@@ -247,7 +257,9 @@ export async function readPdf(
   if (hits.vector.length) warnings.push(`第 ${at(hits.vector)}有向量圖，不會匯入`);
   if (lost) warnings.push(`${lost} 張圖片無法讀取，已略過`);
   const items = structure(pages).map((i) => (i.kind === "image" ? { kind: "image" as const, base64: i.image } : i));
-  return { items, warnings };
+  const kept = items.reduce((s, i) => s + (i.kind === "image" ? 0 : new TextEncoder().encode(i.text).length), 0);
+  const images = items.filter((i) => i.kind === "image").length;
+  return { items, warnings, noise: { total: 0, kept, images, fonts: [...names], sizes: sizes.size, colors: [], styles: 0, sample } };
 }
 
 async function toPng(raw: Raw): Promise<string | null> {
@@ -290,12 +302,15 @@ class Files {
 }
 
 export async function parsePdf(data: ArrayBuffer): Promise<PdfResult> {
+  const total = data.byteLength; // 之後會交給背景程序，這裡就讀不到了
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
   const worker = await import("pdfjs-dist/legacy/build/pdf.worker.min.mjs?url");
   pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
   const task = pdfjs.getDocument({ data, BinaryDataFactory: Files, useWorkerFetch: false, fontExtraProperties: true, cMapUrl: "cmaps/", wasmUrl: "wasm/" });
   try {
-    return await readPdf(await task.promise, pdfjs.OPS, toPng);
+    const result = await readPdf(await task.promise, pdfjs.OPS, toPng);
+    result.noise!.total = total;
+    return result;
   } catch (e) {
     throw new Error(e instanceof Error && e.name === "PasswordException" ? "檔案有密碼保護" : `PDF 無法解析：${e instanceof Error ? e.message : e}`);
   } finally {

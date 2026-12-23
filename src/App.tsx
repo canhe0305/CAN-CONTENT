@@ -2,11 +2,12 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as pickFolder } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { api, assetUrl, type Analysis, type Block, type External, type HistoryItem, type Snapshot } from "./api";
+import { api, assetUrl, type Analysis, type Block, type External, type HistoryItem, type Noise, type Snapshot } from "./api";
 import { telling } from "./arrange";
 import { Beside, bring, useImages, type Reference } from "./Beside";
 import { TextMenu } from "./TextMenu";
 import { Marks } from "./SlideView";
+import { Devour, together } from "./Devour";
 import { DeckStore, draftOf, pageFor, slugOf, type Slide } from "./deck";
 import { Editor } from "./editor";
 import { ExportMenu } from "./ExportMenu";
@@ -55,6 +56,8 @@ export function App() {
   const [current, setCurrent] = useState<string | null>(null);
   const [presenting, setPresenting] = useState(false);
   const [exported, setExported] = useState<{ path: string; note: string } | null>(null);
+  /** 剛匯入的檔案裡被丟掉的格式 */
+  const [eaten, setEaten] = useState<Noise | null>(null);
   const [peek, setPeek] = useState<Block[] | null>(null);
 
   const fail = useCallback((e: unknown) => setNotice(String(e)), [setNotice]);
@@ -392,7 +395,7 @@ export function App() {
       fail(e);
     }
   };
-  const imported = async (snap: Snapshot, wrote: boolean, items: Reference[], text: string, warnings: string[]) => {
+  const imported = async (snap: Snapshot, wrote: boolean, items: Reference[], text: string, warnings: string[], noises: Noise[]) => {
     const p = project.current!;
     const fresh = importing?.fresh;
     const was = editor.current!.text().split("\n");
@@ -400,6 +403,7 @@ export function App() {
     p.main.adopt(snap.main.text ?? "", snap.main.sha);
     p.slides.adopt(snap.slides.text ?? "", snap.slides.sha);
     setImporting(null);
+    setEaten(together(noises));
     setBeside(items.length ? { items, at: 0 } : null);
     if (items.length) setSide(null);
     else if (store.current!.slides.length > pages) setSide("slides");
@@ -646,6 +650,7 @@ export function App() {
         <Import key={p.root} {...importing} main={editor.current!.text()} close={() => void cancelImport()} done={(...a) => void imported(...a).catch(fail)} />
       )}
       {p && menu && <TextMenu at={menu} editor={editor.current!} picture={insertPicture} close={closeMenu} fail={fail} />}
+      {eaten && <Devour noise={eaten} done={() => setEaten(null)} />}
       {presenting && (
         <Present
           lang={lang}

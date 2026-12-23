@@ -9,6 +9,7 @@ pub mod export;
 pub mod fsio;
 pub mod history;
 pub mod merge;
+pub mod noise;
 pub mod office;
 pub mod project;
 pub mod shelf;

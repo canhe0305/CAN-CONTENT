@@ -1,6 +1,7 @@
 //! 匯入：把 Word、PowerPoint、PDF 解析成正文與投影片。正文的去留由用戶在對照畫面決定。原始檔案從不改動。
 use crate::blocks::{analyze, Block};
 use crate::history::canonical_json;
+use crate::noise::{self, Noise};
 use crate::{assets, office, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -59,6 +60,7 @@ pub struct Source {
     pub slides: Vec<SlideDraft>,
     pub warnings: Vec<String>,
     pub error: Option<String>,
+    pub noise: Noise,
 }
 
 pub struct Draft {
@@ -100,7 +102,7 @@ impl Draft {
     pub fn office(&mut self, path: &Path) {
         let mut s = Source { name: name_of(path), ..Source::default() };
         let read = std::fs::read(path).map_err(|e| format!("無法讀取：{e}"));
-        let parsed = read.and_then(|bytes| match kind_of(path) {
+        let parsed = read.inspect(|bytes| s.noise = noise::read(bytes)).and_then(|bytes| match kind_of(path) {
             Some("docx") => office::docx(bytes, &mut self.media).map(|(md, w)| (md, vec![], w)),
             Some("pptx") => office::pptx(bytes, &mut self.media).map(|(slides, w)| (String::new(), slides, w)),
             _ => Err("不支援的格式".into()),
@@ -109,6 +111,10 @@ impl Draft {
             Ok((md, slides, warnings)) => (s.md, s.slides, s.warnings) = (md, slides, warnings),
             Err(e) => s.error = Some(e),
         }
+        let text = s.text() + &s.slides.iter().map(|x| x.notes.as_str()).collect::<String>();
+        let images = self.media.files.iter().filter(|(p, _)| text.contains(p.as_str()));
+        s.noise.images = images.count();
+        s.noise.kept = (text.len() as u64).min(s.noise.total);
         self.sources.push(s);
     }
 
@@ -131,7 +137,7 @@ impl Draft {
                 _ => md.push(block),
             }
         }
-        self.sources.push(Source { name: name_of(path), md: md.join("\n\n"), warnings, error, slides: vec![] });
+        self.sources.push(Source { name: name_of(path), md: md.join("\n\n"), warnings, error, ..Source::default() });
     }
 }
 

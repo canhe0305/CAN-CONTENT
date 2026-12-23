@@ -9,6 +9,7 @@ use can_input_core::merge::{self, Draft, PdfItem, Plan, Target};
 use can_input_core::assets;
 use can_input_core::blocks::{self, Analysis};
 use can_input_core::docx;
+use can_input_core::noise::Noise;
 use can_input_core::drift::{resolve, Card, Link};
 use can_input_core::export::write_outside;
 use can_input_core::project::{Doc, External, HistoryItem, Project, SaveResult, Snapshot, VersionCompare};
@@ -217,6 +218,7 @@ struct Parsed {
     text: String,
     warnings: Vec<String>,
     error: Option<String>,
+    noise: Noise,
 }
 
 #[tauri::command(async)]
@@ -251,6 +253,7 @@ fn import_parse(current: State<Current>, importing: State<Importing>, files: Vec
             text: s.text(),
             warnings: s.warnings.clone(),
             error: s.error.clone(),
+            noise: s.noise.clone(),
         })
         .collect();
     *importing.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(draft);

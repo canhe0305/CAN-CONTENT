@@ -61,9 +61,12 @@ export type VersionCompare = {
 
 export type Png = { base64: string; width: number; height: number };
 
+/** 檔案裡有多少不是內容；sample 是開頭的原始碼，true 為文字 */
+export type Noise = { total: number; kept: number; images: number; fonts: string[]; sizes: number; colors: string[]; styles: number; sample: [string, boolean][] };
+
 export type Target = "main" | "slides" | "skip";
 export type Incoming = { path: string; error?: string } & Partial<PdfResult>;
-export type Parsed = { name: string; kind: "docx" | "pptx" | "pdf"; slides: number; text: string; warnings: string[]; error: string | null };
+export type Parsed = { name: string; kind: "docx" | "pptx" | "pdf"; slides: number; text: string; warnings: string[]; error: string | null; noise: Noise };
 export type ImportPlan = {
   slides: number;
   same_slides: number;

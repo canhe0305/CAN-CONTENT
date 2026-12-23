@@ -1,6 +1,6 @@
 import { open as pickFiles } from "@tauri-apps/plugin-dialog";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, type Comparison, type ImportPlan, type Incoming, type Parsed, type Snapshot, type Target } from "./api";
+import { api, type Comparison, type Noise, type ImportPlan, type Incoming, type Parsed, type Snapshot, type Target } from "./api";
 import { append, telling } from "./arrange";
 import type { Reference } from "./Beside";
 import { parsePdf } from "./pdf";
@@ -26,7 +26,7 @@ type Props = {
   fresh?: boolean;
   close: () => void;
   /** wrote：正文或投影片有變；beside：要放在旁邊對照的內容 */
-  done: (snap: Snapshot, wrote: boolean, beside: Reference[], text: string, warnings: string[]) => void;
+  done: (snap: Snapshot, wrote: boolean, beside: Reference[], text: string, warnings: string[], noise: Noise[]) => void;
 };
 
 export function Import({ paths, main, fresh, close, done }: Props) {
@@ -141,8 +141,10 @@ export function Import({ paths, main, fresh, close, done }: Props) {
         }
         beside.push({ id: files[i], name: parsed[i].name, text: parsed[i].text, images });
       }
+      // PDF 在介面端解析，統計也在這裡
+      const noises = steps.flatMap((s, i) => (s.dest === "skip" ? [] : [cache.current.get(files[i])?.noise ?? parsed[i].noise]));
       const wrote = result !== base || !!plan!.slides;
-      done(await api.importApply(targets(steps), base, result), wrote, beside, result, parsed.flatMap((p) => p.warnings));
+      done(await api.importApply(targets(steps), base, result), wrote, beside, result, parsed.flatMap((p) => p.warnings), noises);
     } catch (e) {
       setError(message(e));
       setBusy("");
@@ -161,6 +163,7 @@ export function Import({ paths, main, fresh, close, done }: Props) {
   return (
     <dialog
       className="import"
+      data-quiet={(fresh && !error && !parsed.some((p) => p.error) && (!plan || !nothing)) || undefined}
       ref={box}
       aria-labelledby="import-title"
       onCancel={(e) => {

@@ -69,3 +69,23 @@ test("home is where it starts, and the way back", async () => {
   expect(host.querySelector(".home")).not.toBeNull();
   await act(async () => root.unmount());
 });
+
+test("what an import leaves behind is shown, then gets out of the way", async () => {
+  const { Devour, together } = await import("../src/Devour");
+  const noise = { total: 900_000, kept: 30_000, images: 2, fonts: ["A"], sizes: 3, colors: [], styles: 5, sample: [['<w:color w:val="FF0000"/>', false], ["甲", true]] as [string, boolean][] };
+  expect(together([])).toBeNull();
+  expect(together([noise, { ...noise, fonts: ["A", "B"] }])).toMatchObject({ total: 1_800_000, images: 4, fonts: ["A", "B"], sizes: 3 });
+  vi.stubGlobal("matchMedia", () => ({ matches: true }));
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const done = vi.fn();
+  await act(async () => root.render(<Devour noise={noise} done={done} />));
+  await act(async () => new Promise((r) => setTimeout(r, 60)));
+  expect(host.querySelector(".sheet")!.textContent).toBe("甲");
+  expect(host.textContent).toContain("吞掉 870 KB");
+  expect(done).not.toHaveBeenCalled();
+  await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "a" })));
+  await act(async () => new Promise((r) => setTimeout(r, 20)));
+  expect(done).toHaveBeenCalledOnce();
+  await act(async () => root.unmount());
+});

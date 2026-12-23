@@ -323,3 +323,20 @@ fn documents_without_styles() {
 fn t2(s: &str) -> String {
     p("", &t(s))
 }
+
+#[test]
+fn noise_measures_what_is_left_behind() {
+    let d = tempfile::tempdir().unwrap();
+    let run = |s: &str| format!(r#"<w:r><w:rPr><w:rFonts w:ascii="Arial" w:eastAsia="標楷體"/><w:color w:val="ff0000"/><w:sz w:val="28"/><w:lang w:eastAsia="zh-TW"/></w:rPr><w:t>{s}</w:t></w:r>"#);
+    let body = format!("{}{}", p("", &run("甲 &amp; 乙")), p("", &run(LONG)));
+    write(d.path(), "a.docx", word(&body));
+    let mut draft = Draft::new(d.path());
+    draft.office(&d.path().join("a.docx"));
+    let n = &draft.sources[0].noise;
+    assert_eq!(n.fonts, ["Arial", "標楷體"]);
+    assert_eq!((n.sizes, n.colors.as_slice(), n.images), (1, &["FF0000".to_string()][..], 0));
+    assert!(n.kept as usize == draft.sources[0].md.len() && n.total > n.kept);
+    let text: String = n.sample.iter().filter(|s| s.1).map(|s| s.0.as_str()).collect();
+    assert_eq!(text, format!("甲 & 乙\n{LONG}\n"));
+    assert!(n.sample.iter().filter(|s| !s.1).all(|s| s.0.starts_with('<') && s.0.chars().count() <= 190));
+}
