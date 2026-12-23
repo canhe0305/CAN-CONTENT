@@ -32,6 +32,7 @@ import { langOf, titleOf } from "../shared/render";
 import { Session } from "../shared/session";
 import { asking, pick as pickFolder } from "../shared/ask";
 import { Settings } from "./Settings";
+import { tidyImport } from "../plugins/tidyImport";
 import { Slides } from "../slides/Slides";
 import { say, useLanguage } from "../shared/language";
 
@@ -93,6 +94,8 @@ export function App() {
   const keepStyleRef = useRef(() => {});
   const analyzeTimer = useRef(0);
   const analyzeSeq = useRef(0);
+  /** 剛整理過：投影片連著的段落只是換了排法，不算改過 */
+  const repin = useRef(false);
   const reanalyze = useCallback(() => {
     clearTimeout(analyzeTimer.current);
     analyzeTimer.current = window.setTimeout(() => {
@@ -103,6 +106,11 @@ export function App() {
       api.analyze(text, cards).then((a) => seq === analyzeSeq.current && setAnalysis({ ...a, text }), fail);
     }, 120);
   }, [fail]);
+  useEffect(() => {
+    if (!repin.current || analysis.text !== editor.current!.text()) return;
+    repin.current = false;
+    store.current!.regroup(analysis.blocks, analysis.links);
+  }, [analysis]);
 
   const wroteRef = useRef(() => {});
   const store = useRef<DeckStore>(null);
@@ -127,6 +135,7 @@ export function App() {
   const since = useRef<{ main: string; slides: string; id?: string } | null>(null);
   const noticing = useRef(0);
   const forget = useCallback(() => {
+    editor.current?.untidy();
     clearTimeout(noticing.current);
     noticing.current = 0;
     since.current = null;
@@ -600,6 +609,7 @@ export function App() {
     const now = text.split("\n");
     const at = now.findIndex((l, i) => l !== was[i] && l.trim());
     if (at >= 0) reveal(fresh ? 1 : at + 1);
+    void tidyImport(editor.current!, fresh ? "" : was.join("\n"), setNotice).then((did) => (repin.current = did) && reanalyze(), fail);
     if (fresh) return setNotice(warnings.join("　"));
     const before = (await api.history())[1]?.id;
     setNotice(say.imported, before ? () => void restore(before) : undefined);

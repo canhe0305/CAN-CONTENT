@@ -14,6 +14,7 @@
 | Daily | `src/daily/` | `daily.rs` `windows.rs` | `daily.rs` | `orb` `grab` `weave` `session` |
 | 匯入與匯出 | `src/transfer/` | `transfer.rs` `print.rs` | `merge.rs` `office.rs` `docx.rs` `export.rs` | `pdf` `pptx` |
 | 首頁 | `src/home/` | `home.rs` | `shelf.rs` | `app` |
+| 插件 | `src/plugins/` | `agent.rs` | `tidy.rs` | `tidy` |
 | 組裝 | `src/app/` | `main.rs` | — | `app` |
 
 **大家共用、一次只能一個人改的**：`src/shared/`、`src/app/App.tsx`、`src/editor/editor.ts`、`src-tauri/src/main.rs` 的 `generate_handler`、`src/style.css` 的順序。要動它們就先單獨提交，再讓別人接著做。
@@ -49,6 +50,7 @@ shared  ←  home
 - `bonds.ts` 正文和右欄連成一塊；`ribbon.ts` 連接的曲線（純計算）
 - `TextMenu.tsx` 右鍵選單
 - `editor.css` `live.css`
+- `tidy.ts` 使用者還在寫的時候替換段落：動過的不碰、看著的那一行不動、⌘Z 一次收回
 
 ### `src/slides/` 投影片
 
@@ -79,6 +81,10 @@ shared  ←  home
 
 - `Home.tsx` 文件清單；`Folders.tsx` 切換資料夾；`Browse.tsx` 選位置
 - `home.css` `folders.css`
+
+### `src/plugins/` 可開可關的插件
+
+- `tidyImport.ts` 匯入後請模型整理段落，做完一段換一段；`Agent.tsx` 它在設置裡的樣子；`plugins.css`
 
 ### `src/app/` 組裝
 
@@ -126,7 +132,7 @@ App 會自動保存，試用前先把示範專案複製出去：`cp -R examples/
 
 - 打進去的字絕不能不見。Daily 的每次寫入先拿 `writing()`，再用 `wrote()` 告訴其他視窗。
 - `main.md` 是純 Markdown，不注入任何標記，也不從投影片反寫。不自動刪 `_assets/`。
-- App 裡沒有 AI、沒有資料庫。
+- 沒有資料庫。除了使用者自己打開的 Agent 插件，App 完全離線；插件也只給段落的排法，字一個都不能變（`tidy.rs` 逐字比對）。金鑰只進系統的鑰匙圈，不進檔案、不回到介面。
 - 正文永遠在左、永遠可編輯；開關右欄時，正在寫的那一行不動。
 - 介面不用分割線、圖例、說明句，連接永遠是實色。文字有繁體中文與英文兩種，直接寫在畫面裡的字測試會擋下來。
 - 關掉視窗是收成 Daily，不是結束。

@@ -1,5 +1,5 @@
 import type { Dock } from "./dock";
-import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
 import type { Look, Style } from "./ink";
 import { say, type Language } from "./language";
 
@@ -101,6 +101,8 @@ export const isDocument = (path: string) => DOCUMENTS[0].extensions.includes(pat
 
 /** 圓的視窗要裝下什麼 */
 export type Shape = "idle" | "wide" | "down" | "up";
+export type Maker = "gemini" | "openai" | "deepseek" | "ollama";
+
 export const api = {
   libraries: () => invoke<Library[]>("libraries"),
   isLibrary: (path: string) => invoke<boolean>("is_library", { path }),
@@ -185,6 +187,16 @@ export const api = {
   history: () => invoke<HistoryItem[]>("history"),
   historyCompare: (id: string) => invoke<VersionCompare>("history_compare", { id }),
   rollback: (id: string, mainOnly: boolean) => invoke<Snapshot>("rollback", { id, mainOnly }),
+  /** Agent 插件。金鑰只進不出 */
+  agentReady: (maker: Maker) => invoke<boolean>("agent_ready", { maker }),
+  agentKey: (maker: Maker, key: string) => invoke<string[]>("agent_key", { maker, key }),
+  agentModels: (maker: Maker) => invoke<string[]>("agent_models", { maker }),
+  agentStop: () => invoke<void>("agent_stop"),
+  agentTidy: (maker: Maker, model: string, text: string, old: string, piece: (p: { at: number; before: string; after: string }) => void) => {
+    const each = new Channel<{ at: number; before: string; after: string }>();
+    each.onmessage = piece;
+    return invoke<void>("agent_tidy", { maker, model, text, old, each });
+  },
 };
 
 /** 專案內圖片的顯示網址；遠端圖片一律不載入，回傳 null。version 依檔名給，只有真的變了的圖才重新載入 */

@@ -81,8 +81,34 @@ mod safe {
     }
 }
 
+/// 系統設的代理。直接連不上的地方，瀏覽器都是走它
+#[cfg(target_os = "macos")]
+fn proxy() -> Option<ureq::Proxy> {
+    let out = std::process::Command::new("/usr/sbin/scutil").arg("--proxy").output().ok()?;
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let get = |k: &str| text.lines().find_map(|l| l.trim().strip_prefix(k)?.trim().strip_prefix(':').map(|v| v.trim().to_string()));
+    let of = |kind: &str| (get(&format!("{kind}Enable"))? == "1").then(|| Some((get(&format!("{kind}Proxy"))?, get(&format!("{kind}Port"))?)))?;
+    let (host, port) = of("HTTPS").or_else(|| of("HTTP"))?;
+    ureq::Proxy::new(&format!("http://{host}:{port}")).ok()
+}
+#[cfg(not(target_os = "macos"))]
+fn proxy() -> Option<ureq::Proxy> {
+    ureq::Proxy::try_from_env()
+}
+
+/// 先照系統的代理走，代理沒開著就直接連；本機的不走代理
 fn call(m: Maker, key: Option<&str>, path: &str, body: Option<&Value>, wait: u64) -> std::result::Result<Value, (u16, String)> {
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(wait))).http_status_as_error(false).build().into();
+    match proxy().filter(|_| m != Maker::Ollama) {
+        Some(p) => match send(m, key, path, body, wait, Some(p)) {
+            Err((0, why)) if !why.contains("timeout") => send(m, key, path, body, wait, None),
+            r => r,
+        },
+        None => send(m, key, path, body, wait, None),
+    }
+}
+
+fn send(m: Maker, key: Option<&str>, path: &str, body: Option<&Value>, wait: u64, proxy: Option<ureq::Proxy>) -> std::result::Result<Value, (u16, String)> {
+    let agent: ureq::Agent = ureq::Agent::config_builder().proxy(proxy).timeout_global(Some(Duration::from_secs(wait))).http_status_as_error(false).build().into();
     let url = format!("{}{path}", m.base());
     let auth = key.map(|k| format!("Bearer {k}"));
     let sent = match body {
@@ -199,9 +225,9 @@ fn answer(m: Maker, key: Option<&str>, model: &str, ask: &str) -> std::result::R
 
 #[derive(Clone, Serialize)]
 pub struct Change {
+    at: usize,
     before: String,
     after: String,
-    count: usize,
 }
 
 /// 只有最近一次在整理；換了文件或再匯入，前一次就停
@@ -233,8 +259,8 @@ pub fn agent_tidy(maker: Maker, model: String, text: String, old: String, each: 
                 }
                 match reply {
                     Ok(r) if live() => {
-                        if let Some((after, count)) = tidy::apply(&p.before, &old, &r) {
-                            let _ = each.send(Change { before: p.before.clone(), after, count });
+                        if let Some((after, _)) = tidy::apply(&p.before, &old, &r) {
+                            let _ = each.send(Change { at: p.at, before: p.before.clone(), after });
                         }
                     }
                     Ok(_) => return,
@@ -255,5 +281,50 @@ mod tests {
         assert_eq!(pick(Maker::Gemini, &["gemini-3-pro", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-4-flash-lite-preview"]), "gemini-3.5-flash-lite");
         assert_eq!(pick(Maker::Openai, &["gpt-6", "gpt-5.4-mini", "gpt-5.4-nano"]), "gpt-5.4-nano");
         assert_eq!(pick(Maker::Deepseek, &["deepseek-v4-pro", "deepseek-v4-flash"]), "deepseek-v4-flash");
+    }
+
+    /// 假的 Ollama：第一次說不認得 think，第二次才答
+    #[test]
+    fn asks_again_without_what_it_does_not_know() {
+        use std::io::{Read, Write};
+        let Ok(server) = std::net::TcpListener::bind("127.0.0.1:11434") else { return };
+        let seen = std::thread::spawn(move || {
+            [("400 Bad Request", r#"{"error":"does not support thinking"}"#), ("200 OK", r#"{"message":{"content":"J 1 2"}}"#)].map(|(status, body)| {
+                let (mut s, _) = server.accept().unwrap();
+                let mut got = String::new();
+                let mut buf = [0; 65536];
+                while !got.contains("num_ctx") {
+                    let n = s.read(&mut buf).unwrap();
+                    got += &String::from_utf8_lossy(&buf[..n]);
+                }
+                write!(s, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+                got
+            })
+        });
+        assert_eq!(answer(Maker::Ollama, None, "m", "1 a"), Ok("J 1 2".into()));
+        let [first, second] = seen.join().unwrap();
+        assert!(first.contains("\"think\"") && !second.contains("\"think\""));
+        assert!(!second.to_lowercase().contains("authorization"));
+    }
+
+    /// 要連網，也會碰鑰匙圈：`cargo test -p can-input -- --ignored`
+    #[test]
+    #[ignore]
+    fn the_real_services_say_the_key_is_wrong() {
+        for m in [Maker::Gemini, Maker::Openai, Maker::Deepseek] {
+            assert_eq!(models(m, Some("not-a-key")), Err(say("金鑰不正確", "The key isn’t valid").into()));
+        }
+    }
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore]
+    fn the_keychain_keeps_and_forgets() {
+        use security_framework::passwords::{delete_generic_password, get_generic_password, set_generic_password};
+        let (s, a) = ("app.can.input.agent.test", "test");
+        set_generic_password(s, a, b"one").unwrap();
+        set_generic_password(s, a, b"two").unwrap();
+        assert_eq!(get_generic_password(s, a).unwrap(), b"two");
+        delete_generic_password(s, a).unwrap();
+        assert!(get_generic_password(s, a).is_err());
     }
 }

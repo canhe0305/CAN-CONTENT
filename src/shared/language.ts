@@ -63,6 +63,18 @@ export const LINES = lines({
   nothingNew: ["沒有新的改動", "Nothing has changed since the last version"],
   restored: ["已還原", "Restored"],
   imported: ["已匯入", "Imported"],
+
+  // 插件
+  plugins: ["插件", "Plug-ins"],
+  agentName: ["Agent：匯入時整理段落", "Agent: tidy paragraphs on import"],
+  apiKey: ["API 金鑰", "API key"],
+  model: ["模型", "Model"],
+  forgetKey: ["移除金鑰", "Remove key"],
+  noModels: ["還沒有模型", "No models yet"],
+  goesTo: [(name: string) => `匯入的文字會傳給 ${name}`, (name: string) => `Imported text is sent to ${name}`],
+  staysHere: ["文字不離開這台電腦", "Text stays on this computer"],
+  tidied: [(n: number) => `已整理 ${n} 處`, (n: number) => `Tidied ${many(n, "place")}`],
+  tidyFailed: [(why: string) => `沒有整理完：${why}`, (why: string) => `Couldn’t finish tidying: ${why}`],
   oldFormat: [(name: string) => `${name} 是舊格式，請先另存為 .docx 或 .pptx`, (name: string) => `${name} is in an old format. Save it as .docx or .pptx first.`],
   unreadable: [(name: string) => `無法解析 ${name}`, (name: string) => `Can’t read ${name}`],
   beforeEdit: ["修改前", "Before the change"],

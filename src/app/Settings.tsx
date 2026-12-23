@@ -1,5 +1,6 @@
 import { EditorView } from "@codemirror/view";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { AgentSettings } from "../plugins/Agent";
 import { api, type AssetInfo } from "../shared/api";
 import { choose, language, NAMES, say, useLanguage, type Language } from "../shared/language";
 
@@ -71,7 +72,7 @@ export function Settings({ tools, close, fail, notices }: { tools: Tools | null;
       e.stopImmediatePropagation();
       if (e.key === "Escape") return shut.current();
       // 系統可能設成 Tab 只走輸入格，所以自己走；到底就繞回來
-      const all = [...el.querySelectorAll<HTMLElement>("button:enabled, input:enabled")].filter((x) => x.tabIndex >= 0);
+      const all = [...el.querySelectorAll<HTMLElement>("button:enabled, input:enabled, select:enabled")].filter((x) => x.tabIndex >= 0);
       const at = all.indexOf(document.activeElement as HTMLElement);
       all.at(e.shiftKey ? (at < 0 ? -1 : at - 1) : (at + 1) % all.length)?.focus();
     };
@@ -125,6 +126,7 @@ export function Settings({ tools, close, fail, notices }: { tools: Tools | null;
           </label>
           {differ && <button onClick={() => paintDiffer(null)}>{say.originalColor}</button>}
         </div>
+        <AgentSettings />
         {tools && <Upkeep {...tools} close={() => shut.current()} fail={fail} />}
       </section>
       {notices}

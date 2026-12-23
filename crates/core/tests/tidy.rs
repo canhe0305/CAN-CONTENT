@@ -70,6 +70,10 @@ fn long_documents_are_asked_in_parts_that_cover_everything() {
     let md: String = (0..200).map(|i| format!("第 {i} 段的內容在這裡，說完了。\n\n")).collect();
     let p = pieces(&md, "");
     assert!(p.len() >= 5);
+    for x in &p {
+        let from: String = String::from_utf16(&md.encode_utf16().skip(x.at).collect::<Vec<_>>()).unwrap();
+        assert!(from.starts_with(&x.before));
+    }
     let joined: String = p.iter().map(|x| x.before.clone()).collect::<Vec<_>>().join("\n\n");
     assert_eq!(joined, md.trim_end());
 }

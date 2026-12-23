@@ -1,4 +1,4 @@
-type Edit = { from: number; to: number; insert: string };
+export type Edit = { from: number; to: number; insert: string };
 
 /** 只有真正不同的地方。兩邊都只出現一次的行當作定點，定點之間各改各的，沒改的段落與游標都不動 */
 export function edits(now: string, next: string): Edit[] {

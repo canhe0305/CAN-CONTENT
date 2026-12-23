@@ -15,6 +15,7 @@ import { bodyStart, rename, titled } from "./titled";
 import { MARK } from "../shared/today";
 import { onLanguage, say } from "../shared/language";
 import { label } from "./table";
+import { Tidy } from "./tidy";
 
 /** 離開時的游標與捲動位置 */
 export type Place = { text: string; selection: EditorState["selection"]; scroll: ReturnType<EditorView["scrollSnapshot"]> };
@@ -148,6 +149,7 @@ export class Editor {
   private row = 0;
   private pins = new Set<{ at: number }>();
   private unhear: () => void;
+  private tidying: Tidy | null = null;
   private watchers = new Set<(edited: boolean) => void>();
 
   constructor(
@@ -208,6 +210,8 @@ export class Editor {
             { key: "ArrowLeft", run: () => this.atHeading((at) => at > 0 && { selection: { anchor: at - 1 } }) },
             { key: "Enter", run: () => this.atHeading((at) => ({ changes: { from: at, insert: "\n" } })) },
             { key: "Backspace", run: () => this.atHeading((at, start) => ({ changes: { from: at, to: start } })) },
+            // 整理到一半就按 ⌘Z：停下來，連同已經整理的一起收回
+            { key: "Mod-z", run: () => (this.tidying?.working && this.tidying.end(), false) },
             ...[0, 1, 2, 3].map((n) => ({ key: `Mod-${n}`, run: () => (this.setLevel(n), true) })),
           ]),
         ),
@@ -258,6 +262,7 @@ export class Editor {
         }),
         EditorView.contentAttributes.of({ spellcheck: "false" }),
         EditorView.updateListener.of((u) => {
+          this.tidying?.heard(u);
           if (u.docChanged && !u.transactions.some((tr) => tr.annotation(fromDisk))) this.hooks.edited();
           if (u.transactions.some((tr) => !tr.annotation(fromDisk) && tr.effects.some((e) => e.is(setInks)))) this.hooks.inked?.();
           // 表格是整塊的，不是一行一行，底色另外加
@@ -677,6 +682,7 @@ export class Editor {
 
   /** 換專案：全新文件與撤銷歷史。回到之前離開的地方，沒來過就從頭看 */
   reset(doc: string, place?: Place) {
+    this.untidy();
     this.view.setState(this.state(doc));
     const back = place?.text === doc ? place : null;
     if (back) this.view.dispatch({ selection: back.selection });
@@ -733,6 +739,16 @@ export class Editor {
       changes: edits(now, next),
       annotations: [...(byUser ? [] : [fromDisk.of(true)]), ...(quiet ? [Transaction.addToHistory.of(false)] : [])],
     });
+  }
+
+  /** 開始整理；同時只有一個 */
+  tidy(): Tidy {
+    this.untidy();
+    return (this.tidying = new Tidy(this.view));
+  }
+  untidy() {
+    this.tidying?.end();
+    this.tidying = null;
   }
 
   destroy() {

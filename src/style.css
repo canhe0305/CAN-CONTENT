@@ -11,6 +11,7 @@
 @import "./slides/present.css";
 @import "./shared/menus.css";
 @import "./app/settings.css";
+@import "./plugins/plugins.css";
 @import "./transfer/transfer.css";
 @import "./app/drop.css";
 @import "./app/passage.css";

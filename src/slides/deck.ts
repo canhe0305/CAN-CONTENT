@@ -328,6 +328,21 @@ export class DeckStore implements Buffer {
     return { ...defaults, ...page, id: nextId(this.slides.map((s) => s.id)) };
   }
 
+  /** 正文只是換了排法、字沒變：連著的頁改記新的樣子，不算一步 */
+  regroup(blocks: Block[], links: Link[]) {
+    const letters = (md: string) => plainText(md).replace(/[\s•●■◆]/g, "");
+    const at = new Map(links.filter((l) => l.status !== "matched").map((l) => [l.id, l.block]));
+    const slides = this.slides.map((s) => {
+      const b = blocks[at.get(s.id) ?? -1];
+      if (!b || !s.source) return s;
+      const [now, was] = [letters(b.source), letters(s.snapshot)];
+      return now && was && (now.includes(was) || was.includes(now)) ? { ...s, ...repinSource(s, b) } : s;
+    });
+    if (!this.deck || slides.every((s, i) => s === this.slides[i])) return;
+    this.deck = { ...this.deck, slides };
+    this.edited();
+  }
+
   /** 每一頁都套用 */
   updateAll(patch: Partial<Slide> | ((s: Slide) => Partial<Slide>)) {
     this.commit(this.slides.map((s) => ({ ...s, ...(typeof patch === "function" ? patch(s) : patch) })));

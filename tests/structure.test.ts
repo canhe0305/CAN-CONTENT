@@ -10,7 +10,8 @@ const MAY_USE: Record<string, string[]> = {
   daily: ["shared", "editor", "transfer"],
   versions: ["shared", "editor", "slides"],
   transfer: ["shared", "slides", "versions"],
-  app: ["shared", "editor", "home", "slides", "daily", "versions", "transfer"],
+  plugins: ["shared", "editor"],
+  app: ["shared", "plugins", "editor", "home", "slides", "daily", "versions", "transfer"],
 };
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 const list = (path: string) => readdirSync(new URL(`../${path}`, import.meta.url));
