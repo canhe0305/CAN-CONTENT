@@ -24,6 +24,8 @@ export class Session {
   private timer = 0;
   private since = 0;
   private running: Promise<void> | null = null;
+  /** 正在清掉的那一份；這時別處的改動屬於它，不屬於已經空了的畫面 */
+  private wiping: { text: string } | null = null;
 
   constructor(
     readonly root: string,
@@ -40,43 +42,50 @@ export class Session {
     this.baseText = disk.text ?? "";
   }
 
+  /** 一次一件，照先後排。沒有別的事就馬上開始 */
+  private run(work: () => Promise<unknown>): Promise<void> {
+    const mine: Promise<void> = (this.running ? this.running.then(work) : work()).then(() => {}).finally(() => {
+      if (this.running === mine) this.running = null;
+    });
+    return (this.running = mine);
+  }
+
   /** 和存檔排在同一列裡讀磁碟，讀到的一定不比手上的舊。已經有 sha 那一版就不必讀 */
   async sync(read: () => Promise<{ text: string; sha: string | null }>, sha?: string) {
     while (this.running) await this.running;
     if (sha !== undefined && sha === this.base) return;
     let failed: unknown;
-    this.running = read()
-      .then((d) => this.external(d.text, d.sha), (e) => (failed = e))
-      .then(() => void (this.running = null));
-    await this.running;
+    await this.run(() => read().then((d) => this.external(d.text, d.sha), (e) => (failed = e)));
     if (failed) throw failed;
   }
 
   /** 把 was 收好再清掉。畫面已經換成空的，這段時間寫的都留在新的那一份 */
   async clear(was: string, wipe: () => Promise<{ text: string; sha: string | null; was?: string | null }>) {
     clearTimeout(this.timer);
-    while (this.running) await this.running;
-    let old = was;
+    const old = (this.wiping = { text: was });
     let failed: unknown;
-    this.running = (async () => {
-      while (old !== this.baseText) {
-        const r = await this.how.write!(old, this.base);
-        if (r.status !== "conflict") [this.base, this.baseText] = [r.sha, old];
-        else {
-          old = weave(this.baseText, old, r.text ?? "");
-          [this.base, this.baseText] = [r.sha, r.text ?? ""];
+    await this.run(async () => {
+      try {
+        while (old.text !== this.baseText) {
+          const r = await this.how.write!(old.text, this.base);
+          if (r.status !== "conflict") [this.base, this.baseText] = [r.sha, old.text];
+          else {
+            old.text = weave(this.baseText, old.text, r.text ?? "");
+            [this.base, this.baseText] = [r.sha, r.text ?? ""];
+          }
         }
+        const d = await wipe();
+        old.text = d.was ?? old.text;
+        [this.base, this.baseText] = [d.sha, d.text];
+        this.set("saved");
+      } catch (e) {
+        failed = e;
+      } finally {
+        this.wiping = null;
       }
-      const d = await wipe();
-      old = d.was ?? old;
-      [this.base, this.baseText] = [d.sha, d.text];
-      this.set("saved");
-    })()
-      .catch((e) => (failed = e))
-      .then(() => void (this.running = null));
-    await this.running;
+    });
     // 沒清成時，old 可能已經併進別處寫的，要拿這一份放回去
-    return { was: old, failed };
+    return { was: old.text, failed };
   }
 
   private set(state: SaveState, error = "") {
@@ -101,8 +110,7 @@ export class Session {
         await this.running;
         continue;
       }
-      this.running = this.save().finally(() => (this.running = null));
-      await this.running;
+      await this.run(() => this.save());
       if ((this.state as SaveState) === "error") return false;
     }
     return this.state === "saved";
@@ -138,6 +146,7 @@ export class Session {
     if (this.how.merge && text !== null) {
       const was = this.baseText;
       [this.base, this.baseText] = [sha, text];
+      if (this.wiping) return void (this.wiping.text = weave(was, this.wiping.text, text));
       const mine = this.state !== "saved";
       this.how.merge(was, text);
       // 併出來的和磁碟上不同，就要存回去，每個視窗才會一樣

@@ -86,3 +86,21 @@ test("when another window adds to the same document, both sides are kept", async
   expect(await s.flush()).toBe(true);
   expect(wrote.at(-1)).toEqual(["甲\n\n我寫的\n\n別處寫的", "2"]);
 });
+
+test("an outside edit that is still being read when everything is cleared goes with what was cleared", async () => {
+  let file = { text: "# D\n\n甲乙", sha: "1" };
+  let screen = file.text;
+  const s = new Session("/r", "main", file, { text: () => screen, replace: (t) => void (screen = t) }, () => {}, () => {}, {
+    write: async (text, base) => (base !== file.sha ? { status: "conflict", ...file } : ((file = { text, sha: `${file.sha}+` }), { status: "saved", sha: file.sha })) as never,
+    merge: (base, theirs) => void (screen = weave(base, screen, theirs)),
+  });
+  file = { text: "# D\n\n甲新乙", sha: "2" };
+  const reading = s.sync(async () => ({ ...file }));
+  const old = screen;
+  screen = "# D\n";
+  const { was, failed } = await s.clear(old, async () => { const gone = file.text; file = { text: "# D\n", sha: "3" }; return { ...file, was: gone }; });
+  await reading;
+  expect(failed).toBeUndefined();
+  expect(was).toContain("甲新乙");
+  expect(screen).toBe("# D\n");
+});
