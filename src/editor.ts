@@ -436,7 +436,7 @@ export class Editor {
     const y = area.top - scrollDOM.scrollTop + documentPadding.top;
     // 底色由瀏覽器對齊到整個像素，連接也要，接縫才不會差一格
     const whole = (v: number) => Math.round(v * devicePixelRatio) / devicePixelRatio;
-    const right = contentDOM.getBoundingClientRect().right - parseFloat(getComputedStyle(contentDOM).paddingRight);
+    const right = whole(contentDOM.getBoundingClientRect().right - parseFloat(getComputedStyle(contentDOM).paddingRight));
     return this.view.state.field(related).list.map((p) => ({
       ...p,
       top: whole(y + this.view.lineBlockAt(p.from).top),
