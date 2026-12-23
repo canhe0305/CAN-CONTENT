@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, type RefObject } from "react";
 import type { Editor, Placed } from "./editor";
-import { apart, cap, lanes, necks, ribbon, steepness, type Neck } from "./ribbon";
+import { apart, cap, necks, ribbon, type Neck } from "./ribbon";
 
 /** 離得比這近就連著；連著的要再遠一點才放開，不會在邊界反覆 */
 const NEAR = 64;
@@ -15,6 +15,8 @@ type Options = {
   /** 正文的某一段連到右邊哪些元素 */
   targets: (p: Placed) => Iterable<Element | null>;
   hot: number | null;
+  /** 同一張卡片的連接是一個整體：卡片看得到，或正在寫的就是它，離多遠都全部連著 */
+  whole?: boolean;
   /** 右邊內容有變時重畫 */
   deps: unknown[];
   /** 每次重畫時順便擺放的東西 */
@@ -25,7 +27,7 @@ type Options = {
  * 把正文與右邊對應的部分連成一塊。
  * 位置取自編輯器裡隨文字移動的標記，所以打字、捲動時都即時跟著變形，不必等重新比對。
  */
-export function useBonds({ editor, pane, targets, hot, deps, place }: Options) {
+export function useBonds({ editor, pane, targets, hot, whole: always, deps, place }: Options) {
   const svg = useRef<SVGSVGElement>(null);
   const latest = useRef({ targets, hot, place });
   latest.current = { targets, hot, place };
@@ -46,7 +48,7 @@ export function useBonds({ editor, pane, targets, hot, deps, place }: Options) {
       const [a, b] = [editor.scroller.getBoundingClientRect(), p.getBoundingClientRect()];
       turn++;
       // 離畫面太遠的不可能連著
-      const boxes = editor.boxes(LET_GO * 2);
+      const boxes = editor.boxes(always ? Infinity : LET_GO * 2);
       const seen = new Map<Element, typeof boxes>();
       const caps = new Map<(typeof boxes)[number], string>();
       for (const box of boxes) {
@@ -63,13 +65,14 @@ export function useBonds({ editor, pane, targets, hot, deps, place }: Options) {
       let moving = false;
       let out = "";
       let edge = b.left;
-      const drawn: { x1: number; a: { top: number; bottom: number }; x2: number; neck: Neck; weight: number; radius: number; t: number; mark: string }[] = [];
+      const drawn: { x1: number; a: { top: number; bottom: number }; x2: number; neck: Neck; radius: number; t: number; mark: string }[] = [];
       for (const [e, from] of seen) {
         const whole = e.getBoundingClientRect();
         if (whole.height < 1) continue;
         // 只連到看得見的部分；快捲完時就放開，不會拉到欄外被切掉
         const q = { left: whole.left, top: Math.max(whole.top, b.top), bottom: Math.min(whole.bottom, b.bottom) };
         const there = q.bottom - q.top >= Math.min(28, whole.height * 0.9);
+        const off = Math.max(b.top - whole.bottom, whole.top - b.bottom);
         const all = [...from].sort((x, y) => x.top - y.top);
         const levels = held.get(e) ?? new Map<number, { on: boolean; shown: number; turn: number }>();
         held.set(e, levels);
@@ -77,7 +80,7 @@ export function useBonds({ editor, pane, targets, hot, deps, place }: Options) {
           const key = box.key ?? box.id;
           const old = levels.get(key);
           const was = old && old.turn >= turn - 1 ? old : undefined;
-          const on = there && apart(box, q) < (was?.on ? LET_GO : NEAR);
+          const on = always ? all.some((o) => o.id === hot) || off < (was?.on ? LET_GO : 0) : there && apart(box, q) < (was?.on ? LET_GO : NEAR);
           // 第一次看到的直接就位，之後才有過程
           const shown = !was || still ? +on : Math.max(0, Math.min(1, was.shown + (on ? passed : -passed)));
           levels.set(key, { on, shown, turn });
@@ -87,7 +90,7 @@ export function useBonds({ editor, pane, targets, hot, deps, place }: Options) {
         if (loose.every((t) => t >= 1)) continue;
         edge = Math.min(edge, q.left);
         const radius = parseFloat(getComputedStyle(e).borderTopLeftRadius) || 0;
-        const card = { top: q.top, bottom: Math.max(q.top, q.bottom) };
+        const card = { top: whole.top, bottom: whole.bottom };
         // 鬆開的那些把位置讓出來
         const seats = necks(all.map((box, i) => ({ top: box.top, bottom: box.bottom - (box.bottom - box.top) * loose[i] })), card);
         all.forEach((box, i) => {
@@ -95,13 +98,15 @@ export function useBonds({ editor, pane, targets, hot, deps, place }: Options) {
           if (t >= 1) return;
           // 連著時不需要收住的那一端；放開的途中它就在底下
           if (!t) caps.delete(box);
-          drawn.push({ x1: box.right + 14, a: box, x2: q.left, neck: seats[i], weight: steepness(box, seats[i]) * (1 - t), radius, t, mark: box.id === hot ? ' class="hot"' : "" });
+          // 整條都在畫面外的不用畫
+          if (Math.max(box.bottom, card.bottom) < b.top || Math.min(box.top, card.top) > b.bottom) return;
+          drawn.push({ x1: box.right + 14, a: box, x2: q.left, neck: seats[i], radius, t, mark: box.id === hot ? ' class="hot"' : "" });
         });
       }
-      drawn.sort((x, y) => x.a.top + x.a.bottom - y.a.top - y.a.bottom || x.neck.top - y.neck.top);
-      const lined = lanes(drawn);
+      // 正在看的那一頁畫在最上面，不會被別頁的連接切斷
+      drawn.sort((x, y) => +!!x.mark - +!!y.mark || x.a.top + x.a.bottom - y.a.top - y.a.bottom || x.neck.top - y.neck.top);
       drawn.forEach(({ x1, a, x2, neck, radius, t, mark }, i) => {
-        const d = ribbon(x1, a, x2, neck, radius, lined[i]);
+        const d = ribbon(x1, a, x2, neck, radius);
         // 途中是實色的一段，從正文這邊伸出去或收回來
         const to = x1 + 9 + (x2 + radius - x1 - 9) * (1 - t) ** 2;
         const cut = t > 0 ? ` clip-path="url(#reach-${i})"` : "";

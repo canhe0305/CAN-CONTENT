@@ -4,9 +4,9 @@ import { api, assetUrl } from "../shared/api";
 import { takeProblem } from "../shared/dock";
 import { Editor, type Piece } from "../editor/editor";
 import { read, take, type Grabbed } from "./grab";
-import { journal } from "./journal";
+import { answerSave, journal } from "./journal";
 
-export type PadHandle = { focus: () => void };
+export type PadHandle = { focus: () => void; /** 接在最後寫 */ end: () => void };
 type Props = {
   ref?: RefObject<PadHandle | null>;
   /** 滑鼠指著哪一段；離開或捲動時是 null */
@@ -51,7 +51,7 @@ export function Pad({ ref, hover, give, escape }: Props) {
     const blur = () => void journal.flush();
     addEventListener("focus", focus);
     addEventListener("blur", blur);
-    if (ref) ref.current = { focus: () => editor.focus() };
+    if (ref) ref.current = { focus: () => editor.focus(), end: () => (refresh(), editor.toEnd("end")) };
     editor.focus();
     return () => {
       removeEventListener("focus", focus);
@@ -156,6 +156,10 @@ export function Pad({ ref, hover, give, escape }: Props) {
 
 /** ⌥D 打開的那張紙 */
 export function Note() {
+  useEffect(() => {
+    const off = answerSave();
+    return () => void off.then((f) => f());
+  }, []);
   return (
     <section className="mini note" aria-label="Daily">
       <header data-tauri-drag-region />

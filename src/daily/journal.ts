@@ -1,4 +1,5 @@
-import { listen } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
+import { getAllWindows, getCurrentWindow } from "@tauri-apps/api/window";
 import { api, type Wrote } from "../shared/api";
 import type { Editor } from "../editor/editor";
 import { Session } from "../shared/session";
@@ -165,3 +166,21 @@ export const journal = {
   },
   now: bare,
 };
+
+/** 結束之前，請其他視窗把 Daily 存好。有一個說存不進去就不結束；沒回應的等三秒 */
+export async function everyoneSaved(): Promise<boolean> {
+  const others = new Set((await getAllWindows()).map((w) => w.label).filter((l) => l !== getCurrentWindow().label));
+  if (!others.size) return true;
+  return new Promise((done) => {
+    const end = (ok: boolean) => (clearTimeout(late), void off.then((f) => f()), done(ok));
+    const late = setTimeout(() => end(true), 3000);
+    const off = listen<{ from: string; ok: boolean }>("saved", ({ payload }) => {
+      if (!payload.ok) return end(false);
+      others.delete(payload.from);
+      if (!others.size) end(true);
+    });
+    void off.then(() => emit("save-now"));
+  });
+}
+/** 圓與 ⌥D 的紙：聽到要結束就存好並回答 */
+export const answerSave = () => listen("save-now", async () => void emit("saved", { from: getCurrentWindow().label, ok: await journal.flush().catch(() => false) }));

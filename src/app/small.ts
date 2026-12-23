@@ -28,39 +28,26 @@ export function useSmall({ settle, fail, open, back }: Options) {
     addEventListener("resize", fit);
     return () => removeEventListener("resize", fit);
   }, []);
-  /** 小紙是從圓打開的：看完去做別的事，它就回到圓 */
-  const fromBall = useRef(false);
   const wasSmall = useRef(false);
   useEffect(() => {
     if (small === wasSmall.current) return;
     wasSmall.current = small;
     void api.float(small).catch(fail);
-    if (!small) fromBall.current = false;
     if (!small && !open()) void back();
   }, [small, fail, back]);
-  const grow = () => ((fromBall.current = false), api.grow().catch(fail));
+  const grow = () => api.grow().catch(fail);
   const rounding = useRef(false);
-  const round = async (quiet = false) => {
+  const round = async () => {
     if (rounding.current) return;
     rounding.current = true;
     try {
-      if (!open() || (await settle())) {
-        fromBall.current = true;
-        await api.ball(true, docked());
-      } else if (!quiet && innerWidth < SMALL) await grow();
+      if (!open() || (await settle())) await api.ball(docked());
+      else if (innerWidth < SMALL) await grow();
     } catch (e) {
       fail(e);
     } finally {
       rounding.current = false;
     }
   };
-  const roundRef = useRef(round);
-  roundRef.current = round;
-  useEffect(() => {
-    if (!small) return;
-    const leave = () => fromBall.current && void roundRef.current(true);
-    addEventListener("blur", leave);
-    return () => removeEventListener("blur", leave);
-  }, [small]);
   return { small, size, round, grow };
 }

@@ -23,7 +23,7 @@ import { History, nameOf } from "../versions/History";
 import { Home } from "../home/Home";
 import { Import } from "../transfer/Import";
 import { Mini } from "../daily/Mini";
-import { journal } from "../daily/journal";
+import { everyoneSaved, journal } from "../daily/journal";
 import type { PadHandle } from "../daily/Pad";
 import { weave } from "../shared/weave";
 import { today } from "../shared/today";
@@ -411,9 +411,11 @@ export function App() {
         if (project.current?.root === made.current && !editor.current!.text().trim() && !store.current!.slides.length) await goHome();
         await roundRef.current();
       }),
+      // 圓裡的紙點了 Daily
+      listen("open-daily", () => void api.whole().then(openDaily)),
       listen("quit", async () => {
         // 存不進去就打開視窗說明，不會丟掉
-        if (!(await settle())) return void (await api.whole());
+        if (!(await settle()) || !(await everyoneSaved())) return void (await api.whole());
         const p = project.current;
         if (p && p.root === made.current) await api.dropEmpty(p.root).catch(() => {});
         await api.quit();
@@ -440,7 +442,7 @@ export function App() {
       offs.forEach((p) => void p.then((off) => off()));
       editor.current?.destroy();
     };
-  }, [fail, goHome, importAs, loadFolders, openPath, settle]);
+  }, [fail, goHome, importAs, loadFolders, openDaily, openPath, settle]);
 
   const save = useCallback(
     async (label: string) => {

@@ -16,7 +16,7 @@ use std::path::Path;
 use tauri::http::{header, Response, StatusCode};
 use tauri::{AppHandle, Emitter, Manager, WindowEvent};
 use transfer::Importing;
-use windows::{note, summon, unball, whole, KEY};
+use windows::{note, summon, whole, KEY};
 
 // 命令全部標為 async：磁碟工作不佔用介面主執行緒。新命令寫在對應的檔案，再登記到下面的 generate_handler
 
@@ -128,7 +128,7 @@ fn main() {
             daily::daily_save, daily::daily_image, daily::daily_fetch, daily::daily_board, daily::daily_source,
             daily::daily_file,
             windows::grow, windows::ball, windows::ball_size, windows::ball_drag, windows::note_hide,
-            windows::open_whole, windows::quit, windows::ball_menu,
+            windows::open_whole, windows::quit, windows::ball_menu, windows::ball_gone, windows::ball_back,
             windows::hotkey, windows::float,
             document::open_project, document::save, document::analyze, document::compare, document::import_file,
             document::import_bytes, document::open_link, document::snapshot, document::rename_version,
@@ -141,10 +141,10 @@ fn main() {
         ])
         .on_menu_event(|app, e| chosen(app, e.id().as_ref()))
         .on_window_event(|w, e| match (w.label(), e) {
-            // 關掉圓就是把它打開，不會留下一個看不見的程式
+            // ⌘W 只把紙收回圓裡，圓一直都在
             ("ball", WindowEvent::CloseRequested { api, .. }) => {
                 api.prevent_close();
-                let _ = unball(w.app_handle());
+                let _ = w.app_handle().emit_to("ball", "shut", ());
             }
             // 點到別處就收起來
             ("note", WindowEvent::Focused(false)) => {

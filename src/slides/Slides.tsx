@@ -213,12 +213,8 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
     editor,
     pane,
     hot,
-    // 備註就連到備註欄；沒展開的頁連到整頁
-    targets: (p) => {
-      if (p.id >= LOOSE) return [];
-      const page = card(p.id);
-      return [(groups.find((g) => g.key === p.key)?.note && page?.querySelector(".notes")) || page];
-    },
+    whole: true,
+    targets: (p) => (p.id < LOOSE ? [card(p.id)] : []),
     deps: [analysis, slides, current, width, groups, span],
     place: (boxes, area) => {
       const x = area.left + editor.scroller.clientWidth - 36;

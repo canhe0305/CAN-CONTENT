@@ -137,8 +137,12 @@ export const api = {
   quit: () => invoke<void>("quit"),
   ballMenu: () => invoke<void>("ball_menu"),
   /** 收成一顆圓，或在圓旁邊打開小紙 */
-  ball: (on: boolean, dock: Dock) => invoke<void>("ball", { on, dock }),
-  ballSize: (wide: boolean, right: boolean) => invoke<void>("ball_size", { wide, right }),
+  ball: (dock: Dock) => invoke<void>("ball", { dock }),
+  /** 圓的視窗要裝下什麼；down、up 是紙往下或往上打開，會一起拿到鍵盤 */
+  ballSize: (shape: "idle" | "wide" | "down" | "up", right: boolean) => invoke<void>("ball_size", { shape, right }),
+  ballGone: () => invoke<void>("ball_gone"),
+  /** 回到剛才在用的程式 */
+  ballBack: () => invoke<void>("ball_back"),
   /** 跟著滑鼠走，放開後靠到最近的一邊 */
   ballDrag: () => invoke<Dock | null>("ball_drag"),
   float: (on: boolean) => invoke<void>("float", { on }),

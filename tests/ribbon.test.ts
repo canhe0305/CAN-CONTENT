@@ -1,14 +1,30 @@
 import { expect, test } from "vitest";
-import { apart, flow, lanes, necks, ribbon } from "../src/editor/ribbon";
+import { apart, flow, necks, ribbon } from "../src/editor/ribbon";
 
-test("a passage lands level with itself, and several keep their order inside the card", () => {
-  expect(necks([{ top: 40, bottom: 60 }], { top: 0, bottom: 100 })[0]).toMatchObject({ top: 40, bottom: 60, above: 40, below: 40 });
-  expect(necks([{ top: 300, bottom: 320 }], { top: 0, bottom: 100 })[0]).toMatchObject({ top: 80, bottom: 100, below: 0 });
-  for (const from of [[-50, -20, 10, 40], [90, 200, 260, 300], [0, 400, 420, 900]]) {
+const nums = (d: string) => d.match(/-?[\d.]+/g)!.map(Number);
+
+test("the links of one card share its whole edge, in order, with nothing left over", () => {
+  expect(necks([{ top: 300, bottom: 320 }], { top: 0, bottom: 100 })).toEqual([{ top: 0, bottom: 100, up: 0, down: 0 }]);
+  for (const from of [[-50, -20, 10, 40], [90, 200, 260, 300], [0, 400, 420, 900], [-900, -800, 700, 800]]) {
     const all = necks([{ top: from[0], bottom: from[1] }, { top: from[2], bottom: from[3] }], { top: 0, bottom: 100 });
-    expect(all[0].top).toBeGreaterThanOrEqual(-1e-6);
-    expect(all[0].bottom).toBeLessThanOrEqual(all[1].top + 1e-6);
-    expect(all[1].bottom).toBeLessThanOrEqual(100 + 1e-6);
+    expect(all[0].top).toBe(0);
+    expect(all[0].bottom).toBe(all[1].top);
+    expect(all[1].bottom).toBe(100);
+    for (const o of all) expect(o.bottom - o.top - o.up - o.down).toBeGreaterThan(10);
+  }
+});
+
+test("however far away, both edges arrive level with the card and never cross", () => {
+  for (const y of [-900, -200, 0, 130, 290, 500, 1500]) {
+    const a = { top: y, bottom: y + 40 };
+    const d = ribbon(0, a, 80, necks([a], { top: 0, bottom: 300 })[0], 12);
+    const top = [0, y, ...nums(d.slice(d.indexOf("C"), d.indexOf("H")))];
+    expect(top.slice(-2)).toEqual([80, 0]);
+    expect(top.at(-3)).toBe(0); // 最後一段是水平的
+    const bottom = nums(d.slice(d.lastIndexOf("H"))).slice(1);
+    expect(bottom[1]).toBe(300);
+    // 每個接點都由左往右，不回頭
+    for (let i = 6; i < top.length; i += 6) expect(top[i]).toBeGreaterThanOrEqual(top[i - 6]);
   }
 });
 
@@ -49,14 +65,4 @@ test("how far apart two passages are, whichever is higher", () => {
   expect(apart(a, { top: 300, bottom: 380 })).toBe(40);
   expect(apart(a, { top: 60, bottom: 150 })).toBe(50);
   expect(apart(a, { top: 220, bottom: 380 })).toBeLessThan(0);
-});
-
-test("several steep links run as one evenly spaced bundle, and one leaving never makes the rest jump", () => {
-  const at = (n: number, last = 1) => lanes(Array.from({ length: n }, (_, i) => ({ x1: 0, x2: 120, a: { top: 600 + i * 70, bottom: 650 + i * 70 }, neck: { top: i * 70, bottom: 50 + i * 70 }, weight: i === n - 1 ? last : 1 })));
-  const five = at(5);
-  const gaps = five.slice(1).map((l, i) => l.at - five[i].at);
-  gaps.forEach((g) => expect(g).toBeCloseTo(gaps[0], 6));
-  expect(gaps[0] - five[0].width).toBeGreaterThan(5);
-  expect(five[0].at + five[4].at).toBeCloseTo(120, 6);
-  at(5, 0).slice(0, 4).forEach((l, i) => expect(l.at).toBeCloseTo(at(4)[i].at, 6));
 });

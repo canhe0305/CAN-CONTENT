@@ -1,9 +1,11 @@
-import { listen } from "@tauri-apps/api/event";
-import { useEffect, useRef } from "react";
+import { emitTo, listen } from "@tauri-apps/api/event";
+import { useEffect, useRef, useState } from "react";
 import { api, assetUrl, type Wrote } from "../shared/api";
 import { docked, keepDock, keepProblem } from "../shared/dock";
 import { read, take, type Grabbed } from "./grab";
+import { answerSave, journal } from "./journal";
 import { Orb, ringsOf, SIZE, toneOf, type Meal } from "./orb";
+import { Pad, type PadHandle } from "./Pad";
 import { plainText, tokenize } from "../shared/render";
 import { today, todayOf } from "../shared/today";
 
@@ -31,16 +33,30 @@ async function look(g: Grabbed): Promise<Meal | null> {
 }
 const pageOf = (lines: string[]): Meal => ({ kind: "page", lines: lines.filter((l) => l.trim()).slice(0, 6).map((l) => Math.min(1, l.length / 60)) });
 
-/** Daily 收起來的樣子：一顆靠在螢幕邊上的圓，是今天的年輪。東西丟進來就吞下，點一下打開 */
+/** 紙縮回圓裡要多久，和 daily.css 一致 */
+const FOLD = matchMedia?.("(prefers-reduced-motion: reduce)").matches ? 0 : 320;
+const PIN = "daily-pin";
+
+/**
+ * Daily 收起來的樣子：一顆靠在螢幕邊上的圓，是今天的年輪。東西丟進來就吞下。
+ * 點一下，紙從它長出來，它成了紙的一角；在原地再點一下，紙縮回圓裡。圓和紙是同一個視窗，不互換。
+ */
 export function Ball() {
   const canvas = useRef<HTMLCanvasElement>(null);
-  const act = useRef<Record<"leave" | "enter" | "exit" | "open" | "drag", () => void> & { drop: (g: Grabbed, x: number, y: number) => void; reach: (x: number, y: number) => void }>(null!);
+  const root = useRef<HTMLDivElement>(null);
+  const pad = useRef<PadHandle>(null);
+  /** 一直置頂：做別的事時紙也不收回去 */
+  const [pinned, setPinned] = useState(() => localStorage.getItem(PIN) === "1");
+  const pin = useRef(pinned);
+  pin.current = pinned;
+  const act = useRef<Record<"leave" | "enter" | "exit" | "toggle" | "drag" | "whole" | "daily", () => void> & { close: (back: boolean) => void } & { drop: (g: Grabbed, x: number, y: number) => void; reach: (x: number, y: number) => void }>(null!);
 
   useEffect(() => {
     const el = canvas.current!;
     let dock = docked();
     let day = "";
-    el.dataset.side = dock.right ? "right" : "left";
+    const side = () => void (root.current!.dataset.side = dock.right ? "right" : "left");
+    side();
     const orb = new Orb(el, edgeOf(dock.right), matchMedia?.("(prefers-reduced-motion: reduce)").matches);
     /** 視窗平時只有露出來的那麼大，才不會擋到旁邊；動起來才放大 */
     let wide = false;
@@ -49,20 +65,23 @@ export function Ball() {
     let away = 0;
     let busy = 0;
     let dragging = false;
+    /** 紙打開著 */
+    let opened = false;
+    let folding = 0;
     const come = () => {
       clearTimeout(away);
-      if (!wide) void api.ballSize((wide = true), dock.right);
+      if (!wide) (wide = true), void api.ballSize("wide", dock.right);
       orb.place(true);
     };
     const go = (after = 420) => {
       clearTimeout(away);
       away = window.setTimeout(() => {
-        if (inside || busy || dragging) return;
+        if (inside || busy || dragging || opened || folding) return;
         orb.place(false);
       }, after);
     };
     orb.rest = () => {
-      if (!orb.out && wide && !inside) void api.ballSize((wide = false), dock.right);
+      if (!orb.out && wide && !inside && !opened && !folding) (wide = false), void api.ballSize("idle", dock.right);
     };
 
     const url = (path: string) => assetUrl(`~daily/${path.replace(/^\.\//, "")}`, () => 0);
@@ -92,7 +111,7 @@ export function Ball() {
     };
     load();
     // 別的視窗寫了，也多一圈
-    const off = listen<Wrote>("daily", ({ payload: d }) => d.from !== "ball" && show(d.text, true));
+    const off = listen<Wrote>("daily", ({ payload: d }) => !(d.from === "ball" && busy) && show(d.text, true));
     const midnight = setInterval(load, 30_000);
     // 先整顆出現，讓人看見它去了哪裡
     come();
@@ -123,9 +142,59 @@ export function Ball() {
         .catch((e) => (keepProblem(String(e)), bite.end(false)))
         .finally(() => (busy--, go(900)));
     };
+    const open = async () => {
+      clearTimeout(folding);
+      clearTimeout(away);
+      folding = 0;
+      opened = wide = true;
+      orb.place(true);
+      orb.size(14);
+      // 下面放不下就往上打開
+      const up = dock.y * screen.availHeight + 340 > screen.availHeight - 16;
+      root.current!.toggleAttribute("data-up", up);
+      await api.ballSize(up ? "up" : "down", dock.right);
+      if (!opened) return;
+      root.current!.dataset.open = "";
+      pad.current!.end();
+    };
+    const close = (back: boolean) => {
+      if (!opened) return;
+      opened = false;
+      delete root.current!.dataset.open;
+      orb.size(inside ? 27 : 24);
+      void journal.flush();
+      if (back) void api.ballBack();
+      clearTimeout(folding);
+      folding = window.setTimeout(() => {
+        folding = 0;
+        void api.ballSize("wide", dock.right);
+        go(500);
+      }, FOLD);
+    };
+    // 去做別的事就收回；釘著的不收
+    const blur = () => !pin.current && close(false);
+    addEventListener("blur", blur);
+    const whole = async () => {
+      if (!(await journal.flush())) return;
+      await api.whole();
+    };
+    const heard = [
+      answerSave(),
+      listen("shut", () => close(true)),
+      listen("summon", () => (opened && document.hasFocus() ? close(true) : void open())),
+      // 完整的視窗打開了：存好就走，釘著的紙留下
+      listen("leave", async () => {
+        if (opened && pin.current) return;
+        if (await journal.flush()) await api.ballGone();
+      }),
+    ];
     act.current = {
-      enter: () => ((inside = true), come(), orb.size(27)),
-      exit: () => ((inside = false), !dragging && orb.size(24), go()),
+      toggle: () => (opened ? close(true) : void queue.then(open)),
+      close,
+      whole: () => void whole(),
+      daily: () => void journal.flush().then((ok) => (ok ? emitTo("main", "open-daily") : undefined)),
+      enter: () => ((inside = true), !opened && !folding && (come(), orb.size(27))),
+      exit: () => ((inside = false), !dragging && !opened && orb.size(24), go()),
       reach: (x, y) => {
         come();
         orb.reach({ x, y });
@@ -135,14 +204,14 @@ export function Ball() {
       },
       leave: () => (clearTimeout(hovering), orb.reach(null), go(300)),
       drop,
-      open: () => void queue.then(() => api.ball(false, dock)),
       drag: () => {
+        if (opened || folding) return;
         dragging = true;
         void api.ballDrag().then((d) => {
           dragging = false;
           if (d) {
             keepDock((dock = d));
-            el.dataset.side = d.right ? "right" : "left";
+            side();
             orb.place(true, edgeOf(d.right));
           }
           inside = false;
@@ -151,7 +220,7 @@ export function Ball() {
         });
       },
     };
-    return () => (void off.then((f) => f()), clearInterval(midnight), clearTimeout(away), clearTimeout(hovering), orb.stop());
+    return () => (removeEventListener("blur", blur), clearTimeout(folding), heard.forEach((h) => void h.then((f) => f())), void off.then((f) => f()), clearInterval(midnight), clearTimeout(away), clearTimeout(hovering), orb.stop());
   }, []);
 
   const from = useRef<{ x: number; y: number } | null>(null);
@@ -159,32 +228,57 @@ export function Ball() {
     const r = canvas.current!.getBoundingClientRect();
     return [e.clientX - r.left, e.clientY - r.top] as const;
   };
+  const label = pinned ? "取消一直置頂" : "一直置頂";
   return (
     <div
       className="ball"
-      role="button"
-      tabIndex={0}
-      aria-label="Daily"
+      ref={root}
       onDragOver={(e) => (e.preventDefault(), (e.dataTransfer.dropEffect = "copy"), act.current.reach(...at(e)))}
       onDragLeave={(e) => !e.relatedTarget && act.current.leave()}
       onDrop={(e) => (e.preventDefault(), act.current.drop(read(e.dataTransfer, true), ...at(e)))}
-      onPointerEnter={() => act.current.enter()}
-      onPointerLeave={() => act.current.exit()}
-      onPointerDown={(e) => (from.current = e.button === 0 ? { x: e.screenX, y: e.screenY } : null)}
-      onPointerMove={(e) => {
-        const p = from.current;
-        if (!p || Math.hypot(e.screenX - p.x, e.screenY - p.y) < 5) return;
-        from.current = null;
-        act.current.drag();
-      }}
-      onPointerUp={() => {
-        if (from.current) act.current.open();
-        from.current = null;
-      }}
-      onContextMenu={(e) => (e.preventDefault(), void api.ballMenu())}
-      onKeyDown={(e) => e.key === "Enter" && act.current.open()}
     >
+      <div className="leaf">
+        <section className="mini" aria-label="Daily">
+          <header>
+            <button className="state" title="在 CAN-INPUT 打開 Daily" onClick={() => act.current.daily()}>Daily</button>
+            <span />
+            <button
+              className="pin"
+              aria-label={label}
+              title={label}
+              aria-pressed={pinned}
+              onClick={() => (localStorage.setItem(PIN, pinned ? "0" : "1"), setPinned(!pinned), pad.current?.focus())}
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.2 1.8h5.6M6.2 1.8v4.4L4 9h8L9.8 6.2V1.8M8 9v5.2" /></svg>
+            </button>
+            <button aria-label="打開 CAN-INPUT" title="打開 CAN-INPUT" onClick={() => act.current.whole()}>⤢</button>
+          </header>
+          <Pad ref={pad} escape={() => act.current.close(true)} />
+        </section>
+      </div>
       <canvas ref={canvas} />
+      <div
+        className="knob"
+        role="button"
+        tabIndex={0}
+        aria-label="Daily"
+        onPointerEnter={() => act.current.enter()}
+        onPointerLeave={() => act.current.exit()}
+        onContextMenu={(e) => (e.preventDefault(), void api.ballMenu())}
+        onMouseDown={(e) => e.preventDefault()}
+        onPointerDown={(e) => (from.current = e.button === 0 ? { x: e.screenX, y: e.screenY } : null)}
+        onPointerMove={(e) => {
+          const p = from.current;
+          if (!p || Math.hypot(e.screenX - p.x, e.screenY - p.y) < 5) return;
+          from.current = null;
+          act.current.drag();
+        }}
+        onPointerUp={() => {
+          if (from.current) act.current.toggle();
+          from.current = null;
+        }}
+        onKeyDown={(e) => e.key === "Enter" && act.current.toggle()}
+      />
     </div>
   );
 }

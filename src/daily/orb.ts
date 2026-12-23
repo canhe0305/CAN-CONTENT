@@ -65,6 +65,7 @@ export class Orb {
   private frame = 0;
   private last = 0;
   private r = new Spring(0, 24);
+  private base = 24;
   private x: Spring;
   private open = new Spring(0, 0, 160, 21);
   /** 表面的晃動 */
@@ -90,21 +91,27 @@ export class Orb {
   /** 停在邊上，或整顆出來 */
   place(out: boolean, edge = this.edge) {
     this.edge = edge;
-    this.x.to = out ? SIZE / 2 : edge;
+    this.x.to = out ? this.home : edge;
     this.wake();
   }
   get out() {
-    return this.x.to === SIZE / 2;
+    return this.x.to !== this.edge;
+  }
+  /** 整顆出來時離螢幕邊 30：原本停在邊上的滑鼠仍然在它上面，不必追過去 */
+  private get home() {
+    return this.edge > SIZE / 2 ? this.edge - 30 : this.edge + 30;
   }
   size(r: number) {
-    this.r.to = r;
+    this.r.to = this.base = r;
     this.wake();
   }
   /** 有東西在上面：張開，表面朝它鼓起來 */
   reach(at: { x: number; y: number } | null) {
     this.open.to = at || this.eating.length ? 1 : 0;
     this.pull.to = at ? 1 : 0;
-    this.r.to = at ? 36 : this.eating.length ? 32 : 24;
+    this.r.to = this.base + (at ? 12 : this.eating.length ? 8 : 0);
+    // 張開時往裡面讓一點，不會被螢幕邊切掉
+    if (this.out) this.x.to = this.home + (at || this.eating.length ? (this.edge > SIZE / 2 ? -14 : 14) : 0);
     if (at) this.angle = Math.atan2(at.y - SIZE / 2, at.x - this.x.x);
     this.wake();
   }
