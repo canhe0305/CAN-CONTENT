@@ -17,7 +17,9 @@ import { ExportMenu } from "./ExportMenu";
 import { History, nameOf } from "./History";
 import { Home } from "./Home";
 import { Import } from "./Import";
+import { docked } from "./dock";
 import { Mini, today } from "./Mini";
+import { Title } from "./Title";
 import { Present } from "./Present";
 import { langOf, renderMarkdown, titleOf } from "./render";
 import { Session } from "./session";
@@ -259,7 +261,9 @@ export function App() {
     void api.float(small).catch(fail);
     if (!small && !project.current) void loadFolders();
   }, [small, fail, loadFolders]);
-  const resize = (on: boolean) => api.mini(on).catch(fail);
+  /** 小紙是從圓打開的：看完去做別的事，它就回到圓 */
+  const fromBall = useRef(false);
+  const grow = () => ((fromBall.current = false), api.grow().catch(fail));
   /** 開著的正好是今天那份：先存好，寫完畫面直接跟上 */
   const sync = async (root: string, text: string, sha: string | null) => {
     const p = project.current;
@@ -272,10 +276,29 @@ export function App() {
     const off = listen<Added>("daily", ({ payload: d }) => void syncRef.current(d.root, d.text, d.sha));
     return () => void off.then((f) => f());
   }, []);
-  const round = async () => {
-    if (project.current && !(await settle())) return void resize(false);
-    await api.ball(true).catch(fail);
+  const rounding = useRef(false);
+  const round = async (quiet = false) => {
+    if (rounding.current) return;
+    rounding.current = true;
+    try {
+      if (!project.current || (await settle())) {
+        fromBall.current = true;
+        await api.ball(true, docked());
+      } else if (!quiet) await grow();
+    } catch (e) {
+      fail(e);
+    } finally {
+      rounding.current = false;
+    }
   };
+  const roundRef = useRef(round);
+  roundRef.current = round;
+  useEffect(() => {
+    if (!small) return;
+    const leave = () => fromBall.current && void roundRef.current(true);
+    addEventListener("blur", leave);
+    return () => removeEventListener("blur", leave);
+  }, [small]);
   const addDaily = async (day: string, text: string): Promise<Added> => {
     if (project.current && !(await settle())) throw "請先放大視窗，處理還沒儲存的內容";
     const done = await api.dailyAdd(day, text);
@@ -689,6 +712,11 @@ export function App() {
 
   const marks = useMemo(() => store.current!.style.marks, [store.current!.deck?.style]);
 
+  const opener = (k: NonNullable<Side>, name: string) => (
+    <button aria-pressed={side === k} onClick={() => toggle(k)}>
+      {name}
+    </button>
+  );
   return (
     <Marks value={marks}>
     <div className="app" data-dropping={dropping || undefined} inert={small} style={small ? size.current : undefined}>
@@ -696,54 +724,63 @@ export function App() {
       <header data-tauri-drag-region>
         {!p && ready && (
           <>
-            <span className="brand" data-tauri-drag-region><span style={{ visibility: "hidden" }}>‹</span>CAN-INPUT</span>
-            <Folders folders={folders} changed={loadFolders} create={() => setBrowsing("create")} fail={fail} />
-            <span className="state" data-tauri-drag-region />
-            <button onClick={() => void openDaily()}>Daily</button>
-            <button onClick={() => void choose()}>開啟資料夾</button>
-            <button onClick={() => void createDeck()}>新簡報</button>
-            <button onClick={() => setBrowsing("file")}>匯入</button>
-            <button className="primary" onClick={() => void createDoc()}>新文件</button>
+            <div data-tauri-drag-region>
+              <Folders folders={folders} changed={loadFolders} create={() => setBrowsing("create")} fail={fail} />
+            </div>
+            <div data-tauri-drag-region>
+              <span className="brand" data-tauri-drag-region>CAN-INPUT</span>
+            </div>
+            <div data-tauri-drag-region>
+              <button onClick={() => void openDaily()}>Daily</button>
+              <button onClick={() => void choose()}>開啟資料夾</button>
+              <button onClick={() => void createDeck()}>新簡報</button>
+              <button onClick={() => setBrowsing("file")}>匯入</button>
+              <button className="primary" onClick={() => void createDoc()}>新文件</button>
+            </div>
           </>
         )}
         {p && (
           <>
-            <button className="brand" title="回首頁" onClick={() => void goHome()}>
-              <span aria-hidden="true">‹</span>CAN-INPUT
-            </button>
-            <span className="project" data-tauri-drag-region title={p.root}>
-              {title}
-            </span>
-            <span className="stats" data-tauri-drag-region title={`約 ${stats.minutes} 分鐘`}>
-              {stats.words.toLocaleString()} 字
-            </span>
-            <span className="state" data-tauri-drag-region data-state={worst} role="status">
-              {STATE_TEXT[worst]}
-            </span>
-            {side === "slides" && store.current!.slides.length > 0 && (
-              <button className="primary" onClick={() => setPresenting(true)}>
-                放映
+            {/* 左邊是這份文檔自己的事，右邊是拿來和它一起用的 */}
+            <div data-tauri-drag-region>
+              {opener("settings", "設置")}
+              {opener("history", "版本")}
+            </div>
+            <div data-tauri-drag-region>
+              <button className="brand" title="回首頁" onClick={() => void goHome()}>
+                <span aria-hidden="true">‹</span>CAN-INPUT
               </button>
-            )}
-            {side === "slides" && (
-              <button className="outlined" onClick={() => newPage(current ?? store.current!.slides[0]?.id ?? null)}>
-                新增一頁
-              </button>
-            )}
-            <ExportMenu
-              name={title.replace(/[\\/:*?"<>|]/g, " ").slice(0, 60).trim() || p.name}
-              text={() => editor.current!.text()}
-              slides={store.current!.slides}
-              style={() => editor.current!.style()}
-              settle={settle}
-              notify={setNotice}
-              exported={setExported}
-            />
-            {(["daily", "slides", "history", "settings"] as const).map((k) => (
-              <button key={k} aria-pressed={side === k} onClick={() => toggle(k)}>
-                {{ daily: "Daily", settings: "設置", history: "版本", slides: "投影片" }[k]}
-              </button>
-            ))}
+              <Title key={p.root} name={title} path={p.root} rename={(name) => editor.current!.rename(name)} />
+              <span className="stats" data-tauri-drag-region title={`約 ${stats.minutes} 分鐘`}>
+                {stats.words.toLocaleString()} 字
+              </span>
+              <span className="state" data-tauri-drag-region data-state={worst} role="status">
+                {STATE_TEXT[worst]}
+              </span>
+            </div>
+            <div data-tauri-drag-region>
+              {side === "slides" && store.current!.slides.length > 0 && (
+                <button className="primary" onClick={() => setPresenting(true)}>
+                  放映
+                </button>
+              )}
+              {side === "slides" && (
+                <button className="outlined" onClick={() => newPage(current ?? store.current!.slides[0]?.id ?? null)}>
+                  新增一頁
+                </button>
+              )}
+              {opener("daily", "Daily")}
+              {opener("slides", "投影片")}
+              <ExportMenu
+                name={title.replace(/[\\/:*?"<>|]/g, " ").slice(0, 60).trim() || p.name}
+                text={() => editor.current!.text()}
+                slides={store.current!.slides}
+                style={() => editor.current!.style()}
+                settle={settle}
+                notify={setNotice}
+                exported={setExported}
+              />
+            </div>
           </>
         )}
       </header>
@@ -848,7 +885,7 @@ export function App() {
           <Home key={folders.find((f) => f.current)?.path} open={openPath} notify={setNotice} dropping={dropping} />
         )}
         {p && side === "daily" && (
-          <Days key={`daily:${p.root}`} editor={editor.current!} except={onDay} revision={revision} open={(day) => void openDaily(day)} shrink={() => void resize(true)} fail={fail} />
+          <Days key={`daily:${p.root}`} editor={editor.current!} except={onDay} revision={revision} open={(day) => void openDaily(day)} shrink={() => void round()} fail={fail} />
         )}
         {p && side === "settings" && (
           <Settings
@@ -910,7 +947,7 @@ export function App() {
         </aside>
       )}
     </div>
-    {small && ready && <Mini add={addDaily} back={backDaily} grow={() => void resize(false)} round={() => void round()} open={() => void resize(false).then(() => openDaily())} />}
+    {small && ready && <Mini add={addDaily} back={backDaily} grow={() => void grow()} round={() => void round()} open={() => void grow().then(() => openDaily())} />}
     </Marks>
   );
 }

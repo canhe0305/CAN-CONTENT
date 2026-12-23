@@ -93,8 +93,8 @@ test("home is where it starts, and the way back", async () => {
   expect(host.querySelector(".folder")!.textContent).toBe("課程⌄");
   await act(async () => host.querySelector<HTMLElement>(".paper")!.click());
   expect(host.querySelector(".home")).toBeNull();
-  expect(host.querySelector(".project")!.textContent).toBe("甲");
-  expect([...host.querySelectorAll("header button")].at(-1)!.textContent).toBe("設置");
+  expect(host.querySelector<HTMLInputElement>(".project input")!.value).toBe("甲");
+  expect([...host.querySelectorAll("header button")].map((b) => b.textContent)).toEqual(["設置", "版本", "‹CAN-INPUT", "Daily", "投影片", "匯出"]);
   await act(async () => host.querySelector<HTMLElement>(".brand")!.click());
   expect(host.querySelector(".home")).not.toBeNull();
   await act(async () => root.unmount());

@@ -44,13 +44,11 @@ test("curves leave and rejoin the straight edge with no change in curvature", ()
   }
 });
 
-test("a link lets go gradually as the two sides drift apart", () => {
+test("how far apart two passages are, whichever is higher", () => {
   const a = { top: 200, bottom: 260 };
-  const at = (y: number) => apart(a, { top: y, bottom: y + 80 });
-  expect(at(220)).toBe(0);
-  expect(at(400)).toBe(1);
-  expect(at(0)).toBe(1);
-  for (let y = 0; y < 500; y++) expect(Math.abs(at(y + 1) - at(y))).toBeLessThan(0.02);
+  expect(apart(a, { top: 300, bottom: 380 })).toBe(40);
+  expect(apart(a, { top: 60, bottom: 150 })).toBe(50);
+  expect(apart(a, { top: 220, bottom: 380 })).toBeLessThan(0);
 });
 
 test("several steep links run as one evenly spaced bundle, and one leaving never makes the rest jump", () => {

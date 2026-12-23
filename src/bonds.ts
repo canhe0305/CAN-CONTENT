@@ -2,6 +2,12 @@ import { useLayoutEffect, useRef, type RefObject } from "react";
 import type { Editor, Placed } from "./editor";
 import { apart, cap, lanes, necks, ribbon, steepness, type Neck } from "./ribbon";
 
+/** 離得比這近就連著；連著的要再遠一點才放開，不會在邊界反覆 */
+const NEAR = 64;
+const LET_GO = 100;
+/** 連上或放開花多久（毫秒）。平常只有連著和分開，不會停在半透明 */
+const FADE = 170;
+
 type Options = {
   editor: Editor;
   /** 右邊會捲動的那一欄 */
@@ -27,6 +33,10 @@ export function useBonds({ editor, pane, targets, hot, deps, place }: Options) {
   useLayoutEffect(() => {
     const p = pane.current!;
     let frame = 0;
+    let last = 0;
+    /** 每一條目前連著多少 */
+    const held = new WeakMap<Element, Map<number, { on: boolean; shown: number }>>();
+    const still = matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     const draw = () => {
       cancelAnimationFrame(frame);
       frame = 0;
@@ -37,28 +47,49 @@ export function useBonds({ editor, pane, targets, hot, deps, place }: Options) {
       const seen = new Map<Element, typeof boxes>();
       const caps = new Map<(typeof boxes)[number], string>();
       for (const box of boxes) {
-        if (box.same && box.id !== hot) continue;
+        // 名字在頂欄，開頭的大標題沒有高度
+        if ((box.same && box.id !== hot) || box.bottom - box.top < 1) continue;
         const mark = box.id === hot ? ' class="hot"' : "";
         caps.set(box, `<path d="${cap(box.right + 14, box)}"${mark}/>`);
         for (const e of targets(box)) if (e) seen.set(e, [...(seen.get(e) ?? []), box]);
       }
+      const now = performance.now();
+      // 停了一陣子之後的第一格只算一格的時間
+      const passed = Math.min(now - last, 17) / FADE;
+      last = now;
+      let moving = false;
       let out = "";
       let edge = b.left;
       const drawn: { x1: number; a: { top: number; bottom: number }; x2: number; neck: Neck; weight: number; radius: number; t: number; mark: string }[] = [];
       for (const [e, from] of seen) {
-        const q = e.getBoundingClientRect();
-        if (q.height < 1) continue;
+        const whole = e.getBoundingClientRect();
+        if (whole.height < 1) continue;
+        // 只連到看得見的部分；快捲完時就放開，不會拉到欄外被切掉
+        const q = { left: whole.left, top: Math.max(whole.top, b.top), bottom: Math.min(whole.bottom, b.bottom) };
+        const there = q.bottom - q.top >= Math.min(28, whole.height * 0.9);
         const all = [...from].sort((x, y) => x.top - y.top);
-        const loose = all.map((box) => apart(box, q));
+        const levels = held.get(e) ?? new Map<number, { on: boolean; shown: number }>();
+        held.set(e, levels);
+        const loose = all.map((box) => {
+          const key = box.key ?? box.id;
+          const was = levels.get(key);
+          const on = there && apart(box, q) < (was?.on ? LET_GO : NEAR);
+          // 第一次看到的直接就位，之後才有過程
+          const shown = !was || still ? +on : Math.max(0, Math.min(1, was.shown + (on ? passed : -passed)));
+          levels.set(key, { on, shown });
+          if (shown !== +on) moving = true;
+          return 1 - shown;
+        });
         if (loose.every((t) => t >= 1)) continue;
         edge = Math.min(edge, q.left);
         const radius = parseFloat(getComputedStyle(e).borderTopLeftRadius) || 0;
+        const card = { top: q.top, bottom: Math.max(q.top, q.bottom) };
         // 鬆開的那些把位置讓出來
-        const seats = necks(all.map((box, i) => ({ top: box.top, bottom: box.bottom - (box.bottom - box.top) * loose[i] })), q);
+        const seats = necks(all.map((box, i) => ({ top: box.top, bottom: box.bottom - (box.bottom - box.top) * loose[i] })), card);
         all.forEach((box, i) => {
           const t = loose[i];
           if (t >= 1) return;
-          // 完全連著時，不需要收住的那一端；淡掉的時候它就在底下
+          // 連著時不需要收住的那一端；放開的途中它就在底下
           if (!t) caps.delete(box);
           drawn.push({ x1: box.right + 14, a: box, x2: q.left, neck: seats[i], weight: steepness(box, seats[i]) * (1 - t), radius, t, mark: box.id === hot ? ' class="hot"' : "" });
         });
@@ -70,11 +101,12 @@ export function useBonds({ editor, pane, targets, hot, deps, place }: Options) {
         out += `<path d="${d}"${mark}${t > 0 ? ` opacity="${(1 - t).toFixed(3)}"` : ""}/>`;
       });
       out = [...caps.values()].join("") + out;
-      // 捲出去的部分順著流到畫面外，不擠在邊緣
+      // 兩邊各自的上緣
       const px = (...v: number[]) => v.map((n) => `${n}px`).join(" ");
       svg.current!.style.clipPath = `polygon(${[px(a.left, a.top), px(edge, a.top), px(edge, b.top), px(b.right, b.top), px(b.right, b.bottom), px(a.left, a.bottom)].join(",")})`;
       svg.current!.innerHTML = out;
       place?.(boxes, a);
+      if (moving) later();
     };
     const later = () => void (frame ||= requestAnimationFrame(draw));
     redraw.current = draw;

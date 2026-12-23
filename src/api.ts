@@ -1,3 +1,4 @@
+import type { Dock } from "./dock";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import type { Look, Style } from "./ink";
 import type { PdfResult } from "./pdf";
@@ -121,8 +122,13 @@ export const api = {
   dailyBoard: (day: string, drag: boolean) => invoke<string | null>("daily_board", { day, drag }),
   /** 內容來自哪個網頁；不是每個瀏覽器都會說 */
   dailySource: (drag: boolean) => invoke<string | null>("daily_source", { drag }),
-  mini: (on: boolean) => invoke<void>("mini", { on }),
-  ball: (on: boolean) => invoke<void>("ball", { on }),
+  /** 從小紙回到原本的大小 */
+  grow: () => invoke<void>("grow"),
+  /** 收成一顆圓，或在圓旁邊打開小紙 */
+  ball: (on: boolean, dock: Dock) => invoke<void>("ball", { on, dock }),
+  ballSize: (wide: boolean, right: boolean) => invoke<void>("ball_size", { wide, right }),
+  /** 跟著滑鼠走，放開後靠到最近的一邊 */
+  ballDrag: () => invoke<Dock | null>("ball_drag"),
   float: (on: boolean) => invoke<void>("float", { on }),
   initialPath: () => invoke<string | null>("initial_path"),
   open: (path: string) => invoke<Snapshot>("open_project", { path }),

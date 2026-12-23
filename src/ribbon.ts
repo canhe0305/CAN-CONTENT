@@ -150,8 +150,8 @@ export function ribbon(x1: number, a: Bank, x2: number, neck: Neck, radius: numb
   return `M${p(x1, a.top)}C${p(...s.top.flat())}${shore(x2, s, radius)}C${p(...s.bottom.flat())}Z`;
 }
 
-/** 離得夠近才連；越拉越遠就慢慢淡掉。0 是連著，1 是完全分開 */
-export const apart = (a: Bank, b: Bank) => ease((Math.max(a.top - b.bottom, b.top - a.bottom) - 24) / 90);
+/** 上下離多遠；有重疊時是負的 */
+export const apart = (a: Bank, b: Bank) => Math.max(a.top - b.bottom, b.top - a.bottom);
 
 /** 沒有連出去的那一端：圓潤地收住 */
 export function cap(x: number, a: Bank): string {

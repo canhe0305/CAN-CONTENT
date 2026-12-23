@@ -238,7 +238,7 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
           continue;
         }
         const b = at.get(Number(e.dataset.key));
-        const seen = !!b && b.top >= area.top - 4 && b.top < area.bottom - 24;
+        const seen = !!b && b.bottom - b.top > 1 && b.top >= area.top - 4 && b.top < area.bottom - 24;
         e.style.visibility = seen ? "visible" : "hidden";
         if (seen) e.style.transform = `translate(${x}px, ${b.top + Math.min(b.bottom - b.top, 30) / 2 - 13}px)`;
       }

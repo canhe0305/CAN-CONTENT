@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, assetUrl, type Added } from "./api";
+import { takeProblem } from "./dock";
 import { read, take, type Grabbed } from "./grab";
 import { renderMarkdown } from "./render";
 
@@ -34,6 +35,8 @@ export function Mini({ add, back, grow, open, round }: Props) {
     const now = today();
     setDay((d) => (d !== now && setLast(null), now));
     void api.daily(now).then(setText, (e) => setProblem(String(e)));
+    const said = takeProblem();
+    if (said) setProblem(said);
   }, []);
   useEffect(() => {
     load();
@@ -93,6 +96,7 @@ export function Mini({ add, back, grow, open, round }: Props) {
       className="mini"
       aria-label="Daily"
       data-over={over || undefined}
+      onKeyDown={(e) => e.key === "Escape" && !e.nativeEvent.isComposing && e.keyCode !== 229 && round()}
       onDragOver={(e) => (e.preventDefault(), (e.dataTransfer.dropEffect = "copy"), setOver(true))}
       onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setOver(false)}
       onDrop={(e) => (e.preventDefault(), setOver(false), catchIt(read(e.dataTransfer, true)))}

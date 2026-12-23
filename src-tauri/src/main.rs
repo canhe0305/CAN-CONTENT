@@ -1,9 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod board;
+mod place;
 mod print;
 
 use base64::Engine;
+use place::Rect;
 use can_input_core::align::{align, Comparison};
 use can_input_core::audit::{self, Asset};
 use can_input_core::merge::{self, Draft, PdfItem, Plan, Target};
@@ -309,44 +311,52 @@ fn daily_file(app: AppHandle, day: String, file: Incoming) -> Result<String> {
     Ok(text)
 }
 
-// ── mini ──
+// ── Daily 的圓與小紙 ──
 
-/// 縮小前的位置與大小，以及 mini 上次停在哪裡
-static WINDOW: Mutex<(Option<(PhysicalPosition<i32>, PhysicalSize<u32>)>, Option<PhysicalPosition<i32>>)> = Mutex::new((None, None));
+/// 收起來之前的位置與大小
+static WINDOW: Mutex<Option<(PhysicalPosition<i32>, PhysicalSize<u32>)>> = Mutex::new(None);
+const PAPER: (f64, f64) = (300.0, 340.0);
+/// 圓平時的視窗：圓心就在螢幕的邊上
+const IDLE: f64 = 64.0;
+/// 動起來時的視窗；螢幕的邊離它的外緣 16
+const WIDE: f64 = 160.0;
+const RADIUS: f64 = 24.0;
 
+/// 靠在哪一邊、多高（0 是最上面）
+#[derive(Clone, Copy, Serialize, Deserialize)]
+struct Dock {
+    right: bool,
+    y: f64,
+}
+
+/// 圓的視窗該在哪裡；area 是螢幕可用的範圍，cy 是圓心的高度
+fn berth(area: Rect, right: bool, cy: f64, wide: bool) -> Rect {
+    let edge = if right { area.x + area.w } else { area.x };
+    let size = if wide { WIDE } else { IDLE };
+    let x = match (wide, right) {
+        (false, _) => edge - IDLE / 2.0,
+        (true, true) => edge + 16.0 - WIDE,
+        (true, false) => edge - 16.0,
+    };
+    let cy = cy.clamp(area.y + 40.0, (area.y + area.h - 40.0).max(area.y + 40.0));
+    Rect { x, y: cy - size / 2.0, w: size, h: size }
+}
+
+/// 從小紙回到原本的大小
 #[tauri::command(async)]
-fn mini(window: WebviewWindow, on: bool) -> tauri::Result<()> {
-    let mut seen = WINDOW.lock().unwrap_or_else(|e| e.into_inner());
-    if on {
-        if window.is_fullscreen()? {
-            // 離開全螢幕有動畫，結束前改大小不會生效
-            window.set_fullscreen(false)?;
-            std::thread::sleep(std::time::Duration::from_millis(900));
+fn grow(window: WebviewWindow) -> tauri::Result<()> {
+    match *WINDOW.lock().unwrap_or_else(|e| e.into_inner()) {
+        Some((at, size)) => {
+            window.set_size(size)?;
+            window.set_position(at)
         }
-        let (at, size) = (window.outer_position()?, window.inner_size()?);
-        seen.0 = Some((at, size));
-        let small = LogicalSize::new(300.0, 340.0);
-        let wide = small.to_physical::<u32>(window.scale_factor()?).width;
-        window.set_size(small)?;
-        // 第一次收到原本視窗的右上角
-        window.set_position(seen.1.unwrap_or(PhysicalPosition::new(at.x + size.width as i32 - wide as i32, at.y)))
-    } else {
-        seen.1 = Some(window.outer_position()?);
-        match seen.0 {
-            Some((at, size)) => {
-                window.set_size(size)?;
-                window.set_position(at)
-            }
-            None => window.set_size(LogicalSize::new(1200.0, 800.0)),
-        }
+        None => window.set_size(LogicalSize::new(1200.0, 800.0)),
     }
 }
 
-const BALL: f64 = 88.0;
-
-/// 縮成一顆圓：另外開一個透明的小視窗，原本的藏起來；打開時在圓的位置展開
+/// 收成一顆圓：另外開一個透明的小視窗靠在螢幕邊上，原本的藏起來
 #[tauri::command(async)]
-fn ball(app: AppHandle, on: bool) -> tauri::Result<()> {
+fn ball(app: AppHandle, on: bool, dock: Dock) -> tauri::Result<()> {
     let Some(main) = app.get_webview_window("main") else { return Ok(()) };
     if !on {
         return unball(&app);
@@ -354,12 +364,20 @@ fn ball(app: AppHandle, on: bool) -> tauri::Result<()> {
     if app.get_webview_window("ball").is_some() {
         return Ok(());
     }
-    let scale = main.scale_factor()?;
-    let (at, size) = (main.outer_position()?.to_logical::<f64>(scale), main.outer_size()?.to_logical::<f64>(scale));
-    WebviewWindowBuilder::new(&app, "ball", WebviewUrl::App("index.html".into()))
+    if main.is_fullscreen()? {
+        // 離開全螢幕有動畫，結束前改大小不會生效
+        main.set_fullscreen(false)?;
+        std::thread::sleep(std::time::Duration::from_millis(900));
+    }
+    let (at, size) = (main.outer_position()?, main.inner_size()?);
+    if size.to_logical::<f64>(main.scale_factor()?).width >= 640.0 {
+        *WINDOW.lock().unwrap_or_else(|e| e.into_inner()) = Some((at, size));
+    }
+    let area = place::area(&main)?;
+    let ball = WebviewWindowBuilder::new(&app, "ball", WebviewUrl::App("index.html".into()))
         .title("Daily")
-        .inner_size(BALL, BALL)
-        .position(at.x + size.width - BALL, at.y)
+        .inner_size(IDLE, IDLE)
+        .visible(false)
         .decorations(false)
         .transparent(true)
         .shadow(false)
@@ -369,29 +387,53 @@ fn ball(app: AppHandle, on: bool) -> tauri::Result<()> {
         .accept_first_mouse(true)
         .disable_drag_drop_handler()
         .build()?;
-    main.hide()
+    place::put(&ball, berth(area, dock.right, area.y + dock.y.clamp(0.0, 1.0) * area.h, false))?;
+    ball.show()?;
+    main.hide()?;
+    main.set_size(LogicalSize::new(PAPER.0, PAPER.1))
 }
 
+/// 在圓的旁邊打開小紙
 fn unball(app: &AppHandle) -> tauri::Result<()> {
     let (Some(main), Some(ball)) = (app.get_webview_window("main"), app.get_webview_window("ball")) else { return Ok(()) };
-    let (at, wide) = (ball.outer_position()?, ball.outer_size()?.width as i32);
-    let size = main.outer_size()?;
-    let (mut x, mut y) = (at.x + wide - size.width as i32, at.y);
-    // 圓可以停在螢幕邊上，展開時要整個看得見
-    if let Some(m) = ball.current_monitor()? {
-        let (o, s) = (m.position(), m.size());
-        x = x.min(o.x + s.width as i32 - size.width as i32).max(o.x);
-        y = y.min(o.y + s.height as i32 - size.height as i32).max(o.y);
-    }
-    main.set_position(PhysicalPosition::new(x, y))?;
+    let (area, at) = (place::area(&ball)?, place::frame(&ball)?);
+    let right = at.x + at.w / 2.0 > area.x + area.w / 2.0;
+    let (w, h) = PAPER;
+    let gap = RADIUS + 12.0;
+    let x = if right { area.x + area.w - gap - w } else { area.x + gap };
+    let y = (at.y + at.h / 2.0 - h / 2.0).min(area.y + area.h - h - 12.0).max(area.y + 12.0);
+    place::put(&main, Rect { x, y, w, h })?;
     main.show()?;
     main.set_focus()?;
     ball.destroy()
 }
 
+#[tauri::command(async)]
+fn ball_size(window: WebviewWindow, wide: bool, right: bool) -> tauri::Result<()> {
+    let (area, at) = (place::area(&window)?, place::frame(&window)?);
+    place::put(&window, berth(area, right, at.y + at.h / 2.0, wide))
+}
+
+/// 跟著滑鼠走，放開後滑到最近的一邊
+#[tauri::command(async)]
+fn ball_drag(window: WebviewWindow) -> tauri::Result<Dock> {
+    place::follow(&window)?;
+    let (area, from) = (place::area(&window)?, place::frame(&window)?);
+    let right = from.x + from.w / 2.0 > area.x + area.w / 2.0;
+    let to = berth(area, right, from.y + from.h / 2.0, true);
+    const STEPS: i32 = 30;
+    for i in 1..=STEPS {
+        let t = 1.0 - (1.0 - f64::from(i) / f64::from(STEPS)).powi(3);
+        place::put(&window, Rect { x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t, ..to })?;
+        std::thread::sleep(std::time::Duration::from_millis(8));
+    }
+    Ok(Dock { right, y: ((to.y + to.h / 2.0 - area.y) / area.h).clamp(0.0, 1.0) })
+}
+
 /// 浮在別的程式上面，換桌面也跟著
 #[tauri::command(async)]
 fn float(window: WebviewWindow, on: bool) -> tauri::Result<()> {
+    place::bare(&window, on)?;
     window.set_always_on_top(on)?;
     window.set_visible_on_all_workspaces(on)
 }
@@ -763,7 +805,7 @@ fn reveal(app: AppHandle, path: String) -> Result<()> {
 /// canasset://localhost/<相對路徑>：只供應目前專案資料夾內的圖片
 fn serve_asset(app: &AppHandle, uri_path: &str) -> Response<Vec<u8>> {
     let relative = percent_encoding::percent_decode_str(uri_path.trim_start_matches('/')).decode_utf8_lossy();
-    // mini 顯示的是今天那份，不一定是開著的文件
+    // 小紙顯示的是今天那份，不一定是開著的文件
     let root = match relative.strip_prefix("~daily/") {
         Some(_) => daily_dir(app).ok(),
         None => app.state::<Current>().get().ok().map(|p| p.root().to_path_buf()),
@@ -832,7 +874,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            initial_path, libraries, daily, daily_days, daily_use, daily_open, daily_add, daily_back, daily_image, daily_fetch, daily_board, daily_source, daily_file, mini, ball, float,
+            initial_path, libraries, daily, daily_days, daily_use, daily_open, daily_add, daily_back, daily_image, daily_fetch, daily_board, daily_source, daily_file, grow, ball, ball_size, ball_drag, float,
             is_library, browse, places, new_library, enter_library, leave_library, papers, remember, forget, create_project, drop_empty, open_project, save, analyze, compare, import_file, import_bytes, stash, open_link, snapshot, rename_version, keep,
             history, history_compare, rollback, import_scan, read_pdf, import_parse, import_image, import_plan, import_apply,
             import_cancel, audit_assets, discard_assets, compact_history, export_text, export_bytes, export_pdf, export_docx, reveal

@@ -10,6 +10,7 @@ import { SIZE, type Kind, type Look, type Style } from "./ink";
 import { fromDisk, inks, setInks, spread, styleOf, textRanges, toSpans } from "./inks";
 import { assetsChanged, livePreview } from "./live";
 import type { Asset } from "./render";
+import { bodyStart, rename, titled } from "./titled";
 
 export type EditorHooks = {
   edited: () => void;
@@ -121,6 +122,7 @@ export class Editor {
         EditorView.lineWrapping,
         inks,
         related,
+        titled,
         // 游標不停在看不見的 # 前面
         EditorState.transactionFilter.of((tr) => {
           if (!tr.selection || tr.docChanged || !tr.newSelection.main.empty) return tr;
@@ -423,6 +425,11 @@ export class Editor {
     this.view.dispatch({ changes: { from, to, insert: text }, userEvent: "input.paste" });
   }
 
+  /** 改文檔的名字，也就是開頭的大標題 */
+  rename(name: string) {
+    this.view.dispatch({ changes: rename(this.view.state, name), userEvent: "input.name" });
+  }
+
   /** 內容或游標有變時通知；回傳取消函式 */
   watch(f: (edited: boolean) => void) {
     this.watchers.add(f);
@@ -491,7 +498,7 @@ export class Editor {
     const [at, change] = !doc.toString().trim()
       ? [0, `${text}\n`]
       : n < 1
-        ? [0, `${text}\n\n`]
+        ? [bodyStart(this.view.state), `${text}\n\n`]
         : [doc.line(n).to, `${doc.line(n).text.trim() ? "\n\n" : "\n"}${text}${next}`];
     this.view.dispatch({ changes: { from: at, insert: change }, userEvent: "input.paste" });
     this.view.dispatch({ effects: EditorView.scrollIntoView(at + change.length, { y: "nearest", yMargin: 80 }) });
