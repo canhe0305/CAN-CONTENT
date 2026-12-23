@@ -7,7 +7,8 @@
 .deck > ol > li[data-hot] { background: var(--tone); }
 .deck > ol > li[data-linked][data-hot] { background: var(--bond-hot); }
 .deck > ol > li[data-target] { background: var(--mine) !important; }
-.thumb { display: flex; flex-wrap: wrap; gap: 6px; border-radius: 6px; }
+/* 在連接上面，選中的框才不會被蓋掉一截 */
+.thumb { position: relative; z-index: 2; display: flex; flex-wrap: wrap; gap: 6px; border-radius: 6px; }
 .thumb[aria-current="true"] .stage { box-shadow: 0 6px 22px rgb(0 0 0 / 0.22); }
 .number { width: 20px; height: 20px; line-height: 20px; flex: none; color: var(--muted); font-size: 12px; text-align: center; font-variant-numeric: tabular-nums; border-radius: 5px; }
 .thumb[aria-current="true"] .number { color: var(--text); font-weight: 700; }

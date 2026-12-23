@@ -77,16 +77,18 @@ test("choosing a language is kept, changes the screen at once and tells the menu
 });
 
 test("until chosen, the language follows the system", async () => {
-  const at = async (system: string, chosen?: string) => {
+  const at = async (system: string, chosen?: string, languages = [system]) => {
     vi.resetModules();
     kept.clear();
     if (chosen) kept.set("language", chosen);
-    vi.stubGlobal("navigator", { language: system });
+    vi.stubGlobal("navigator", { language: system, languages });
     const { language } = await import("../src/shared/language");
     vi.stubGlobal("navigator", window.navigator);
     return language();
   };
   expect([await at("zh-TW"), await at("zh-Hans-CN"), await at("en-GB"), await at("fr-FR"), await at("en-US", "zh"), await at("zh-TW", "en")]).toEqual(["zh", "zh", "en", "en", "zh", "en"]);
+  // 系統是英文、但也讀中文的人
+  expect([await at("en-US", undefined, ["en-US", "en-GB", "zh-Hant-GB"]), await at("en-US", undefined, ["en-US", "fr-FR"])]).toEqual(["zh", "en"]);
 });
 
 test("the editor changes language without touching text, caret, undo or the search", () => {

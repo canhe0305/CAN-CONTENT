@@ -306,7 +306,9 @@ function chosen(): Language {
   } catch {
     /* 沒有地方記 */
   }
-  return /^zh\b/i.test(globalThis.navigator?.language ?? "") ? "zh" : "en";
+  // 會讀中文的人常把系統設成英文：清單裡有中文就用中文
+  const reads = globalThis.navigator?.languages ?? [globalThis.navigator?.language ?? ""];
+  return reads.some((l) => /^zh\b/i.test(l)) ? "zh" : "en";
 }
 
 let now = chosen();
