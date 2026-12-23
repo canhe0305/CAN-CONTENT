@@ -59,7 +59,9 @@ export function Ball() {
     let day = "";
     const side = () => void (root.current!.dataset.side = dock.right ? "right" : "left");
     side();
-    const orb = new Orb(el, edgeOf(dock.right), matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+    const orb = new Orb(el, edgeOf(dock.right), matchMedia?.("(prefers-reduced-motion: reduce)").matches, (window as { ballThere?: boolean }).ballThere);
+    /** 視窗正從圓裡流出來，流完圓就走 */
+    let leaving = 0;
     /** 視窗平時只有露出來的那麼大，才不會擋到旁邊；動起來才放大 */
     let shape: Shape = "idle";
     let sized: Promise<unknown> = Promise.resolve();
@@ -124,6 +126,8 @@ export function Ball() {
     // 先整顆出現，讓人看見它去了哪裡
     come();
     go(1600);
+    // 視窗放大、畫好之後才接手
+    void sized.finally(() => requestAnimationFrame(() => requestAnimationFrame(() => void api.ballHere())));
 
     let queue: Promise<unknown> = Promise.resolve();
     const drop = (g: Grabbed, x: number, y: number) => {
@@ -151,6 +155,7 @@ export function Ball() {
         .finally(() => (busy--, go(900)));
     };
     const open = async () => {
+      if (leaving) return;
       clearTimeout(folding);
       clearTimeout(away);
       folding = 0;
@@ -201,16 +206,36 @@ export function Ball() {
       answerSave(),
       listen("shut", () => close(true)),
       listen("summon", () => (opened && document.hasFocus() ? close(true) : void open())),
-      // 完整的視窗打開了：存好就走，釘著的紙留下
-      listen("leave", async () => {
+      // 完整的視窗打開了：存好、等它整個流出去就走，釘著的紙留下
+      listen<number>("leave", async ({ payload: after }) => {
         if (opened && pin.current) return;
-        if (await journal.flush()) await api.ballGone();
+        const since = performance.now();
+        clearTimeout(leaving);
+        leaving = -1;
+        if (!(await journal.flush())) return void (leaving = 0);
+        const gone = async () => ((await journal.flush()) ? void (await api.ballGone()) : void (leaving = 0));
+        if (!after || leaving !== -1) return after ? undefined : gone();
+        close(false);
+        leaving = window.setTimeout(() => {
+          orb.size(0);
+          leaving = window.setTimeout(gone, 170);
+        }, after - (performance.now() - since));
       }),
+      // 還沒走又收了起來
+      listen("stay", () => {
+        if (!leaving) return;
+        clearTimeout(leaving);
+        leaving = 0;
+        orb.size(24);
+        come();
+        go(900);
+      }),
+      listen("gulp", () => orb.gulp()),
     ];
     act.current = {
       // 打開著：一按就收。收著：一按就把視窗備好、圓跟著一沉，放開才打開，因為也可能是要拖
       press: () => {
-        if (opened) return;
+        if (opened || leaving) return;
         pressed = true;
         clearTimeout(away);
         orb.place(true);

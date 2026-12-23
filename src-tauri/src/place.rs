@@ -21,7 +21,7 @@ mod os {
     use std::time::Duration;
 
     /// 在主執行緒上做；一次設好位置與大小，畫面不會先跳一下
-    fn on_main<T: Send + 'static>(window: &WebviewWindow, f: impl FnOnce(&NSWindow, MainThreadMarker) -> T + Send + 'static) -> tauri::Result<T> {
+    pub fn on_main<T: Send + 'static>(window: &WebviewWindow, f: impl FnOnce(&NSWindow, MainThreadMarker) -> T + Send + 'static) -> tauri::Result<T> {
         let w = window.clone();
         let run = move || -> tauri::Result<T> {
             let mtm = MainThreadMarker::new().expect("主執行緒");
@@ -37,10 +37,10 @@ mod os {
         wait.recv().map_err(|_| tauri::Error::WindowNotFound)?
     }
     /// 系統的 y 從主螢幕的底往上算
-    fn top(mtm: MainThreadMarker) -> f64 {
+    pub fn top(mtm: MainThreadMarker) -> f64 {
         NSScreen::screens(mtm).firstObject().map_or(0.0, |s| s.frame().size.height)
     }
-    fn flip(r: NSRect, top: f64) -> Rect {
+    pub fn flip(r: NSRect, top: f64) -> Rect {
         Rect { x: r.origin.x, y: top - r.origin.y - r.size.height, w: r.size.width, h: r.size.height }
     }
 

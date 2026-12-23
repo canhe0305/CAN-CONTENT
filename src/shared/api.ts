@@ -145,6 +145,8 @@ export const api = {
   ball: (dock: Dock) => invoke<void>("ball", { dock }),
   /** 圓的視窗要裝下什麼；down、up 是紙往下或往上打開，會一起拿到鍵盤 */
   ballSize: (shape: Shape, right: boolean, focus = false) => invoke<void>("ball_size", { shape, right, focus }),
+  /** 圓畫好了，替身可以退場 */
+  ballHere: () => invoke<void>("ball_here"),
   ballGone: () => invoke<void>("ball_gone"),
   /** 回到剛才在用的程式 */
   ballBack: () => invoke<void>("ball_back"),

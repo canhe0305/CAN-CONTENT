@@ -1,9 +1,13 @@
 //! 視窗：螢幕邊的圓、旁邊的小紙、⌥D 的那張紙。擺放位置的系統呼叫在 `place.rs`。
 
 use crate::place::{self, Rect};
+#[cfg(target_os = "macos")]
+use crate::pour;
 use can_input_core::language::say;
 use serde::{Deserialize, Serialize};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
+use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 /// 收起來之前的位置與大小
@@ -16,6 +20,47 @@ const PAPER: (f64, f64) = (300.0, 340.0);
 const IDLE: f64 = 64.0;
 /// 動起來時的視窗；螢幕的邊離它的外緣 16
 const WIDE: f64 = 160.0;
+
+/// 收起來與打開一次只做一件；動畫自己播，不佔著它
+static TURN: Mutex<()> = Mutex::new(());
+/// 第幾次。動畫還沒播完就反悔時，舊的那次不再收尾
+static TRIP: AtomicU64 = AtomicU64::new(0);
+/// 現在該是圓
+static ROUND: AtomicBool = AtomicBool::new(false);
+/// 圓的視窗畫好了；正在關掉
+static HERE: AtomicBool = AtomicBool::new(false);
+static LEAVING: AtomicBool = AtomicBool::new(false);
+/// 打開時圓要留到視窗整個流出來（毫秒）；多的是拍下視窗的時間
+const STAY: u64 = 440;
+
+fn turn() -> MutexGuard<'static, ()> {
+    TURN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// 沒有動畫的平台：直接藏、直接開
+#[cfg(not(target_os = "macos"))]
+mod pour {
+    use std::time::Instant;
+    use tauri::WebviewWindow;
+    pub fn able(_: &WebviewWindow) -> bool {
+        false
+    }
+    pub fn flowing(_: &WebviewWindow) -> bool {
+        false
+    }
+    pub fn sink(_: &WebviewWindow, _: (f64, f64), _: f64, _: bool) -> Option<Instant> {
+        None
+    }
+    pub fn rise(_: &WebviewWindow, _: (f64, f64), _: f64) -> Option<Instant> {
+        None
+    }
+    pub fn veil(_: &WebviewWindow) -> tauri::Result<()> {
+        Ok(())
+    }
+    pub fn reveal(_: &WebviewWindow) {}
+    pub fn relieve(_: &WebviewWindow) {}
+    pub fn clear(_: &WebviewWindow) {}
+}
 
 /// 靠在哪一邊、多高（0 是最上面）
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -64,57 +109,185 @@ pub fn grow(window: WebviewWindow) -> tauri::Result<()> {
     }
 }
 
-/// 收成一顆圓：另外開一個透明的小視窗靠在螢幕邊上，原本的藏起來。已經有了就只藏原本的
+/// 圓整顆出來時的圓心離螢幕邊多遠，和 `orb.ts` 的 home 一致
+const HOME: f64 = 30.0;
+/// 已經在螢幕上的圓：圓心與半徑。停在邊上的只露出一半
+fn spot(ball: &WebviewWindow) -> tauri::Result<((f64, f64), f64)> {
+    let (area, at) = (place::area(ball)?, place::frame(ball)?);
+    let right = at.x + at.w / 2.0 > area.x + area.w / 2.0;
+    let edge = if right { area.x + area.w } else { area.x };
+    let y = berth(area, right, *CENTER.lock().unwrap_or_else(|e| e.into_inner()), Shape::Idle).y + IDLE / 2.0;
+    let x = if at.w <= IDLE { edge } else if right { edge - HOME } else { edge + HOME };
+    Ok(((x, y), 24.0))
+}
+
+/// 收成一顆圓：另外開一個透明的小視窗靠在螢幕邊上，原本的流進去。已經有了就流進原來那顆
 #[tauri::command(async)]
 pub fn ball(app: AppHandle, dock: Dock) -> tauri::Result<()> {
     let Some(main) = app.get_webview_window("main") else { return Ok(()) };
+    let _turn = turn();
     if main.is_fullscreen()? {
         // 離開全螢幕有動畫，結束前改大小不會生效
         main.set_fullscreen(false)?;
-        std::thread::sleep(std::time::Duration::from_millis(900));
+        std::thread::sleep(Duration::from_millis(900));
     }
     let (at, size) = (main.outer_position()?, main.inner_size()?);
     if size.to_logical::<f64>(main.scale_factor()?).width >= 640.0 {
         *WINDOW.lock().unwrap_or_else(|e| e.into_inner()) = Some((at, size));
     }
-    if app.get_webview_window("ball").is_none() {
-        let area = place::area(&main)?;
-        let ball = WebviewWindowBuilder::new(&app, "ball", WebviewUrl::App("index.html".into()))
-            .title("Daily")
-            .inner_size(IDLE, IDLE)
-            .visible(false)
-            .decorations(false)
-            .transparent(true)
-            .shadow(false)
-            .resizable(false)
-            .always_on_top(true)
-            .visible_on_all_workspaces(true)
-            .accept_first_mouse(true)
-            .disable_drag_drop_handler()
-            .build()?;
-        let cy = area.y + dock.y.clamp(0.0, 1.0) * area.h;
-        *CENTER.lock().unwrap_or_else(|e| e.into_inner()) = cy;
-        place::put(&ball, berth(area, dock.right, cy, Shape::Idle))?;
-        ball.show()?;
+    // 上一顆還在關：等它真的不見，才不會以為它還在
+    for _ in 0..200 {
+        if !LEAVING.load(SeqCst) || app.get_webview_window("ball").is_none() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
     }
-    main.hide()
+    LEAVING.store(false, SeqCst);
+    let trip = TRIP.fetch_add(1, SeqCst) + 1;
+    ROUND.store(true, SeqCst);
+    let old = app.get_webview_window("ball");
+    let area = place::area(&main)?;
+    let (to, r) = match &old {
+        Some(ball) => spot(ball)?,
+        None => {
+            let berth = berth(area, dock.right, area.y + dock.y.clamp(0.0, 1.0) * area.h, Shape::Idle);
+            let cy = berth.y + IDLE / 2.0;
+            *CENTER.lock().unwrap_or_else(|e| e.into_inner()) = cy;
+            ((if dock.right { area.x + area.w - HOME } else { area.x + HOME }, cy), 24.0)
+        }
+    };
+    let end = if main.is_visible()? && pour::able(&main) { pour::sink(&main, to, r, old.is_none()) } else { None };
+    if old.is_some() {
+        app.emit_to("ball", "stay", ())?;
+    } else {
+        HERE.store(false, SeqCst);
+        if let Err(e) = hatch(&app, berth(area, dock.right, to.1, Shape::Idle), end.is_some()) {
+            // 圓開不起來：視窗一定要回來
+            ROUND.store(false, SeqCst);
+            pour::reveal(&main);
+            main.show()?;
+            return Err(e);
+        }
+    }
+    let Some(end) = end else {
+        pour::clear(&main);
+        return main.hide();
+    };
+    std::thread::spawn(move || {
+        std::thread::sleep(end.saturating_duration_since(Instant::now()));
+        if TRIP.load(SeqCst) != trip {
+            return;
+        }
+        if let Some(ball) = app.get_webview_window("ball").filter(|b| !b.is_visible().unwrap_or(true)) {
+            let _ = ball.show();
+        }
+        let _ = app.emit_to("ball", "gulp", ());
+        // 替身站到圓自己畫好為止
+        for _ in 0..300 {
+            if HERE.load(SeqCst) || TRIP.load(SeqCst) != trip {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let _turn = turn();
+        if TRIP.load(SeqCst) == trip {
+            pour::clear(&main);
+        }
+    });
+    Ok(())
 }
 
-/// 回到完整的視窗，和收起來之前一樣大、在同一個地方
+/// 開圓的視窗。there：畫面上已經有一顆替身，它一出現就是整顆，不從無到有
+fn hatch(app: &AppHandle, at: Rect, there: bool) -> tauri::Result<()> {
+    let ball = WebviewWindowBuilder::new(app, "ball", WebviewUrl::App("index.html".into()))
+        .title("Daily")
+        .initialization_script(format!("window.ballThere = {there};"))
+        .inner_size(IDLE, IDLE)
+        .visible(false)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .resizable(false)
+        .always_on_top(true)
+        .visible_on_all_workspaces(true)
+        .accept_first_mouse(true)
+        .disable_drag_drop_handler()
+        .build()?;
+    place::put(&ball, at)?;
+    // 流的時候不開新視窗，免得掉格；替身先站著
+    if there { Ok(()) } else { ball.show() }
+}
+
+/// 圓自己畫好了
+#[tauri::command(async)]
+pub fn ball_here(app: AppHandle) {
+    if let Some(main) = app.get_webview_window("main") {
+        pour::relieve(&main);
+    }
+    HERE.store(true, SeqCst);
+    // 它還在開的時候視窗就回來了，沒聽到那一聲
+    if !ROUND.load(SeqCst) {
+        let _ = app.emit_to("ball", "leave", 0);
+    }
+}
+
+/// 回到完整的視窗，和收起來之前一樣大、在同一個地方。會等，不要在主執行緒上叫
 pub fn whole(app: &AppHandle) -> tauri::Result<()> {
     let Some(main) = app.get_webview_window("main") else { return Ok(()) };
+    let _turn = turn();
+    let trip = TRIP.fetch_add(1, SeqCst) + 1;
+    ROUND.store(false, SeqCst);
     if main.inner_size()?.to_logical::<f64>(main.scale_factor()?).width < 640.0 {
         grow(main.clone())?;
     }
     main.unminimize()?;
-    main.show()?;
-    main.set_focus()?;
-    // 圓裡的紙可能還沒存好，由它自己存完再走；釘著的紙會留下
-    app.emit_to("ball", "leave", ())
+    let from = match app.get_webview_window("ball") {
+        Some(ball) if (!main.is_visible()? || pour::flowing(&main)) && pour::able(&main) => Some(spot(&ball)?),
+        _ => None,
+    };
+    let Some((from, r)) = from else {
+        main.show()?;
+        main.set_focus()?;
+        // 圓裡的紙可能還沒存好，由它自己存完再走；釘著的紙會留下
+        return app.emit_to("ball", "leave", 0);
+    };
+    // 還沒露面的圓：畫面上的是替身，它自己會收
+    if let Some(ball) = app.get_webview_window("ball").filter(|b| !b.is_visible().unwrap_or(true)) {
+        LEAVING.store(true, SeqCst);
+        ball.destroy()?;
+    }
+    pour::veil(&main)?;
+    let was = place::frame(&main);
+    let shown = main.show().and_then(|()| main.set_focus());
+    // 有一部分在螢幕外時系統會把它推回來；還看得到、抓得到標題列就留在原處
+    if let (Ok(was), Ok(area)) = (was, place::area(&main)) {
+        if was.x < area.x + area.w - 80.0 && was.x + was.w > area.x + 80.0 && was.y >= area.y && was.y < area.y + area.h - 40.0 {
+            let _ = place::put(&main, was);
+        }
+    }
+    let _ = app.emit_to("ball", "leave", STAY);
+    let Some(end) = shown.is_ok().then(|| pour::rise(&main, from, r)).flatten() else {
+        pour::reveal(&main);
+        return shown;
+    };
+    std::thread::spawn(move || {
+        std::thread::sleep(end.saturating_duration_since(Instant::now()));
+        let _turn = turn();
+        if TRIP.load(SeqCst) == trip {
+            pour::reveal(&main);
+        }
+    });
+    Ok(())
 }
 
+/// 圓存好要走了。這時又收起來的話就留下
 #[tauri::command(async)]
 pub fn ball_gone(window: WebviewWindow) -> tauri::Result<()> {
+    let _turn = turn();
+    if ROUND.load(SeqCst) {
+        return window.emit_to("ball", "stay", ());
+    }
+    LEAVING.store(true, SeqCst);
     window.destroy()
 }
 

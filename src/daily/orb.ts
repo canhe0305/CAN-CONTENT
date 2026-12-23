@@ -79,12 +79,14 @@ export class Orb {
   /** 完全靜下來時通知一次 */
   rest = () => {};
 
-  constructor(private canvas: HTMLCanvasElement, private edge: number, private still = false) {
+  /** there：畫面上已經有一顆整顆出來的，直接接著它 */
+  constructor(private canvas: HTMLCanvasElement, private edge: number, private still = false, there = false) {
     const k = Math.max(2, devicePixelRatio || 1);
     canvas.width = canvas.height = SIZE * k;
     this.g = canvas.getContext("2d")!;
     this.g.scale(k, k);
-    this.x = new Spring(edge, edge, 420, 34);
+    this.x = new Spring(there ? this.home : edge, edge, 420, 34);
+    if (there) this.r.x = this.base;
     this.wake();
   }
 
@@ -107,6 +109,13 @@ export class Orb {
   }
   size(r: number) {
     this.r.to = this.base = r;
+    this.wake();
+  }
+  /** 整個視窗剛吞下去：脹一下再收回來 */
+  gulp() {
+    if (this.still) return;
+    this.r.v += 260;
+    this.jelly.v += 16;
     this.wake();
   }
   /** 有東西在上面：張開，表面朝它鼓起來 */
