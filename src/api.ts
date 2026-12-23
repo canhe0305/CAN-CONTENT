@@ -98,8 +98,7 @@ export const api = {
   auditAssets: () => invoke<AssetInfo[]>("audit_assets"),
   discardAssets: (paths: string[]) => invoke<number>("discard_assets", { paths }),
   compactHistory: (keep: number) => invoke<number>("compact_history", { keep }),
-  snapshot: (label: string, trigger: "manual" | "before_merge" = "manual") =>
-    invoke<boolean>("snapshot", { label, merge: trigger === "before_merge" }),
+  snapshot: (label: string) => invoke<boolean>("snapshot", { label }),
   history: () => invoke<HistoryItem[]>("history"),
   historyCompare: (id: string) => invoke<VersionCompare>("history_compare", { id }),
   rollback: (id: string, mainOnly: boolean) => invoke<Snapshot>("rollback", { id, mainOnly }),

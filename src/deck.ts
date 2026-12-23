@@ -381,8 +381,11 @@ export function draftOf(slides: Slide[]): string {
 }
 
 /** 兩份投影清單逐頁對照。以頁的 id 配對，因此調過順序仍對得上。 */
+/** 只供顯示的頁面清單 */
+export const slidesIn = (json: string): Slide[] => (json ? parse(json).slides : []);
+
 export function compareDecks(now: string, then: string): Comparison {
-  const [a, b] = [now, then].map((json) => (json ? parse(json).slides : []));
+  const [a, b] = [now, then].map(slidesIn);
   const show = (s: Slide): Passage => ({
     text: [
       s.title,

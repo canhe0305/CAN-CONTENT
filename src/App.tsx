@@ -3,21 +3,21 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as pickFolder } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { api, assetUrl, type Analysis, type Block, type External, type HistoryItem, type Snapshot } from "./api";
+import { Beside, useImages, type Reference } from "./Beside";
 import { DeckStore, draftOf, pageFor, slugOf } from "./deck";
 import { Editor } from "./editor";
 import { ExportMenu } from "./ExportMenu";
-import { History } from "./History";
+import { History, nameOf } from "./History";
 import { Import } from "./Import";
 import { Present } from "./Present";
 import { langOf, renderMarkdown } from "./render";
 import { Session } from "./session";
 import { Settings } from "./Settings";
 import { Slides } from "./Slides";
-import { Version } from "./Version";
 
 const LAST = "last-project";
 const ASKED = "import-asked:";
-const STATE_TEXT = { saved: "已儲存", dirty: "儲存中", conflict: "未儲存", error: "儲存失敗" };
+const STATE_TEXT = { saved: "", dirty: "儲存中", conflict: "未儲存", error: "儲存失敗" };
 const FILE = { main: "main.md", slides: "slides.json" };
 const NOTHING: Analysis = { blocks: [], stats: { words: 0, minutes: 0 }, links: [] };
 const tick = (n: number) => n + 1;
@@ -31,13 +31,15 @@ export function App() {
   const project = useRef<Project>(null);
   const [, redraw] = useReducer(tick, 0);
   const [analysis, setAnalysis] = useState(NOTHING);
-  const [notice, setNotice] = useState("");
+  const [{ text: notice, undo }, putNotice] = useState<{ text: string; undo?: () => void }>({ text: "" });
+  const setNotice = useCallback((text: string, undo?: () => void) => putNotice({ text, undo }), []);
   const [slidesError, setSlidesError] = useState(false);
   const [drawer, setDrawer] = useState<"history" | "settings" | null>(null);
-  const [importing, setImporting] = useState<{ paths: string[]; first: boolean } | null>(null);
+  const [importing, setImporting] = useState<{ paths: string[] } | null>(null);
   const [revision, bump] = useReducer(tick, 0);
   const [assetRevision, bumpAssets] = useReducer((_: number) => Date.now(), 0);
-  const [version, setVersion] = useState<HistoryItem | null>(null);
+  /** 放在旁邊參考的內容；version 有值代表是歷史版本 */
+  const [beside, setBeside] = useState<{ items: Reference[]; at: number; version?: string } | null>(null);
   const [ready, setReady] = useState(false);
   const [view, setView] = useState<View>("doc");
   const [current, setCurrent] = useState<string | null>(null);
@@ -45,7 +47,7 @@ export function App() {
   const [exported, setExported] = useState<{ path: string; note: string } | null>(null);
   const [peek, setPeek] = useState<Block[] | null>(null);
 
-  const fail = useCallback((e: unknown) => setNotice(String(e)), []);
+  const fail = useCallback((e: unknown) => setNotice(String(e)), [setNotice]);
   const asset = useCallback((href: string) => assetUrl(href, assetRevision), [assetRevision]);
 
   const analyzeTimer = useRef(0);
@@ -105,7 +107,7 @@ export function App() {
         setNotice("");
         setCurrent(null);
         setPeek(null);
-        setVersion(null);
+        setBeside(null);
         // 只有投影片、沒有正文的專案直接進投影片
         setView(snap.main.text === null && snap.slides.text !== null ? "slides" : "doc");
         bumpAssets();
@@ -116,7 +118,7 @@ export function App() {
           const paths = await api.importScan();
           if (paths.length) {
             localStorage.setItem(ASKED + snap.root, "1");
-            setImporting({ paths, first: true });
+            setImporting({ paths });
           }
         }
       } catch (e) {
@@ -220,7 +222,7 @@ export function App() {
     async (label: string) => {
       if (!(await settle())) return;
       try {
-        setNotice((await api.snapshot(label)) ? "" : "內容與上一個快照相同，沒有重複保存");
+        setNotice((await api.snapshot(label)) ? "" : "沒有新的改動");
         bump();
       } catch (e) {
         fail(e);
@@ -230,49 +232,58 @@ export function App() {
   );
 
   const restore = useCallback(
-    async (id: string, mainOnly: boolean) => {
+    async (id: string, mainOnly = false) => {
       if (!(await settle())) return;
       try {
         const snap: Snapshot = await api.rollback(id, mainOnly);
         project.current!.main.adopt(snap.main.text ?? "", snap.main.sha);
         if (!mainOnly) project.current!.slides.adopt(snap.slides.text ?? "", snap.slides.sha);
-        setNotice("已還原");
+        const before = (await api.history())[1]?.id;
+        setNotice("已還原", before ? () => void restoreRef.current(before, mainOnly) : undefined);
         bump();
       } catch (e) {
         fail(e);
       }
     },
-    [fail, settle],
+    [fail, settle, setNotice],
   );
+  const restoreRef = useRef(restore);
+  restoreRef.current = restore;
 
-  const closeVersion = useCallback(() => setVersion(null), []);
-  const startImport = async () => {
+  const openVersion = async (item: HistoryItem | null) => {
+    if (!item) return setBeside(null);
     if (!(await settle())) return;
     try {
-      setImporting({ paths: await api.importScan(), first: false });
+      const v = await api.historyCompare(item.id);
+      setBeside({ version: item.id, at: 0, items: [{ id: item.id, name: nameOf(item), text: v.main_then, slides: v.slides_then }] });
+      if (v.main_changed !== v.slides_changed) setView(v.main_changed ? "doc" : "slides");
     } catch (e) {
       fail(e);
     }
   };
-  const imported = (snap: Snapshot) => {
+  const startImport = async () => {
+    if (!(await settle())) return;
+    try {
+      setImporting({ paths: await api.importScan() });
+    } catch (e) {
+      fail(e);
+    }
+  };
+  const imported = async (snap: Snapshot, wrote: boolean, items: Reference[]) => {
     const p = project.current!;
-    const before = store.current!.slides.length;
+    const pages = store.current!.slides.length;
     p.main.adopt(snap.main.text ?? "", snap.main.sha);
     p.slides.adopt(snap.slides.text ?? "", snap.slides.sha);
-    if (snap.main.text === null) setView("slides");
-    setCurrent(store.current!.slides[before]?.id ?? null);
     setImporting(null);
-    setNotice("已匯入。想反悔的話，可以在版本歷史還原到「匯入前自動保存」。");
+    setBeside(items.length ? { items, at: 0 } : null);
+    if (items.length) setView("doc");
+    else if (snap.main.text === null) setView("slides");
+    setCurrent(store.current!.slides[pages]?.id ?? null);
     bumpAssets();
     bump();
-  };
-  const applyMerge = async (next: string, base: string) => {
-    if (!(await settle())) return;
-    if (editor.current!.text() !== base) throw "正文剛剛被改動，已重新對照，請再選一次";
-    await api.snapshot("", "before_merge");
-    editor.current!.replace(next, true);
-    if (await settle()) setNotice("已套用。想反悔的話，可以在版本歷史還原到「套用對照前自動保存」。");
-    bump();
+    if (!wrote) return;
+    const before = (await api.history())[1]?.id;
+    setNotice("已匯入", before ? () => void restore(before) : undefined);
   };
   const writeDraft = () => {
     editor.current!.replace(draftOf(store.current!.slides), true);
@@ -281,7 +292,7 @@ export function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (importing || version) return;
+      if (importing) return;
       if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
       const key = e.key.toLowerCase();
       if (key === "s" && !e.shiftKey) void settle();
@@ -293,7 +304,7 @@ export function App() {
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
-  }, [choose, settle, view, importing, version]);
+  }, [choose, settle, view, importing]);
 
   useEffect(() => {
     if (!peek) return;
@@ -306,6 +317,9 @@ export function App() {
     () => peek && { __html: renderMarkdown(peek.map((b) => b.source).join("\n\n"), asset) },
     [peek, asset],
   );
+
+  const side = beside?.items[beside.at];
+  const sideAsset = useImages(side?.images, asset);
 
   const p = project.current;
   const sessions = p ? [p.main, p.slides] : [];
@@ -324,15 +338,15 @@ export function App() {
             {p.name}
           </button>
           <div className="tabs" role="group" aria-label="視圖">
-            <button aria-pressed={!version && view === "doc"} onClick={() => (setVersion(null), setView("doc"))}>
+            <button aria-pressed={view === "doc"} onClick={() => setView("doc")}>
               文檔
             </button>
-            <button aria-pressed={!version && view === "slides"} onClick={() => (setVersion(null), setView("slides"))}>
+            <button aria-pressed={view === "slides"} onClick={() => setView("slides")}>
               投影片
             </button>
           </div>
-          <span className="stats">
-            {stats.words.toLocaleString()} 字，約 {stats.minutes} 分鐘
+          <span className="stats" title={`約 ${stats.minutes} 分鐘`}>
+            {stats.words.toLocaleString()} 字
           </span>
           <span className="state" data-state={worst} role="status">
             {STATE_TEXT[worst]}
@@ -345,10 +359,10 @@ export function App() {
             notify={setNotice}
             exported={setExported}
           />
-          <button aria-pressed={drawer === "history"} onClick={() => (setVersion(null), setDrawer(drawer === "history" ? null : "history"))}>
-            版本歷史
+          <button aria-pressed={drawer === "history"} onClick={() => setDrawer(drawer === "history" ? null : "history")}>
+            歷史
           </button>
-          <button aria-pressed={drawer === "settings"} onClick={() => (setVersion(null), setDrawer(drawer === "settings" ? null : "settings"))}>
+          <button aria-pressed={drawer === "settings"} onClick={() => setDrawer(drawer === "settings" ? null : "settings")}>
             設置
           </button>
         </header>
@@ -377,7 +391,10 @@ export function App() {
       {notice && (
         <div className="bar" role="status">
           <span>{notice}</span>
-          <button onClick={() => setNotice("")}>關閉</button>
+          {undo && <button onClick={undo}>復原</button>}
+          <button aria-label="關閉" onClick={() => setNotice("")}>
+            ✕
+          </button>
         </div>
       )}
       {exported && (
@@ -385,23 +402,13 @@ export function App() {
           <span>
             已匯出 {exported.path.split(/[\\/]/).pop()}。{exported.note}
           </span>
-          <button onClick={() => void api.reveal(exported.path).catch(fail)}>在資料夾中顯示</button>
-          <button onClick={() => setExported(null)}>關閉</button>
+          <button onClick={() => void api.reveal(exported.path).catch(fail)}>顯示檔案</button>
+          <button aria-label="關閉" onClick={() => setExported(null)}>✕</button>
         </div>
       )}
       <main lang={lang}>
-        <div className="editor" ref={host} hidden={!p || !!version || view !== "doc"} />
-        {p && version && (
-          <Version
-            key={`version:${version.id}`}
-            item={version}
-            text={() => editor.current!.text()}
-            {...{ revision, asset, restore, fail }}
-            apply={applyMerge}
-            close={closeVersion}
-          />
-        )}
-        {p && !version && view === "slides" && (
+        <div className="editor" ref={host} hidden={!p || view !== "doc"} />
+        {p && view === "slides" && (
           <Slides
             key={`slides:${p.root}`}
             store={store.current!}
@@ -414,15 +421,43 @@ export function App() {
             fail={fail}
           />
         )}
+        {p && side && (view === "doc" || side.slides !== undefined) && (
+          <aside className="beside" data-view={view} aria-label="參考">
+            <div className="page-name">
+              {beside!.items.map((x, i) => (
+                <button key={x.id} aria-pressed={x === side} title={x.name} onClick={() => setBeside({ ...beside!, at: i })}>
+                  {x.name}
+                </button>
+              ))}
+              <span />
+              {beside!.version && (
+                <button onClick={() => void restore(beside!.version!, view === "doc")}>{view === "doc" ? "還原" : "全部還原"}</button>
+              )}
+              <button aria-label="關閉" onClick={() => setBeside(null)}>
+                ✕
+              </button>
+            </div>
+            <Beside
+              key={`${side.id}:${view}`}
+              item={side}
+              view={view}
+              editor={editor.current!}
+              deck={store.current!.text()}
+              current={Math.max(0, store.current!.slides.findIndex((s) => s.id === current))}
+              select={(n) => setCurrent(store.current!.slides[n]?.id ?? null)}
+              asset={sideAsset}
+              fail={fail}
+            />
+          </aside>
+        )}
         {!p && ready && (
           <div className="welcome">
             <h1>CAN-INPUT</h1>
-            <p>選一個資料夾開始。正文會存成裡面的 main.md，任何編輯器都能打開。</p>
             <button className="primary" onClick={() => void choose()}>
               開啟資料夾
             </button>{" "}
             <button className="outlined" onClick={() => void choose(true)}>
-              新建快速演示
+              新簡報
             </button>
           </div>
         )}
@@ -438,10 +473,10 @@ export function App() {
             notify={setNotice}
           />
         )}
-        {p && drawer === "history" && <History key={`history:${p.root}`} revision={revision} save={save} open={version?.id ?? null} select={setVersion} fail={fail} />}
+        {p && drawer === "history" && <History key={`history:${p.root}`} revision={revision} save={save} open={beside?.version ?? null} select={(i) => void openVersion(i)} fail={fail} />}
       </main>
       {p && importing && (
-        <Import key={p.root} {...importing} main={editor.current!.text()} asset={asset} close={() => setImporting(null)} done={imported} />
+        <Import key={p.root} {...importing} main={editor.current!.text()} close={() => setImporting(null)} done={(...a) => void imported(...a).catch(fail)} />
       )}
       {presenting && (
         <Present

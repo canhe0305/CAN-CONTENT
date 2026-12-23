@@ -45,3 +45,28 @@ test("a picture is deleted and stepped over as a whole", () => {
   press("Backspace", 8);
   expect(editor.text()).toBe("前文\n\n\n\n後文  結尾");
 });
+
+test("inserting a passage keeps a blank line on both sides and never touches other text", () => {
+  const { editor } = open();
+  const put = (doc: string, line: number) => (editor.reset(doc), editor.insert(line, "新"), editor.text());
+  expect(put("甲\n\n乙\n", 1)).toBe("甲\n\n新\n\n乙\n");
+  expect(put("# 甲\n乙", 1)).toBe("# 甲\n\n新\n\n乙");
+  expect(put("甲\n", 0)).toBe("新\n\n甲\n");
+  expect(put("", Infinity)).toBe("新\n");
+  expect(put("甲", Infinity)).toBe("甲\n\n新");
+  expect(put("甲\n", Infinity)).toBe("甲\n\n新");
+});
+
+test("colours follow the text while typing and are not part of the document", () => {
+  const { editor, view } = open();
+  editor.reset("甲乙\n\n丙丁\n");
+  editor.relate([{ id: 0, start: 1, end: 1, differs: null }, { id: 1, start: 3, end: 3, differs: [[1, 2]] }]);
+  const coloured = () => [...view.contentDOM.querySelectorAll(".cm-related")].map((e) => e.textContent);
+  expect(coloured()).toEqual(["丙丁"]);
+  expect(view.contentDOM.querySelector(".cm-differs")!.textContent).toBe("丁");
+  view.dispatch({ changes: { from: 0, insert: "開頭\n\n" } });
+  expect(coloured()).toEqual(["丙丁"]);
+  editor.light(0);
+  expect(coloured()).toEqual(["甲乙", "丙丁"]);
+  expect(editor.text()).toBe("開頭\n\n甲乙\n\n丙丁\n");
+});

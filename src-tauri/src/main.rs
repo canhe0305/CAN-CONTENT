@@ -111,8 +111,8 @@ fn open_link(app: AppHandle, url: String) -> Result<()> {
 }
 
 #[tauri::command(async)]
-fn snapshot(current: State<Current>, label: String, merge: bool) -> Result<bool> {
-    current.get()?.snapshot(label.trim(), if merge { "before_merge" } else { "manual" })
+fn snapshot(current: State<Current>, label: String) -> Result<bool> {
+    current.get()?.snapshot(label.trim(), "manual")
 }
 
 #[tauri::command(async)]

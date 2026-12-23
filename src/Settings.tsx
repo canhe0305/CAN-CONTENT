@@ -3,8 +3,8 @@ import { api, type AssetInfo } from "./api";
 
 const KEEP = 20;
 const GROUPS = [
-  { usage: "orphan", name: "沒有用到", hint: "正文、投影片和歷史版本都沒有提到。" },
-  { usage: "history", name: "只有歷史版本用到", hint: "移走之後，還原到那些版本會缺圖。" },
+  { usage: "orphan", name: "沒有用到", hint: "" },
+  { usage: "history", name: "舊版本用到", hint: "移走後，還原舊版本會缺圖" },
   { usage: "active", name: "使用中", hint: "" },
 ] as const;
 const size = (n: number) => (n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : `${(n / 1e6).toFixed(1)} MB`);
@@ -46,7 +46,7 @@ export function Settings({ revision, asset, settle, startImport, draft, changed,
     if (!(await settle())) return;
     try {
       const n = await api.discardAssets([...picked]);
-      notify(`已將 ${n} 個檔案移到垃圾桶`);
+      notify(`已移到垃圾桶　${n}`);
     } catch (e) {
       fail(e);
     }
@@ -54,7 +54,7 @@ export function Settings({ revision, asset, settle, startImport, draft, changed,
   };
   const compact = async () => {
     try {
-      notify(`已移除 ${await api.compactHistory(KEEP)} 個較舊的快照`);
+      notify(`已移除 ${await api.compactHistory(KEEP)} 個版本`);
       changed();
     } catch (e) {
       fail(e);
@@ -70,22 +70,10 @@ export function Settings({ revision, asset, settle, startImport, draft, changed,
   return (
     <aside className="history settings" aria-label="專案設置">
       <section>
-        <h3>匯入文件</h3>
-        <p>把 Word、PowerPoint、PDF 整理進這個專案。</p>
-        <button className="outlined" onClick={startImport}>選擇文件</button>
-      </section>
-      {draft && (
-        <section>
-          <h3>由投影片產生正文</h3>
-          <p>把每一頁的標題和內容寫成 main.md 草稿，投影片不變。</p>
-          <button className="outlined" onClick={draft}>產生正文草稿</button>
-        </section>
-      )}
-      <section>
-        <h3>資產體檢</h3>
-        <p>檢查 _assets 裡哪些圖片已經沒有用到。</p>
-        <button className="outlined" onClick={() => void scan()}>{assets ? "重新檢查" : "開始檢查"}</button>
-        {assets && !assets.length && <p>_assets 裡沒有檔案。</p>}
+        <button className="outlined" onClick={startImport}>匯入文件</button>
+        {draft && <button className="outlined" onClick={draft}>由投影片產生正文</button>}
+        <button className="outlined" onClick={() => void scan()}>檢查圖片</button>
+        {assets && !assets.length && <p>沒有圖片</p>}
         {assets &&
           GROUPS.map((g) => {
             const list = assets.filter((a) => a.usage === g.usage);
@@ -93,7 +81,7 @@ export function Settings({ revision, asset, settle, startImport, draft, changed,
             return (
               <div key={g.usage} className="assets" role="group" aria-label={g.name}>
                 <h4>
-                  {g.name}，{list.length} 個，{size(list.reduce((s, a) => s + a.bytes, 0))}
+                  {g.name}　{list.length}　{size(list.reduce((s, a) => s + a.bytes, 0))}
                 </h4>
                 {g.hint && <p>{g.hint}</p>}
                 {g.usage !== "active" &&
@@ -109,24 +97,16 @@ export function Settings({ revision, asset, settle, startImport, draft, changed,
           })}
         {assets?.some((a) => a.usage !== "active") && (
           <button className="outlined" disabled={!picked.size} onClick={() => void discard()}>
-            將 {picked.size} 個檔案移到垃圾桶
+            移到垃圾桶　{picked.size}
           </button>
         )}
-      </section>
-      <section>
-        <h3>壓縮版本歷史</h3>
-        <p>
-          {old > 0
-            ? `目前有 ${count} 個快照。壓縮後只留最近 ${KEEP} 個，較舊的 ${old} 個無法再還原。`
-            : `目前有 ${count} 個快照，超過 ${KEEP} 個時才需要壓縮。`}
-        </p>
         {confirming ? (
           <>
-            <button className="outlined" onClick={() => void compact()}>永久移除 {old} 個快照</button>{" "}
+            <button className="outlined" onClick={() => void compact()}>永久移除最舊的 {old} 個版本</button>{" "}
             <button onClick={() => setConfirming(false)}>取消</button>
           </>
         ) : (
-          <button className="outlined" disabled={old <= 0} onClick={() => setConfirming(true)}>壓縮</button>
+          <button className="outlined" disabled={old <= 0} onClick={() => setConfirming(true)}>壓縮版本歷史</button>
         )}
       </section>
     </aside>

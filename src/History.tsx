@@ -1,17 +1,16 @@
 import { useEffect, useState } from "react";
 import { api, type HistoryItem } from "./api";
 
-export const time = new Intl.DateTimeFormat("zh-Hant", { dateStyle: "medium", timeStyle: "short" });
+const time = new Intl.DateTimeFormat("zh-Hant", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 
-export function title(i: HistoryItem) {
-  if (i.label) return i.label;
-  if (i.trigger.startsWith("rollback_to:")) return "還原後的版本";
-  if (i.trigger === "before_rollback") return "還原前自動保存";
-  if (i.trigger === "before_import") return "匯入前自動保存";
-  if (i.trigger === "before_merge") return "套用對照前自動保存";
-  if (i.trigger === "import_merge") return "匯入合併";
-  return "快照";
+/** 今年的不寫年份 */
+function when(i: HistoryItem) {
+  const d = new Date(i.timestamp);
+  return (d.getFullYear() === new Date().getFullYear() ? "" : `${d.getFullYear()}/`) + time.format(d);
 }
+
+/** 有命名就用名字，否則時間已經說明一切 */
+export const nameOf = (i: HistoryItem) => i.label || when(i);
 
 type Props = {
   /** 磁碟或歷史有變時遞增，觸發重新讀取 */
@@ -25,7 +24,6 @@ type Props = {
 
 export function History({ revision, save, open, select, fail }: Props) {
   const [items, setItems] = useState<HistoryItem[]>([]);
-  const [filter, setFilter] = useState<"all" | "main" | "milestone">("all");
   const [label, setLabel] = useState("");
 
   useEffect(() => {
@@ -33,10 +31,6 @@ export function History({ revision, save, open, select, fail }: Props) {
     api.history().then((h) => live && setItems(h), fail);
     return () => void (live = false);
   }, [revision]);
-
-  const shown = items.filter(
-    (i) => filter === "all" || (filter === "main" ? i.main_changed : i.label !== ""),
-  );
 
   return (
     <aside className="history" aria-label="版本歷史">
@@ -49,21 +43,13 @@ export function History({ revision, save, open, select, fail }: Props) {
         <input
           value={label}
           onChange={(e) => setLabel(e.target.value)}
-          placeholder="版本名稱（可留空）"
+          placeholder="名稱"
           aria-label="版本名稱"
         />
-        <button className="primary">保存快照</button>
+        <button className="primary">保存</button>
       </form>
-      <div className="filters" role="group" aria-label="篩選">
-        {([["all", "全部"], ["main", "正文"], ["milestone", "里程碑"]] as const).map(([k, name]) => (
-          <button key={k} aria-pressed={filter === k} onClick={() => setFilter(k)}>
-            {name}
-          </button>
-        ))}
-      </div>
-      {!shown.length && <p className="empty">{items.length ? "沒有符合的版本" : "還沒有快照"}</p>}
       <ol>
-        {shown.map((i) => (
+        {items.map((i) => (
           <li key={i.id}>
             <button
               className="row"
@@ -71,11 +57,13 @@ export function History({ revision, save, open, select, fail }: Props) {
               disabled={!i.restorable}
               onClick={() => select(open === i.id ? null : i)}
             >
-              <span>{title(i)}</span>
-              <small>
-                {time.format(new Date(i.timestamp))}
-                {!i.restorable && "，校驗未通過，無法還原"}
-              </small>
+              <span data-named={!!i.label || undefined}>{nameOf(i)}</span>
+              {(i.label || !i.restorable) && (
+                <small>
+                  {i.label && when(i)}
+                  {!i.restorable && " 已損壞"}
+                </small>
+              )}
             </button>
           </li>
         ))}

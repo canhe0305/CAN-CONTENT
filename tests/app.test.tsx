@@ -32,7 +32,7 @@ test("switching views with a drawer open never leaves panels behind", async () =
   const click = (name: string) =>
     act(async () => [...host.querySelectorAll<HTMLElement>("header button")].find((b) => b.textContent === name)!.click());
   const panels = () => ["slides", "history", "settings"].map((c) => host.querySelectorAll(`main > .${c}`).length);
-  for (const drawer of ["版本歷史", "設置"]) {
+  for (const drawer of ["歷史", "設置"]) {
     await click(drawer);
     for (let i = 0; i < 3; i++) {
       await click("投影片");
