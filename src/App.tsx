@@ -3,7 +3,8 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as pickFolder } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { api, assetUrl, type Analysis, type Block, type External, type HistoryItem, type Snapshot } from "./api";
-import { Beside, useImages, type Reference } from "./Beside";
+import { telling } from "./arrange";
+import { Beside, bring, useImages, type Reference } from "./Beside";
 import { DeckStore, draftOf, pageFor, slugOf } from "./deck";
 import { Editor } from "./editor";
 import { ExportMenu } from "./ExportMenu";
@@ -269,6 +270,23 @@ export function App() {
       fail(e);
     }
   };
+  /** 選錯主稿時對調：旁邊這份成為正文，原本的正文放到旁邊 */
+  const swap = async () => {
+    if (!beside || !(await settle())) return;
+    try {
+      const item = beside.items[beside.at];
+      const mine = editor.current!.text();
+      const text = await bring(item.text, item.images);
+      await api.snapshot("");
+      editor.current!.replace(text, true);
+      const items = beside.items.with(beside.at, { ...item, id: `${item.id}*`, text: mine });
+      setBeside({ ...beside, items });
+      setNotice("");
+      bump();
+    } catch (e) {
+      fail(e);
+    }
+  };
   const imported = async (snap: Snapshot, wrote: boolean, items: Reference[]) => {
     const p = project.current!;
     const pages = store.current!.slides.length;
@@ -319,6 +337,10 @@ export function App() {
   );
 
   const side = beside?.items[beside.at];
+  const labels = useMemo(
+    () => beside?.items.map((x, i) => (beside.version ? x.name : telling([...beside.items.map((y) => y.text), editor.current!.text()], i) || x.name)),
+    [beside],
+  );
   const sideAsset = useImages(side?.images, asset);
 
   const p = project.current;
@@ -425,13 +447,18 @@ export function App() {
           <aside className="beside" data-view={view} aria-label="參考">
             <div className="page-name">
               {beside!.items.map((x, i) => (
-                <button key={x.id} aria-pressed={x === side} title={x.name} onClick={() => setBeside({ ...beside!, at: i })}>
-                  {x.name}
+                <button key={x.id} aria-pressed={x === side} title={beside!.version ? undefined : x.name} onClick={() => setBeside({ ...beside!, at: i })}>
+                  {labels![i]}
                 </button>
               ))}
               <span />
               {beside!.version && (
                 <button onClick={() => void restore(beside!.version!, view === "doc")}>{view === "doc" ? "還原" : "全部還原"}</button>
+              )}
+              {!beside!.version && view === "doc" && (
+                <button aria-label="和正文對調" title="和正文對調" onClick={() => void swap()}>
+                  ⇄
+                </button>
               )}
               <button aria-label="關閉" onClick={() => setBeside(null)}>
                 ✕

@@ -86,7 +86,9 @@ pub fn scan(root: &Path) -> Result<Vec<PathBuf>> {
         .map(|e| e.path())
         .filter(|p| p.is_file() && kind_of(p).is_some() && !name_of(p).starts_with(['~', '.']))
         .collect();
+    // 檔名不可信（可能是亂碼或隨手取的），最近改過的排最前面，成為正文
     out.sort();
+    out.sort_by_key(|p| std::cmp::Reverse(p.metadata().and_then(|m| m.modified()).ok()));
     Ok(out)
 }
 

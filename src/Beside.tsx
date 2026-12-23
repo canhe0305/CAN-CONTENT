@@ -43,12 +43,19 @@ const Page = memo(function Page({ slide, asset, notes }: { slide: Slide; asset: 
   );
 });
 
+/** 參考內容抄進正文前，把它用到的圖片寫進專案 */
+export async function bring(text: string, images: Reference["images"]): Promise<string> {
+  for (const [path, image] of images ?? [])
+    if (text.includes(path)) text = text.replaceAll(path, await api.importBytes(new Uint8Array(await image.arrayBuffer())));
+  return text;
+}
+
 /** 看完刪掉的段落。只是不再顯示，檔案與歷史都不動；切換分頁再回來仍然記得。 */
 const cleared = new Map<string, number[]>();
 
 /**
- * 正文旁邊的參考欄。左邊始終是正在寫的內容，這裡隨著它的改動即時變化：
- * 已經寫進正文的退淡，寫法不同的淡色，正文沒有的實色。看完的可以刪掉，也可以放著不管。
+ * 正文旁邊的參考欄。左邊始終是正在寫的內容，這裡隨著它的改動即時變化。
+ * 只有兩條規則：連在一起的就是對應的；墨色深的就是正文還沒有的。看完的可以刪掉，也可以放著不管。
  */
 export function Beside({ item, view, editor, deck, current, select, asset, fail }: Props) {
   const doc = view === "doc";
@@ -144,8 +151,8 @@ export function Beside({ item, view, editor, deck, current, select, asset, fail 
     );
   }, [doc, editor, live, gone]);
   useEffect(() => {
-    if (doc) editor.light(hot);
-  }, [doc, editor, hot, live]);
+    if (doc) editor.light(hot, over !== null);
+  }, [doc, editor, hot, over, live]);
 
   // 右邊不同的字；不改動 DOM，因此粗體、連結照常顯示
   useLayoutEffect(() => {
@@ -158,6 +165,51 @@ export function Beside({ item, view, editor, deck, current, select, asset, fail 
     CSS.highlights.set("differs", new Highlight(...ranges));
     return () => void CSS.highlights.delete("differs");
   }, [data, gone, asset]);
+
+  // 對應的兩段連成一塊；捲動與改字時跟著變形
+  const bonds = useRef<SVGSVGElement>(null);
+  useLayoutEffect(() => {
+    if (!doc || !live) return;
+    const p = pane.current!;
+    let frame = 0;
+    const draw = () => {
+      frame = 0;
+      if (editor.text() !== live.text) return; // 重新比對後會再畫
+      const [a, b] = [editor.scroller.getBoundingClientRect(), p.getBoundingClientRect()];
+      const paths = right.map((r, j) => {
+        const e = r.link !== null && (!r.same || r.link === hot) && find(j);
+        if (!e) return "";
+        const { start, end } = live.data.left[r.link!];
+        const l = editor.box(start, end);
+        const q = e.getBoundingClientRect();
+        const clamp = (y: number, area: DOMRect) => Math.min(Math.max(y, area.top), area.bottom);
+        const [t1, b1, t2, b2] = [clamp(l.top, a), clamp(l.bottom, a), clamp(q.top, b), clamp(q.bottom, b)];
+        if (b1 - t1 < 1 && b2 - t2 < 1) return "";
+        const [x1, x2] = [l.right + 14, q.left];
+        const m = (x1 + x2) / 2;
+        const d = `M${x1},${t1}C${m},${t1} ${m},${t2} ${x2},${t2}V${b2}C${m},${b2} ${m},${b1} ${x1},${b1}Z`;
+        return `<path d="${d}"${r.link === hot ? ' class="hot"' : ""}/>`;
+      });
+      bonds.current!.innerHTML = paths.join("");
+    };
+    const later = () => (frame ||= requestAnimationFrame(draw));
+    draw();
+    const off = editor.onLayout(later);
+    const size = new ResizeObserver(later);
+    size.observe(p);
+    size.observe(editor.scroller);
+    editor.scroller.addEventListener("scroll", later);
+    p.addEventListener("scroll", later);
+    p.addEventListener("load", later, true);
+    return () => {
+      cancelAnimationFrame(frame);
+      off();
+      size.disconnect();
+      editor.scroller.removeEventListener("scroll", later);
+      p.removeEventListener("scroll", later);
+      p.removeEventListener("load", later, true);
+    };
+  }, [doc, editor, live, gone, hot, asset]);
 
   // 兩邊一起捲：對得上的段落是錨點，錨點之間按比例換算
   useEffect(() => {
@@ -181,7 +233,7 @@ export function Beside({ item, view, editor, deck, current, select, asset, fail 
       points.push([from.scrollHeight, to.scrollHeight]);
       const k = Math.max(1, points.findIndex((p) => p[0] > y));
       const [p, q] = [points[k - 1], points[k]];
-      to.scrollTop = p[1] + ((y - p[0]) / Math.max(1, q[0] - p[0])) * (q[1] - p[1]) - eye;
+      to.scrollTop = p[1] + ((y - p[0]) / Math.max(1, q[0] - p[0])) * (q[1] - p[1]) - eye + to.getBoundingClientRect().top - from.getBoundingClientRect().top;
     };
     for (const e of [a, b]) {
       e.addEventListener("wheel", lead, { passive: true });
@@ -199,11 +251,7 @@ export function Beside({ item, view, editor, deck, current, select, asset, fail 
 
   /** 把這段抄進正文，接在它對應或前一段的後面；正文原有的字一個都不動 */
   const insert = async (j: number) => {
-    let { text } = right[j];
-    for (const [path, image] of item.images ?? []) {
-      if (!text.includes(path)) continue;
-      text = text.replaceAll(path, await api.importBytes(new Uint8Array(await image.arrayBuffer())));
-    }
+    const text = await bring(right[j].text, item.images);
     const now = editor.text();
     const { left, right: there } = now === live!.text ? live!.data : await api.compare(now, item.text);
     const before = there.slice(0, j + 1).findLast((r) => r.link !== null && !r.moved);
@@ -219,11 +267,13 @@ export function Beside({ item, view, editor, deck, current, select, asset, fail 
     const { link } = right[j];
     if (link === null || !getSelection()?.isCollapsed) return;
     if (!doc) return select(link);
-    const e = find(j)!;
-    editor.scroller.scrollTop = editor.top(data!.left[link].start) - (e.offsetTop - pane.current!.scrollTop);
+    const { start, end } = data!.left[link];
+    editor.scroller.scrollTop += editor.box(start, end).top - find(j)!.getBoundingClientRect().top;
   };
 
   return (
+    <>
+    {doc && <svg className="bonds" ref={bonds} aria-hidden />}
     <div
       className="passages"
       ref={pane}
@@ -263,6 +313,7 @@ export function Beside({ item, view, editor, deck, current, select, asset, fail 
         ),
       )}
     </div>
+    </>
   );
 }
 
@@ -301,7 +352,7 @@ export function Pair({ left, right, names, choose }: { left: string; right: stri
   return (
     <div className="pair">
       {parts.map((side, n) => (
-        <button key={n} data-tone={n ? "theirs" : "mine"} aria-label={names[n]} title={names[n]} onClick={() => choose(n as 0 | 1)}>
+        <button key={n} aria-label={names[n]} title={names[n]} onClick={() => choose(n as 0 | 1)}>
           {side.map(([text, mark], i) => (mark ? <mark key={i}>{text}</mark> : text))}
         </button>
       ))}

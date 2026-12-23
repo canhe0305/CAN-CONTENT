@@ -1,7 +1,7 @@
 import { open as pickFiles } from "@tauri-apps/plugin-dialog";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type Comparison, type ImportPlan, type Incoming, type Parsed, type Snapshot, type Target } from "./api";
-import { append } from "./arrange";
+import { append, telling } from "./arrange";
 import type { Reference } from "./Beside";
 import { parsePdf } from "./pdf";
 
@@ -93,10 +93,13 @@ export function Import({ paths, main, close, done }: Props) {
     void (async () => {
       let text = base;
       const next: Step[] = [];
-      for (const [i, p] of parsed.entries()) {
+      // 指定為正文的先放，其餘才和它對照
+      const order = parsed.map((_, i) => i).sort((a, b) => Number(picked[b] === "main") - Number(picked[a] === "main"));
+      for (const i of order) {
+        const p = parsed[i];
         const want = picked[i] ?? (p.kind === "pptx" ? "slides" : null);
         if (want === "slides" || want === "skip") {
-          next.push({ dest: want, mix: null });
+          next[i] = { dest: want, mix: null };
           continue;
         }
         const key = `${text}\u0000${p.text}`;
@@ -106,7 +109,7 @@ export function Import({ paths, main, close, done }: Props) {
         const same = data.right.filter((r) => r.same).length;
         const linked = data.right.filter((r) => r.link !== null).length;
         const dest = want ?? (data.related ? "beside" : "main");
-        next.push({ dest, mix: linked ? [same, linked - same, data.right.length - linked] : null });
+        next[i] = { dest, mix: linked ? [same, linked - same, data.right.length - linked] : null };
         if (dest === "main") text = append(text, data);
       }
       const plan = await api.importPlan(targets(next), text);
@@ -143,6 +146,7 @@ export function Import({ paths, main, close, done }: Props) {
       setBusy("");
     }
   };
+  const leads = useMemo(() => parsed.map((p, i) => p.text && telling(parsed.map((x) => x.text), i)), [parsed]);
   const beside = steps.filter((s) => s.dest === "beside").length;
   const nothing = !plan || (result === base && !plan.slides && !beside);
 
@@ -164,7 +168,10 @@ export function Import({ paths, main, close, done }: Props) {
             const s = steps[i];
             return (
               <li key={path}>
-                <span title={path}>{nameOf(path)}</span>
+                <div title={path}>
+                  {p?.text && <p>{leads[i]}</p>}
+                  <small>{nameOf(path)}</small>
+                </div>
                 {p && !p.error && (
                   <select
                     aria-label={`${p.name} 的去處`}

@@ -151,6 +151,13 @@ fn deck() -> Vec<u8> {
 fn write(d: &Path, name: &str, bytes: impl AsRef<[u8]>) {
     fs::write(d.join(name), bytes).unwrap();
 }
+/// 依序由新到舊
+fn age(d: &Path, names: &[&str]) {
+    for (i, name) in names.iter().enumerate() {
+        let time = std::time::SystemTime::now() - std::time::Duration::from_secs(60 * i as u64);
+        fs::File::options().write(true).open(d.join(name)).unwrap().set_modified(time).unwrap();
+    }
+}
 fn load(d: &Path) -> Draft {
     let mut draft = Draft::new(d);
     for f in scan(d).unwrap() {
@@ -172,6 +179,17 @@ fn load(d: &Path) -> Draft {
     draft
 }
 
+/// 檔名說什麼都不算數，最近改過的排最前
+#[test]
+fn newest_file_leads_whatever_its_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let names = ["æ–‡æ¡£.docx", "a_final.docx", "0.docx"];
+    names.iter().for_each(|n| write(dir.path(), n, b""));
+    age(dir.path(), &names);
+    let found: Vec<_> = scan(dir.path()).unwrap().iter().map(|p| p.file_name().unwrap().to_str().unwrap().to_owned()).collect();
+    assert_eq!(found, names);
+}
+
 /// 白皮書 Module 2 的驗收情境
 #[test]
 fn messy_folder_becomes_clean_project() {
@@ -184,6 +202,7 @@ fn messy_folder_becomes_clean_project() {
     write(d, "talk.pptx", deck());
     write(d, "~$paper.docx", b"lock");
     write(d, "broken.docx", b"nope");
+    age(d, &["broken.docx", "paper.docx", "paper2.docx", "ref.pdf", "talk.pptx"]);
     let project = Project::open(d).unwrap();
     let draft = load(d);
     let names: Vec<_> = draft.sources.iter().map(|s| s.name.as_str()).collect();

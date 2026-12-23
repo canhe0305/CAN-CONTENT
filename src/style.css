@@ -12,11 +12,15 @@
   --tone-2: color-mix(in srgb, var(--text) 13%, transparent);
   --warn: light-dark(#f3dfae, #453a1e);
   --del: light-dark(#f0cdc2, #4a2a21);
-  /* mine 是選中與自己的；theirs 是旁邊參考的那一份 */
+  /* 選中 */
   --mine: light-dark(#f3cb80, #74551d);
-  --mine-deep: light-dark(#e0a43f, #a37a2e);
-  --theirs: light-dark(#a3cdd1, #2c5b62);
-  --theirs-deep: light-dark(#66a9b1, #43838c);
+  /* 對應：中性的紙色，左右兩段與中間的連接是同一塊。半透明版本用在編輯器裡，選取的底色才看得見 */
+  --bond: light-dark(#e1dbcc, #39372d);
+  --bond-hot: light-dark(#ccc2ab, #4d4837);
+  --bond-over: light-dark(rgb(138 116 66 / 0.24), rgb(201 178 122 / 0.14));
+  --bond-over-hot: light-dark(rgb(138 116 66 / 0.42), rgb(201 178 122 / 0.26));
+  /* 兩邊都有的字 */
+  --shared: light-dark(#7d7e73, #8f9086);
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, "PingFang TC", monospace;
   font: 14px/1.5 system-ui, "PingFang TC", "Microsoft JhengHei", sans-serif;
   color: var(--text);
@@ -89,29 +93,28 @@ main { flex: 1; min-height: 0; display: flex; }
 .row small, .empty { color: var(--muted); }
 .empty { margin: 6px 10px; }
 
-/* 正文旁邊的參考欄：退淡的是已經有的，淡色是寫法不同，實色是正文沒有的 */
-.beside { flex: 1; min-width: 0; display: flex; flex-direction: column; margin-right: 12px; background: var(--bg); border-radius: 12px 12px 0 0; overflow: hidden; }
-.beside[data-view="slides"] { flex: 0 0 300px; }
+/* 正文旁邊的參考欄：連在一起的是對應的，墨色深的是正文還沒有的 */
+.beside { flex: 1; min-width: 0; display: flex; flex-direction: column; margin: 0 12px 0 28px; background: var(--bg); border-radius: 12px 12px 0 0; overflow: hidden; }
+.bonds { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 1; pointer-events: none; fill: var(--bond); }
+.bonds .hot { fill: var(--bond-hot); }
+.beside[data-view="slides"] { flex: 0 0 300px; margin-left: 0; }
 main:has(> .beside) .cm-content { padding-inline: 30px; }
 main:has(> .beside) .cm-scroller { font-size: 16px; line-height: 1.75; }
 .beside ~ .history { width: 220px; }
-[data-tone="mine"] { --hue: var(--mine); --deep: var(--mine-deep); }
-[data-tone="theirs"] { --hue: var(--theirs); --deep: var(--theirs-deep); }
-.page-name { flex: none; display: flex; align-items: center; gap: 4px; padding: 6px 10px; background: var(--theirs); }
-.page-name button { overflow: hidden; text-overflow: ellipsis; }
-.page-name button[aria-pressed="true"] { background: none; font-weight: 650; }
+.page-name { flex: none; display: flex; align-items: center; gap: 4px; padding: 10px 14px 0; }
+.page-name button { color: var(--shared); overflow: hidden; text-overflow: ellipsis; }
+.page-name button[aria-pressed="true"] { background: none; color: var(--text); font-weight: 650; }
 .page-name span { flex: 1; }
 .page-name span ~ button { flex: none; }
 .passages { position: relative; flex: 1; min-height: 0; overflow-y: auto; padding: 14px 0 45vh; font-size: 16px; line-height: 1.75; }
 .passages:focus { outline: none; }
-.passage { position: relative; margin: 0 14px; padding: 7px 30px; border-radius: 10px; transition: background 0.16s, color 0.16s; }
+.passage { position: relative; margin: 0 14px; padding: 7px 30px; border-radius: 10px; }
 .passage + .passage { margin-top: 5px; }
-.passage[data-kind="same"] { color: var(--muted); }
-.passage[data-kind="similar"] { background: color-mix(in oklab, var(--theirs) 32%, transparent); }
-.passage[data-kind="only"] { background: var(--theirs); }
-.passage[data-kind="same"][data-hot] { background: var(--tone); color: var(--text); }
-.passage[data-kind="similar"][data-hot] { background: color-mix(in oklab, var(--theirs) 62%, transparent); }
-.beside[data-view="slides"] .passage { padding: 10px 22px; }
+.passage:is([data-kind="same"], [data-kind="similar"]) { color: var(--shared); }
+.passage[data-kind="similar"] { background: var(--bond); border-radius: 0 10px 10px 0; }
+.passage[data-hot] { background: var(--bond-hot); border-radius: 0 10px 10px 0; }
+.passage[data-hot]:is([data-kind="same"], [data-kind="similar"]) { color: var(--muted); }
+.beside[data-view="slides"] .passage { padding: 10px 22px; border-radius: 10px; }
 .beside[data-view="slides"] .passage[data-kind="same"] .stage { opacity: 0.55; }
 .beside[data-view="slides"] .passage[data-hot] .stage { opacity: 1 !important; }
 .passage > p { margin: 8px 0 0; font-size: 13px; line-height: 1.6; }
@@ -119,20 +122,20 @@ main:has(> .beside) .cm-scroller { font-size: 16px; line-height: 1.75; }
 .passage > .take { left: 2px; }
 .passage > .clear { right: 2px; }
 .passage:hover > button, .passage > button:focus-visible { opacity: 1; }
-/* 左邊對應的段落用同一個色相；半透明，選取的底色才看得見 */
-.cm-editor .cm-line.cm-related { margin-inline: -14px; padding-inline: 20px 14px; background: color-mix(in oklab, var(--theirs) 32%, transparent); transition: background 0.16s; }
-.cm-editor .cm-line.cm-related.hot { background: color-mix(in oklab, var(--theirs) 62%, transparent); }
-.cm-editor .cm-line.cm-related.first { border-top-left-radius: 10px; border-top-right-radius: 10px; }
-.cm-editor .cm-line.cm-related.last { border-bottom-left-radius: 10px; border-bottom-right-radius: 10px; }
-.cm-differs { background: color-mix(in oklab, var(--theirs-deep) 55%, transparent); border-radius: 3px; }
+.cm-editor .cm-line.cm-related { margin-inline: -14px; padding-inline: 20px 14px; background: var(--bond-over); }
+.cm-editor .cm-line.cm-related.hot { background: var(--bond-over-hot); }
+.cm-editor .cm-line.reading { color: var(--muted); }
+.cm-editor .cm-line.reading .cm-differs { color: var(--text); }
+.cm-editor .cm-line.cm-related.first { border-top-left-radius: 10px; }
+.cm-editor .cm-line.cm-related.last { border-bottom-left-radius: 10px; }
 .mix { grid-column: 1 / -1; display: flex; gap: 3px; height: 8px; margin: 4px 0 2px; }
 .mix i { flex-basis: 0; border-radius: 4px; background: var(--tone-2); }
-.mix i:nth-child(2) { background: var(--theirs); }
-.mix i:nth-child(3) { background: var(--theirs-deep); }
+.mix i:nth-child(2) { background: var(--faint); }
+.mix i:nth-child(3) { background: var(--text); }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 2px 16px 6px; }
-.pair button { padding: 9px 14px; border-radius: 10px; background: var(--hue); text-align: left; white-space: pre-wrap; max-height: 7.6em; overflow-y: auto; align-content: start; }
-.pair button:hover:not(:disabled) { background: color-mix(in oklab, var(--hue) 78%, var(--deep)); }
-.pair mark { background: var(--deep); color: inherit; border-radius: 3px; }
+.pair button { padding: 9px 14px; border-radius: 10px; background: var(--bg); color: var(--shared); text-align: left; white-space: pre-wrap; max-height: 7.6em; overflow-y: auto; align-content: start; }
+.pair button:hover:not(:disabled) { background: var(--bond-hot); color: var(--muted); }
+.pair mark { background: none; color: var(--text); }
 .passage .text { overflow-wrap: anywhere; }
 .passage .text > * { margin-block: 0; }
 .passage .text > :is(h1, h2, h3, h4, h5, h6) { font-weight: 650; line-height: 1.4; }
@@ -149,7 +152,7 @@ main:has(> .beside) .cm-scroller { font-size: 16px; line-height: 1.75; }
 .passage pre { white-space: pre-wrap; padding: 8px 12px; border-radius: 6px; font-size: 14px; }
 .passage blockquote { padding-left: 1.2em; color: var(--muted); }
 .passage pre { background: var(--tone); }
-::highlight(differs) { background-color: var(--theirs-deep); }
+::highlight(differs) { color: var(--text); }
 
 /* 即時預覽 */
 .cm-editor .cm-bullet { color: var(--muted); }
@@ -187,7 +190,7 @@ main:has(> .beside) .cm-scroller { font-size: 16px; line-height: 1.75; }
 .thumb:hover:not(:disabled) { background: none; }
 .thumb[aria-current="true"] .number { color: var(--text); font-weight: 700; }
 .number { width: 20px; height: 20px; line-height: 20px; flex: none; color: var(--muted); font-size: 12px; text-align: center; font-variant-numeric: tabular-nums; }
-li[data-status] .number { background: var(--theirs-deep); color: var(--text); border-radius: 5px; }
+li[data-status] .number { background: var(--mine); color: var(--text); border-radius: 5px; }
 li[data-status="missing"] .number { background: var(--del); }
 .add { width: 100%; font-size: 17px; }
 .stage { position: relative; overflow: hidden; flex: none; border-radius: 3px; }
@@ -263,6 +266,8 @@ dialog.import::backdrop { background: rgb(0 0 0 / 0.4); }
 .import ul { list-style: none; margin: 0; padding: 0; }
 .files { margin-bottom: 12px !important; }
 .files li { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; align-items: center; padding: 9px 14px; margin-bottom: 8px; background: var(--bg); border-radius: 10px; }
+.files li > div:first-child { min-width: 0; }
+.files p { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .files span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .files select { color: var(--text); background: var(--panel); border: 0; border-radius: 6px; padding: 4px 8px; }
 .files small { grid-column: 1 / -1; color: var(--muted); }

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { Comparison } from "../src/api";
-import { append, marks } from "../src/arrange";
+import { append, marks, telling } from "../src/arrange";
 
 /** 右邊每段寫成 [文字, 對應左邊第幾段]；文字相同即為相同 */
 function compare(text: string, right: [string, number | null][]): Comparison {
@@ -31,4 +31,11 @@ test("compare marks only what differs", () => {
     [["使用 ", false], ["fast", true], [" mode 讀", false], ["取", true]],
     [["使用 ", false], ["slow", true], [" mode 讀", false], ["寫", true]],
   ]);
+});
+
+test("a draft is recognised by what only it says, not by its file name", () => {
+  const texts = ["# 稿\n\n系統先讀取正文，計算標準化的哈希。\n\n共同的一段話寫在這裡。", "# 稿\n\n系統先讀取正文，計算穩定的雜湊值。\n\n共同的一段話寫在這裡。", "完全另一份文件的開頭。"];
+  expect(texts.map((_, i) => telling(texts, i))).toEqual(["…計算標準化的哈希。", "…計算穩定的雜湊值。", "完全另一份文件的開頭。"]);
+  expect(telling(["一樣", "一樣"], 0)).toBe("一樣");
+  expect(telling([""], 0)).toBe("");
 });

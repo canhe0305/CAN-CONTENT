@@ -23,12 +23,12 @@ export type Related = { id: number; start: number; end: number; differs: [number
 type Placed = { id: number; from: number; to: number; same: boolean; differs: { from: number; to: number }[] };
 
 const setRelated = StateEffect.define<Placed[]>();
-const setLight = StateEffect.define<number | null>();
+const setLight = StateEffect.define<{ id: number | null; reading: boolean }>();
 /** 只是顏色，不進文件也不進撤銷歷史；打字時跟著文字移動 */
-const related = StateField.define<{ list: Placed[]; hot: number | null; deco: DecorationSet }>({
-  create: () => ({ list: [], hot: null, deco: Decoration.none }),
+const related = StateField.define<{ list: Placed[]; hot: number | null; reading: boolean; deco: DecorationSet }>({
+  create: () => ({ list: [], hot: null, reading: false, deco: Decoration.none }),
   update(value, tr) {
-    let { list, hot } = value;
+    let { list, hot, reading } = value;
     if (tr.docChanged && list.length)
       list = list.map((p) => ({
         ...p,
@@ -38,21 +38,21 @@ const related = StateField.define<{ list: Placed[]; hot: number | null; deco: De
       }));
     for (const e of tr.effects) {
       if (e.is(setRelated)) list = e.value;
-      if (e.is(setLight)) hot = e.value;
+      if (e.is(setLight)) ({ id: hot, reading } = e.value);
     }
-    if (list === value.list && hot === value.hot) return value;
+    if (list === value.list && hot === value.hot && reading === value.reading) return value;
     const { doc } = tr.state;
     const out: Range<Decoration>[] = [];
     for (const p of list) {
       if (p.same && p.id !== hot) continue;
       const [a, b] = [doc.lineAt(p.from).number, doc.lineAt(p.to).number];
       for (let n = a; n <= b; n++) {
-        const c = ["cm-related", n === a && "first", n === b && "last", p.id === hot && "hot"].filter(Boolean).join(" ");
+        const c = ["cm-related", n === a && "first", n === b && "last", p.id === hot && "hot", p.id === hot && reading && !p.same && "reading"].filter(Boolean).join(" ");
         out.push(Decoration.line({ class: c }).range(doc.line(n).from));
       }
       for (const d of p.differs) if (d.from < d.to) out.push(Decoration.mark({ class: "cm-differs" }).range(d.from, d.to));
     }
-    return { list, hot, deco: Decoration.set(out, true) };
+    return { list, hot, reading, deco: Decoration.set(out, true) };
   },
   provide: (f) => EditorView.decorations.from(f, (v) => v.deco),
 });
@@ -73,6 +73,7 @@ const highlight = HighlightStyle.define([
 /** 直接編輯 Markdown 原文，絕不重新序列化，存檔內容就是用戶看到的每個字元。 */
 export class Editor {
   private view: EditorView;
+  private layouts = new Set<() => void>();
   private watchers = new Set<(edited: boolean) => void>();
 
   constructor(
@@ -100,6 +101,7 @@ export class Editor {
         placeholder("開始寫"),
         EditorView.updateListener.of((u) => {
           if (u.docChanged && !u.transactions.some((tr) => tr.annotation(fromDisk))) this.hooks.edited();
+          if (u.geometryChanged) this.layouts.forEach((f) => f());
           if (u.docChanged || u.selectionSet) this.watchers.forEach((f) => f(u.docChanged));
         }),
       ],
@@ -132,6 +134,25 @@ export class Editor {
     return () => void this.watchers.delete(f);
   }
 
+  /** 排版有變時通知；回傳取消函式 */
+  onLayout(f: () => void) {
+    this.layouts.add(f);
+    return () => void this.layouts.delete(f);
+  }
+
+  /** 幾行文字在視窗裡佔的範圍，與文字欄右緣 */
+  box(start: number, end: number) {
+    const { doc } = this.view.state;
+    const { scrollDOM, contentDOM } = this.view;
+    const last = this.view.lineBlockAt(doc.line(Math.min(end, doc.lines)).from);
+    const y = scrollDOM.getBoundingClientRect().top - scrollDOM.scrollTop;
+    return {
+      top: y + this.top(start),
+      bottom: y + last.bottom + this.view.documentPadding.top,
+      right: contentDOM.getBoundingClientRect().right - parseFloat(getComputedStyle(contentDOM).paddingRight),
+    };
+  }
+
   get scroller() {
     return this.view.scrollDOM;
   }
@@ -157,8 +178,9 @@ export class Editor {
     this.view.dispatch({ effects: setRelated.of(placed) });
   }
 
-  light(id: number | null) {
-    this.view.dispatch({ effects: setLight.of(id) });
+  /** 點亮一段；reading 時相同的字退淡，只留下不同的 */
+  light(id: number | null, reading = false) {
+    this.view.dispatch({ effects: setLight.of({ id, reading }) });
   }
 
   /** 在某一行之後放進一段，前後各留一個空行；0 是開頭。和打字一樣可以撤銷。 */
