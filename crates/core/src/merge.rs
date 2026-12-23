@@ -76,6 +76,7 @@ pub fn kind_of(path: &Path) -> Option<&'static str> {
         "docx" => Some("docx"),
         "pptx" => Some("pptx"),
         "pdf" => Some("pdf"),
+        "md" | "markdown" | "txt" => Some("md"),
         _ => None,
     }
 }
@@ -86,7 +87,7 @@ pub fn scan(root: &Path) -> Result<Vec<PathBuf>> {
     let mut out: Vec<PathBuf> = dir
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.is_file() && kind_of(p).is_some() && !name_of(p).starts_with(['~', '.']))
+        .filter(|p| p.is_file() && kind_of(p).is_some_and(|k| k != "md") && !name_of(p).starts_with(['~', '.']))
         .collect();
     // 檔名不可信（可能是亂碼或隨手取的），最近改過的排最前面，成為正文
     out.sort();
@@ -105,6 +106,9 @@ impl Draft {
         let parsed = read.inspect(|bytes| s.noise = noise::read(bytes)).and_then(|bytes| match kind_of(path) {
             Some("docx") => office::docx(bytes, &mut self.media).map(|(md, w)| (md, vec![], w)),
             Some("pptx") => office::pptx(bytes, &mut self.media).map(|(slides, w)| (String::new(), slides, w)),
+            Some("md") => String::from_utf8(bytes)
+                .map(|t| (t.trim_start_matches('\u{feff}').replace("\r\n", "\n").trim().to_string(), vec![], vec![]))
+                .map_err(|_| "不是 UTF-8 編碼的文字檔".into()),
             _ => Err("不支援的格式".into()),
         });
         match parsed {

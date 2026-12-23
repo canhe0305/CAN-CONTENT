@@ -2,7 +2,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as pickFolder } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { api, assetUrl, type Analysis, type Block, type External, type HistoryItem, type Noise, type Snapshot } from "./api";
+import { api, assetUrl, DOCUMENTS, isDocument, type Analysis, type Block, type External, type HistoryItem, type Noise, type Snapshot } from "./api";
 import { telling } from "./arrange";
 import { Beside, bring, useImages, type Reference } from "./Beside";
 import { TextMenu } from "./TextMenu";
@@ -25,8 +25,6 @@ const ASKED = "import-asked:";
 const STATE_TEXT = { saved: "", dirty: "儲存中", conflict: "未儲存", error: "儲存失敗" };
 const FILE = { main: "main.md", slides: "slides.json" };
 const NOTHING: Analysis & { text: string } = { text: "", blocks: [], stats: { words: 0, minutes: 0 }, links: [] };
-const DOCUMENTS = [{ name: "文件", extensions: ["docx", "pptx", "pdf"] }];
-const isDocument = (path: string) => /\.(docx|pptx|pdf)$/i.test(path);
 const tick = (n: number) => n + 1;
 
 type Project = { root: string; name: string; main: Session; slides: Session };
@@ -45,9 +43,23 @@ export function App() {
   const setNotice = useCallback((text: string, undo?: () => void) => putNotice({ text, undo }), []);
   const [slidesError, setSlidesError] = useState(false);
   const [side, setSide] = useState<Side>(null);
-  const [importing, setImporting] = useState<{ paths: string[]; fresh?: boolean } | null>(null);
+  const [importing, setImporting] = useState<{ paths: string[]; fresh?: boolean; auto?: boolean } | null>(null);
   const [revision, bump] = useReducer(tick, 0);
-  const [assetRevision, bumpAssets] = useReducer((_: number) => Date.now(), 0);
+  /** 每張圖各有版本：多一張圖時，其他的不重新載入 */
+  const versions = useRef({ base: 0, names: new Map<string, number>() });
+  const [assetRevision, seeAssets] = useReducer(tick, 0);
+  const bumpAssets = useCallback((names?: string[]) => {
+    const now = Date.now();
+    if (!names) versions.current = { base: now, names: new Map() };
+    else {
+      // 名字取自內容的圖不會變，除非之前缺了現在才有
+      const broken = [...document.images].filter((i) => i.complete && !i.naturalWidth).map((i) => decodeURIComponent(i.src));
+      const stale = names.filter((n) => !/^img-[\da-f]{8,}\.\w+$/.test(n) || broken.some((src) => src.includes(n)));
+      if (!stale.length) return;
+      for (const n of stale) versions.current.names.set(n, now);
+    }
+    seeAssets();
+  }, []);
   /** 放在旁邊參考的內容；version 有值代表是歷史版本 */
   const [beside, setBeside] = useState<{ items: Reference[]; at: number; version?: string; tab?: "doc" | "slides" } | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
@@ -61,7 +73,7 @@ export function App() {
   const [peek, setPeek] = useState<Block[] | null>(null);
 
   const fail = useCallback((e: unknown) => setNotice(String(e)), [setNotice]);
-  const asset = useCallback((href: string) => assetUrl(href, assetRevision), [assetRevision]);
+  const asset = useCallback((href: string) => assetUrl(href, (n) => versions.current.names.get(n) ?? versions.current.base), [assetRevision]);
 
   const keepStyleRef = useRef(() => {});
   const analyzeTimer = useRef(0);
@@ -205,7 +217,7 @@ export function App() {
   const importAs = useCallback(
     async (paths: string[]) => {
       const name = paths[0].split(/[\\/]/).pop()!.replace(/\.[^.]+$/, "");
-      if (await create(name)) setImporting({ paths, fresh: true });
+      if (await create(name)) setImporting({ paths, fresh: true, auto: true });
     },
     [create],
   );
@@ -272,7 +284,7 @@ export function App() {
         p.slides.external(e.text, e.sha);
       } else if (e.kind === "main_unreadable") setNotice(e.error);
       else if (e.kind === "slides_invalid") setSlidesError(true);
-      else bumpAssets();
+      else bumpAssets(e.names);
     };
     const offs = [
       listen<{ root: string; event: External }>("external", ({ payload }) => {
@@ -378,6 +390,61 @@ export function App() {
       fail(e);
     }
   };
+  /** 扔進視窗的檔案：首頁上成為新文件，打開的文件則併進去。圖片在這裡只處理沒有落在正文或投影片上的 */
+  const [dropping, setDropping] = useState(false);
+  const takeFiles = async (files: File[]) => {
+    const [docs, images] = [files.filter((f) => isDocument(f.name)), files.filter((f) => f.type.startsWith("image/"))];
+    const other = files.find((f) => !docs.includes(f) && !images.includes(f));
+    if (other) setNotice(/\.(doc|ppt)$/i.test(other.name) ? `${other.name} 是舊格式，請先另存為 .docx 或 .pptx` : `無法解析 ${other.name}`);
+    if (!docs.length && !images.length) return;
+    try {
+      const fresh = !project.current;
+      const paths: string[] = [];
+      for (const [i, f] of docs.entries()) paths.push(await api.stash(f, i));
+      if (fresh && !(await create(docs[0]?.name.replace(/\.[^.]+$/, "") ?? ""))) return;
+      if (images.length) editor.current!.addPictures(await saveImages(images));
+      if (paths.length && (await settle())) setImporting({ paths, fresh: fresh && !images.length, auto: true });
+    } catch (e) {
+      fail(e);
+    }
+  };
+  const busy = !!(importing || eaten || presenting);
+  const dropRef = useRef({ takeFiles, busy });
+  dropRef.current = { takeFiles, busy };
+  useEffect(() => {
+    const has = (e: DragEvent) => !!e.dataTransfer?.types.includes("Files");
+    const over = (e: DragEvent) => {
+      if (!has(e)) return;
+      e.preventDefault();
+      setDropping(!dropRef.current.busy);
+    };
+    const leave = (e: DragEvent) => !e.relatedTarget && setDropping(false);
+    // 有文件時由這裡整批接手；只有圖片時先讓正文與投影片決定放在哪裡
+    const first = (e: DragEvent) => {
+      setDropping(false);
+      if (!has(e)) return;
+      const files = [...e.dataTransfer!.files];
+      if (!dropRef.current.busy && files.length && files.every((f) => f.type.startsWith("image/"))) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!dropRef.current.busy) void dropRef.current.takeFiles(files);
+    };
+    const rest = (e: DragEvent) => {
+      if (!has(e) || e.defaultPrevented) return;
+      e.preventDefault();
+      void dropRef.current.takeFiles([...e.dataTransfer!.files]);
+    };
+    addEventListener("dragover", over);
+    addEventListener("dragleave", leave);
+    addEventListener("drop", first, true);
+    addEventListener("drop", rest);
+    return () => {
+      removeEventListener("dragover", over);
+      removeEventListener("dragleave", leave);
+      removeEventListener("drop", first, true);
+      removeEventListener("drop", rest);
+    };
+  }, []);
   /** 選錯主稿時對調：旁邊這份成為正文，原本的正文放到旁邊 */
   const swap = async () => {
     if (!beside || !(await settle())) return;
@@ -479,7 +546,7 @@ export function App() {
 
   return (
     <Marks value={marks}>
-    <div className="app">
+    <div className="app" data-dropping={dropping || undefined}>
       {/* 工具和視窗按鈕同一排，空白處可以拖動視窗 */}
       <header data-tauri-drag-region>
         {!p && ready && (
@@ -516,7 +583,6 @@ export function App() {
                 新增一頁
               </button>
             )}
-            <button onClick={() => void insertPicture()}>插入圖片</button>
             <ExportMenu
               name={title.replace(/[\\/:*?"<>|]/g, " ").slice(0, 60).trim() || p.name}
               text={() => editor.current!.text()}
@@ -630,7 +696,7 @@ export function App() {
           </aside>
         )}
         {!p && ready && (
-          <Home open={(path) => void openPath(path)} notify={setNotice} />
+          <Home open={(path) => void openPath(path)} notify={setNotice} dropping={dropping} />
         )}
         {p && side === "settings" && (
           <Settings

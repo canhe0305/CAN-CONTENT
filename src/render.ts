@@ -31,7 +31,7 @@ function inline(tokens: Token[] | undefined, asset: Asset): string {
         case "image": {
           const src = asset(t.href);
           const alt = escapeAll(t.text);
-          return src ? `<img src="${escapeAll(src)}" alt="${alt}">` : `<span class="no-image">${alt || "圖片"}</span>`;
+          return src ? `<img src="${escapeAll(src)}" alt="${alt}" decoding="async">` : `<span class="no-image">${alt || "圖片"}</span>`;
         }
         default: {
           const inner = (t as Tokens.Text).tokens;

@@ -66,7 +66,7 @@ export type Noise = { total: number; kept: number; images: number; fonts: string
 
 export type Target = "main" | "slides" | "skip";
 export type Incoming = { path: string; error?: string } & Partial<PdfResult>;
-export type Parsed = { name: string; kind: "docx" | "pptx" | "pdf"; slides: number; text: string; warnings: string[]; error: string | null; noise: Noise };
+export type Parsed = { name: string; kind: "docx" | "pptx" | "pdf" | "md"; slides: number; text: string; warnings: string[]; error: string | null; noise: Noise };
 export type ImportPlan = {
   slides: number;
   same_slides: number;
@@ -77,6 +77,10 @@ export type AssetInfo = { path: string; bytes: number; usage: "active" | "histor
 
 /** 首頁上的一份文件；cover 是第一頁投影片的標題 */
 export type Paper = { path: string; name: string; text: string; cover: string; modified: number };
+
+/** 能解析成正文或投影片的檔案 */
+export const DOCUMENTS = [{ name: "文件", extensions: ["docx", "pptx", "pdf", "md", "markdown", "txt"] }];
+export const isDocument = (path: string) => DOCUMENTS[0].extensions.includes(path.split(".").pop()!.toLowerCase());
 
 export const api = {
   papers: () => invoke<Paper[]>("papers"),
@@ -92,6 +96,8 @@ export const api = {
   compare: (left: string, right: string) => invoke<Comparison>("compare", { left, right }),
   importFile: (path: string) => invoke<string>("import_file", { path }),
   importBytes: (bytes: Uint8Array) => invoke<string>("import_bytes", bytes),
+  stash: async (file: File, slot: number) =>
+    invoke<string>("stash", new Uint8Array(await file.arrayBuffer()), { headers: { name: encodeURIComponent(file.name), slot: String(slot) } }),
   openLink: (url: string) => invoke<void>("open_link", { url }),
   exportText: (dest: string, text: string) => invoke<void>("export_text", { dest, text }),
   exportBytes: (dest: string, bytes: Uint8Array) =>
@@ -116,8 +122,8 @@ export const api = {
   rollback: (id: string, mainOnly: boolean) => invoke<Snapshot>("rollback", { id, mainOnly }),
 };
 
-/** 專案內圖片的顯示網址；遠端圖片一律不載入，回傳 null。 */
-export function assetUrl(href: string, version: number): string | null {
+/** 專案內圖片的顯示網址；遠端圖片一律不載入，回傳 null。version 依檔名給，只有真的變了的圖才重新載入 */
+export function assetUrl(href: string, version: (name: string) => number): string | null {
   if (/^[a-z][a-z0-9+.-]*:|^\/\//i.test(href)) return null;
   let path = href.replace(/^\.\//, "");
   try {
@@ -125,5 +131,5 @@ export function assetUrl(href: string, version: number): string | null {
   } catch {
     /* 檔名本身含有 % */
   }
-  return `${convertFileSrc(path, "canasset")}?v=${version}`;
+  return `${convertFileSrc(path, "canasset")}?v=${version(path.split("/").pop()!)}`;
 }

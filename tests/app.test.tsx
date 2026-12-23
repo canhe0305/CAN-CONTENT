@@ -4,15 +4,23 @@ import { createRoot } from "react-dom/client";
 import { beforeAll, expect, test, vi } from "vitest";
 
 let start: string | null = "/p";
+const [made, parsed]: string[][] = [[], []];
 const slides = JSON.stringify({ schema_version: 1, slides: [{ id: "s-001", title: "一" }, { id: "s-002", title: "二" }] });
 vi.mock("@tauri-apps/api/event", () => ({ listen: async () => () => {} }));
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ onCloseRequested: async () => () => {} }) }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: async () => null, save: async () => null }));
-vi.mock("../src/api", () => ({
+vi.mock("../src/api", async (original) => ({
+  ...(await original<typeof import("../src/api")>()),
   assetUrl: () => null,
   api: {
     initialPath: async () => start,
     remember: async () => {},
+    create: async (name: string) => (made.push(name), "/new"),
+    stash: async (f: File, i: number) => `/tmp/${i}/${f.name}`,
+    importBytes: async () => "_assets/img-00000000.png",
+    importParse: async (files: { path: string }[]) => (parsed.push(...files.map((f) => f.path)), []),
+    importCancel: async () => {},
+    save: async () => ({ status: "saved", sha: "c" }),
     papers: async () => [{ path: "/p", name: "x", text: "![](a.png)\n\n# **甲**文\n\n內容", cover: "", modified: 1 }],
     open: async () => ({ root: "/p", name: "p", main: { text: "# 甲\n", sha: "a" }, slides: { text: slides, sha: "b" }, slides_error: null }),
     analyze: async () => ({ blocks: [], stats: { words: 0, minutes: 0 }, links: [] }),
@@ -87,5 +95,39 @@ test("what an import leaves behind is shown, then gets out of the way", async ()
   await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "a" })));
   await act(async () => new Promise((r) => setTimeout(r, 20)));
   expect(done).toHaveBeenCalledOnce();
+  vi.unstubAllGlobals();
   await act(async () => root.unmount());
+});
+
+test("files can be thrown anywhere in the window", async () => {
+  start = null;
+  HTMLDialogElement.prototype.showModal = () => {};
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  await act(async () => root.render(<App />));
+  const send = async (type: string, on: Element, files: File[]) => {
+    const e = Object.assign(new Event(type, { bubbles: true, cancelable: true }), { dataTransfer: { types: ["Files"], files } });
+    await act(async () => void on.dispatchEvent(e));
+    await act(async () => new Promise((r) => setTimeout(r, 30)));
+    return e;
+  };
+  await send("dragover", host.querySelector(".home")!, []);
+  expect(host.querySelector(".blank")).not.toBeNull();
+  // 舊格式與不認識的檔案說明原因，也不會讓整個視窗跳去開檔案
+  expect((await send("drop", host.querySelector(".home")!, [new File(["x"], "a.doc")])).defaultPrevented).toBe(true);
+  expect(host.textContent).toContain("舊格式");
+  expect(host.querySelector(".blank")).toBeNull();
+  expect(made).toEqual([]);
+  await send("drop", host.querySelector(".home")!, [new File(["x"], "報告.v2.docx"), new File(["x"], "b.PDF")]);
+  expect(made).toEqual(["報告.v2"]);
+  expect(host.querySelector(".home")).toBeNull();
+  expect(host.querySelector("dialog.import")).not.toBeNull();
+  await act(async () => root.unmount());
+  // 圖片扔在標題列也算數，放到正文
+  start = "/p";
+  const again = createRoot(host);
+  await act(async () => again.render(<App />));
+  await send("drop", host.querySelector("header")!, [new File(["x"], "a.png", { type: "image/png" })]);
+  expect(host.querySelector(".cm-content .no-image, .cm-content .cm-image")).not.toBeNull();
+  await act(async () => again.unmount());
 });

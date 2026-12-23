@@ -140,6 +140,31 @@ fn import_bytes(current: State<Current>, request: tauri::ipc::Request) -> Result
     assets::import(current.get()?.root(), bytes)
 }
 
+/// 拖進視窗的檔案，介面只拿得到內容、拿不到路徑；先放在暫存資料夾，匯入結束就清掉
+fn stash_dir() -> PathBuf {
+    std::env::temp_dir().join(format!("can-input-{}", std::process::id()))
+}
+
+#[tauri::command(async)]
+fn stash(request: tauri::ipc::Request) -> Result<String> {
+    let header = |k: &str| {
+        let v = request.headers().get(k).and_then(|v| v.to_str().ok()).ok_or("缺少檔名")?;
+        Ok::<_, String>(percent_encoding::percent_decode_str(v).decode_utf8_lossy().into_owned())
+    };
+    let (name, slot) = (header("name")?, header("slot")?);
+    let name = Path::new(&name).file_name().ok_or("檔名不正確")?.to_owned();
+    let slot: u32 = slot.parse().map_err(|_| "檔名不正確")?;
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("檔案資料格式不符".into());
+    };
+    // 不同資料夾可能有同名檔案，各放一格
+    let dir = stash_dir().join(slot.to_string());
+    std::fs::create_dir_all(&dir).map_err(|e| format!("無法暫存檔案：{e}"))?;
+    let path = dir.join(name);
+    std::fs::write(&path, bytes).map_err(|e| format!("無法暫存檔案：{e}"))?;
+    Ok(path.to_string_lossy().into())
+}
+
 /// 唯一的外部連結出口，只放行三種協議。
 #[tauri::command(async)]
 fn open_link(app: AppHandle, url: String) -> Result<()> {
@@ -291,6 +316,7 @@ fn import_apply(
 
 #[tauri::command(async)]
 fn import_cancel(importing: State<Importing>) {
+    let _ = std::fs::remove_dir_all(stash_dir());
     *importing.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
@@ -384,10 +410,12 @@ fn serve_asset(app: &AppHandle, uri_path: &str) -> Response<Vec<u8>> {
         let path = assets::locate(p.root(), &relative)?;
         Some((assets::mime(&path)?, std::fs::read(&path).ok()?))
     });
-    let response = Response::builder().header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*");
+    let response = Response::builder().header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        // 網址帶有版本，內容改變時網址也會變
+        .header(header::CACHE_CONTROL, "max-age=31536000, immutable");
     match found {
         Some((mime, bytes)) => response.header(header::CONTENT_TYPE, mime).body(bytes),
-        None => response.status(StatusCode::NOT_FOUND).body(vec![]),
+        None => response.status(StatusCode::NOT_FOUND).header(header::CACHE_CONTROL, "no-store").body(vec![]),
     }
     .unwrap()
 }
@@ -442,7 +470,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            initial_path, papers, remember, forget, create_project, drop_empty, open_project, save, analyze, compare, import_file, import_bytes, open_link, snapshot,
+            initial_path, papers, remember, forget, create_project, drop_empty, open_project, save, analyze, compare, import_file, import_bytes, stash, open_link, snapshot,
             history, history_compare, rollback, import_scan, read_pdf, import_parse, import_image, import_plan, import_apply,
             import_cancel, audit_assets, discard_assets, compact_history, export_text, export_bytes, export_pdf, export_docx, reveal
         ])

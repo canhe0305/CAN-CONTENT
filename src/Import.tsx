@@ -1,6 +1,6 @@
 import { open as pickFiles } from "@tauri-apps/plugin-dialog";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, type Comparison, type Noise, type ImportPlan, type Incoming, type Parsed, type Snapshot, type Target } from "./api";
+import { api, DOCUMENTS, type Comparison, type Noise, type ImportPlan, type Incoming, type Parsed, type Snapshot, type Target } from "./api";
 import { append, telling } from "./arrange";
 import type { Reference } from "./Beside";
 import { parsePdf } from "./pdf";
@@ -11,7 +11,7 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 /** beside：不寫進正文，匯入後放在正文旁邊對照 */
 type Dest = Target | "beside";
 const TEXT: [Dest, string][] = [["main", "正文"], ["beside", "並排"], ["skip", "略過"]];
-const OPTIONS: Record<string, [Dest, string][]> = { docx: TEXT, pdf: TEXT, pptx: [["slides", "投影片"], ...TEXT] };
+const OPTIONS: Record<string, [Dest, string][]> = { docx: TEXT, pdf: TEXT, md: TEXT, pptx: [["slides", "投影片"], ...TEXT] };
 
 const APPLYING = "正在匯入";
 
@@ -22,14 +22,14 @@ type Props = {
   paths: string[];
   /** 目前的正文 */
   main: string;
-  /** 匯入成一份新文件：沒有要選的，讀完就寫入；出了問題才停下來讓人看 */
-  fresh?: boolean;
+  /** 讀完就寫入，不問；出了問題才停下來讓人看 */
+  auto?: boolean;
   close: () => void;
   /** wrote：正文或投影片有變；beside：要放在旁邊對照的內容 */
   done: (snap: Snapshot, wrote: boolean, beside: Reference[], text: string, warnings: string[], noise: Noise[]) => void;
 };
 
-export function Import({ paths, main, fresh, close, done }: Props) {
+export function Import({ paths, main, auto, close, done }: Props) {
   const box = useRef<HTMLDialogElement>(null);
   const [files, setFiles] = useState(paths);
   const [parsed, setParsed] = useState<Parsed[]>([]);
@@ -124,7 +124,7 @@ export function Import({ paths, main, fresh, close, done }: Props) {
   }, [parsed, picked, busy]);
 
   const add = async () => {
-    const more = await pickFiles({ multiple: true, title: "選擇文件", filters: [{ name: "文件", extensions: ["docx", "pptx", "pdf"] }] });
+    const more = await pickFiles({ multiple: true, title: "選擇文件", filters: DOCUMENTS });
     if (more) setFiles((f) => [...f, ...more.filter((m) => !f.includes(m))]);
   };
   const apply = async () => {
@@ -154,7 +154,7 @@ export function Import({ paths, main, fresh, close, done }: Props) {
   const nothing = !plan || (result === base && !plan.slides && !beside);
   const started = useRef(false);
   useEffect(() => {
-    if (!fresh || started.current || busy || nothing || error || parsed.some((p) => p.error)) return;
+    if (!auto || started.current || busy || nothing || error || parsed.some((p) => p.error)) return;
     started.current = true;
     void apply();
   });
@@ -163,7 +163,7 @@ export function Import({ paths, main, fresh, close, done }: Props) {
   return (
     <dialog
       className="import"
-      data-quiet={(fresh && !error && !parsed.some((p) => p.error) && (!plan || !nothing)) || undefined}
+      data-quiet={(auto && !error && !parsed.some((p) => p.error) && (!plan || !nothing)) || undefined}
       ref={box}
       aria-labelledby="import-title"
       onCancel={(e) => {

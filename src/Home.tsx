@@ -13,11 +13,13 @@ function when(ms: number) {
 
 type Props = {
   open: (path: string) => void;
+  /** 有檔案正拖在視窗上：空出一張紙的位置 */
+  dropping: boolean;
   notify: (text: string, undo?: () => void) => void;
 };
 
 /** 首頁：每份文件是一張紙，看得到開頭的內容 */
-export function Home({ open, notify }: Props) {
+export function Home({ open, dropping, notify }: Props) {
   const [papers, setPapers] = useState<Paper[]>([]);
   const load = () => api.papers().then(setPapers, (e) => notify(String(e)));
   useEffect(() => {
@@ -42,6 +44,7 @@ export function Home({ open, notify }: Props) {
   return (
     <div className="home">
       <ul className="papers">
+        {dropping && <li className="blank"><span className="sheet" /></li>}
         {papers.map((p) => (
           <li key={p.path}>
             <Sheet paper={p} open={() => open(p.path)} />

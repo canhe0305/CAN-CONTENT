@@ -4,7 +4,7 @@ import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { search, searchKeymap } from "@codemirror/search";
 import { syntaxTree } from "@codemirror/language";
 import { EditorState, Prec, StateEffect, StateField, Transaction, type Range } from "@codemirror/state";
-import { Decoration, drawSelection, EditorView, keymap, placeholder, type DecorationSet } from "@codemirror/view";
+import { Decoration, drawSelection, dropCursor, EditorView, keymap, placeholder, type DecorationSet } from "@codemirror/view";
 import { tags as t } from "@lezer/highlight";
 import { SIZE, type Kind, type Look, type Style } from "./ink";
 import { fromDisk, inks, setInks, spread, styleOf, textRanges, toSpans } from "./inks";
@@ -137,6 +137,7 @@ export class Editor {
           ]),
         ),
         livePreview(() => this.hooks.asset, this.hooks.open),
+        dropCursor(),
         EditorView.domEventHandlers({
           paste: (e, view) => this.paste(e, view),
           dragover: (e) => !!e.dataTransfer?.types.includes("Files") && (e.preventDefault(), true),

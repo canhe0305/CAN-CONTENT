@@ -69,7 +69,7 @@ export function ExportMenu({ name, text, slides, style, settle, notify, exported
     const md = text();
     const cards = slides.map(({ id, title, source, snapshot }) => ({ id, title, source, snapshot }));
     const analysis = await api.analyze(md, cards);
-    const asset = (h: string) => assetUrl(h, Date.now());
+    const asset = (h: string) => assetUrl(h, () => Date.now());
     const looks = style();
     const pdf = f.ext === "pdf";
     switch (f.id) {
