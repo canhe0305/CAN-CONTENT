@@ -102,19 +102,19 @@ export function fromPlain(raw: string): string {
 
 const bytes = async (src: string) => new Uint8Array(await (await fetch(src)).arrayBuffer());
 
-/** 變成可以寫進今天的 Markdown；problems 是收不進來的 */
-export async function take(g: Grabbed, day: string): Promise<{ text: string; problems: string[] }> {
+/** 變成可以寫進 Daily 的 Markdown；problems 是收不進來的 */
+export async function take(g: Grabbed): Promise<{ text: string; problems: string[] }> {
   const problems: string[] = [];
   const out: string[] = [];
   const picture = (path: string) => `![](${path})`;
   if (g.files.length) {
     for (const [i, f] of g.files.entries()) {
       try {
-        if (f.type.startsWith("image/")) out.push(picture(await api.dailyImage(new Uint8Array(await f.arrayBuffer()), day).catch((e) => (g.files.length === 1 ? (api.dailyBoard(day, g.drag).then((p) => p ?? Promise.reject(e))) : Promise.reject(e)))));
+        if (f.type.startsWith("image/")) out.push(picture(await api.dailyImage(new Uint8Array(await f.arrayBuffer())).catch((e) => (g.files.length === 1 ? (api.dailyBoard(g.drag).then((p) => p ?? Promise.reject(e))) : Promise.reject(e)))));
         else if (isDocument(f.name)) {
           const path = await api.stash(f, i);
           const pdf = /\.pdf$/i.test(f.name) ? await (await import("./pdf")).parsePdf(await f.arrayBuffer()) : {};
-          const text = await api.dailyFile({ path, ...pdf }, day);
+          const text = await api.dailyFile({ path, ...pdf });
           if (text.trim()) out.push(`**${escape(f.name.replace(/\.[^.]+$/, ""))}**\n\n${text.trim()}`);
           else problems.push(`${f.name} 裡沒有文字`);
         } else problems.push(`收不了 ${f.name}`);
@@ -130,10 +130,10 @@ export async function take(g: Grabbed, day: string): Promise<{ text: string; pro
   for (const [i, { src, alt }] of images.entries()) {
     let to = "";
     try {
-      to = picture(/^https?:/i.test(src) ? await api.dailyFetch(src, day) : await api.dailyImage(await bytes(src), day));
+      to = picture(/^https?:/i.test(src) ? await api.dailyFetch(src) : await api.dailyImage(await bytes(src)));
     } catch {
       // 下載不到就看看拖曳裡有沒有圖片本身，再不行留個連結
-      const own = images.length === 1 ? await api.dailyBoard(day, g.drag).catch(() => null) : null;
+      const own = images.length === 1 ? await api.dailyBoard(g.drag).catch(() => null) : null;
       to = own ? picture(own) : web(src) ? `[${escape(alt.trim()) || "圖片"}](${web(src)})` : "";
       if (!own) problems.push("有圖片沒能存下來");
     }
@@ -142,7 +142,7 @@ export async function take(g: Grabbed, day: string): Promise<{ text: string; pro
   text = text.trim() || fromPlain(g.text);
   // PowerPoint 的物件沒有文字，只帶著一張圖
   if (!text) {
-    const own = await api.dailyBoard(day, g.drag);
+    const own = await api.dailyBoard(g.drag);
     if (own) text = picture(own);
   }
   if (!text) return { text, problems: problems.length ? problems : ["這裡面沒有可以收的內容"] };

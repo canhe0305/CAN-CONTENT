@@ -14,11 +14,11 @@ import { cardsOf, DeckStore, draftOf, pageFor, slugOf, type Slide } from "./deck
 import { Editor } from "./editor";
 import { Folders } from "./Folders";
 import { ExportMenu } from "./ExportMenu";
-import { History, nameOf } from "./History";
+import { History, nameOf, Version } from "./History";
 import { Home } from "./Home";
 import { Import } from "./Import";
 import { docked } from "./dock";
-import { Mini } from "./Mini";
+import { Mini, Round } from "./Mini";
 import { Title } from "./Title";
 import { today } from "./today";
 import { Present } from "./Present";
@@ -215,13 +215,20 @@ export function App() {
     [changed, fail, forget, outside, settle],
   );
 
-  const openDaily = useCallback(async (day = today()) => {
+  /** Daily 是一份文件；知道是哪一份，才不會在它旁邊再放一次 */
+  const [dailyRoot, setDailyRoot] = useState("");
+  useEffect(() => void api.daily().then((d) => setDailyRoot(d.root), () => {}), []);
+  const openDaily = useCallback(async () => {
     try {
-      await openPath(await api.dailyOpen(day));
+      if (!(await settle())) return;
+      const root = await api.dailyOpen(today());
+      setDailyRoot(root);
+      await openPath(root);
+      if (project.current?.root === root) editor.current?.toEnd();
     } catch (e) {
       fail(e);
     }
-  }, [fail, openPath]);
+  }, [fail, openPath, settle]);
 
   const loadFolders = useCallback(() => api.libraries().then(setFolders, fail), [fail]);
   const goHome = useCallback(async () => {
@@ -306,9 +313,15 @@ export function App() {
     await sync(done.root, done.text, done.sha);
     return done;
   };
-  const backDaily = async (day: string, last: Added) => {
+  const clearDaily = async (): Promise<Added> => {
     if (project.current && !(await settle())) throw "請先處理正文還沒儲存的內容";
-    const now = await api.dailyBack(day, last.before, last.sha);
+    const done = await api.dailyClear();
+    await sync(done.root, done.text, done.sha);
+    return done;
+  };
+  const backDaily = async (last: Added) => {
+    if (project.current && !(await settle())) throw "請先處理正文還沒儲存的內容";
+    const now = await api.dailyBack(last.before, last.sha);
     await sync(last.root, now.text ?? "", now.sha);
     return now.text ?? "";
   };
@@ -514,8 +527,7 @@ export function App() {
     }
   };
 
-  const openVersion = async (item: HistoryItem | null) => {
-    if (!item) return setBeside(null);
+  const openVersion = async (item: HistoryItem) => {
     if (!(await settle())) return;
     try {
       const v = await api.historyCompare(item.id);
@@ -702,7 +714,7 @@ export function App() {
   const tab = beside?.tab ?? "doc";
 
   const p = project.current;
-  const onDay = p ? (/[\\/]Daily[\\/](\d{4}-\d\d-\d\d)$/.exec(p.root)?.[1] ?? null) : null;
+  const onDaily = !!p && p.root === dailyRoot;
   const sessions = p ? [p.main, p.slides] : [];
   const worst = (["conflict", "error", "dirty"] as const).find((k) => sessions.some((s) => s.state === k)) ?? "saved";
   const { stats } = analysis;
@@ -743,10 +755,9 @@ export function App() {
         )}
         {p && (
           <>
-            {/* 左邊是這份文檔自己的事，右邊是拿來和它一起用的 */}
+            {/* 正文永遠在左，和它一起用的都在右，一次一樣 */}
             <div data-tauri-drag-region>
               {opener("settings", "設置")}
-              {opener("history", "版本")}
             </div>
             {/* 名字永遠在視窗正中央；左右的東西掛在它兩邊，不佔位置 */}
             <div className="middle" data-tauri-drag-region>
@@ -772,7 +783,8 @@ export function App() {
                   新增一頁
                 </button>
               )}
-              {opener("daily", "Daily")}
+              {opener("history", "版本")}
+              {onDaily ? <Round round={() => void round()} /> : opener("daily", "Daily")}
               {opener("slides", "投影片")}
               <ExportMenu
                 name={title.replace(/[\\/:*?"<>|]/g, " ").slice(0, 60).trim() || p.name}
@@ -844,10 +856,13 @@ export function App() {
             fail={fail}
           />
         )}
-        {p && item && (side === null || side === "history") && (
+        {p && item && (side === null || (side === "history" && beside!.version)) && (
           <aside className="beside" data-view={tab} aria-label="參考">
             <div className="page-name">
-              {beside!.items.map((x, i) => (
+              {side === "history" && beside!.version && (
+                <Version id={beside!.version} revision={revision} rename={rename} select={(i) => void openVersion(i)} back={() => setBeside(null)} fail={fail} />
+              )}
+              {!(side === "history" && beside!.version) && beside!.items.map((x, i) => (
                 <button key={x.id} aria-pressed={x === item} title={beside!.version ? undefined : x.name} onClick={() => setBeside({ ...beside!, at: i })}>
                   {labels![i]}
                 </button>
@@ -867,9 +882,11 @@ export function App() {
                   ⇄
                 </button>
               )}
-              <button aria-label="關閉" onClick={() => (forget(), setBeside(null))}>
-                ✕
-              </button>
+              {side !== "history" && (
+                <button aria-label="關閉" onClick={() => (forget(), setBeside(null))}>
+                  ✕
+                </button>
+              )}
             </div>
             <Beside
               key={`${item.id}:${tab}`}
@@ -888,7 +905,7 @@ export function App() {
           <Home key={folders.find((f) => f.current)?.path} open={openPath} notify={setNotice} dropping={dropping} />
         )}
         {p && side === "daily" && (
-          <Days key={`daily:${p.root}`} editor={editor.current!} except={onDay} revision={revision} open={(day) => void openDaily(day)} add={addDaily} back={backDaily} round={() => void round()} fail={fail} />
+          <Days key={`daily:${p.root}`} editor={editor.current!} revision={revision} open={() => void openDaily()} add={addDaily} back={backDaily} clear={clearDaily} round={() => void round()} fail={fail} />
         )}
         {p && side === "settings" && (
           <Settings
@@ -902,7 +919,7 @@ export function App() {
             notify={setNotice}
           />
         )}
-        {p && side === "history" && <History key={`history:${p.root}`} revision={revision} save={save} rename={rename} open={beside?.version ?? null} select={(i) => void openVersion(i)} fail={fail} />}
+        {p && side === "history" && !beside?.version && <History key={`history:${p.root}`} revision={revision} save={save} select={(i) => void openVersion(i)} fail={fail} />}
       </main>
       {p && importing && (
         <Import key={p.root} {...importing} main={editor.current!.text()} close={() => void cancelImport()} done={(...a) => void imported(...a).catch(fail)} />
@@ -950,7 +967,7 @@ export function App() {
         </aside>
       )}
     </div>
-    {small && ready && <Mini add={addDaily} back={backDaily} grow={() => void grow()} round={() => void round()} open={() => void grow().then(() => openDaily())} />}
+    {small && ready && <Mini add={addDaily} back={backDaily} clear={clearDaily} grow={() => void grow()} round={() => void round()} open={() => void grow().then(() => openDaily())} />}
     </Marks>
   );
 }

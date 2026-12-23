@@ -7,14 +7,46 @@ const two = (n: number) => String(n).padStart(2, "0");
 /** 今天，以這台電腦的時間為準 */
 export const today = () => ((d) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`)(new Date());
 
+/** 內文裡的日期，和 Rust 那邊寫下的一樣 */
+export const MARK = /^## (\d+) 年 (\d+) 月 (\d+) 日$/;
+/** 今天收的那些 */
+export function todayOf(text: string, day: string) {
+  const mark = `\n## ${day.split("-").map(Number).map((n, i) => `${n} ${"年月日"[i]}`).join(" ")}\n`;
+  const at = `\n${text}`.lastIndexOf(mark);
+  return at < 0 ? "" : `\n${text}`.slice(at + mark.length);
+}
+
+/**
+ * 一直往下接會很長，切成小塊才能只處理看得到的：每個日期、或夠長又剛好是新的一段時切開。
+ * 清單、引用、表格與程式碼中間不切。接起來就是原文
+ */
+export function chunksOf(text: string): string[] {
+  const out: string[] = [];
+  let [from, at, fence, blank] = [0, 0, "", false];
+  for (const line of text.split("\n")) {
+    if (!fence && at > from && (MARK.test(line) || (blank && at - from > 4000 && /^[^\s\-*+>|\d`~=<]/.test(line)))) {
+      out.push(text.slice(from, at));
+      from = at;
+    }
+    const f = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    if (f && !fence) fence = f;
+    else if (f && f.startsWith(fence)) fence = "";
+    blank = !line.trim();
+    at += line.length + 1;
+  }
+  out.push(text.slice(from));
+  return out;
+}
+
 export type Keep = {
-  /** 寫進今天；開著的正好是今天時，畫面也要跟上 */
+  /** 接在 Daily 最後；開著的正好是它時，畫面也要跟上 */
   add: (day: string, text: string) => Promise<Added>;
-  back: (day: string, last: Added) => Promise<string>;
+  back: (last: Added) => Promise<string>;
+  clear: () => Promise<Added>;
 };
 
-/** 收進今天：丟進來、貼上或寫下的都走這裡，大視窗和小紙是同一套 */
-export function useToday({ add, back }: Keep) {
+/** 收進 Daily：丟進來、貼上或寫下的都走這裡，大視窗和小紙是同一套 */
+export function useToday({ add, back, clear }: Keep, revision = 0) {
   const [over, setOver] = useState(false);
   const [day, setDay] = useState(today);
   const [text, setText] = useState("");
@@ -27,7 +59,7 @@ export function useToday({ add, back }: Keep) {
   const load = useCallback(() => {
     const now = today();
     setDay((d) => (d !== now && setLast(null), now));
-    void api.daily(now).then(setText, (e) => setProblem(String(e)));
+    void api.daily().then((d) => setText(d.text), (e) => setProblem(String(e)));
     const said = takeProblem();
     if (said) setProblem(said);
   }, []);
@@ -35,15 +67,15 @@ export function useToday({ add, back }: Keep) {
     load();
     addEventListener("focus", load);
     return () => removeEventListener("focus", load);
-  }, [load]);
+  }, [load, revision]);
 
   /** 一件一件來，連續拖好幾樣也照順序 */
-  const put = (make: (day: string) => Promise<{ text: string; problems: string[] }>) => {
+  const put = (make: () => Promise<{ text: string; problems: string[] }>) => {
     setBusy((n) => n + 1);
     setProblem("");
     const job = queue.current.then(async () => {
+      const got = await make();
       const day = today();
-      const got = await make(day);
       if (got.problems.length) setProblem(got.problems.join("　"));
       if (!got.text) return true;
       const done = await add(day, got.text);
@@ -55,7 +87,7 @@ export function useToday({ add, back }: Keep) {
     queue.current = job;
     return job;
   };
-  const catchIt = (g: Grabbed) => void put((day) => take(g, day));
+  const catchIt = (g: Grabbed) => void put(() => take(g));
   const write = async () => {
     const said = draft.trim();
     if (!said) return;
@@ -66,7 +98,7 @@ export function useToday({ add, back }: Keep) {
   const undo = async () => {
     if (!last) return;
     try {
-      setText(await back(day, last));
+      setText(await back(last));
       setProblem("");
     } catch (e) {
       setProblem(String(e));
@@ -74,7 +106,13 @@ export function useToday({ add, back }: Keep) {
     setLast(null);
   };
 
+  const empty = () => {
+    setProblem("");
+    queue.current = queue.current.then(clear).then((done) => (setText(done.text), setLast(done)), (e) => setProblem(String(e)));
+  };
+
   return {
+    empty,
     day, text, draft, busy: busy > 0, problem, last, over, undo,
     /** 整塊都能丟、能貼 */
     catches: {

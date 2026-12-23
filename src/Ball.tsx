@@ -5,7 +5,7 @@ import { docked, keepDock, keepProblem } from "./dock";
 import { read, take, type Grabbed } from "./grab";
 import { Orb, ringsOf, SIZE, toneOf, type Meal } from "./orb";
 import { plainText, tokenize } from "./render";
-import { today } from "./today";
+import { today, todayOf } from "./today";
 
 /** 螢幕的邊在畫布上的位置；視窗小的時候也對得上，見 .ball 的 CSS */
 const edgeOf = (right: boolean) => (right ? SIZE - 16 : 16);
@@ -65,7 +65,7 @@ export function Ball() {
       if (!orb.out && wide && !inside) void api.ballSize((wide = false), dock.right);
     };
 
-    const url = (path: string) => assetUrl(`~daily/${day}/${path.replace(/^\.\//, "")}`, () => 0);
+    const url = (path: string) => assetUrl(`~daily/${path.replace(/^\.\//, "")}`, () => 0);
     const known = new Set<string>();
     const paint = (path: string) => {
       const src = url(path);
@@ -80,7 +80,7 @@ export function Ball() {
       }, () => {});
     };
     const show = (text: string, grow: boolean) => {
-      const rings = ringsOf(text);
+      const rings = ringsOf(`# 今天\n\n${todayOf(text, day)}`);
       for (const r of rings.slice(-40)) if (r.image) paint(r.image);
       orb.show(rings, grow);
     };
@@ -88,7 +88,7 @@ export function Ball() {
       const now = today();
       if (now === day) return;
       day = now;
-      void api.daily(now).then((t) => day === now && show(t, true), () => {});
+      void api.daily().then((d) => day === now && show(d.text, true), () => {});
     };
     load();
     const midnight = setInterval(load, 30_000);
@@ -106,8 +106,7 @@ export function Ball() {
       queue = queue
         .then(async () => {
           load();
-          const now = day;
-          const got = await take(g, now);
+          const got = await take(g);
           await seen;
           if (got.problems.length) keepProblem(got.problems.join("　"));
           if (!got.text) return void (await bite.end(false));
@@ -115,7 +114,7 @@ export function Ball() {
           const src = first && url(first);
           if (src) await picture(src).then((p) => bite.shape({ kind: "image", picture: p }), () => {});
           bite.shape(pageOf(tokenize(got.text).map((t) => plainText(t.raw))));
-          const done = await api.dailyAdd(now, got.text);
+          const done = await api.dailyAdd(day, got.text);
           void emitTo("main", "daily", done);
           await bite.end(true);
           show(done.text, true);

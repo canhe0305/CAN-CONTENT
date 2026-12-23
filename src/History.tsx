@@ -16,23 +16,24 @@ type Props = {
   /** 磁碟或歷史有變時遞增，觸發重新讀取 */
   revision: number;
   save: (label: string) => Promise<void>;
-  rename: (id: string, label: string) => Promise<void>;
-  /** 正在對照的版本 */
-  open: string | null;
-  select: (item: HistoryItem | null) => void;
+  select: (item: HistoryItem) => void;
   fail: (e: unknown) => void;
 };
 
-export function History({ revision, save, rename, open, select, fail }: Props) {
+function useHistory(revision: number, fail: (e: unknown) => void) {
   const [items, setItems] = useState<HistoryItem[]>([]);
-  const [label, setLabel] = useState("");
-
   useEffect(() => {
     let live = true;
     api.history().then((h) => live && setItems(h), fail);
     return () => void (live = false);
   }, [revision]);
+  return items;
+}
 
+/** 正文右邊：先是每一版，點一版就在同一個位置換成那一版 */
+export function History({ revision, save, select, fail }: Props) {
+  const items = useHistory(revision, fail);
+  const [label, setLabel] = useState("");
   return (
     <aside className="history" aria-label="版本">
       <form
@@ -41,36 +42,13 @@ export function History({ revision, save, rename, open, select, fail }: Props) {
           void save(label).then(() => setLabel(""));
         }}
       >
-        <input
-          value={label}
-          onChange={(e) => setLabel(e.target.value)}
-          placeholder="名稱"
-          aria-label="版本名稱"
-        />
+        <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="名稱" aria-label="版本名稱" />
         <button className="primary">保存</button>
       </form>
       <ol>
         {items.map((i) => (
           <li key={i.id}>
-            {open === i.id ? (
-              // 打開的這一版直接改名字；留空就回到時間
-              <div className="row" aria-current="true">
-                <input
-                  key={i.label}
-                  defaultValue={i.label}
-                  placeholder="名稱"
-                  aria-label="改這一版的名稱"
-                  onBlur={(e) => e.target.value.trim() !== i.label && void rename(i.id, e.target.value.trim())}
-                  onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && e.currentTarget.blur()}
-                />
-                <small>{when(i)}</small>
-              </div>
-            ) : (
-            <button
-              className="row"
-              disabled={!i.restorable}
-              onClick={() => select(i)}
-            >
+            <button className="row" disabled={!i.restorable} onClick={() => select(i)}>
               <span data-named={!!i.label || undefined}>{nameOf(i)}</span>
               {(i.label || !i.restorable || i.trigger === "before_outside") && (
                 <small>
@@ -80,10 +58,38 @@ export function History({ revision, save, rename, open, select, fail }: Props) {
                 </small>
               )}
             </button>
-            )}
           </li>
         ))}
       </ol>
     </aside>
+  );
+}
+
+/** 正在對照的這一版：回清單、直接改名字、換前後一版。留空的名字就回到時間 */
+export function Version({ id, revision, rename, select, back, fail }: Pick<Props, "revision" | "select" | "fail"> & { id: string; rename: (id: string, label: string) => Promise<void>; back: () => void }) {
+  const items = useHistory(revision, fail);
+  const at = items.findIndex((i) => i.id === id);
+  const item = items[at];
+  const near = (step: 1 | -1) => {
+    let k = at + step;
+    while (items[k] && !items[k].restorable) k += step;
+    return at < 0 ? undefined : items[k];
+  };
+  const [newer, older] = [near(-1), near(1)];
+  return (
+    <>
+      <button className="back" aria-label="回到每一版" title="回到每一版" onClick={back}>‹</button>
+      <input
+        key={`${id}:${item?.label}`}
+        defaultValue={item?.label}
+        placeholder={item ? when(item) : ""}
+        title={item && when(item)}
+        aria-label="改這一版的名稱"
+        onBlur={(e) => item && e.target.value.trim() !== item.label && void rename(id, e.target.value.trim())}
+        onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && e.currentTarget.blur()}
+      />
+      <button aria-label="新一版" title="新一版" disabled={!newer} onClick={() => select(newer!)}>↑</button>
+      <button aria-label="舊一版" title="舊一版" disabled={!older} onClick={() => select(older!)}>↓</button>
+    </>
   );
 }

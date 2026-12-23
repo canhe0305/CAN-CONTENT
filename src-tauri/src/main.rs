@@ -198,48 +198,55 @@ fn drop_empty(app: AppHandle, path: PathBuf) -> Result<()> {
 
 // ── 日常 ──
 
+/// 以前一天一個資料夾，第一次用到時併成一份
 fn daily_dir(app: &AppHandle) -> Result<PathBuf> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = daily::dir(&library(app)?.all[0]);
-    Ok(std::fs::canonicalize(&dir).unwrap_or(dir))
+    let dir = std::fs::canonicalize(&dir).unwrap_or(dir);
+    let old = daily::merge(&dir)?;
+    if !old.is_empty() {
+        for path in &old {
+            shelf::forget(&shelf_file(app)?, path)?;
+        }
+        // 它現在是一份文件，不再是裝文件的資料夾
+        change_library(app, |l| {
+            l.leave(&dir);
+            l.hidden.retain(|p| !old.contains(p));
+        })?;
+    }
+    Ok(dir)
 }
 
-/// 今天那份。正好開著時用同一個，自己寫的才不會被當成外部修改
-fn day_of(app: &AppHandle, day: &str) -> Result<Arc<Project>> {
-    let p = daily::open(&daily_dir(app)?, day)?;
-    let dir = p.root().parent().map(Path::to_path_buf);
-    change_library(app, |l| l.all.extend(dir.filter(|d| !l.all.contains(d))))?;
+/// 正好開著時用同一個，自己寫的才不會被當成外部修改
+fn the_daily(app: &AppHandle) -> Result<Arc<Project>> {
+    let p = daily::open(&daily_dir(app)?)?;
     Ok(app.state::<Current>().get().ok().filter(|c| c.root() == p.root()).unwrap_or_else(|| Arc::new(p)))
 }
 
-#[tauri::command(async)]
-fn daily(app: AppHandle, day: String) -> Result<String> {
-    daily::read(&daily_dir(&app)?, &day)
-}
-
 #[derive(Serialize)]
-struct Day {
-    day: String,
+struct Daily {
+    root: PathBuf,
     text: String,
 }
 
 #[tauri::command(async)]
-fn daily_days(app: AppHandle) -> Result<Vec<Day>> {
-    Ok(daily::days(&daily_dir(&app)?).into_iter().map(|(day, text)| Day { day, text }).collect())
+fn daily(app: AppHandle) -> Result<Daily> {
+    let root = daily_dir(&app)?;
+    Ok(Daily { text: daily::read(&root)?, root })
 }
 
 /// 把 Daily 裡的一張圖片抄進開著的文件
 #[tauri::command(async)]
-fn daily_use(app: AppHandle, day: String, path: String) -> Result<String> {
-    let bytes = daily::picture(&daily_dir(&app)?, &day, &path)?;
+fn daily_use(app: AppHandle, path: String) -> Result<String> {
+    let bytes = daily::picture(&daily_dir(&app)?, &path)?;
     assets::import(app.state::<Current>().get()?.root(), &bytes)
 }
 
 #[tauri::command(async)]
 fn daily_open(app: AppHandle, day: String) -> Result<String> {
-    let p = day_of(&app, &day)?;
-    if daily::read(&daily_dir(&app)?, &day)?.is_empty() {
-        p.save(Doc::Main, &format!("# {}\n\n", daily::title(&day)?), None)?;
-    }
+    let p = the_daily(&app)?;
+    daily::begin(&p, &day)?;
     Ok(p.root().to_string_lossy().into())
 }
 
@@ -253,39 +260,45 @@ struct Added {
 
 #[tauri::command(async)]
 fn daily_add(app: AppHandle, day: String, text: String) -> Result<Added> {
-    let p = day_of(&app, &day)?;
-    let (before, now) = p.append(&daily::title(&day)?, &text)?;
+    let p = the_daily(&app)?;
+    let (before, now) = daily::append(&p, &day, &text)?;
+    Ok(Added { root: p.root().into(), text: now.text, sha: now.sha, before })
+}
+
+#[tauri::command(async)]
+fn daily_clear(app: AppHandle) -> Result<Added> {
+    let p = the_daily(&app)?;
+    let (before, now) = daily::clear(&p)?;
     Ok(Added { root: p.root().into(), text: now.text, sha: now.sha, before })
 }
 
 /// 收回剛才那一筆；之後又有別的改動就不收，免得蓋掉
 #[tauri::command(async)]
-fn daily_back(app: AppHandle, day: String, before: String, sha: String) -> Result<Content> {
-    match day_of(&app, &day)?.save(Doc::Main, &before, Some(&sha))? {
+fn daily_back(app: AppHandle, before: String, sha: String) -> Result<Content> {
+    match the_daily(&app)?.save(Doc::Main, &before, Some(&sha))? {
         SaveResult::Saved { sha } => Ok(Content { text: Some(before), sha: Some(sha) }),
-        SaveResult::Conflict { .. } => Err("後來又有別的改動，請打開今天自己刪".into()),
+        SaveResult::Conflict { .. } => Err("後來又有別的改動，請打開 Daily 自己改".into()),
     }
 }
 
 #[tauri::command(async)]
 fn daily_image(app: AppHandle, request: tauri::ipc::Request) -> Result<String> {
-    let day = request.headers().get("day").and_then(|v| v.to_str().ok()).ok_or("缺少日期")?;
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
         return Err("圖片資料格式不符".into());
     };
-    assets::import(day_of(&app, day)?.root(), bytes)
+    assets::import(the_daily(&app)?.root(), bytes)
 }
 
 /// 從網頁拖來的圖片只有網址，把圖片本身存下來
 #[tauri::command(async)]
-fn daily_fetch(app: AppHandle, url: String, day: String) -> Result<String> {
-    assets::import(day_of(&app, &day)?.root(), &board::fetch(&url)?)
+fn daily_fetch(app: AppHandle, url: String) -> Result<String> {
+    assets::import(the_daily(&app)?.root(), &board::fetch(&url)?)
 }
 
 #[tauri::command(async)]
-fn daily_board(app: AppHandle, day: String, drag: bool) -> Result<Option<String>> {
+fn daily_board(app: AppHandle, drag: bool) -> Result<Option<String>> {
     let Some(png) = board::on_main(&app, move || board::picture(drag))? else { return Ok(None) };
-    assets::import(day_of(&app, &day)?.root(), &png).map(Some)
+    assets::import(the_daily(&app)?.root(), &png).map(Some)
 }
 
 #[tauri::command(async)]
@@ -295,8 +308,8 @@ fn daily_source(app: AppHandle, drag: bool) -> Result<Option<String>> {
 
 /// 整個檔案的內容，圖片一起存好
 #[tauri::command(async)]
-fn daily_file(app: AppHandle, day: String, file: Incoming) -> Result<String> {
-    let p = day_of(&app, &day)?;
+fn daily_file(app: AppHandle, file: Incoming) -> Result<String> {
+    let p = the_daily(&app)?;
     let (draft, _) = draft_of(p.root(), vec![file]);
     let source = draft.sources.first().ok_or("沒有內容")?;
     if let Some(e) = &source.error {
@@ -805,7 +818,7 @@ fn reveal(app: AppHandle, path: String) -> Result<()> {
 /// canasset://localhost/<相對路徑>：只供應目前專案資料夾內的圖片
 fn serve_asset(app: &AppHandle, uri_path: &str) -> Response<Vec<u8>> {
     let relative = percent_encoding::percent_decode_str(uri_path.trim_start_matches('/')).decode_utf8_lossy();
-    // 小紙顯示的是今天那份，不一定是開著的文件
+    // 小紙顯示的是 Daily，不一定是開著的文件
     let root = match relative.strip_prefix("~daily/") {
         Some(_) => daily_dir(app).ok(),
         None => app.state::<Current>().get().ok().map(|p| p.root().to_path_buf()),
@@ -871,10 +884,12 @@ fn main() {
         .setup(|_app| {
             #[cfg(target_os = "macos")]
             install_menu(_app)?;
+            // 併不了就先照舊，用到 Daily 時會說明原因
+            let _ = daily_dir(_app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            initial_path, libraries, daily, daily_days, daily_use, daily_open, daily_add, daily_back, daily_image, daily_fetch, daily_board, daily_source, daily_file, grow, ball, ball_size, ball_drag, float,
+            initial_path, libraries, daily, daily_clear, daily_use, daily_open, daily_add, daily_back, daily_image, daily_fetch, daily_board, daily_source, daily_file, grow, ball, ball_size, ball_drag, float,
             is_library, browse, places, new_library, enter_library, leave_library, papers, remember, forget, create_project, drop_empty, open_project, save, analyze, compare, import_file, import_bytes, stash, open_link, snapshot, rename_version, keep,
             history, history_compare, rollback, import_scan, read_pdf, import_parse, import_image, import_plan, import_apply,
             import_cancel, audit_assets, discard_assets, compact_history, export_text, export_bytes, export_pdf, export_docx, reveal

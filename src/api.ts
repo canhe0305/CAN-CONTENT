@@ -93,8 +93,6 @@ export type Paper = { path: string; name: string; text: string; cover: string; m
 export const DOCUMENTS = [{ name: "文件", extensions: ["docx", "pptx", "pdf", "md", "markdown", "txt"] }];
 export const isDocument = (path: string) => DOCUMENTS[0].extensions.includes(path.split(".").pop()!.toLowerCase());
 
-export type Day = { day: string; text: string };
-
 export const api = {
   libraries: () => invoke<Library[]>("libraries"),
   isLibrary: (path: string) => invoke<boolean>("is_library", { path }),
@@ -108,18 +106,20 @@ export const api = {
   forget: (path: string) => invoke<void>("forget", { path }),
   create: (name: string) => invoke<string>("create_project", { name }),
   dropEmpty: (path: string) => invoke<void>("drop_empty", { path }),
-  daily: (day: string) => invoke<string>("daily", { day }),
-  dailyDays: () => invoke<Day[]>("daily_days"),
+  /** 整個 Daily 是一份文件 */
+  daily: () => invoke<{ root: string; text: string }>("daily"),
   /** 把 Daily 裡的圖片抄一份到開著的文件，回傳新的路徑 */
-  dailyUse: (day: string, path: string) => invoke<string>("daily_use", { day, path }),
+  dailyUse: (path: string) => invoke<string>("daily_use", { path }),
   dailyOpen: (day: string) => invoke<string>("daily_open", { day }),
   dailyAdd: (day: string, text: string) => invoke<Added>("daily_add", { day, text }),
-  dailyBack: (day: string, before: string, sha: string) => invoke<Content>("daily_back", { day, before, sha }),
-  dailyImage: (bytes: Uint8Array, day: string) => invoke<string>("daily_image", bytes, { headers: { day } }),
-  dailyFetch: (url: string, day: string) => invoke<string>("daily_fetch", { url, day }),
-  dailyFile: (file: Incoming, day: string) => invoke<string>("daily_file", { file, day }),
+  dailyBack: (before: string, sha: string) => invoke<Content>("daily_back", { before, sha }),
+  /** 清空前的樣子留在版本裡 */
+  dailyClear: () => invoke<Added>("daily_clear"),
+  dailyImage: (bytes: Uint8Array) => invoke<string>("daily_image", bytes),
+  dailyFetch: (url: string) => invoke<string>("daily_fetch", { url }),
+  dailyFile: (file: Incoming) => invoke<string>("daily_file", { file }),
   /** 剪貼簿或拖曳裡的圖片本身；沒有就是 null */
-  dailyBoard: (day: string, drag: boolean) => invoke<string | null>("daily_board", { day, drag }),
+  dailyBoard: (drag: boolean) => invoke<string | null>("daily_board", { drag }),
   /** 內容來自哪個網頁；不是每個瀏覽器都會說 */
   dailySource: (drag: boolean) => invoke<string | null>("daily_source", { drag }),
   /** 從小紙回到原本的大小 */

@@ -32,6 +32,7 @@ vi.mock("../src/api", async (original) => ({
     open: async () => ({ root: "/p", name: "p", main: { text: "# 甲\n", sha: "a" }, slides: { text: slides, sha: "b" }, slides_error: null }),
     analyze: async () => ({ blocks: [], stats: { words: 0, minutes: 0 }, links: [] }),
     history: async () => [],
+    daily: async () => ({ root: "/docs/CAN-INPUT/Daily", text: "" }),
   },
 }));
 const { App } = await import("../src/App");
@@ -94,7 +95,7 @@ test("home is where it starts, and the way back", async () => {
   await act(async () => host.querySelector<HTMLElement>(".paper")!.click());
   expect(host.querySelector(".home")).toBeNull();
   expect(host.querySelector<HTMLInputElement>(".project input")!.value).toBe("甲");
-  expect([...host.querySelectorAll("header button")].map((b) => b.textContent)).toEqual(["設置", "版本", "‹", "Daily", "投影片", "匯出"]);
+  expect([...host.querySelectorAll("header button")].map((b) => b.textContent)).toEqual(["設置", "‹", "版本", "Daily", "投影片", "匯出"]);
   await act(async () => host.querySelector<HTMLElement>(".back")!.click());
   expect(host.querySelector(".home")).not.toBeNull();
   await act(async () => root.unmount());

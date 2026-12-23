@@ -187,22 +187,6 @@ impl Project {
         Ok(SaveResult::Saved { sha })
     }
 
-    /// 接在正文最後面；檔案不存在就以 title 開頭。回傳加之前與之後的內容。
-    pub fn append(&self, title: &str, text: &str) -> Result<(String, Content)> {
-        let mut known = self.lock();
-        let path = self.path(Doc::Main);
-        let raw = read_opt(&path)?;
-        let before = raw.as_deref().map(|r| view(Doc::Main, r)).transpose()?.unwrap_or_else(|| format!("# {title}\n"));
-        let mut out = format!("{}\n\n{}\n", before.trim_end(), text.trim());
-        if raw.is_some_and(|r| r.contains("\r\n")) {
-            out = out.replace('\n', "\r\n");
-        }
-        atomic_write(&path, out.as_bytes())?;
-        let now = content(Doc::Main, Some(&out))?;
-        known.main = now.sha.clone();
-        Ok((before, now))
-    }
-
     /// 重新讀取磁碟，僅在與已知版本不同時回傳。
     pub fn poll(&self, doc: Doc) -> Option<External> {
         let mut known = self.lock();

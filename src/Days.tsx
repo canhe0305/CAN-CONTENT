@@ -1,62 +1,40 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { api, assetUrl, type Day } from "./api";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { api, assetUrl } from "./api";
 import { useDrag } from "./drag";
 import type { Editor } from "./editor";
-import { useGrowing } from "./grow";
 import { Round } from "./Mini";
 import { plainText, renderMarkdown, tokenize } from "./render";
-import { today, useToday, type Keep } from "./today";
+import { chunksOf, MARK, useToday, type Keep } from "./today";
 
 type Props = Keep & {
   editor: Editor;
-  /** 正在寫的就是這一天，不必在旁邊再放一次 */
-  except: string | null;
   revision: number;
-  open: (day: string) => void;
+  open: () => void;
   round: () => void;
   fail: (e: unknown) => void;
 };
-type Held = { day: string; text: string };
+type Piece = { key?: string; raw: string; /** 這一段是日期 */ date?: string };
+/** 一次畫這麼多段 */
+const STEP = 40;
 
-const WEEK = "日一二三四五六";
-function named(day: string) {
-  const [y, m, d] = day.split("-").map(Number);
-  const at = new Date(y, m - 1, d);
-  const ago = Math.round((new Date(new Date().toDateString()).getTime() - at.getTime()) / 864e5);
-  const date = `${y === new Date().getFullYear() ? "" : `${y} 年 `}${m} 月 ${d} 日`;
-  return [ago === 0 ? "今天" : ago === 1 ? "昨天" : date, ago === 0 || ago === 1 ? date : `星期${WEEK[at.getDay()]}`];
-}
+const asset = (href: string) => assetUrl(`~daily/${href.replace(/^\.\//, "")}`, () => 0);
 
-/** 正文旁邊的 Daily：丟進來、貼上或寫一筆就收進今天；拖進正文就是抄一份過去，Daily 裡的不動 */
-export function Days({ editor, except, revision, open, round, add, back, fail }: Props) {
-  const [days, setDays] = useState<Day[] | null>(null);
+/**
+ * 正文旁邊的 Daily：一份一直往下接的文件，打開就在最新的地方，接著寫。
+ * 丟進來、貼上都接在最後；拖進正文是抄一份過去，Daily 裡的不動
+ */
+export function Days({ editor, revision, open, round, add, back, clear, fail }: Props) {
   const mark = useRef<HTMLDivElement>(null);
   const shelf = useRef<HTMLDivElement>(null);
-  const { draft, busy, problem, last, over, undo, catches, field } = useToday({ add, back });
-  // 正在寫的就是今天，直接寫在正文就好
-  const writing = except === today();
-  useEffect(() => {
-    const load = () => void api.dailyDays().then(setDays, fail);
-    load();
-    addEventListener("focus", load);
-    return () => removeEventListener("focus", load);
-  }, [fail, revision, last]);
-  // 剛收進來的要看得見
-  const fresh = useRef(false);
-  useEffect(() => void (last && (fresh.current = true)), [last]);
-  useEffect(() => {
-    if (!fresh.current) return;
-    fresh.current = false;
-    [...(shelf.current?.querySelectorAll("section:first-child .passage") ?? [])].at(-1)?.scrollIntoView({ block: "nearest" });
-  }, [days]);
+  const { text, draft, busy, problem, last, over, undo, empty, catches, field } = useToday({ add, back, clear }, revision);
 
-  const put = async ({ day, text }: Held, line: number) => {
+  const put = async (text: string, line: number) => {
     const doc = editor.text();
-    for (const path of new Set(text.match(/_assets\/[^)\s"'<>]+/g))) text = text.replaceAll(path, await api.dailyUse(day, path));
+    for (const path of new Set(text.match(/_assets\/[^)\s"'<>]+/g))) text = text.replaceAll(path, await api.dailyUse(path));
     // 存圖片的時候正文又變了，就放到游標那裡
     editor.insert(editor.text() === doc ? line : editor.here(), text);
   };
-  const grab = useDrag<Held>({
+  const grab = useDrag<string>({
     pane: () => editor.scroller,
     spot: (e, y) => {
       const at = e?.closest(".editor") ? editor.gap(y) : null;
@@ -69,47 +47,88 @@ export function Days({ editor, except, revision, open, round, add, back, fail }:
     drop: (what, at) => typeof at === "number" && void put(what, at).catch(fail),
   });
 
-  const list = days?.filter((d) => d.day !== except) ?? [];
-  const shown = useGrowing(list.length, 12);
+  // 一直往下接會很長：只解析、只畫最新的，往上捲才補更早的
+  const [want, setWant] = useState(STEP);
+  const chunks = useMemo(() => chunksOf(text.replace(/^# .*\n*/, "")), [text]);
+  const made = useRef(new Map<string, Piece[]>());
+  const { pieces, from } = useMemo(() => {
+    const kept = new Map<string, Piece[]>();
+    let out: Piece[] = [];
+    let from = chunks.length;
+    while (from && out.length < want) {
+      const chunk = chunks[--from];
+      const list = made.current.get(chunk) ?? tokenize(chunk).map((t): Piece => {
+        const raw = t.raw.trim();
+        const d = MARK.exec(raw);
+        return { raw, date: d ? `${+d[1] === new Date().getFullYear() ? "" : `${d[1]} 年 `}${d[2]} 月 ${d[3]} 日` : undefined };
+      });
+      kept.set(chunk, list);
+      out = [...list.map((p, k) => ({ ...p, key: `${from}:${k}` })), ...out];
+    }
+    made.current = kept;
+    return { pieces: out, from };
+  }, [chunks, want]);
+  /** 從這個日期到下一個日期之前 */
+  const under = (i: number) => {
+    const next = pieces.findIndex((p, k) => k > i && p.date);
+    return pieces.slice(i + 1, next < 0 ? undefined : next).map((p) => p.raw).join("\n\n");
+  };
+
+  const end = useRef(true);
+  const was = useRef({ height: 0, from: 0 });
+  const settle = useCallback(() => {
+    const el = shelf.current!;
+    if (end.current) el.scrollTop = el.scrollHeight;
+  }, []);
+  useEffect(() => void (last && ((end.current = true), settle())), [last, settle]);
+  useLayoutEffect(() => {
+    const el = shelf.current!;
+    if (end.current) settle();
+    else if (from < was.current.from) el.scrollTop += el.scrollHeight - was.current.height;
+    was.current = { height: el.scrollHeight, from };
+  }, [pieces, from, settle]);
+  useEffect(() => {
+    const el = shelf.current!;
+    el.addEventListener("load", settle, true);
+    return () => el.removeEventListener("load", settle, true);
+  }, [settle]);
+
   return (
-    <aside className="beside days" aria-label="Daily" tabIndex={-1} data-over={(over && !writing) || undefined} {...(writing ? {} : catches)}>
+    <aside className="beside days" aria-label="Daily" tabIndex={-1} data-over={over || undefined} {...catches}>
       <div className="page-name">
-        {writing ? <span /> : <textarea {...field} data-busy={busy || undefined} />}
-        {last && !draft && !writing && <button onClick={() => void undo()}>收回</button>}
+        <button onClick={open}>打開</button>
+        {pieces.length > 0 && <button onClick={empty}>清空</button>}
+        <span />
         <Round round={round} />
       </div>
-      {problem && <p role="status">{problem}</p>}
-      <div className="passages" ref={shelf}>
-        {days && !list.length && writing && <p className="nothing">之前還沒有內容</p>}
-        {list.slice(0, shown).map((d) => (
-          <DayOf key={d.day} {...d} open={() => open(d.day)} grab={grab} take={(text) => void put({ day: d.day, text }, editor.here()).catch(fail)} />
-        ))}
+      <div className="passages" ref={shelf} onScroll={(e) => {
+        const el = e.currentTarget;
+        end.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+        if (from && el.scrollTop < 800) setWant(pieces.length + STEP);
+      }}>
+        {pieces.map((p, i) => {
+          if (p.date)
+            return <div key={p.key} className="day" onPointerDown={(e) => under(i) && grab(e, under(i), p.date!)}>{p.date}</div>;
+          return (
+            <div key={p.key} className="passage" data-kind="only" onPointerDown={(e) => !(e.target as Element).closest("button") && grab(e, p.raw, plainText(p.raw) || "圖片")}>
+              <button className="take" aria-label="放進正文" title="放進正文" onClick={() => void put(p.raw, editor.here()).catch(fail)}>←</button>
+              <Text raw={p.raw} />
+            </div>
+          );
+        })}
       </div>
+      {problem && <p role="status">{problem}</p>}
+      <footer>
+        <textarea {...field} data-busy={busy || undefined} />
+        {last && !draft && <button onClick={() => void undo()}>收回</button>}
+      </footer>
       <div className="landing" ref={mark} hidden />
     </aside>
   );
 }
 
-function DayOf({ day, text, open, grab, take }: Day & { open: () => void; grab: (e: React.PointerEvent, what: Held, label: string) => void; take: (text: string) => void }) {
-  const pieces = useMemo(() => {
-    const asset = (href: string) => assetUrl(`~daily/${day}/${href.replace(/^\.\//, "")}`, () => 0);
-    return tokenize(text)
-      .filter((t, i) => i || t.type !== "heading")
-      .map((t) => ({ raw: t.raw.trim(), html: { __html: renderMarkdown(t.raw, asset) } }));
-  }, [day, text]);
-  const all = pieces.map((p) => p.raw).join("\n\n");
-  const [name, more] = named(day);
-  return (
-    <section>
-      <button className="day" title={day === today() ? "打開今天" : "打開這一天"} onClick={open} onPointerDown={(e) => all && grab(e, { day, text: all }, name)}>
-        {name}<small>{more}</small>
-      </button>
-      {pieces.map((p, i) => (
-        <div key={i} className="passage" data-kind="only" onPointerDown={(e) => !(e.target as Element).closest("button") && grab(e, { day, text: p.raw }, plainText(p.raw) || "圖片")}>
-          <button className="take" aria-label="放進正文" title="放進正文" onClick={() => take(p.raw)}>←</button>
-          <div className="text prose" onClick={(e) => (e.target as Element).closest("a") && e.preventDefault()} onDragStart={(e) => e.preventDefault()} dangerouslySetInnerHTML={p.html} />
-        </div>
-      ))}
-    </section>
-  );
-}
+/** 沒變的段落不重新轉換 */
+const Text = memo(function Text({ raw }: { raw: string }) {
+  const html = useMemo(() => ({ __html: renderMarkdown(raw, asset) }), [raw]);
+  return <div className="text prose" onClick={(e) => (e.target as Element).closest("a") && e.preventDefault()} onDragStart={(e) => e.preventDefault()} dangerouslySetInnerHTML={html} />;
+});

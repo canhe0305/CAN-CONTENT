@@ -329,6 +329,12 @@ export class Editor {
     this.view.dispatch({ effects: setInks.of({ spans, kinds, lost }), annotations: [fromDisk.of(true), Transaction.addToHistory.of(false)] });
   }
 
+  /** 接著寫的地方 */
+  toEnd() {
+    const end = this.view.state.doc.length;
+    this.view.dispatch({ selection: { anchor: end }, effects: EditorView.scrollIntoView(end, { y: "center" }) });
+    this.focus();
+  }
   focus() {
     this.view.focus();
   }
