@@ -4,6 +4,7 @@ import { open as pickFolder } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { api, assetUrl, DOCUMENTS, isDocument, type Analysis, type Block, type External, type HistoryItem, type Library, type Noise, type Snapshot } from "./api";
 import { telling } from "./arrange";
+import { Browse, type Wanted } from "./Browse";
 import { Beside, bring, useImages, type Reference } from "./Beside";
 import { TextMenu } from "./TextMenu";
 import { Marks } from "./SlideView";
@@ -227,20 +228,25 @@ export function App() {
     redraw();
   }, [fail, forget, loadFolders, settle, setNotice]);
 
+  /** 正在選位置 */
+  const [browsing, setBrowsing] = useState<Wanted | null>(null);
+  const choose = useCallback(() => setBrowsing("folder"), []);
   /** 裝文件的資料夾就換過去；本身是一份文件就打開它 */
-  const choose = useCallback(async () => {
-    const path = await pickFolder({ directory: true, title: "開啟資料夾" });
-    if (!path) return;
+  const openFolder = useCallback(async (path: string) => {
+    setBrowsing(null);
     try {
       if (!(await api.isLibrary(path))) return void (await openPath(path));
-      await goHome();
-      if (project.current) return;
       await api.enterLibrary(path);
-      await loadFolders();
+      await (project.current ? goHome() : loadFolders());
     } catch (e) {
       fail(e);
     }
   }, [fail, goHome, loadFolders, openPath]);
+  const newFolder = async (parent: string, name: string) => {
+    await api.newLibrary(parent, name);
+    setBrowsing(null);
+    await (project.current ? goHome() : loadFolders());
+  };
 
   const create = useCallback(
     async (name = "") => {
@@ -271,9 +277,17 @@ export function App() {
     },
     [create],
   );
-  const pickImport = async () => {
-    const paths = await pickFolder({ multiple: true, title: "匯入", filters: DOCUMENTS });
-    if (paths?.length) await importAs(paths);
+  const importFiles = async (paths: string[]) => {
+    setBrowsing(null);
+    if (paths.length) await importAs(paths);
+  };
+  /** 系統的視窗：可以一次選好幾個檔案 */
+  const bySystem = async () => {
+    const want = browsing;
+    setBrowsing(null);
+    if (want === "file") return void (await importFiles((await pickFolder({ multiple: true, title: "匯入", filters: DOCUMENTS })) ?? []));
+    const path = await pickFolder({ directory: true, title: "開啟資料夾" });
+    if (path) await openFolder(path);
   };
   const cancelImport = async () => {
     if (importing?.fresh) await goHome();
@@ -620,11 +634,11 @@ export function App() {
         {!p && ready && (
           <>
             <span className="brand" data-tauri-drag-region><span style={{ visibility: "hidden" }}>‹</span>CAN-INPUT</span>
-            <Folders folders={folders} changed={loadFolders} fail={fail} />
+            <Folders folders={folders} changed={loadFolders} create={() => setBrowsing("create")} fail={fail} />
             <span className="state" data-tauri-drag-region />
             <button onClick={() => void choose()}>開啟資料夾</button>
             <button onClick={() => void createDeck()}>新簡報</button>
-            <button onClick={() => void pickImport()}>匯入</button>
+            <button onClick={() => setBrowsing("file")}>匯入</button>
             <button className="primary" onClick={() => void createDoc()}>新文件</button>
           </>
         )}
@@ -786,6 +800,17 @@ export function App() {
         <Import key={p.root} {...importing} main={editor.current!.text()} close={() => void cancelImport()} done={(...a) => void imported(...a).catch(fail)} />
       )}
       {p && menu && <TextMenu at={menu} editor={editor.current!} picture={insertPicture} close={closeMenu} fail={fail} />}
+      {browsing && (
+        <Browse
+          want={browsing}
+          from={(folders.find((f) => f.current && !f.missing) ?? folders[0])?.path.replace(/[\\/][^\\/]+$/, "") || "/"}
+          close={() => setBrowsing(null)}
+          folder={(path) => void openFolder(path)}
+          file={(paths) => void importFiles(paths)}
+          create={newFolder}
+          system={() => void bySystem()}
+        />
+      )}
       {eaten && <Devour noise={eaten} done={() => setEaten(null)} />}
       {presenting && (
         <Present

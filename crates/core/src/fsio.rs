@@ -30,6 +30,10 @@ pub struct Staged {
 
 impl Staged {
     pub fn new(path: &Path, bytes: &[u8]) -> Result<Self> {
+        Self::write(path, bytes, true)
+    }
+
+    fn write(path: &Path, bytes: &[u8], sync: bool) -> Result<Self> {
         // 目標是符號連結時寫入其真身，不把連結換成普通檔案。
         let dest = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         let name = dest.file_name().ok_or("無效路徑")?.to_string_lossy().into_owned();
@@ -40,7 +44,7 @@ impl Staged {
             if let Ok(m) = fs::metadata(&staged.dest) {
                 f.set_permissions(m.permissions())?;
             }
-            f.sync_all()
+            if sync { f.sync_all() } else { Ok(()) }
         };
         write().map_err(|e| err(path, e))?;
         Ok(staged)
@@ -59,6 +63,11 @@ impl Drop for Staged {
 
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
     Staged::new(path, bytes)?.commit()
+}
+
+/// App 自己的清單：同樣不會寫到一半，但不等磁碟落盤。丟了也只是少記得幾個位置
+pub fn quick_write(path: &Path, bytes: &[u8]) -> Result<()> {
+    Staged::write(path, bytes, false)?.commit()
 }
 
 pub fn remove_opt(path: &Path) -> Result<()> {

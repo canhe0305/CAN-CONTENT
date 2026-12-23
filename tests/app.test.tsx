@@ -18,6 +18,9 @@ vi.mock("../src/api", async (original) => ({
     initialPath: async () => start,
     remember: async () => {},
     libraries: async () => ["/docs/CAN-INPUT", "/work/課程"].map((path, i) => ({ path, name: path.split("/").pop()!, missing: false, current: i === at })),
+    places: async () => [["桌面", "/desk"]],
+    browse: async (path: string) => ({ path, trail: [{ name: "work", path, document: false }], folders: [{ name: "丙", path: "/work/丙", document: true }], files: [] }),
+    newLibrary: async (parent: string, name: string) => void (entered.push([`${parent}/${name}`, true]), (at = 1)),
     enterLibrary: async (path: string, create: boolean) => void (entered.push([path, !!create]), (at = 1)),
     create: async (name: string) => (made.push(name), "/new"),
     stash: async (f: File, i: number) => `/tmp/${i}/${f.name}`,
@@ -76,7 +79,16 @@ test("home is where it starts, and the way back", async () => {
   // 文件放在哪個資料夾看得到，也能在別處新建一個
   expect(host.querySelector(".folder")!.textContent).toBe("文件⌄");
   await act(async () => host.querySelector<HTMLElement>(".folder")!.click());
+  HTMLDialogElement.prototype.showModal = () => {};
+  localStorage.setItem("browse", "/work");
   await act(async () => host.querySelector<HTMLElement>(".folder-new")!.click());
+  const field = host.querySelector<HTMLInputElement>(".browse footer input")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "課程");
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => host.querySelector<HTMLElement>(".browse footer .primary")!.click());
+  expect(host.querySelector(".browse")).toBeNull();
   expect(entered).toEqual([["/work/課程", true]]);
   expect(host.querySelector(".folder")!.textContent).toBe("課程⌄");
   await act(async () => host.querySelector<HTMLElement>(".paper")!.click());

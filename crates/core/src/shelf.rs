@@ -1,5 +1,5 @@
 //! 首頁：最近用過的文件。只記路徑，內容永遠現讀，文件本身不受影響。
-use crate::fsio::{atomic_write, read_opt};
+use crate::fsio::{quick_write, read_opt};
 use crate::Result;
 use serde::{Deserialize, Serialize};
 use std::io::Read;
@@ -31,7 +31,7 @@ fn write(file: &Path, all: &[PathBuf]) -> Result<()> {
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    atomic_write(file, serde_json::to_string_pretty(all).map_err(|e| e.to_string())?.as_bytes())
+    quick_write(file, serde_json::to_string_pretty(all).map_err(|e| e.to_string())?.as_bytes())
 }
 
 pub fn remember(file: &Path, path: &Path) -> Result<()> {
@@ -83,7 +83,7 @@ impl Libraries {
         if let Some(dir) = file.parent() {
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
-        atomic_write(file, serde_json::to_string_pretty(self).map_err(|e| e.to_string())?.as_bytes())
+        quick_write(file, serde_json::to_string_pretty(self).map_err(|e| e.to_string())?.as_bytes())
     }
 
     pub fn enter(&mut self, path: &Path) {
@@ -131,13 +131,53 @@ fn documents(dir: &Path) -> Vec<PathBuf> {
     all.flatten().map(|e| e.path()).filter(|p| is_document(p)).collect()
 }
 
-/// 這個資料夾是用來裝文件的：空的，或裡面已經有文件。本身就是一份文件，或放著待整理的檔案時不算
+/// 這個資料夾是用來裝文件的。本身就是一份文件，或只放著待整理的檔案時不算
 pub fn is_library(dir: &Path) -> bool {
-    if is_document(dir) {
-        return false;
+    !is_document(dir) && (!documents(dir).is_empty() || crate::merge::scan(dir).is_ok_and(|files| files.is_empty()))
+}
+
+#[derive(Debug, Serialize)]
+pub struct Entry {
+    pub name: String,
+    pub path: PathBuf,
+    /// 本身就是一份文件
+    pub document: bool,
+}
+
+/// 選資料夾時看到的一層
+#[derive(Debug, Serialize)]
+pub struct Listing {
+    pub path: PathBuf,
+    /// 由最上層到這裡
+    pub trail: Vec<Entry>,
+    pub folders: Vec<Entry>,
+    /// 可以匯入的檔案
+    pub files: Vec<Entry>,
+}
+
+pub fn browse(dir: &Path) -> Result<Listing> {
+    let entry = |p: PathBuf, document| Entry { name: p.file_name().unwrap_or(p.as_os_str()).to_string_lossy().into(), path: p, document };
+    let (mut folders, mut files) = (vec![], vec![]);
+    for e in std::fs::read_dir(dir).map_err(|e| format!("無法讀取這個資料夾：{e}"))?.flatten() {
+        let (path, name) = (e.path(), e.file_name());
+        let name = name.to_string_lossy();
+        if name.starts_with(['.', '~']) {
+            continue;
+        }
+        // 目錄項目自帶類型，只有連結才需要再查
+        let is_dir = e.file_type().is_ok_and(|t| t.is_dir() || (t.is_symlink() && path.is_dir()));
+        if !is_dir {
+            if crate::merge::kind_of(&path).is_some() {
+                files.push(entry(path, false));
+            }
+        } else if ![".app", ".photoslibrary", ".bundle", ".framework"].iter().any(|x| name.ends_with(x)) {
+            let document = is_document(&path);
+            folders.push(entry(path, document));
+        }
     }
-    let hidden = |p: &Path| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'));
-    !documents(dir).is_empty() || std::fs::read_dir(dir).is_ok_and(|all| all.flatten().all(|e| hidden(&e.path())))
+    let mut trail: Vec<_> = dir.ancestors().map(|p| entry(p.into(), false)).collect();
+    trail.reverse();
+    Ok(Listing { path: dir.into(), trail, folders, files })
 }
 
 fn cover(slides: &Path) -> Option<String> {

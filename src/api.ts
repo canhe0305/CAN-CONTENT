@@ -78,6 +78,10 @@ export type AssetInfo = { path: string; bytes: number; usage: "active" | "histor
 /** 放文件的資料夾；第一個是預設的 */
 export type Library = { path: string; name: string; missing: boolean; current: boolean };
 
+export type Entry = { name: string; path: string; document: boolean };
+/** 選資料夾時看到的一層 */
+export type Listing = { path: string; trail: Entry[]; folders: Entry[]; files: Entry[] };
+
 /** 首頁上的一份文件；cover 是第一頁投影片的標題 */
 export type Paper = { path: string; name: string; text: string; cover: string; modified: number };
 
@@ -88,6 +92,9 @@ export const isDocument = (path: string) => DOCUMENTS[0].extensions.includes(pat
 export const api = {
   libraries: () => invoke<Library[]>("libraries"),
   isLibrary: (path: string) => invoke<boolean>("is_library", { path }),
+  browse: (path: string) => invoke<Listing>("browse", { path }),
+  places: () => invoke<[string, string][]>("places"),
+  newLibrary: (parent: string, name: string) => invoke<void>("new_library", { parent, name }),
   enterLibrary: (path: string, create = false) => invoke<void>("enter_library", { path, create }),
   leaveLibrary: (path: string) => invoke<void>("leave_library", { path }),
   papers: () => invoke<Paper[]>("papers"),

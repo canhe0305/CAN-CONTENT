@@ -14,7 +14,7 @@ use can_input_core::drift::{resolve, Card, Link};
 use can_input_core::export::write_outside;
 use can_input_core::project::{Doc, External, HistoryItem, Project, SaveResult, Snapshot, VersionCompare};
 use can_input_core::watch::{watch, Watch};
-use can_input_core::shelf::{self, Libraries, Paper};
+use can_input_core::shelf::{self, Libraries, Listing, Paper};
 use can_input_core::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -106,6 +106,32 @@ fn libraries(app: AppHandle) -> Result<Vec<Folder>> {
 #[tauri::command(async)]
 fn is_library(path: PathBuf) -> bool {
     shelf::is_library(&path)
+}
+
+#[tauri::command(async)]
+fn browse(path: PathBuf) -> Result<Listing> {
+    shelf::browse(&path)
+}
+
+/// 常去的地方：家目錄底下的幾個與外接磁碟
+#[tauri::command(async)]
+fn places(app: AppHandle) -> Vec<(String, PathBuf)> {
+    let p = app.path();
+    let mut out: Vec<(String, PathBuf)> = [("桌面", p.desktop_dir()), ("文件", p.document_dir()), ("下載", p.download_dir()), ("個人", p.home_dir())]
+        .into_iter()
+        .filter_map(|(n, d)| Some((n.into(), d.ok()?)))
+        .collect();
+    #[cfg(target_os = "macos")]
+    out.extend(std::fs::read_dir("/Volumes").into_iter().flatten().flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| (e.file_name().to_string_lossy().into(), e.path())));
+    #[cfg(windows)]
+    out.extend(('C'..='Z').map(|c| (format!("{c}:"), PathBuf::from(format!("{c}:\\")))).filter(|(_, p)| p.is_dir()));
+    out
+}
+
+/// 在這裡開一個新的資料夾並換過去
+#[tauri::command(async)]
+fn new_library(app: AppHandle, parent: PathBuf, name: String) -> Result<()> {
+    enter_library(app, shelf::create(&parent, &name)?, true)
 }
 
 /// 換到這個資料夾；create 時不存在就建立，既有的內容不動
@@ -593,7 +619,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            initial_path, libraries, is_library, enter_library, leave_library, papers, remember, forget, create_project, drop_empty, open_project, save, analyze, compare, import_file, import_bytes, stash, open_link, snapshot, rename_version, keep,
+            initial_path, libraries, is_library, browse, places, new_library, enter_library, leave_library, papers, remember, forget, create_project, drop_empty, open_project, save, analyze, compare, import_file, import_bytes, stash, open_link, snapshot, rename_version, keep,
             history, history_compare, rollback, import_scan, read_pdf, import_parse, import_image, import_plan, import_apply,
             import_cancel, audit_assets, discard_assets, compact_history, export_text, export_bytes, export_pdf, export_docx, reveal
         ])

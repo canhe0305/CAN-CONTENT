@@ -1,4 +1,3 @@
-import { save } from "@tauri-apps/plugin-dialog";
 import { useCallback, useState } from "react";
 import { api, type Library } from "./api";
 import { Popup, type Point } from "./Popup";
@@ -7,11 +6,12 @@ type Props = {
   folders: Library[];
   /** 換了資料夾 */
   changed: () => Promise<void>;
+  create: () => void;
   fail: (e: unknown) => void;
 };
 
 /** 目前的資料夾；點它可以換一個，或在任何地方新建一個 */
-export function Folders({ folders, changed, fail }: Props) {
+export function Folders({ folders, changed, create, fail }: Props) {
   const [at, setAt] = useState<Point | null>(null);
   const close = useCallback(() => setAt(null), []);
   const now = folders.find((f) => f.current);
@@ -25,10 +25,6 @@ export function Folders({ folders, changed, fail }: Props) {
     } catch (e) {
       fail(e);
     }
-  };
-  const create = async () => {
-    const path = await save({ title: "新資料夾", defaultPath: "新資料夾" });
-    if (path) await api.enterLibrary(path, true);
   };
   if (!now) return null;
   return (
@@ -60,7 +56,7 @@ export function Folders({ folders, changed, fail }: Props) {
               )}
             </div>
           ))}
-          <button role="menuitem" className="folder-new" onClick={() => void run(create)}>新資料夾…</button>
+          <button role="menuitem" className="folder-new" onClick={() => (close(), create())}>新資料夾…</button>
           {!now.missing && <button role="menuitem" onClick={() => void run(() => api.reveal(now.path))}>顯示位置</button>}
         </Popup>
       )}

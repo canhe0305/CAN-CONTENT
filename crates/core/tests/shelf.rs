@@ -56,6 +56,14 @@ fn documents_live_in_folders_anywhere() {
     assert!(is_library(&work) && is_library(&home) && !is_library(&a));
     fs::write(work.join("講義.docx"), "").unwrap();
     assert!(!is_library(&work), "放著待整理的檔案，是一份文件的材料");
+    fs::create_dir(work.join(".隱藏")).unwrap();
+    let seen = browse(&d.join("外接")).unwrap();
+    assert_eq!(seen.folders.iter().map(|e| (e.name.as_str(), e.document)).collect::<Vec<_>>(), [("課程", false)]);
+    assert!(seen.trail.len() > 1 && seen.trail.last().unwrap().name == "外接");
+    let seen = browse(&work).unwrap();
+    assert_eq!((seen.folders.len(), seen.files.len()), (0, 1));
+    assert!(browse(&home).unwrap().folders.iter().all(|e| e.document));
+    assert!(browse(&d.join("沒有")).is_err());
     l.enter(&work);
     doc(&work, "Unity");
     assert!(is_library(&work));
