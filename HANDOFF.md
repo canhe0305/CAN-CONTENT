@@ -2,13 +2,10 @@
 
 更新於 2026-12-24。寫給接手的 agent；你看不到先前的對話，需要知道的都在這個資料夾裡。
 
-## 2026-12-24 · GitHub Releases 三代版本歸檔
+## 2026-12-24 · GitHub Releases 四代版本歸檔（`v0.1.1` 首個全平台版）
 
-- 已於遠端 `canhe0305/CAN-CONTENT` 補齊並公開三代歷史 Releases（全程維持本機工作區與已安裝 App 不動）：
-  - **`v0.1.0`（`CAN CONTENT 0.1.0`，`Latest`）**：由 `origin/main`（`d10d5e2`）編譯並以 ad-hoc 簽名封裝 `CAN-CONTENT-0.1.0-macos-arm64.dmg`、`CAN-CONTENT-0.1.0-macos-arm64.zip` 與 `SHA256SUMS.txt`；`target/release/bundle/macos/CAN CONTENT.app` 暫存副本已依紀律移除。
-  - **`v0.0.2`（`CAN CONTENT 0.0.2`）**：掛於上一代建置提交 `6a09fa5`，由 GitHub Actions run `49954630777` 補發 `CAN-CONTENT-0.3.60-macOS-arm64.zip`、`canword-0.3.60-macos-arm64.tar.gz`、`canword-0.3.60-linux-x64.tar.gz`、`canword-0.3.60-linux-arm64.tar.gz` 與 `SHA256SUMS.txt`。
-  - **`v0.0.1`（`CAN WORD 0.0.1`）**：將原先因主線切換而失落 tag 的草稿恢復公開（遠端掛於 `0c0c737`），保留原有三個舊版檔案。
-- 本機 `main` 的文件快照提交未推送至遠端；遠端 `v0.0.1`、`v0.0.2`、`v0.1.0` 標籤僅存在於 GitHub，未拉回本機。
+- 已於遠端 `canhe0305/CAN-CONTENT` 正式發布 **`v0.1.1`（`CAN CONTENT 0.1.1`，`Latest`，`b78f9b2`）**：由 GitHub Actions（run `51462303845`）產出 Windows x64（NSIS `.exe`、`.msi`）、Linux x64 / arm64（`.deb`、`.AppImage`、`.rpm`）與本機編譯的 macOS arm64（`.dmg`、`.zip`，ad-hoc 簽名，`app.can.content`），共 14 份產物含各平台 `SHA256SUMS-*.txt`；`target/release/bundle/macos/CAN CONTENT.app` 暫存副本已依紀律移除。
+- 既有 `v0.1.0`（`d10d5e2`，舊 `app.can.input` 世代）、`v0.0.2`（`6a09fa5`）、`v0.0.1`（`0c0c737`）全數保留未動。
 
 ## 2026-12-23 · 本機收口（圖示統一、正式安裝與快取治理）
 
