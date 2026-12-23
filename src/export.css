@@ -1,8 +1,9 @@
 /* 正文匯出（HTML 與 PDF） */
-body.doc { margin: 0; color: #1d1e1a; background: #fff; font: 16px/1.75 system-ui, "PingFang SC", "PingFang TC", "Microsoft YaHei", sans-serif; }
+/* 字號以 pt 記錄，和編輯器、Word 一致 */
+body.doc { --pt: calc(16px / 11); margin: 0; color: #1d1e1a; background: #fff; font: calc(var(--pt) * var(--p, 11))/1.75 system-ui, "PingFang SC", "PingFang TC", "Microsoft YaHei", sans-serif; }
 .doc main { max-width: 720px; margin: 0 auto; padding: 48px 24px; overflow-wrap: anywhere; }
-.doc :is(h1, h2, h3, h4, h5, h6) { line-height: 1.35; font-weight: 650; margin: 1.6em 0 0.6em; break-after: avoid; }
-.doc h1 { font-size: 1.9em; } .doc h2 { font-size: 1.45em; } .doc h3 { font-size: 1.2em; } .doc :is(h4, h5, h6) { font-size: 1em; }
+.doc :is(h1, h2, h3, h4, h5, h6) { line-height: 1.35; font-weight: 650; color: #1d1e1a; margin: 1.6em 0 0.6em; break-after: avoid; }
+.doc h1 { font-size: calc(var(--pt) * 18); } .doc h2 { font-size: calc(var(--pt) * 15); } .doc h3 { font-size: calc(var(--pt) * 13); } .doc :is(h4, h5, h6) { font-size: 1em; }
 .doc main > :first-child { margin-top: 0; }
 .doc p, .doc ul, .doc ol, .doc blockquote, .doc table, .doc pre { margin: 0 0 1em; }
 .doc li > p { margin: 0; } .doc li > :is(ul, ol) { margin: 0; }
@@ -19,7 +20,7 @@ body.doc { margin: 0; color: #1d1e1a; background: #fff; font: 16px/1.75 system-u
 .doc li.has-task { list-style: none; margin-left: -1.3em; }
 .doc hr { border: 0; height: 2em; margin: 0; }
 /* 紙本：邊距由頁面設定負責 */
-body.doc.print { font-size: 11pt; line-height: 1.65; }
+body.doc.print { --pt: 1pt; line-height: 1.65; }
 .doc.print main { max-width: none; padding: 0; }
 .doc.print .keep { break-inside: avoid; }
 .doc.print main > :last-child, .doc.print .keep:last-child > :last-child { margin-bottom: 0; }

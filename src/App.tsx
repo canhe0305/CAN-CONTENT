@@ -5,7 +5,9 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "r
 import { api, assetUrl, type Analysis, type Block, type External, type HistoryItem, type Snapshot } from "./api";
 import { telling } from "./arrange";
 import { Beside, bring, useImages, type Reference } from "./Beside";
-import { DeckStore, draftOf, pageFor, slugOf } from "./deck";
+import { TextMenu } from "./TextMenu";
+import { Marks } from "./SlideView";
+import { DeckStore, draftOf, pageFor, slugOf, type Slide } from "./deck";
 import { Editor } from "./editor";
 import { ExportMenu } from "./ExportMenu";
 import { History, nameOf } from "./History";
@@ -42,6 +44,8 @@ export function App() {
   const [assetRevision, bumpAssets] = useReducer((_: number) => Date.now(), 0);
   /** 放在旁邊參考的內容；version 有值代表是歷史版本 */
   const [beside, setBeside] = useState<{ items: Reference[]; at: number; version?: string; tab?: "doc" | "slides" } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
   const [ready, setReady] = useState(false);
   const [current, setCurrent] = useState<string | null>(null);
   const [presenting, setPresenting] = useState(false);
@@ -51,11 +55,13 @@ export function App() {
   const fail = useCallback((e: unknown) => setNotice(String(e)), [setNotice]);
   const asset = useCallback((href: string) => assetUrl(href, assetRevision), [assetRevision]);
 
+  const keepStyleRef = useRef(() => {});
   const analyzeTimer = useRef(0);
   const analyzeSeq = useRef(0);
   const reanalyze = useCallback(() => {
     clearTimeout(analyzeTimer.current);
     analyzeTimer.current = window.setTimeout(() => {
+      if (unsaved.current) keepStyleRef.current();
       const seq = ++analyzeSeq.current;
       const cards = store.current!.slides.map(({ id, title, source, snapshot }) => ({ id, title, source, snapshot }));
       const text = editor.current!.text();
@@ -69,6 +75,18 @@ export function App() {
     () => project.current?.slides.edited(),
   );
 
+  /** 正文的顏色與字號寫回檔案；unsaved 代表使用者動過正文，位置可能跟著變了 */
+  const unsaved = useRef(false);
+  const keepStyle = useCallback(() => {
+    unsaved.current = false;
+    store.current!.style = editor.current!.style();
+  }, []);
+  keepStyleRef.current = keepStyle;
+  store.current.loaded = () => {
+    unsaved.current = false;
+    editor.current!.setStyle(store.current!.style);
+  };
+
   const changed = useCallback(() => {
     redraw();
     reanalyze();
@@ -79,6 +97,7 @@ export function App() {
   /** 任何會離開或改寫目前內容的操作，都必須先通過這裡 */
   const settle = useCallback(async () => {
     const p = project.current;
+    if (p && unsaved.current) keepStyleRef.current();
     for (const s of p ? [p.main, p.slides] : []) {
       if (await s.flush()) continue;
       setNotice(
@@ -172,7 +191,12 @@ export function App() {
 
   useEffect(() => {
     editor.current = new Editor(host.current!, {
-      edited: () => project.current?.main.edited(),
+      edited: () => {
+        unsaved.current = true;
+        project.current?.main.edited();
+      },
+      inked: () => keepStyleRef.current(),
+      menu: (x, y) => setMenu({ x, y }),
       asset: (href) => assetRef.current(href),
       open: (href) => followRef.current(href, "text"),
       paste: async (image) => {
@@ -261,6 +285,30 @@ export function App() {
       fail(e);
     }
   };
+  /** 圖片存進 _assets；存不了的說明原因，其餘照常 */
+  const keepImages = async <T,>(list: T[], save: (x: T) => Promise<string>) => {
+    const names: string[] = [];
+    for (const x of list) {
+      try {
+        names.push(await save(x));
+      } catch (e) {
+        fail(e);
+      }
+    }
+    return names;
+  };
+  const pickImages = async () => {
+    const paths = await pickFolder({
+      multiple: true,
+      title: "選擇圖片",
+      filters: [{ name: "圖片", extensions: ["png", "jpg", "jpeg", "webp", "gif", "svg"] }],
+    });
+    return keepImages(paths ?? [], api.importFile);
+  };
+  const saveImages = (files: File[]) => keepImages(files, async (f) => api.importBytes(new Uint8Array(await f.arrayBuffer())));
+  const insertPicture = async () => editor.current!.addPictures(await pickImages());
+  const newPage = (after: string | null, page?: Partial<Slide>) =>
+    setCurrent(store.current!.insert([page ?? (store.current!.slides.length ? {} : { layout: "cover", valign: "middle" })], after ?? undefined));
   const startImport = async () => {
     if (!(await settle())) return;
     try {
@@ -357,7 +405,10 @@ export function App() {
     [analysis],
   );
 
+  const marks = useMemo(() => store.current!.style.marks, [store.current!.deck?.style]);
+
   return (
+    <Marks value={marks}>
     <div className="app">
       {p && (
         <header>
@@ -375,10 +426,17 @@ export function App() {
               放映
             </button>
           )}
+          {side === "slides" && (
+            <button className="outlined" onClick={() => newPage(current ?? store.current!.slides[0]?.id ?? null)}>
+              新增一頁
+            </button>
+          )}
+          <button onClick={() => void insertPicture()}>插入圖片</button>
           <ExportMenu
             name={p.name}
             text={() => editor.current!.text()}
             slides={store.current!.slides}
+            style={() => editor.current!.style()}
             settle={settle}
             notify={setNotice}
             exported={setExported}
@@ -440,6 +498,9 @@ export function App() {
             asset={asset}
             current={current}
             select={setCurrent}
+            newPage={newPage}
+            pickImages={pickImages}
+            saveImages={saveImages}
             follow={(href) => follow(href)}
             fail={fail}
           />
@@ -510,6 +571,7 @@ export function App() {
       {p && importing && (
         <Import key={p.root} {...importing} main={editor.current!.text()} close={() => setImporting(null)} done={(...a) => void imported(...a).catch(fail)} />
       )}
+      {p && menu && <TextMenu at={menu} editor={editor.current!} picture={insertPicture} close={closeMenu} fail={fail} />}
       {presenting && (
         <Present
           lang={lang}
@@ -540,5 +602,6 @@ export function App() {
         </aside>
       )}
     </div>
+    </Marks>
   );
 }

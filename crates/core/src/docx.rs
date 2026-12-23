@@ -15,6 +15,36 @@ pub struct Image {
     pub height: u32,
 }
 
+/// 前端算好的樣子。inks 依序對應文字裡的記號，見 src/ink.ts
+#[derive(Default, serde::Deserialize)]
+pub struct Looks {
+    pub kinds: HashMap<String, Ink>,
+    pub inks: Vec<Ink>,
+}
+
+#[derive(Clone, Default, serde::Deserialize)]
+pub struct Ink {
+    color: Option<String>,
+    size: Option<f64>,
+}
+
+impl Ink {
+    /// 色碼會直接寫進 XML，只收合法的
+    fn color(&self) -> Option<&str> {
+        let c = self.color.as_deref()?.strip_prefix('#')?;
+        (c.len() == 6 && c.bytes().all(|b| b.is_ascii_hexdigit())).then_some(c)
+    }
+    /// 單位是半點
+    fn half_points(&self) -> Option<u32> {
+        self.size.filter(|s| (6.0..=96.0).contains(s)).map(|s| (s * 2.0).round() as u32)
+    }
+}
+
+const OPEN: char = '\u{fdd0}';
+const SET: char = '\u{fde1}';
+const END: char = '\u{fde2}';
+const MARKS: std::ops::RangeInclusive<char> = OPEN..=END;
+
 const STEP: usize = 420;
 /// A4 扣除邊距後的版心，單位 px
 const MAX_W: f64 = 600.0;
@@ -55,6 +85,9 @@ struct Para<'s> {
 }
 
 struct Writer<'a> {
+    looks: &'a Looks,
+    /// 目前文字的樣子
+    ink: Option<&'a Ink>,
     events: std::iter::Peekable<std::vec::IntoIter<Event<'a>>>,
     images: &'a HashMap<String, Image>,
     /// slug → 書籤名（Word 的書籤名不接受任意字元，因此另編）
@@ -79,15 +112,15 @@ fn esc(s: &str) -> String {
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
             '\t' | '\n' | '\r' => out.push(c),
-            c if c < ' ' || matches!(c, '\u{fffe}' | '\u{ffff}') => {}
+            c if c < ' ' || MARKS.contains(&c) || matches!(c, '\u{fffe}' | '\u{ffff}') => {}
             c => out.push(c),
         }
     }
     out
 }
 
-pub fn build(md: &str, images: &HashMap<String, Image>) -> Result<Vec<u8>> {
-    let anchors = analyze(md)
+pub fn build(md: &str, images: &HashMap<String, Image>, looks: &Looks) -> Result<Vec<u8>> {
+    let anchors = analyze(&md.replace(|c| MARKS.contains(&c), ""))
         .blocks
         .into_iter()
         .filter_map(|b| b.heading)
@@ -96,6 +129,8 @@ pub fn build(md: &str, images: &HashMap<String, Image>) -> Result<Vec<u8>> {
         .collect();
     let mut w = Writer {
         events: Parser::new_ext(md, options()).collect::<Vec<_>>().into_iter().peekable(),
+        looks,
+        ink: None,
         images,
         anchors,
         headings: 0,
@@ -119,7 +154,7 @@ pub fn build(md: &str, images: &HashMap<String, Image>) -> Result<Vec<u8>> {
         ("_rels/.rels", format!(r#"{XML}<Relationships xmlns="{pkg}/relationships"><Relationship Id="r0" Type="{REL}/officeDocument" Target="word/document.xml"/></Relationships>"#)),
         ("word/document.xml", format!(r#"{XML}<w:document {NS}><w:body>{}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>"#, w.body)),
         ("word/_rels/document.xml.rels", format!(r#"{XML}<Relationships xmlns="{pkg}/relationships">{rels}</Relationships>"#)),
-        ("word/styles.xml", styles()),
+        ("word/styles.xml", styles(looks)),
         ("word/numbering.xml", numbering(&w.lists)),
     ];
     let zipped = || -> zip::result::ZipResult<Vec<u8>> {
@@ -138,13 +173,18 @@ pub fn build(md: &str, images: &HashMap<String, Image>) -> Result<Vec<u8>> {
     zipped().map_err(|e| format!("無法產生 DOCX：{e}"))
 }
 
-fn styles() -> String {
+fn styles(looks: &Looks) -> String {
+    let of = |k: &str| looks.kinds.get(k).cloned().unwrap_or_default();
+    let body = of("p");
+    let (size, color) = (body.half_points().unwrap_or(22), body.color().unwrap_or("auto").to_string());
     let mut s = format!(
-        r#"{XML}<w:styles {NS}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="Microsoft YaHei" w:hAnsi="Calibri"/><w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="140" w:line="320" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>"#
+        r#"{XML}<w:styles {NS}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="Microsoft YaHei" w:hAnsi="Calibri"/><w:sz w:val="{size}"/><w:szCs w:val="{size}"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="140" w:line="320" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/><w:rPr><w:color w:val="{color}"/></w:rPr></w:style>"#
     );
-    for (i, size) in [36, 30, 26, 24, 22, 22].into_iter().enumerate() {
+    for (i, size) in [36, 30, 26, 22, 22, 22].into_iter().enumerate() {
         let n = i + 1;
-        let _ = write!(s, r#"<w:style w:type="paragraph" w:styleId="Heading{n}"><w:name w:val="heading {n}"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="280" w:after="120"/><w:outlineLvl w:val="{i}"/></w:pPr><w:rPr><w:b/><w:sz w:val="{size}"/><w:szCs w:val="{size}"/></w:rPr></w:style>"#);
+        let own = of(&format!("h{n}"));
+        let (size, color) = (own.half_points().unwrap_or(size), own.color().unwrap_or("auto").to_string());
+        let _ = write!(s, r#"<w:style w:type="paragraph" w:styleId="Heading{n}"><w:name w:val="heading {n}"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="280" w:after="120"/><w:outlineLvl w:val="{i}"/></w:pPr><w:rPr><w:b/><w:color w:val="{color}"/><w:sz w:val="{size}"/><w:szCs w:val="{size}"/></w:rPr></w:style>"#);
     }
     s + r#"<w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:basedOn w:val="Normal"/><w:qFormat/></w:style><w:style w:type="paragraph" w:customStyle="1" w:styleId="Code"><w:name w:val="Code"/><w:basedOn w:val="Normal"/><w:qFormat/><w:pPr><w:shd w:val="clear" w:color="auto" w:fill="F3F1EC"/><w:spacing w:line="276" w:lineRule="auto"/></w:pPr><w:rPr><w:rFonts w:ascii="Consolas" w:hAnsi="Consolas"/><w:sz w:val="20"/></w:rPr></w:style></w:styles>"#
 }
@@ -171,7 +211,8 @@ fn numbering(lists: &[(bool, u64, usize)]) -> String {
     s + "</w:numbering>"
 }
 
-fn run(text: &str, l: Look) -> String {
+/// ink 是這幾個字自己的樣子，優先於連結色與等寬字的大小
+fn run(text: &str, l: Look, ink: &Ink) -> String {
     let mut p = String::new();
     if l.code {
         p.push_str(r#"<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas"/>"#);
@@ -181,11 +222,11 @@ fn run(text: &str, l: Look) -> String {
             p.push_str(tag);
         }
     }
-    if l.link {
-        p.push_str(r#"<w:color w:val="A83F1F"/>"#);
+    if let Some(c) = ink.color() {
+        let _ = write!(p, r#"<w:color w:val="{c}"/>"#);
     }
-    if l.code {
-        p.push_str(r#"<w:sz w:val="20"/>"#);
+    if let Some(n) = ink.half_points().or(l.code.then_some(20)) {
+        let _ = write!(p, r#"<w:sz w:val="{n}"/><w:szCs w:val="{n}"/>"#);
     }
     if l.link {
         p.push_str(r#"<w:u w:val="single"/>"#);
@@ -219,6 +260,36 @@ impl Para<'_> {
 }
 
 impl<'a> Writer<'a> {
+    /// 依文字裡的記號切開，各自上色
+    fn run(&mut self, text: &str, l: Look) -> String {
+        let mut out = String::new();
+        let mut rest = text;
+        while !rest.is_empty() {
+            let cut = rest.find([OPEN, END]).unwrap_or(rest.len());
+            if cut > 0 {
+                let mut ink = self.ink.cloned().unwrap_or_default();
+                if ink.color.is_none() && l.link {
+                    let link = self.looks.kinds.get("a").filter(|i| i.color().is_some());
+                    ink.color = link.and_then(|i| i.color.clone()).or(Some("#A83F1F".into()));
+                }
+                out.push_str(&run(&rest[..cut], l, &ink));
+            }
+            rest = &rest[cut..];
+            let mut chars = rest.chars();
+            match chars.next() {
+                Some(END) => self.ink = None,
+                Some(OPEN) => {
+                    let digits: String = chars.by_ref().take_while(|c| *c != SET).collect();
+                    let n = digits.chars().fold(0usize, |n, c| (n * 16).saturating_add((c as usize).saturating_sub(0xfdd1)));
+                    self.ink = self.looks.inks.get(n);
+                }
+                _ => {}
+            }
+            rest = chars.as_str();
+        }
+        out
+    }
+
     fn rel(&mut self, kind: &'static str, target: String, external: bool) -> usize {
         self.rels.push((kind, target, external));
         self.rels.len() - 1
@@ -261,18 +332,23 @@ impl<'a> Writer<'a> {
                 }
                 Event::Start(Tag::CodeBlock(_)) => {
                     let text = self.raw_text();
-                    let mut runs = String::from("<w:r>");
+                    let mut runs = String::new();
                     for (i, line) in text.trim_end_matches('\n').split('\n').enumerate() {
-                        let br = if i > 0 { "<w:br/>" } else { "" };
-                        let _ = write!(runs, r#"{br}<w:t xml:space="preserve">{}</w:t>"#, esc(line));
+                        if i > 0 {
+                            runs.push_str("<w:r><w:br/></w:r>");
+                        }
+                        runs.push_str(&self.run(line, Look { code: true, ..Look::default() }));
                     }
-                    self.para(&mut ctx, Some("Code"), &(runs + "</w:r>"));
+                    self.para(&mut ctx, Some("Code"), &runs);
                 }
                 Event::Start(Tag::Table(align)) => self.table(&align),
                 Event::Rule => self.body.push_str(&Para { rule: true, ..Para::default() }.wrap("")),
                 Event::Start(Tag::MetadataBlock(_)) => drop(self.raw_text()),
                 // 原始 HTML 不執行也不丟棄，照原文輸出
-                Event::Html(t) => self.para(&mut ctx, None, &run(t.trim_end(), Look::default())),
+                Event::Html(t) => {
+                    let runs = self.run(t.trim_end(), Look::default());
+                    self.para(&mut ctx, None, &runs)
+                }
                 Event::Start(Tag::HtmlBlock | Tag::FootnoteDefinition(_)) => self.blocks(&ctx, false),
                 // 緊湊列表的項目沒有段落包裹，內文直接出現
                 other => {
@@ -313,12 +389,12 @@ impl<'a> Writer<'a> {
 
     fn inline(&mut self, e: Event<'a>, l: Look, out: &mut String) {
         match e {
-            Event::Text(t) | Event::InlineHtml(t) => out.push_str(&run(&t, l)),
-            Event::Code(t) => out.push_str(&run(&t, Look { code: true, ..l })),
-            Event::SoftBreak => out.push_str(&run(" ", l)),
+            Event::Text(t) | Event::InlineHtml(t) => out.push_str(&self.run(&t, l)),
+            Event::Code(t) => out.push_str(&self.run(&t, Look { code: true, ..l })),
+            Event::SoftBreak => out.push_str(&self.run(" ", l)),
             Event::HardBreak => out.push_str("<w:r><w:br/></w:r>"),
-            Event::FootnoteReference(t) => out.push_str(&run(&format!("[{t}]"), l)),
-            Event::TaskListMarker(done) => out.push_str(&run(if done { "☑ " } else { "☐ " }, l)),
+            Event::FootnoteReference(t) => out.push_str(&self.run(&format!("[{t}]"), l)),
+            Event::TaskListMarker(done) => out.push_str(&self.run(if done { "☑ " } else { "☐ " }, l)),
             Event::Start(Tag::Strong) => out.push_str(&self.inlines(Look { bold: true, ..l })),
             Event::Start(Tag::Emphasis) => out.push_str(&self.inlines(Look { italic: true, ..l })),
             Event::Start(Tag::Strikethrough) => out.push_str(&self.inlines(Look { strike: true, ..l })),

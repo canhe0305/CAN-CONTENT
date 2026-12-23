@@ -319,7 +319,7 @@ struct Png {
 }
 
 #[tauri::command(async)]
-fn export_docx(current: State<Current>, dest: String, text: String, images: HashMap<String, Png>) -> Result<()> {
+fn export_docx(current: State<Current>, dest: String, text: String, images: HashMap<String, Png>, looks: docx::Looks) -> Result<()> {
     let images = images
         .into_iter()
         .map(|(k, i)| {
@@ -327,7 +327,7 @@ fn export_docx(current: State<Current>, dest: String, text: String, images: Hash
             Ok((k, docx::Image { png, width: i.width, height: i.height }))
         })
         .collect::<Result<_>>()?;
-    write_outside(current.get()?.root(), Path::new(&dest), &docx::build(&text, &images)?)
+    write_outside(current.get()?.root(), Path::new(&dest), &docx::build(&text, &images, &looks)?)
 }
 
 #[tauri::command(async)]

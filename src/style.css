@@ -72,15 +72,20 @@ main { flex: 1; min-height: 0; display: flex; }
 .editor { flex: 1; min-width: 0; margin: 0 12px; background: var(--bg); border-radius: 12px 12px 0 0; overflow: hidden; }
 .cm-editor { height: 100%; }
 .cm-editor.cm-focused { outline: none; }
-.cm-editor .cm-scroller { font: 17px/1.8 system-ui, "PingFang TC", "Microsoft JhengHei", sans-serif; }
-.cm-editor .cm-content { max-width: 784px; margin: 0 auto; padding: 48px 44px 40vh; caret-color: var(--accent); }
+.cm-editor .cm-scroller { --pt: calc(17px / 11); font: calc(var(--pt) * var(--s-p, 11))/1.8 system-ui, "PingFang TC", "Microsoft JhengHei", sans-serif; }
+.cm-editor .cm-content { max-width: 784px; margin: 0 auto; padding: 48px 44px 40vh; color: var(--c-p, var(--text)); caret-color: var(--accent); }
 .cm-editor .cm-cursor { border-left: 2px solid var(--accent); }
 /* 游標滑過去，不是跳過去 */
 @media (prefers-reduced-motion: no-preference) {
   .cm-editor .cm-cursor-primary { transition: left 70ms ease-out, top 70ms ease-out; }
 }
-/* 標題的 # 掛在留白裡，文字不動 */
-.cm-editor .cm-hang { position: absolute; transform: translateX(calc(-100% - 6px)); font-size: 0.7em; font-weight: 400; line-height: inherit; }
+/* 標題層級掛在留白裡，點它就能改 */
+.cm-editor .cm-level { position: absolute; top: 0; bottom: 0; transform: translateX(calc(-100% - 3px)); padding: 0 5px; border-radius: 6px; color: var(--muted); font: 600 11px/1 system-ui; }
+.cm-editor .cm-line:has(.cm-level) { position: relative; }
+.cm-editor .cm-level:hover { color: var(--text); background: var(--tone-2); }
+/* 自己選的顏色與字號，蓋過連結、標題與語法的預設 */
+.cm-editor .ink-color, .cm-editor .ink-color * { color: var(--ink) !important; }
+.cm-editor .ink-size, .cm-editor .ink-size * { font-size: calc(var(--pt) * var(--ink-size)) !important; }
 .cm-editor .cm-placeholder { color: var(--faint); }
 .cm-editor .cm-panels { background: var(--panel); color: var(--text); border: 0; }
 
@@ -129,13 +134,10 @@ main { flex: 1; min-height: 0; display: flex; }
 .passage > .take { left: 2px; }
 .passage > .clear { right: 2px; }
 .passage:hover > button, .passage > button:focus-visible { opacity: 1; }
-.cm-editor .cm-line.cm-related { margin-inline: -14px; padding-inline: 20px 14px; background: var(--bond-over); }
+.cm-editor .cm-line.cm-related { margin-inline: -34px -14px; padding-inline: 40px 14px; background: var(--bond-over); }
 .cm-editor .cm-line.cm-related.hot { background: var(--bond-over-hot); }
-.cm-editor .cm-line[data-label] { position: relative; }
-.cm-editor .cm-line[data-label]::before { content: attr(data-label); position: absolute; left: -24px; top: 0; width: 20px; text-align: right; color: var(--muted); font-size: 12px; font-weight: 400; line-height: 30px; }
-.cm-editor .cm-line[data-label].hot::before { color: var(--text); font-weight: 700; }
 .cm-editor .cm-line.reading { color: var(--muted); }
-.cm-editor .cm-differs, .cm-editor .cm-differs * { color: var(--differ-mine); }
+.cm-editor .cm-line .cm-differs, .cm-editor .cm-line .cm-differs * { color: var(--differ-mine) !important; }
 .cm-editor .cm-line.cm-related.first { border-top-left-radius: 10px; }
 .cm-editor .cm-line.cm-related.last { border-bottom-left-radius: 10px; }
 .mix { grid-column: 1 / -1; display: flex; gap: 3px; height: 8px; margin: 4px 0 2px; }
@@ -168,7 +170,7 @@ main { flex: 1; min-height: 0; display: flex; }
 
 /* 即時預覽 */
 .cm-editor .cm-bullet { color: var(--muted); }
-.cm-editor .cm-link { color: var(--accent); }
+.cm-editor .cm-link { color: var(--c-a, var(--accent)); }
 .cm-editor .cm-code { background: color-mix(in srgb, var(--text) 8%, transparent); border-radius: 4px; padding: 1px 4px; }
 .cm-editor .cm-rule { display: inline-block; width: 100%; text-align: center; color: var(--faint); letter-spacing: 0.8em; text-indent: 0.8em; }
 :is(.passage, .prose) hr { border: 0; height: 1.6em; margin: 0; }
@@ -188,7 +190,6 @@ main { flex: 1; min-height: 0; display: flex; }
 :is(.cm-table, .prose, .passage) td:last-child { border-radius: 0 6px 6px 0; }
 :is(.cm-table, .prose, .passage) th { font-weight: 650; }
 
-.tabs { display: flex; gap: 2px; }
 
 /* 投影片：和正文連成一塊的是取自正文的頁，沒有連接的是獨立的頁 */
 .slides { position: relative; flex: 1; min-width: 0; margin-left: 32px; outline: none; }
@@ -207,6 +208,9 @@ li[data-status] .number { background: var(--mine); color: var(--text); }
 li[data-status="missing"] .number { background: var(--del); }
 .over { display: flex; align-items: center; gap: 8px; margin-left: 26px; color: var(--accent); }
 .deck .add { font-size: 17px; height: 56px; border-radius: 12px; }
+.deck li { padding-bottom: 14px; }
+.deck .gap { position: absolute; z-index: 2; left: 50%; bottom: -19px; width: 44px; height: 26px; margin-left: -9px; padding: 0; border-radius: 13px; color: var(--muted); background: var(--panel); font-size: 15px; line-height: 26px; }
+.deck .gap:hover { background: var(--text) !important; color: var(--bg); }
 .stage { position: relative; overflow: hidden; flex: none; border-radius: 3px; }
 
 /* 還沒上投影片的段落，在兩欄之間有一個接口 */
@@ -214,10 +218,29 @@ li[data-status="missing"] .number { background: var(--del); }
 .plugs > div { position: absolute; visibility: hidden; }
 .plugs button { background: var(--tone); width: 26px; height: 26px; padding: 0; border-radius: 13px; color: var(--muted); font-size: 15px; line-height: 26px; }
 .plugs button:hover:not(:disabled) { background: var(--text); color: var(--bg); }
+.plugs .placed { background: none; font-size: 12px; font-variant-numeric: tabular-nums; }
+.plugs .placed span:last-child, .plugs .placed:hover span:first-child { display: none; }
+.plugs .placed:hover span:last-child { display: inline; }
 .plugs[data-relinking] button { background: var(--mine); color: var(--text); }
 
 .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
-.remove { margin-left: auto; color: var(--muted); }
+/* 投影片上的每一塊：點了就改，✕ 或拖出去就拿掉 */
+.canvas { position: relative; }
+.pieces { position: absolute; inset: 0 auto auto 0; pointer-events: none; }
+.piece { position: absolute; pointer-events: auto; border-radius: 4px; cursor: text; }
+.piece:hover, .piece[data-editing] { background: rgb(214 160 60 / 0.16); box-shadow: 0 0 0 5px rgb(214 160 60 / 0.16); }
+.piece textarea { position: absolute; inset: 0 auto auto 0; width: 100%; height: max(100%, 1.5em); padding: 0; border: 0; border-radius: 4px; outline: none; resize: none; overflow: hidden; field-sizing: content; color: #1d1e1a; background: #fdf6e6; }
+.piece > button, .toss { position: absolute; width: 22px; height: 22px; padding: 0; border-radius: 11px; font-size: 11px; line-height: 22px; background: var(--text); color: var(--bg); opacity: 0; }
+.piece > button { top: -11px; right: -11px; z-index: 1; }
+.piece > button:hover, .toss:hover { background: var(--accent) !important; }
+.piece:hover > button, .piece > button:focus-visible, .deck li:hover > .toss, .thumb[aria-current="true"] ~ .toss, .toss:focus-visible { opacity: 1; }
+.toss { left: 9px; top: 34px; }
+.paints { display: flex; align-items: center; gap: 5px; }
+.paints label { position: relative; width: 26px; height: 26px; border-radius: 7px; overflow: hidden; background: var(--now); }
+.paints .color { background: var(--paper); }
+.paints .color::before { content: "A"; position: absolute; inset: 0; text-align: center; font-weight: 700; line-height: 26px; color: var(--now); }
+:is(.paints, .wheel) input { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; opacity: 0; }
+:is(.paints label, .wheel):focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
 .options { display: flex; gap: 3px; }
 .options button { display: flex; align-items: center; justify-content: center; min-width: 32px; height: 32px; padding: 0 5px; color: var(--muted); }
 .options svg { fill: currentColor; }
@@ -231,6 +254,7 @@ li[data-status="missing"] .number { background: var(--del); }
 .fields .title { font-weight: 650; }
 .fields .notes { color: var(--muted); background: var(--tone); }
 .fields { padding: 10px 0 0 26px; display: grid; gap: 7px; }
+.fields :is(input, textarea):focus { outline: 2px solid var(--faint); outline-offset: 0; }
 .fields ::placeholder { color: var(--muted); opacity: 0.8; }
 .fields textarea { resize: vertical; line-height: 1.5; }
 .slice, .media { color: var(--muted); display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -256,6 +280,31 @@ li[data-status="missing"] .number { background: var(--del); }
 }
 .popover small { display: block; padding: 6px 10px 2px; color: var(--muted); }
 .popover button { display: block; width: 100%; text-align: left; }
+
+/* 文字選單 */
+.text-menu {
+  position: fixed; z-index: 8; width: 252px; padding: 8px; display: grid; gap: 4px;
+  background: var(--bg); border-radius: 14px; box-shadow: 0 10px 34px rgb(0 0 0 / 0.26);
+  user-select: none; -webkit-user-select: none;
+}
+.text-menu > button { text-align: left; }
+.levels { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; align-items: center; }
+.levels button { height: 40px; padding: 0; font-weight: 650; }
+.levels .level-1 { font-size: 21px; } .levels .level-2 { font-size: 17px; } .levels .level-3 { font-size: 15px; } .levels .level-0 { font-weight: 400; }
+.levels button[aria-checked="true"] { background: var(--tone-2); }
+.sizes { display: grid; grid-template-columns: 1fr 1.2fr 1fr; gap: 3px; align-items: center; }
+.sizes button { height: 34px; padding: 0; } .sizes button:first-child { font-size: 12px; } .sizes button:last-child { font-size: 19px; }
+.sizes input { min-width: 0; height: 30px; text-align: center; border: 0; border-radius: 8px; background: var(--tone); font-variant-numeric: tabular-nums; }
+.swatches { display: grid; grid-template-columns: repeat(7, 24px); gap: 8px 10px; padding: 8px 4px; }
+.swatches > * { position: relative; width: 24px; height: 24px; padding: 0; border-radius: 12px; overflow: hidden; }
+.swatches > button:hover { filter: brightness(1.12); }
+.swatches .none { background: var(--text) !important; }
+.swatches [aria-checked="true"], .wheel[data-on] { box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--text); overflow: visible; }
+.wheel { background: conic-gradient(#d2503f, #d9a13a, #6fa35c, #3f8f9b, #4c6fb5, #8a5fa8, #d2503f); }
+.clip { display: grid; grid-template-columns: repeat(3, 1fr); }
+.differ { display: flex; align-items: center; justify-content: space-between; margin: 12px 0 0; }
+.differ label { display: flex; align-items: center; gap: 10px; }
+.differ input { width: 30px; height: 26px; padding: 0; border: 0; background: none; }
 
 .settings section > button { display: block; width: 100%; margin: 0 0 8px; text-align: left; }
 .settings :is(h3, h4), .import h3 { font-size: 14px; margin: 12px 0 2px; }

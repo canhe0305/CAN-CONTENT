@@ -2,8 +2,9 @@ import type PptxGenJS from "pptxgenjs";
 import type { Analysis, Png } from "./api";
 import { pageFor, slugOf, type Slide } from "./deck";
 import docCss from "./export.css?inline";
+import { ink, kindsCss, paint, toSpans, type Look, type Style } from "./ink";
 import { escapeAll, langOf, renderMarkdown, type Asset } from "./render";
-import { fitDensity, slideClass, slideHtml } from "./slide";
+import { fitDensity, slideClass, slideColors, slideHtml } from "./slide";
 import slideCss from "./slide.css?inline";
 
 /** 內鏈找不到目標時降級為純文字，並計數以便告知用戶 */
@@ -61,6 +62,7 @@ async function withDeck<T>(
   slides: Slide[],
   analysis: Analysis,
   asset: Asset,
+  { marks }: Style,
   use: (pages: HTMLElement[], report: Report) => T | Promise<T>,
 ): Promise<T> {
   const images = await inlineImages((a) => slides.forEach((s) => slideHtml(s, a)), asset);
@@ -75,7 +77,8 @@ async function withDeck<T>(
       const el = document.createElement("section");
       el.className = slideClass(s);
       el.id = s.id;
-      el.innerHTML = slideHtml(s, (h) => images.get(h) ?? null);
+      el.style.cssText = slideColors(s);
+      el.innerHTML = slideHtml(s, (h) => images.get(h) ?? null, marks);
       for (const a of el.querySelectorAll<HTMLAnchorElement>('a[href^="#"]')) {
         const page = pageFor(slugOf(a.getAttribute("href")!), analysis);
         if (page && known.has(page)) a.setAttribute("href", `#${page}`);
@@ -123,8 +126,8 @@ html,body.sheets{margin:0;padding:0;background:#fff}
 .sheets .slide{break-after:page;break-inside:avoid;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 .sheets .slide:last-child{break-after:auto}`;
 
-export const deckHtml = (title: string, slides: Slide[], analysis: Analysis, asset: Asset, print = false) =>
-  withDeck(slides, analysis, asset, (pages, report) => {
+export const deckHtml = (title: string, slides: Slide[], analysis: Analysis, asset: Asset, style: Style, print = false) =>
+  withDeck(slides, analysis, asset, style, (pages, report) => {
     const body = pages.map((p) => p.outerHTML).join("\n");
     const lang = langOf(body);
     const html = print
@@ -151,7 +154,14 @@ function keepHeadings(root: DocumentFragment) {
   }
 }
 
-export async function docHtml(name: string, text: string, analysis: Analysis, asset: Asset, print = false) {
+/** 帶上顏色記號的正文，與每個記號的樣子 */
+export function inked(text: string, style: Style): { text: string; looks: Look[] } {
+  const { spans } = toSpans(text, style.marks);
+  return { text: ink(text, spans), looks: spans.map(({ color, size }) => ({ color, size })) };
+}
+
+export async function docHtml(name: string, text: string, analysis: Analysis, asset: Asset, style: Style, print = false) {
+  const { text: colored, looks } = inked(text, style);
   const md = bodyOf(text, analysis);
   const images = await inlineImages((a) => renderMarkdown(md, a), asset);
   const headings = analysis.blocks.flatMap((b) => b.heading ?? []);
@@ -159,7 +169,7 @@ export async function docHtml(name: string, text: string, analysis: Analysis, as
   // 系統的 PDF 引擎不認得非 ASCII 的錨點，紙本版改用編號
   const ids = print ? slugs.map((_, i) => `h${i}`) : slugs;
   const el = document.createElement("template");
-  el.innerHTML = renderMarkdown(md, (h) => images.get(h) ?? null, ids);
+  el.innerHTML = paint(renderMarkdown(bodyOf(colored, analysis), (h) => images.get(h) ?? null, ids), looks);
   const report = { broken: 0 };
   for (const a of el.content.querySelectorAll('a[href^="#"]')) {
     const slug = slugOf(a.getAttribute("href")!);
@@ -173,7 +183,7 @@ export async function docHtml(name: string, text: string, analysis: Analysis, as
   }
   if (print) keepHeadings(el.content);
   const title = headings.find((h) => h.level === 1)?.text ?? name;
-  return { html: page(title, langOf(md), docCss, `<main>${el.innerHTML}</main>`, print ? "doc print" : "doc"), report };
+  return { html: page(title, langOf(md), docCss + kindsCss(style), `<main>${el.innerHTML}</main>`, print ? "doc print" : "doc"), report };
 }
 
 export async function docImages(text: string, analysis: Analysis, asset: Asset): Promise<Record<string, Png>> {
@@ -262,7 +272,7 @@ class SlideWriter {
   write() {
     for (const cell of this.el.querySelectorAll(".cell")) {
       this.out.addShape(this.pptx.ShapeType.roundRect, {
-        ...this.box(cell.getBoundingClientRect()), fill: { color: "F6F5F1" }, rectRadius: 10 * IN,
+        ...this.box(cell.getBoundingClientRect()), fill: { color: hex(getComputedStyle(cell).backgroundColor) }, rectRadius: 10 * IN,
       });
     }
     this.children(this.el, 0);
@@ -287,7 +297,7 @@ class SlideWriter {
         this.flush();
         const css = getComputedStyle(e);
         const rect = e.getBoundingClientRect();
-        this.out.addShape(this.pptx.ShapeType.roundRect, { ...this.box(rect), fill: { color: "F3F1EC" }, rectRadius: 8 * IN });
+        this.out.addShape(this.pptx.ShapeType.roundRect, { ...this.box(rect), fill: { color: hex(css.backgroundColor) }, rectRadius: 8 * IN });
         const code = e.firstElementChild!;
         this.push(code, runsOf(code, this.order, () => false), {}, css);
         this.flush();
@@ -416,7 +426,7 @@ class SlideWriter {
               margin: [8 * PT, 14 * PT, 8 * PT, 14 * PT],
               border: { type: "none" },
               // 與畫面一致：以底色分行，不畫線
-              ...(!head && row % 2 === 1 && { fill: { color: "F3F1EC" } }),
+              ...(!head && row % 2 === 1 && { fill: { color: hex(getComputedStyle(tr).backgroundColor) } }),
             },
           } as PptxGenJS.TableCell;
         }),
@@ -467,9 +477,9 @@ export async function repair(bytes: Uint8Array): Promise<Uint8Array> {
   return zip.generateAsync({ type: "uint8array", compression: "DEFLATE" });
 }
 
-export async function deckPptx(title: string, slides: Slide[], analysis: Analysis, asset: Asset) {
+export async function deckPptx(title: string, slides: Slide[], analysis: Analysis, asset: Asset, style: Style) {
   const { default: Pptx } = await import("pptxgenjs");
-  return withDeck(slides, analysis, asset, async (pages, report) => {
+  return withDeck(slides, analysis, asset, style, async (pages, report) => {
     const pptx = new Pptx();
     pptx.defineLayout({ name: "CAN_16x9", width: 1280 * IN, height: 7.5 });
     pptx.layout = "CAN_16x9";
@@ -479,6 +489,7 @@ export async function deckPptx(title: string, slides: Slide[], analysis: Analysi
     const order = new Map(slides.map((s, i) => [s.id, i + 1]));
     pages.forEach((el, i) => {
       const out = pptx.addSlide();
+      if (slides[i].background) out.background = { color: slides[i].background!.slice(1) };
       new SlideWriter(out, el, order, pptx, lang).write();
       if (slides[i].notes) out.addNotes(slides[i].notes);
     });

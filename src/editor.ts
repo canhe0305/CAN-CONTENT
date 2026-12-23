@@ -2,9 +2,12 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirro
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { search, searchKeymap } from "@codemirror/search";
-import { Annotation, EditorState, StateEffect, StateField, type Range } from "@codemirror/state";
+import { syntaxTree } from "@codemirror/language";
+import { EditorState, Prec, StateEffect, StateField, Transaction, type Range } from "@codemirror/state";
 import { Decoration, drawSelection, EditorView, keymap, placeholder, type DecorationSet } from "@codemirror/view";
 import { tags as t } from "@lezer/highlight";
+import { SIZE, type Kind, type Look, type Style } from "./ink";
+import { fromDisk, inks, setInks, spread, styleOf, textRanges, toSpans } from "./inks";
 import { assetsChanged, livePreview } from "./live";
 import type { Asset } from "./render";
 
@@ -14,13 +17,15 @@ export type EditorHooks = {
   open: (href: string) => void;
   /** 圖片存進 _assets 後回傳相對路徑 */
   paste: (image: File) => Promise<string | null>;
+  /** 顏色或字號改了 */
+  inked?: () => void;
+  /** 在游標處打開文字選單 */
+  menu?: (x: number, y: number) => void;
 };
 
-const fromDisk = Annotation.define<boolean>();
-
 /** 與旁邊參考內容對得上的段落。differs 是段落內寫法不同的字；null 代表完全相同。 */
-export type Related = { id: number; start: number; end: number; differs: [number, number][] | null; label?: string };
-export type Placed = { id: number; from: number; to: number; same: boolean; label?: string; differs: { from: number; to: number }[] };
+export type Related = { id: number; start: number; end: number; differs: [number, number][] | null; key?: number };
+export type Placed = { id: number; from: number; to: number; same: boolean; key?: number; differs: { from: number; to: number }[] };
 
 const setRelated = StateEffect.define<Placed[]>();
 const setLight = StateEffect.define<{ id: number | null; reading: boolean }>();
@@ -48,7 +53,7 @@ const related = StateField.define<{ list: Placed[]; hot: number | null; reading:
       const [a, b] = [doc.lineAt(p.from).number, doc.lineAt(p.to).number];
       for (let n = a; n <= b; n++) {
         const c = ["cm-related", n === a && "first", n === b && "last", p.id === hot && "hot", p.id === hot && reading && !p.same && "reading"].filter(Boolean).join(" ");
-        out.push(Decoration.line({ class: c, attributes: p.label && n === a ? { "data-label": p.label } : undefined }).range(doc.line(n).from));
+        out.push(Decoration.line({ class: c }).range(doc.line(n).from));
       }
       for (const d of p.differs) if (d.from < d.to) out.push(Decoration.mark({ class: "cm-differs" }).range(d.from, d.to));
     }
@@ -58,17 +63,37 @@ const related = StateField.define<{ list: Placed[]; hot: number | null; reading:
 });
 
 const highlight = HighlightStyle.define([
-  { tag: t.heading1, fontSize: "1.6em", fontWeight: "650", lineHeight: "1.4" },
-  { tag: t.heading2, fontSize: "1.3em", fontWeight: "650", lineHeight: "1.5" },
-  { tag: t.heading, fontWeight: "650" },
+  { tag: t.heading1, fontSize: "calc(var(--pt) * var(--s-h1, 18))", color: "var(--c-h1, var(--text))", fontWeight: "650", lineHeight: "1.4" },
+  { tag: t.heading2, fontSize: "calc(var(--pt) * var(--s-h2, 15))", color: "var(--c-h2, var(--text))", fontWeight: "650", lineHeight: "1.5" },
+  { tag: t.heading3, fontSize: "calc(var(--pt) * var(--s-h3, 13))", color: "var(--c-h3, var(--text))", fontWeight: "650" },
+  { tag: t.heading, color: "var(--text)", fontWeight: "650" },
   { tag: t.strong, fontWeight: "650" },
   { tag: t.emphasis, fontStyle: "italic" },
   { tag: t.strikethrough, textDecoration: "line-through" },
   { tag: t.quote, color: "var(--muted)" },
   { tag: t.monospace, fontFamily: "var(--mono)", fontSize: "0.88em" },
-  { tag: [t.link, t.url], color: "var(--accent)" },
+  { tag: [t.link, t.url], color: "var(--c-a, var(--accent))" },
   { tag: [t.processingInstruction, t.contentSeparator, t.labelName], color: "var(--faint)" },
 ]);
+
+/** 選單作用的對象 */
+export type Target = {
+  kind: Kind;
+  /** 目前的標題層級，0 是內文；null 代表這裡不能改（表格、程式碼） */
+  level: number | null;
+  look: Look;
+  /** 只有這一處和同類的不一樣 */
+  own: boolean;
+};
+
+const imagesIn = (data: DataTransfer | null) => [...(data?.files ?? [])].filter((f) => f.type.startsWith("image/"));
+
+/** 行首 # 之後，文字開始的位置；不是標題則為 null */
+function headingStart(state: EditorState, pos: number): number | null {
+  const line = state.doc.lineAt(pos);
+  const m = /^#{1,6}(?:[ \t]|$)/.exec(line.text);
+  return m && syntaxTree(state).resolveInner(line.from, 1).name !== "CodeText" ? line.from + m[0].length : null;
+}
 
 /** 直接編輯 Markdown 原文，絕不重新序列化，存檔內容就是用戶看到的每個字元。 */
 export class Editor {
@@ -94,13 +119,60 @@ export class Editor {
         markdown({ base: markdownLanguage }),
         syntaxHighlighting(highlight),
         EditorView.lineWrapping,
+        inks,
         related,
+        // 游標不停在看不見的 # 前面
+        EditorState.transactionFilter.of((tr) => {
+          if (!tr.selection || tr.docChanged || !tr.newSelection.main.empty) return tr;
+          const { head } = tr.newSelection.main;
+          const start = headingStart(tr.startState, head);
+          return start !== null && head < start ? [tr, { selection: { anchor: start }, sequential: true }] : tr;
+        }),
+        Prec.high(
+          keymap.of([
+            { key: "ArrowLeft", run: () => this.atHeading((at) => at > 0 && { selection: { anchor: at - 1 } }) },
+            { key: "Enter", run: () => this.atHeading((at) => ({ changes: { from: at, insert: "\n" } })) },
+            { key: "Backspace", run: () => this.atHeading((at, start) => ({ changes: { from: at, to: start } })) },
+            ...[0, 1, 2, 3].map((n) => ({ key: `Mod-${n}`, run: () => (this.setLevel(n), true) })),
+          ]),
+        ),
         livePreview(() => this.hooks.asset, this.hooks.open),
-        EditorView.domEventHandlers({ paste: (e, view) => this.paste(e, view) }),
+        EditorView.domEventHandlers({
+          paste: (e, view) => this.paste(e, view),
+          dragover: (e) => !!e.dataTransfer?.types.includes("Files") && (e.preventDefault(), true),
+          drop: (e, view) => {
+            const files = imagesIn(e.dataTransfer);
+            if (!files.length) return false;
+            e.preventDefault();
+            void this.addImages(files, view.state.doc.lineAt(view.posAtCoords({ x: e.clientX, y: e.clientY }, false)).number);
+            return true;
+          },
+          contextmenu: (e, view) => {
+            if (!this.hooks.menu) return false;
+            e.preventDefault();
+            const at = view.posAtCoords({ x: e.clientX, y: e.clientY }, false);
+            const { main } = view.state.selection;
+            if (main.empty || at < main.from || at > main.to) view.dispatch({ selection: { anchor: at } });
+            view.focus();
+            this.hooks.menu(e.clientX, e.clientY);
+            return true;
+          },
+          mousedown: (e, view) => {
+            const el = (e.target as Element).closest?.(".cm-level");
+            if (!el || e.button !== 0) return false;
+            e.preventDefault();
+            view.dispatch({ selection: { anchor: view.state.doc.lineAt(view.posAtDOM(el)).to } });
+            view.focus();
+            const box = el.getBoundingClientRect();
+            this.hooks.menu?.(box.left, box.bottom + 4);
+            return true;
+          },
+        }),
         EditorView.contentAttributes.of({ "aria-label": "正文", spellcheck: "false" }),
         placeholder("開始寫"),
         EditorView.updateListener.of((u) => {
           if (u.docChanged && !u.transactions.some((tr) => tr.annotation(fromDisk))) this.hooks.edited();
+          if (u.transactions.some((tr) => !tr.annotation(fromDisk) && tr.effects.some((e) => e.is(setInks)))) this.hooks.inked?.();
           if (u.geometryChanged) this.layouts.forEach((f) => f());
           if (u.docChanged || u.selectionSet) this.watchers.forEach((f) => f(u.docChanged));
         }),
@@ -108,14 +180,142 @@ export class Editor {
     });
   }
 
+  /** 游標正好在標題文字的開頭時才處理 */
+  private atHeading(make: (lineStart: number, start: number) => Parameters<EditorView["dispatch"]>[0] | false) {
+    const { state } = this.view;
+    const { main } = state.selection;
+    if (!main.empty || headingStart(state, main.head) !== main.head) return false;
+    const spec = make(state.doc.lineAt(main.head).from, main.head);
+    if (spec) this.view.dispatch(spec, { scrollIntoView: true, userEvent: "input" });
+    return !!spec;
+  }
+
   private paste(e: ClipboardEvent, view: EditorView) {
-    const image = [...(e.clipboardData?.files ?? [])].find((f) => f.type.startsWith("image/"));
-    if (!image || e.clipboardData?.types.includes("text/plain")) return false;
+    const files = imagesIn(e.clipboardData);
+    if (!files.length || e.clipboardData?.types.includes("text/plain")) return false;
     e.preventDefault();
-    void this.hooks.paste(image).then((path) => {
-      if (path) view.dispatch(view.state.replaceSelection(`![](${path})`));
-    });
+    void this.addImages(files, view.state.doc.lineAt(view.state.selection.main.head).number);
     return true;
+  }
+
+  private async addImages(files: File[], line: number) {
+    const paths: string[] = [];
+    for (const f of files) {
+      const path = await this.hooks.paste(f);
+      if (path) paths.push(path);
+    }
+    this.addPictures(paths, line);
+  }
+
+  /** 圖片自成一段，放在這一行後面 */
+  addPictures(paths: string[], line = this.line()) {
+    if (paths.length) this.insert(Math.min(line, this.view.state.doc.lines), paths.map((p) => `![](${p})`).join("\n\n"));
+  }
+
+  // ── 文字的樣子 ──
+
+  /** 選取的字；沒有選取時是游標所在的連結，或整段 */
+  private range(): { from: number; to: number; link: boolean } {
+    const { state } = this.view;
+    const { from, to, empty } = state.selection.main;
+    if (!empty) return { from, to, link: false };
+    for (const side of [1, -1] as const)
+      for (let n = syntaxTree(state).resolveInner(from, side); n.parent; n = n.parent)
+        if (n.name === "Link") return { from: n.from, to: n.to, link: true };
+    const line = state.doc.lineAt(from);
+    return { from: line.from, to: line.to, link: false };
+  }
+
+  target(): Target {
+    const { state } = this.view;
+    const { from, to, link } = this.range();
+    const { spans, kinds } = state.field(inks);
+    let level: number | null = 0;
+    // 從行尾往回看，行首可能是表格外的空白
+    for (let n = syntaxTree(state).resolveInner(state.doc.lineAt(from).to, -1); n.parent; n = n.parent) {
+      const m = /^(?:ATX|Setext)Heading(\d)$/.exec(n.name);
+      if (m) level = Number(m[1]);
+      if (n.name === "Table" || n.name === "FencedCode") level = null;
+    }
+    const kind: Kind = link ? "a" : level ? (`h${level}` as Kind) : "p";
+    const [first] = textRanges(state.doc.toString(), from, to);
+    const mine = first && spans.find((s) => s.from <= first[0] && s.to > first[0]);
+    return {
+      kind,
+      level,
+      look: { size: mine?.size ?? kinds[kind]?.size ?? (kind === "a" ? undefined : SIZE[kind]), color: mine?.color ?? kinds[kind]?.color },
+      own: !!mine,
+    };
+  }
+
+  /** again：連續調整同一個值（拖動取色器）時只算一步撤銷 */
+  setLook(patch: Look, again = false) {
+    const { state } = this.view;
+    const { from, to } = this.range();
+    let { spans, kinds } = state.field(inks);
+    const { kind, own } = this.target();
+    const reset = "color" in patch && !patch.color;
+    if (reset && !own && kinds[kind]?.color) kinds = { ...kinds, [kind]: { ...kinds[kind], color: undefined } };
+    for (const r of textRanges(state.doc.toString(), from, to)) spans = spread(spans, r, patch);
+    this.view.dispatch({ effects: setInks.of({ spans, kinds }), annotations: again ? Transaction.addToHistory.of(false) : [] });
+  }
+
+  /** 這一處的樣子推廣到所有同類的文字 */
+  spreadLook() {
+    const { state } = this.view;
+    const { from, to } = this.range();
+    let { spans, kinds } = state.field(inks);
+    const { kind, look } = this.target();
+    for (const r of textRanges(state.doc.toString(), from, to)) spans = spread(spans, r, { color: undefined, size: undefined });
+    this.view.dispatch({ effects: setInks.of({ spans, kinds: { ...kinds, [kind]: kind === "a" ? { color: look.color } : look } }) });
+  }
+
+  /** 選取的每一行改為某一級標題；0 是內文 */
+  setLevel(level: number) {
+    const { state } = this.view;
+    if (this.target().level === null) return;
+    const { main } = state.selection;
+    const changes = [];
+    for (let n = state.doc.lineAt(main.from).number; n <= state.doc.lineAt(main.to).number; n++) {
+      const line = state.doc.line(n);
+      if (!line.text.trim() && !main.empty) continue;
+      const old = (level ? /^\s*(?:(?:>|[-*+]|\d+[.)]|#{1,6})(?:\s+|$))*(?:\[[ xX]\]\s+)?/ : /^(?: {0,3}#{1,6}(?:\s+|$))?/).exec(line.text)![0];
+      changes.push({ from: line.from, to: line.from + old.length, insert: level ? "#".repeat(level) + " " : "" });
+      // 以底線標示的標題：底線不再需要
+      const next = n < state.doc.lines ? state.doc.line(n + 1) : null;
+      if (next && /^\s*(=+|-+)\s*$/.test(next.text) && syntaxTree(state).resolveInner(line.from, 1).name.startsWith("Setext"))
+        changes.push({ from: line.to, to: next.to });
+    }
+    const set = state.changes(changes);
+    this.view.dispatch({ changes: set, selection: state.selection.map(set, 1), userEvent: "input" });
+    this.view.focus();
+  }
+
+  selected() {
+    const { from, to } = this.view.state.selection.main;
+    return this.view.state.sliceDoc(from, to);
+  }
+
+  /** 取代選取的文字，和打字一樣 */
+  type(text: string) {
+    this.view.dispatch(this.view.state.replaceSelection(text), { userEvent: "input.paste", scrollIntoView: true });
+    this.view.focus();
+  }
+
+  style(): Style {
+    return styleOf(this.view.state);
+  }
+
+  /** 文件裡用過的顏色 */
+  colors() {
+    const { spans, kinds } = this.view.state.field(inks);
+    return [...new Set([...spans, ...Object.values(kinds)].flatMap((l) => l.color ?? []))];
+  }
+
+  /** 從檔案載入；不進撤銷歷史 */
+  setStyle({ kinds, marks }: Style) {
+    const { spans, lost } = toSpans(this.text(), marks);
+    this.view.dispatch({ effects: setInks.of({ spans, kinds, lost }), annotations: [fromDisk.of(true), Transaction.addToHistory.of(false)] });
   }
 
   focus() {
@@ -172,9 +372,9 @@ export class Editor {
 
   relate(list: Related[]) {
     const { doc } = this.view.state;
-    const placed = list.map(({ id, start, end, differs, label }) => {
+    const placed = list.map(({ id, start, end, differs, key }) => {
       const from = doc.line(start).from;
-      return { id, from, to: doc.line(end).to, same: !differs, label, differs: (differs ?? []).map(([a, b]) => ({ from: from + a, to: from + b })) };
+      return { id, from, to: doc.line(end).to, same: !differs, key, differs: (differs ?? []).map(([a, b]) => ({ from: from + a, to: from + b })) };
     });
     this.view.dispatch({ effects: setRelated.of(placed) });
   }

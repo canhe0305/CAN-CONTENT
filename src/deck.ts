@@ -1,5 +1,6 @@
 import type { Token, Tokens } from "marked";
 import type { Analysis, Block, Comparison, Passage } from "./api";
+import { isColor, readStyle, type Style } from "./ink";
 import { plainText, tokenize } from "./render";
 import type { Buffer } from "./session";
 
@@ -31,8 +32,11 @@ export type Slide = {
   snapshot: string;
   media?: string | string[];
   notes: string;
+  /** 這一頁的文字色與底色 */
+  color?: string;
+  background?: string;
 };
-export type Deck = { schema_version: 1; title: string; aspect: "16:9"; slides: Slide[] };
+export type Deck = { style?: unknown; schema_version: 1; title: string; aspect: "16:9"; slides: Slide[] };
 
 const defaults: Omit<Slide, "id"> = {
   layout: "text",
@@ -91,6 +95,8 @@ function parse(json: string): Deck {
         body: text(s.body),
         snapshot: text(s.snapshot),
         notes: text(s.notes),
+        color: isColor(s.color) ? s.color : undefined,
+        background: isColor(s.background) ? s.background : undefined,
       } as Slide;
     });
   return { ...raw, slides };
@@ -113,6 +119,9 @@ export class DeckStore implements Buffer {
   private lastKey = "";
   private lastAt = 0;
 
+  /** 磁碟版本進來之後 */
+  loaded = () => {};
+
   constructor(
     private name: () => string,
     private edited: () => void,
@@ -132,6 +141,23 @@ export class DeckStore implements Buffer {
     this.past = [];
     this.future = [];
     this.lastKey = "";
+    this.loaded();
+  }
+
+  /** 正文的顏色與字號。它的撤銷由編輯器負責，不佔投影片的步驟 */
+  get style(): Style {
+    return readStyle(this.deck?.style);
+  }
+  set style(next: Style) {
+    const clean = readStyle(next);
+    if (JSON.stringify(clean) === JSON.stringify(this.style)) return;
+    const { style: _, ...rest } = this.deck ?? this.blank();
+    this.deck = clean.marks.length || Object.keys(clean.kinds).length ? { ...rest, style: clean } : rest;
+    this.edited();
+  }
+
+  private blank(): Deck {
+    return { schema_version: 1, title: this.name(), aspect: "16:9", slides: [] };
   }
 
   /** key 相同的連續輸入合併為一步撤銷 */
@@ -143,7 +169,7 @@ export class DeckStore implements Buffer {
     this.lastKey = key;
     this.lastAt = now;
     this.future = [];
-    this.deck = { ...(this.deck ?? { schema_version: 1, title: this.name(), aspect: "16:9" }), slides };
+    this.deck = { ...(this.deck ?? this.blank()), slides };
     this.edited();
   }
 
@@ -153,7 +179,9 @@ export class DeckStore implements Buffer {
     const empty = this.deck && { ...this.deck, slides: [] };
     to.push(this.deck);
     // 檔案已經存在，撤銷到最初時寫回空清單，而不是讓檔案停在舊內容
+    const style = this.deck?.style;
     this.deck = from.pop() ?? empty;
+    if (this.deck && this.deck.style !== style) this.deck = { ...this.deck, style };
     this.lastKey = "";
     this.edited();
   }
@@ -178,6 +206,18 @@ export class DeckStore implements Buffer {
       this.slides.map((s) => (s.id === id ? { ...s, ...patch } : s)),
       key && `${id}:${key}`,
     );
+  }
+
+  /** 兩頁一起改，只算一步撤銷 */
+  hand(from: string, to: string, change: (a: Slide, b: Slide) => [Partial<Slide>, Partial<Slide>]) {
+    const [a, b] = [from, to].map((id) => this.slides.find((s) => s.id === id)!);
+    const [x, y] = change(a, b);
+    this.commit(this.slides.map((s) => (s === a ? { ...a, ...x } : s === b ? { ...b, ...y } : s)));
+  }
+
+  /** 每一頁都套用 */
+  updateAll(patch: Partial<Slide>) {
+    this.commit(this.slides.map((s) => ({ ...s, ...patch })));
   }
 
   remove(id: string) {
@@ -250,6 +290,12 @@ export function inject(s: Slide, b: Block): Partial<Slide> {
   return { mode: s.mode === "pick" ? "distill" : s.mode, body: [content, source].filter(Boolean).join("\n\n") };
 }
 
+/** 放進圖片：一張時圖文並排，兩張以上排成格子，最多四張 */
+export function addImages(s: Slide, names: string[]): Partial<Slide> {
+  const media = [...mediaOf(s), ...names].slice(0, 4);
+  return { media: media.length > 1 ? media : media[0], layout: media.length > 1 || s.layout === "grid" ? "grid" : "split" };
+}
+
 export const distillCard = (b: Block): Partial<Slide> => ({
   mode: "distill",
   origin: "picked",
@@ -314,6 +360,66 @@ export function units(md: string): { raw: string; tokens: Token[] }[] {
     }));
   }
   return tokens.map((t) => ({ raw: t.raw.trimEnd(), tokens: [t] }));
+}
+
+// ── 一頁裡的每一塊 ─────────────────────────────────────────
+
+type Unit = { mark: string; text: string };
+const isList = (md: string) => {
+  const t = tokenize(md);
+  return t.length === 1 && t[0].type === "list";
+};
+
+/** 內容逐塊拆開；mark 是清單符號，編輯時不出現 */
+export function pieces(md: string): Unit[] {
+  const list = isList(md);
+  return units(md).map(({ raw }) => {
+    const mark = list ? /^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/.exec(raw)?.[0] ?? "" : /^#{1,6}\s+/.exec(raw)?.[0] ?? "";
+    return { mark, text: raw.slice(mark.length) };
+  });
+}
+
+/** 改動這一頁自己的內容。原文頁從此有自己的內容；來源的原文已經不在頁上時，也不再追蹤它 */
+function rewrite(s: Slide, body: string, removed = false): Partial<Slide> {
+  const gone = !body.trim() || (removed && contentOf(s).includes(s.snapshot) && !body.includes(s.snapshot) && !isList(s.snapshot));
+  return {
+    body,
+    ...(s.mode === "pick" && { mode: "distill" as const }),
+    ...(removed && gone && s.source && { mode: "standalone" as const, source: undefined, snapshot: "" }),
+  };
+}
+const joined = (s: Slide, all: Unit[]) => all.map((u) => u.mark + u.text).join(isList(contentOf(s)) ? "\n" : "\n\n");
+
+export function withPiece(s: Slide, n: number, text: string): Partial<Slide> {
+  return rewrite(s, joined(s, pieces(contentOf(s)).map((u, i) => (i === n ? { ...u, text } : u))));
+}
+export function withoutPiece(s: Slide, n: number): Partial<Slide> {
+  return rewrite(s, joined(s, pieces(contentOf(s)).filter((_, i) => i !== n)), true);
+}
+
+/** 把一段正文從這一頁拿出來；null 代表這頁就是由它而來，整頁不需要了 */
+export function eject(s: Slide, b: Block, bound: boolean): Partial<Slide> | null {
+  const image = imageIn(b);
+  const patch: Partial<Slide> = {};
+  if (b.block_type === "heading" && s.title === headingText(b.source)) patch.title = "";
+  if (image && mediaOf(s).includes(image)) {
+    const media = mediaOf(s).filter((m) => m !== image);
+    patch.media = media.length > 1 ? media : media[0];
+  }
+  if (s.mode === "pick" && bound) {
+    if (!mediaOf({ ...s, ...patch }).length) return null;
+    return { ...patch, mode: "standalone", source: undefined, snapshot: "", body: "", title: "" };
+  }
+  const content = contentOf(s);
+  const source = b.block_type === "heading" ? `**${headingText(b.source)}**` : b.source;
+  // 比對整塊，避免從別的段落中間挖掉一截
+  const at = `\n\n${content}\n\n`.indexOf(`\n\n${source}\n\n`);
+  if (at >= 0) patch.body = [content.slice(0, Math.max(0, at - 2)), content.slice(at + source.length + 2)].filter(Boolean).join("\n\n");
+  if (patch.body !== undefined && s.mode === "pick") patch.mode = "distill";
+  // 這頁已經寫成自己的話：留下文字，只是不再連著正文
+  if (bound || s.source?.hash === b.hash) Object.assign(patch, { mode: "standalone", source: undefined, snapshot: "", body: patch.body ?? content });
+  const next = { ...s, ...patch };
+  return next.title || contentOf(next) || mediaOf(next).length ? patch : null;
 }
 
 /** 內容過多時對半拆頁；無法拆時回傳 null */
@@ -382,10 +488,10 @@ export function draftOf(slides: Slide[]): string {
   return slides.map(page).filter(Boolean).join("\n\n") + "\n";
 }
 
-/** 兩份投影清單逐頁對照。以頁的 id 配對，因此調過順序仍對得上。 */
 /** 只供顯示的頁面清單 */
 export const slidesIn = (json: string): Slide[] => (json ? parse(json).slides : []);
 
+/** 兩份投影清單逐頁對照。以頁的 id 配對，因此調過順序仍對得上。 */
 export function compareDecks(now: string, then: string): Comparison {
   const [a, b] = [now, then].map(slidesIn);
   const show = (s: Slide): Passage => ({
@@ -395,6 +501,7 @@ export function compareDecks(now: string, then: string): Comparison {
       mediaOf(s).length && `圖片：${mediaOf(s).join("、")}`,
       s.notes && `備註：${s.notes}`,
       `${LAYOUT_NAME[s.layout]}，水平${ALIGN_NAME[s.align]}，垂直${VALIGN_NAME[s.valign]}，字號${s.density === "auto" ? "自動" : s.density}`,
+      (s.color || s.background) && `文字色 ${s.color ?? "預設"}，底色 ${s.background ?? "預設"}`,
     ]
       .filter(Boolean)
       .join("\n"),

@@ -1,7 +1,11 @@
-import { useCallback, useLayoutEffect, useMemo, useRef } from "react";
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef } from "react";
 import type { Slide } from "./deck";
+import type { Mark } from "./ink";
 import type { Asset } from "./render";
-import { fitDensity, slideClass, slideHtml } from "./slide";
+import { fitDensity, slideClass, slideColors, slideHtml } from "./slide";
+
+/** 正文裡上過色的字 */
+export const Marks = createContext<Mark[]>([]);
 
 type Props = {
   slide: Slide;
@@ -13,7 +17,10 @@ type Props = {
 
 export function SlideView({ slide, width, asset, onOverflow, follow }: Props) {
   const el = useRef<HTMLDivElement>(null);
-  const html = useMemo(() => ({ __html: slideHtml(slide, asset) }), [slide, asset]);
+  const marks = useContext(Marks);
+  const html = useMemo(() => ({ __html: slideHtml(slide, asset, marks) }), [slide, asset, marks]);
+  const colors = slideColors(slide);
+  useLayoutEffect(() => void (el.current!.style.cssText = `transform:scale(${width / 1280});transform-origin:0 0;${colors}`), [width, colors]);
   const measure = useCallback(() => {
     if (!el.current) return;
     const { overflow } = fitDensity(el.current, slide.density);
@@ -31,7 +38,6 @@ export function SlideView({ slide, width, asset, onOverflow, follow }: Props) {
       <div
         ref={el}
         className={slideClass(slide)}
-        style={{ transform: `scale(${width / 1280})`, transformOrigin: "0 0" }}
         dangerouslySetInnerHTML={html}
         onLoadCapture={measure}
         onClickCapture={(e) => {

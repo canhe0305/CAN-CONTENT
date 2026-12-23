@@ -72,11 +72,11 @@ test("slides: passages join the page they are on, loose ones get a plug, and the
   const store = new DeckStore(() => "p", () => {});
   let current: string | null = store.insert([{ title: "封面", layout: "cover" }]);
   const view = () => (
-    <Slides store={store} editor={editor} analysis={analysis} asset={() => null} current={current} select={(id) => (current = id)} follow={() => {}} fail={() => {}} />
+    <Slides store={store} editor={editor} analysis={analysis} asset={() => null} current={current} select={(id) => (current = id)} newPage={() => {}} pickImages={async () => []} saveImages={async () => []} follow={() => {}} fail={() => {}} />
   );
   const { host, root } = await show(view());
   const again = () => act(async () => root.render(view()));
-  const plugs = () => [...host.querySelectorAll<HTMLElement>(".plugs button")];
+  const plugs = () => [...host.querySelectorAll<HTMLElement>(".plugs button:not(.placed)")];
   const joined = () => editor.boxes().filter((b) => !b.same).map((b) => [b.id + 1, text.slice(b.from, b.to)]);
   await act(async () => plugs()[2].click());
   await again();
@@ -89,7 +89,7 @@ test("slides: passages join the page they are on, loose ones get a plug, and the
   // 拖到某一頁裡
   const drag = (type: string, on: Element) => {
     const e = new Event(type, { bubbles: true, cancelable: true });
-    Object.assign(e, { dataTransfer: { setData() {} } });
+    Object.assign(e, { dataTransfer: { types: [], setData() {} } });
     return act(async () => void on.dispatchEvent(e));
   };
   await drag("dragstart", plugs()[0]);
@@ -104,4 +104,9 @@ test("slides: passages join the page they are on, loose ones get a plug, and the
   expect(joined()).toHaveLength(2);
   await act(async () => host.querySelector<HTMLElement>('[data-page="2"] .thumb')!.click());
   expect(current).toBe(store.slides[2].id);
+  // 從正文旁邊拿出來：由這段而來的頁整頁不需要了
+  await act(async () => host.querySelectorAll<HTMLElement>(".plugs .placed")[1].click());
+  await again();
+  expect(store.slides.map((s) => contentOf(s))).toEqual(["", "第一段\n\n第二段"]);
+  expect(editor.text()).toBe(text);
 });

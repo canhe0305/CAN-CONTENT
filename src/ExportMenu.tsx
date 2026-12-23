@@ -2,7 +2,8 @@ import { save } from "@tauri-apps/plugin-dialog";
 import { useEffect, useRef, useState } from "react";
 import { api, assetUrl } from "./api";
 import type { Slide } from "./deck";
-import { deckHtml, deckPptx, docHtml, docImages, type Report } from "./export";
+import type { Style } from "./ink";
+import { deckHtml, deckPptx, docHtml, docImages, inked, type Report } from "./export";
 
 const FORMATS = [
   { id: "doc-pdf", group: "正文", name: "PDF", ext: "pdf" },
@@ -18,12 +19,13 @@ type Props = {
   name: string;
   text: () => string;
   slides: Slide[];
+  style: () => Style;
   settle: () => Promise<boolean>;
   notify: (message: string) => void;
   exported: (result: { path: string; note: string } | null) => void;
 };
 
-export function ExportMenu({ name, text, slides, settle, notify, exported }: Props) {
+export function ExportMenu({ name, text, slides, style, settle, notify, exported }: Props) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -68,21 +70,24 @@ export function ExportMenu({ name, text, slides, settle, notify, exported }: Pro
     const cards = slides.map(({ id, title, source, snapshot }) => ({ id, title, source, snapshot }));
     const analysis = await api.analyze(md, cards);
     const asset = (h: string) => assetUrl(h, Date.now());
+    const looks = style();
     const pdf = f.ext === "pdf";
     switch (f.id) {
-      case "doc-docx":
-        await api.exportDocx(dest, md, await docImages(md, analysis, asset));
+      case "doc-docx": {
+        const { text: colored, looks: inks } = inked(md, looks);
+        await api.exportDocx(dest, colored, await docImages(md, analysis, asset), { kinds: looks.kinds, inks });
         return;
+      }
       case "deck-pptx": {
-        const { bytes, report } = await deckPptx(name, slides, analysis, asset);
+        const { bytes, report } = await deckPptx(name, slides, analysis, asset, looks);
         await api.exportBytes(dest, bytes);
         return report;
       }
       default: {
         const deck = f.group === "投影片";
         const { html, report } = deck
-          ? await deckHtml(name, slides, analysis, asset, pdf)
-          : await docHtml(name, md, analysis, asset, pdf);
+          ? await deckHtml(name, slides, analysis, asset, looks, pdf)
+          : await docHtml(name, md, analysis, asset, looks, pdf);
         await (pdf ? api.exportPdf(dest, html, deck) : api.exportText(dest, html));
         return report;
       }

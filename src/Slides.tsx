@@ -1,13 +1,13 @@
-import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, type Analysis, type Block, type Link } from "./api";
+import type { Analysis, Block, Link } from "./api";
 import { Pair } from "./Beside";
 import { useBonds } from "./bonds";
 import {
-  ALIGN_NAME, LAYOUT_NAME, VALIGN_NAME, adoptSource, contentOf, detach, distillCard, halve, holds, inject, mediaOf, pickCard, repinSource, sliceInfo, sourceOf,
+  ALIGN_NAME, LAYOUT_NAME, VALIGN_NAME, addImages, adoptSource, contentOf, detach, distillCard, eject, halve, holds, inject, mediaOf, pickCard, pieces, repinSource, sliceInfo, sourceOf,
   type DeckStore, type Density, type Layout, type Slide,
 } from "./deck";
 import type { Editor } from "./editor";
+import { drop as dropPiece, Pieces, type Piece } from "./Pieces";
 import { SlideView } from "./SlideView";
 import { plainText, type Asset } from "./render";
 
@@ -85,6 +85,11 @@ type Props = {
   asset: Asset;
   current: string | null;
   select: (id: string | null) => void;
+  /** 在某一頁後面新增空白頁；null 是最前面 */
+  newPage: (after: string | null, page?: Partial<Slide>) => void;
+  /** 選圖片檔存進專案，回傳路徑 */
+  pickImages: () => Promise<string[]>;
+  saveImages: (files: File[]) => Promise<string[]>;
   follow: (href: string) => void;
   fail: (e: unknown) => void;
 };
@@ -96,12 +101,12 @@ const LOOSE = 1e6;
  * 正文右邊的投影片。一段正文放進哪一頁，就和那一頁連成一塊；
  * 還沒放進去的段落旁邊有「＋」，點一下新增一頁，也可以拖到某一頁裡。
  */
-export function Slides({ store, editor, analysis, asset, current, select, follow, fail }: Props) {
+export function Slides({ store, editor, analysis, asset, current, select, newPage, pickImages, saveImages, follow, fail }: Props) {
   const { slides } = store;
   const { blocks } = analysis;
   /** 正在為哪一頁重新選擇來源 */
   const [relinking, setRelinking] = useState<string | null>(null);
-  const [drag, setDrag] = useState<{ page: string } | { block: number } | null>(null);
+  const [drag, setDrag] = useState<{ page: string } | { block: number } | { piece: Piece } | null>(null);
   const [target, setTarget] = useState<number | null>(null);
   const [over, setOver] = useState<number | null>(null);
   const [cursor, setCursor] = useState<number | null>(null);
@@ -136,13 +141,13 @@ export function Slides({ store, editor, analysis, asset, current, select, follow
   );
   /** 連續幾段在同一頁就是一塊 */
   const groups = useMemo(() => {
-    const out: { id: number; block: number; start: number; end: number; differs: [number, number][] | null; label?: string }[] = [];
+    const out: { id: number; key: number; block: number; start: number; end: number; differs: [number, number][] | null }[] = [];
     blocks.forEach((b, i) => {
       if (!TYPE.has(b.block_type)) return;
       const loose = pages[i] < 0 || relinking !== null;
       const last = out.at(-1);
       if (!loose && last?.id === pages[i]) last.end = b.end_line;
-      else out.push({ id: loose ? LOOSE + i : pages[i], block: i, start: b.start_line, end: b.end_line, differs: loose ? null : [], label: loose ? undefined : String(pages[i] + 1) });
+      else out.push({ id: loose ? LOOSE + i : pages[i], key: i, block: i, start: b.start_line, end: b.end_line, differs: loose ? null : [] });
     });
     return out;
   }, [blocks, pages, relinking]);
@@ -169,9 +174,9 @@ export function Slides({ store, editor, analysis, asset, current, select, follow
     targets: (p) => (p.id < LOOSE ? [card(p.id)] : []),
     deps: [analysis, slides, current, width, groups],
     place: (boxes, area) => {
-      const at = new Map(boxes.map((b) => [b.id, b]));
+      const at = new Map(boxes.map((b) => [b.key, b]));
       for (const e of plugs.current!.children as unknown as HTMLElement[]) {
-        const b = at.get(Number(e.dataset.id));
+        const b = at.get(Number(e.dataset.key));
         const seen = !!b && b.top >= area.top - 4 && b.top < area.bottom - 24;
         e.style.visibility = seen ? "visible" : "hidden";
         if (seen) e.style.transform = `translate(${area.right - 36}px, ${b.top + Math.min(b.bottom - b.top, 30) / 2 - 13}px)`;
@@ -188,6 +193,10 @@ export function Slides({ store, editor, analysis, asset, current, select, follow
     else e.scrollIntoView?.({ block: "nearest" });
     anchor.current = null;
   }, [slide?.id, slides.length]);
+  const remove = (n: number) => {
+    select((slides[n + 1] ?? slides[n - 1])?.id ?? null);
+    store.remove(slides[n].id);
+  };
   const pick = (n: number) => {
     if (slides[n].id === slide?.id) return;
     anchor.current = { id: slides[n].id, top: card(n)!.getBoundingClientRect().top };
@@ -195,7 +204,6 @@ export function Slides({ store, editor, analysis, asset, current, select, follow
     select(slides[n].id);
   };
 
-  const add = (page: Partial<Slide>) => select(store.insert([page], slide?.id));
   /** 新頁依正文的順序就位：接在前一段所在的頁後面 */
   const addPage = (i: number) => {
     const to = relinking && slides.find((s) => s.id === relinking);
@@ -209,9 +217,65 @@ export function Slides({ store, editor, analysis, asset, current, select, follow
     const after = before ?? (next ? next - 1 : index);
     select(store.insert([pickCard(blocks[i])], slides[after]?.id));
   };
+  /** 外面拖來或貼上的圖片，放進某一頁；沒有頁時新開一頁 */
+  const takeImages = async (list: FileList | undefined, n: number) => {
+    const files = [...(list ?? [])].filter((f) => f.type.startsWith("image/"));
+    setTarget(null);
+    if (!files.length) return;
+    const names = await saveImages(files);
+    if (!names.length) return;
+    const page = store.slides[n];
+    if (!page) return newPage(slides.at(-1)?.id ?? null, { layout: names.length > 1 ? "grid" : "split", media: names.length > 1 ? names.slice(0, 4) : names[0] });
+    store.update(page.id, addImages(page, names));
+    select(page.id);
+  };
+  const files = (e: React.DragEvent) => e.dataTransfer.types.includes("Files");
+  const gap = (after: string | null) => (
+    <button className="gap" aria-label="在這裡新增一頁" title="在這裡新增一頁" onClick={() => newPage(after)}>
+      ＋
+    </button>
+  );
+  /** 把一塊相連的正文從頁裡拿出來 */
+  const takeOut = (g: (typeof groups)[number]) => {
+    setOver(null);
+    let page: Slide = slides[g.id];
+    const bound = linkOf(page.id)?.block;
+    for (let i = g.block; i < blocks.length && blocks[i].start_line <= g.end; i++) {
+      const patch = pages[i] === g.id && eject(page, blocks[i], bound === i);
+      if (patch === null) return remove(g.id);
+      if (patch) page = { ...page, ...patch };
+    }
+    store.update(page.id, page);
+  };
+  // 頁或頁上的一塊，拖到投影片以外放開就是拿掉
+  const deckRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!drag || "block" in drag) return;
+    const outside = (e: DragEvent) => !deckRef.current!.contains(e.target as Node);
+    const allow = (e: DragEvent) => outside(e) && (e.preventDefault(), e.stopPropagation());
+    const release = (e: DragEvent) => {
+      if (!outside(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if ("page" in drag) remove(slides.findIndex((s) => s.id === drag.page));
+      else {
+        const s = slides.find((x) => x.id === drag.piece.page);
+        if (s) store.update(s.id, dropPiece(s, drag.piece.key));
+      }
+      setDrag(null);
+    };
+    addEventListener("dragover", allow, true);
+    addEventListener("drop", release, true);
+    return () => {
+      removeEventListener("dragover", allow, true);
+      removeEventListener("drop", release, true);
+    };
+  }, [drag, slides]);
   const drop = (n: number) => {
     if (drag && "page" in drag) store.move(drag.page, n);
-    else if (drag) {
+    else if (drag && "piece" in drag) {
+      if (drag.piece.page !== slides[n].id) store.hand(drag.piece.page, slides[n].id, (from, to) => handOver(from, to, drag.piece.key));
+    } else if (drag) {
       store.update(slides[n].id, inject(slides[n], blocks[drag.block]));
       pick(n);
     }
@@ -222,15 +286,21 @@ export function Slides({ store, editor, analysis, asset, current, select, follow
   return (
     <section
       className="slides"
+      ref={deckRef}
+      data-dragging={(drag && !("block" in drag)) || undefined}
       aria-label="投影片"
       tabIndex={-1}
       // 讓 ⌘Z 在點過這一欄之後作用於投影片
+      onPaste={(e) => {
+        if ((e.target as Element).closest("input, textarea") && e.clipboardData.types.includes("text/plain")) return;
+        if (e.clipboardData.files.length) (e.preventDefault(), void takeImages(e.clipboardData.files, slide ? index : -1));
+      }}
       onPointerDown={(e) => !(e.target as Element).closest("input, textarea, button") && e.currentTarget.focus({ preventScroll: true })}
     >
       <svg className="bonds" ref={bonds} aria-hidden />
       <div className="plugs" ref={plugs} data-relinking={relinking !== null || undefined}>
         {loose.map((g) => (
-          <div key={g.id} data-id={g.id} onPointerEnter={() => setOver(g.id)} onPointerLeave={() => setOver(null)}>
+          <div key={g.id} data-key={g.block} onPointerEnter={() => setOver(g.id)} onPointerLeave={() => setOver(null)}>
             <button
               aria-label={relinking ? "改用這一段" : "新增一頁"}
               title={relinking ? "改用這一段" : "新增一頁"}
@@ -243,8 +313,21 @@ export function Slides({ store, editor, analysis, asset, current, select, follow
             </button>
           </div>
         ))}
+        {groups.filter((g) => g.id < LOOSE).map((g) => (
+          <div key={`in-${g.block}`} data-key={g.block} onPointerEnter={() => setOver(g.id)} onPointerLeave={() => setOver(null)}>
+            <button className="placed" aria-label={`從第 ${g.id + 1} 頁拿出來`} title={`從第 ${g.id + 1} 頁拿出來`} onClick={() => takeOut(g)}>
+              <span>{g.id + 1}</span>
+              <span>✕</span>
+            </button>
+          </div>
+        ))}
       </div>
-      <div className="deck" ref={pane}>
+      <div
+        className="deck"
+        ref={pane}
+        onDragOver={(e) => files(e) && e.preventDefault()}
+        onDrop={(e) => files(e) && (e.preventDefault(), void takeImages(e.dataTransfer.files, -1))}
+      >
         <ol data-dropping={(drag && "block" in drag) || undefined}>
           {slides.map((s, i) => {
             const link = linkOf(s.id);
@@ -260,9 +343,14 @@ export function Slides({ store, editor, analysis, asset, current, select, follow
                 data-status={news ? link.status : undefined}
                 onPointerEnter={() => setOver(i)}
                 onPointerLeave={() => setOver(null)}
-                onDragOver={(e) => drag && (e.preventDefault(), setTarget(i))}
+                onDragOver={(e) => (drag || files(e)) && (e.preventDefault(), setTarget(i))}
                 onDragLeave={() => setTarget(null)}
-                onDrop={(e) => (e.preventDefault(), drop(i))}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (files(e)) void takeImages(e.dataTransfer.files, i);
+                  else drop(i);
+                }}
               >
                 <div
                   className="thumb"
@@ -277,7 +365,9 @@ export function Slides({ store, editor, analysis, asset, current, select, follow
                   onClick={() => pick(i)}
                   onKeyDown={(e) => {
                     const by = { ArrowUp: -1, ArrowDown: 1 }[e.key];
-                    if (e.key === "Enter" || e.key === " ") pick(i);
+                    if (e.key === "Enter") newPage(s.id);
+                    else if (e.key === " ") pick(i);
+                    else if (e.key === "Backspace" || e.key === "Delete") remove(i);
                     else if (by && e.altKey) store.move(s.id, i + by);
                     else if (by && slides[i + by]) (pick(i + by), card(i + by)?.querySelector<HTMLElement>(".thumb")?.focus());
                     else return;
@@ -286,36 +376,56 @@ export function Slides({ store, editor, analysis, asset, current, select, follow
                 >
                   <span className="number">{i + 1}</span>
                   {width > 0 && !on && <SlideView slide={s} width={Math.round(width * 0.5)} asset={asset} />}
-                  {width > 0 && on && <Current {...{ store, asset, follow, width }} slide={s} />}
+                  {width > 0 && on && <Current {...{ store, asset, follow, width }} slide={s} drag={(p) => setDrag(p && { piece: p })} />}
                 </div>
+                <button className="toss" aria-label={`刪除第 ${i + 1} 頁`} title="刪除這一頁" onClick={() => remove(i)}>
+                  ✕
+                </button>
                 {on && (
                   <Tools
-                    {...{ store, asset, fail, link, blocks }}
+                    {...{ store, asset, fail, link, blocks, pickImages }}
                     slide={s}
                     relinking={relinking === s.id}
                     relink={() => setRelinking(relinking ? null : s.id)}
-                    remove={() => (select((slides[i + 1] ?? slides[i - 1])?.id ?? null), store.remove(s.id))}
                   />
                 )}
+                {gap(s.id)}
               </li>
             );
           })}
         </ol>
-        <button className="add" aria-label="新增空白頁" onClick={() => add(slides.length ? {} : { layout: "cover", valign: "middle" })}>
-          ＋
-        </button>
+        {!slides.length && (
+          <button className="add" onClick={() => newPage(null)}>
+            新增一頁
+          </button>
+        )}
       </div>
     </section>
   );
 }
 
+/** 一塊內容從一頁搬到另一頁 */
+function handOver(from: Slide, to: Slide, key: string): [Partial<Slide>, Partial<Slide>] {
+  const add = (text: string): Partial<Slide> => ({ mode: to.mode === "pick" ? "distill" : to.mode, body: [contentOf(to), text].filter(Boolean).join("\n\n") });
+  const gain =
+    key === "t"
+      ? to.title ? add(`**${from.title}**`) : { title: from.title }
+      : key[0] === "m"
+        ? addImages(to, [mediaOf(from)[Number(key.slice(1))]])
+        : add(((u) => u.mark + u.text)(pieces(contentOf(from))[Number(key)]));
+  return [dropPiece(from, key), gain];
+}
+
 /** 目前這頁：連結可以點，內容太多時可以拆開 */
-function Current({ store, slide, width, asset, follow }: { store: DeckStore; slide: Slide; width: number; asset: Asset; follow: (href: string) => void }) {
+function Current({ store, slide, width, asset, follow, drag }: { drag: (p: Piece | null) => void; store: DeckStore; slide: Slide; width: number; asset: Asset; follow: (href: string) => void }) {
   const [overflow, setOverflow] = useState(false);
   const halves = overflow ? halve(slide) : null;
   return (
     <>
-      <SlideView slide={slide} width={width} asset={asset} onOverflow={setOverflow} follow={follow} />
+      <div className="canvas">
+        <SlideView slide={slide} width={width} asset={asset} onOverflow={setOverflow} follow={follow} />
+        <Pieces {...{ slide, width, follow, drag }} update={(patch, key) => store.update(slide.id, patch, key)} />
+      </div>
       {overflow && (
         <div className="over" role="status">
           <span>超出畫面</span>
@@ -332,9 +442,9 @@ type ToolsProps = {
   link?: Link;
   blocks: Block[];
   asset: Asset;
+  pickImages: () => Promise<string[]>;
   relinking: boolean;
   relink: () => void;
-  remove: () => void;
   fail: (e: unknown) => void;
 };
 
@@ -345,34 +455,35 @@ function Tools(p: ToolsProps) {
   const slice = sliceInfo(slide);
   const media = mediaOf(slide);
   const usesMedia = slide.layout === "split" || slide.layout === "grid";
-  const maxMedia = slide.layout === "grid" ? 4 : 1;
   const setMedia = (list: string[]) => set({ media: list.length > 1 ? list : list[0] });
-
   const addMedia = async () => {
-    try {
-      const path = await pickFile({
-        title: "選擇圖片",
-        filters: [{ name: "圖片", extensions: ["png", "jpg", "jpeg", "webp", "gif", "svg"] }],
-      });
-      if (!path) return;
-      const name = await api.importFile(path);
-      setMedia(maxMedia === 1 ? [name] : [...media, name]);
-    } catch (e) {
-      p.fail(e);
-    }
+    const names = await p.pickImages();
+    if (names.length) set(addImages(store.slides.find((s) => s.id === slide.id) ?? slide, names));
   };
+  const others = store.slides.some((s) => s.color !== slide.color || s.background !== slide.background);
 
   return (
     <div className="fields">
       <Drift {...p} />
       <div className="tools">
         <Look slide={slide} set={set} />
-        <button className="remove" onClick={p.remove}>
-          刪除
-        </button>
+        <div className="paints">
+          {(["color", "background"] as const).map((k) => {
+            const name = k === "color" ? "文字色" : "底色";
+            const value = slide[k] ?? (k === "color" ? "#1d1e1a" : "#ffffff");
+            return (
+              <label key={k} className={k} title={name} style={{ "--now": value, "--paper": slide.background ?? "#ffffff" } as React.CSSProperties}>
+                <input type="color" aria-label={name} value={value} onChange={(e) => set({ [k]: e.target.value }, k)} />
+              </label>
+            );
+          })}
+          {(slide.color || slide.background) && <button onClick={() => set({ color: undefined, background: undefined })}>原色</button>}
+          {others && <button onClick={() => store.updateAll({ color: slide.color, background: slide.background })}>每頁都用</button>}
+        </div>
       </div>
       <input
         className="title"
+        autoFocus={!slide.title && !contentOf(slide) && !media.length}
         aria-label={slide.layout === "quote" ? "出處" : "標題"}
         placeholder={slide.layout === "quote" ? "出處" : "標題"}
         value={slide.title}
@@ -391,9 +502,9 @@ function Tools(p: ToolsProps) {
         />
       )}
       {slice && <Slice key={`${slice.from}-${slice.to}`} info={slice} apply={(r) => set({ source: { ...slide.source!, slice: r } })} />}
-      {usesMedia && (
-        <div className="media">
-          {media.map((m, i) => (
+      <div className="media">
+        {usesMedia &&
+          media.map((m, i) => (
             <span key={i} className="chip">
               <img src={asset(m) ?? ""} alt={m} />
               <button aria-label={`移除圖片 ${i + 1}`} onClick={() => setMedia(media.filter((_, j) => j !== i))}>
@@ -401,13 +512,12 @@ function Tools(p: ToolsProps) {
               </button>
             </span>
           ))}
-          {(media.length < maxMedia || maxMedia === 1) && (
-            <button className="outlined" onClick={() => void addMedia()}>
-              {maxMedia === 1 && media.length ? "更換圖片" : "加入圖片"}
-            </button>
-          )}
-        </div>
-      )}
+        {(media.length < 4 || !usesMedia) && (
+          <button className="outlined" onClick={() => void addMedia()}>
+            加入圖片
+          </button>
+        )}
+      </div>
       <textarea
         className="notes"
         rows={2}

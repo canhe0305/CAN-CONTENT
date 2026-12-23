@@ -9,6 +9,13 @@ const GROUPS = [
 ] as const;
 const size = (n: number) => (n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : `${(n / 1e6).toFixed(1)} MB`);
 
+/** 比對時標出不同的字用什麼顏色；是這台電腦的偏好，不屬於專案 */
+const DIFFER = "differ-color";
+export function applyDiffer(value = localStorage.getItem(DIFFER)) {
+  const { style } = document.documentElement;
+  for (const k of ["--differ", "--differ-mine"]) value ? style.setProperty(k, value) : style.removeProperty(k);
+}
+
 type Props = {
   revision: number;
   asset: (href: string) => string | null;
@@ -65,6 +72,13 @@ export function Settings({ revision, asset, settle, startImport, draft, changed,
     if (!next.delete(path)) next.add(path);
     setPicked(next);
   };
+  const [differ, setDiffer] = useState(localStorage.getItem(DIFFER));
+  const paintDiffer = (value: string | null) => {
+    if (value) localStorage.setItem(DIFFER, value);
+    else localStorage.removeItem(DIFFER);
+    setDiffer(value);
+    applyDiffer(value);
+  };
   const old = count - KEEP;
 
   return (
@@ -108,6 +122,13 @@ export function Settings({ revision, asset, settle, startImport, draft, changed,
         ) : (
           <button className="outlined" disabled={old <= 0} onClick={() => setConfirming(true)}>壓縮版本歷史</button>
         )}
+        <div className="differ">
+          <label>
+            <input type="color" value={differ ?? "#ab473c"} onChange={(e) => paintDiffer(e.target.value)} />
+            比對時不同的字
+          </label>
+          {differ && <button onClick={() => paintDiffer(null)}>原色</button>}
+        </div>
       </section>
     </aside>
   );

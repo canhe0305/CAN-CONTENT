@@ -1,4 +1,5 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import type { Look, Style } from "./ink";
 import type { PdfResult } from "./pdf";
 
 export type DocKind = "main" | "slides";
@@ -85,8 +86,8 @@ export const api = {
   exportBytes: (dest: string, bytes: Uint8Array) =>
     invoke<void>("export_bytes", bytes, { headers: { dest: encodeURIComponent(dest) } }),
   exportPdf: (dest: string, html: string, slides: boolean) => invoke<void>("export_pdf", { dest, html, slides }),
-  exportDocx: (dest: string, text: string, images: Record<string, Png>) =>
-    invoke<void>("export_docx", { dest, text, images }),
+  exportDocx: (dest: string, text: string, images: Record<string, Png>, looks: { kinds: Style["kinds"]; inks: Look[] }) =>
+    invoke<void>("export_docx", { dest, text, images, looks }),
   reveal: (path: string) => invoke<void>("reveal", { path }),
   importScan: () => invoke<string[]>("import_scan"),
   readPdf: (path: string) => invoke<ArrayBuffer>("read_pdf", { path }),

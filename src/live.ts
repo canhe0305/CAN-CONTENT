@@ -2,6 +2,7 @@ import { syntaxTree } from "@codemirror/language";
 import { StateEffect, StateField, type EditorState, type Extension, type Range } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
+import { inkedHtml, inks } from "./inks";
 import { renderMarkdown, type Asset } from "./render";
 
 /**
@@ -106,10 +107,30 @@ class Checkbox extends WidgetType {
   }
 }
 
+/** 標題的層級，掛在左側留白；點它就能改 */
+class Level extends WidgetType {
+  constructor(private level: number) {
+    super();
+  }
+  eq(o: Level) {
+    return o.level === this.level;
+  }
+  toDOM() {
+    const el = document.createElement("button");
+    el.className = "cm-level";
+    el.tabIndex = -1;
+    el.textContent = `H${this.level}`;
+    el.setAttribute("aria-label", `標題 ${this.level}`);
+    return el;
+  }
+  ignoreEvent() {
+    return false;
+  }
+}
+
 const hide = Decoration.replace({});
 const bullet = Decoration.replace({ widget: new Html("span", "cm-bullet", "•") });
 const rule = Decoration.replace({ widget: new Html("span", "cm-rule", "···") });
-const hang = Decoration.mark({ class: "cm-hang" });
 const linkMark = Decoration.mark({ class: "cm-link" });
 const codeMark = Decoration.mark({ class: "cm-code" });
 
@@ -136,12 +157,12 @@ const holding = EditorView.domEventHandlers({
 });
 const released = (a: EditorState, b: EditorState) => a.field(held) && !b.field(held);
 
-type Built = { all: DecorationSet; pictures: DecorationSet };
+type Built = { all: DecorationSet; whole: DecorationSet };
 
 function build(view: EditorView, asset: () => Asset): Built {
   const { state } = view;
   const out: Range<Decoration>[] = [];
-  const pictures: Range<Decoration>[] = [];
+  const whole: Range<Decoration>[] = [];
   const active = (from: number, to: number) => view.hasFocus && touched(state, from, to);
   const lineActive = (pos: number) => {
     const l = state.doc.lineAt(pos);
@@ -168,14 +189,19 @@ function build(view: EditorView, asset: () => Asset): Built {
         const parent = ref.node.parent;
         switch (name) {
           case "HeaderMark":
-            if (lineActive(from)) {
-              // 開頭的 # 掛到左側留白，標題文字不會被推動
-              if (from === parent?.from) out.push(hang.range(from, to));
-              break;
-            }
-            // 開頭的 # 連同空格；結尾的 # 連同前面的空格
-            if (from === parent?.from) conceal(from, skipSpace(to));
+            // 開頭的 # 連同空格換成層級標示，看成一個整體；結尾的 # 連同前面的空格
+            if (from === parent?.from) {
+              const end = skipSpace(to);
+              if (end === to && to < state.doc.lineAt(to).to) break;
+              const deco = Decoration.replace({ widget: new Level(to - from) }).range(from, end);
+              out.push(deco);
+              whole.push(deco);
+            } else if (parent?.name.startsWith("Setext")) break;
             else conceal(/\s/.test(state.sliceDoc(from - 1, from)) && state.doc.lineAt(from).from < from ? from - 1 : from, to);
+            break;
+          case "SetextHeading1":
+          case "SetextHeading2":
+            out.push(Decoration.widget({ widget: new Level(Number(name.at(-1))), side: -1 }).range(from));
             break;
           case "EmphasisMark":
           case "StrikethroughMark":
@@ -220,7 +246,7 @@ function build(view: EditorView, asset: () => Asset): Built {
             const html = renderMarkdown(state.sliceDoc(from, to), asset());
             const deco = Decoration.replace({ widget: new Picture(html, to - from, selected) }).range(from, to);
             out.push(deco);
-            pictures.push(deco);
+            whole.push(deco);
             return false;
           }
           case "Link": {
@@ -240,7 +266,7 @@ function build(view: EditorView, asset: () => Asset): Built {
       },
     });
   }
-  return { all: Decoration.set(out, true), pictures: Decoration.set(pictures, true) };
+  return { all: Decoration.set(out, true), whole: Decoration.set(whole, true) };
 }
 
 /** 表格跨越多行，CodeMirror 要求這類替換由 StateField 提供 */
@@ -249,7 +275,7 @@ function tables(asset: () => Asset) {
     const out: Range<Decoration>[] = [];
     for (let n: SyntaxNode | null = syntaxTree(state).topNode.firstChild; n; n = n.nextSibling) {
       if (n.name !== "Table" || touched(state, n.from, n.to)) continue;
-      const html = renderMarkdown(state.sliceDoc(n.from, n.to), asset());
+      const html = inkedHtml(state, n.from, n.to, (md) => renderMarkdown(md, asset()));
       out.push(Decoration.replace({ widget: new Html("div", "cm-table", html), block: true }).range(n.from, n.to));
     }
     return Decoration.set(out);
@@ -257,7 +283,7 @@ function tables(asset: () => Asset) {
   return StateField.define<DecorationSet>({
     create: compute,
     update: (value, tr) =>
-      tr.docChanged || (tr.selection && !tr.state.field(held)) || released(tr.startState, tr.state) || reload(tr) || syntaxTree(tr.state) !== syntaxTree(tr.startState)
+      tr.docChanged || (tr.selection && !tr.state.field(held)) || released(tr.startState, tr.state) || reload(tr) || tr.state.field(inks) !== tr.startState.field(inks) || syntaxTree(tr.state) !== syntaxTree(tr.startState)
         ? compute(tr.state)
         : value,
     provide: (f) => EditorView.decorations.from(f),
@@ -305,7 +331,7 @@ export function livePreview(asset: () => Asset, open: (href: string) => void): E
       },
       {
         decorations: (p) => p.built.all,
-        provide: (p) => EditorView.atomicRanges.of((view) => view.plugin(p)?.built.pictures ?? Decoration.none),
+        provide: (p) => EditorView.atomicRanges.of((view) => view.plugin(p)?.built.whole ?? Decoration.none),
       },
     ),
     tables(asset),

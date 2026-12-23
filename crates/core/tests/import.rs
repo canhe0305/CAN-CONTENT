@@ -120,7 +120,7 @@ fn docx_structure() {
 fn docx_roundtrip() {
     let dir = tempfile::tempdir().unwrap();
     let md = "# 標題\n\n有**粗體**、*斜體*與[連結](https://e.com)，見[下節](#下節)。\n\n1. 一\n   - 子項\n2. 二\n\n| 甲 | 乙 |\n| --- | --- |\n| 1 | 2 |\n\n```\nlet x = 1;\n\n  y\n```\n\n> 引用\n\n## 下節\n\n結尾 2 * 3 * 4 與 [1]。\n";
-    let (back, w, _) = parse(dir.path(), docx::build(md, &HashMap::new()).unwrap());
+    let (back, w, _) = parse(dir.path(), docx::build(md, &HashMap::new(), &Default::default()).unwrap());
     assert_eq!(back + "\n", md.replace("2 * 3 * 4", r"2 \* 3 \* 4"));
     assert!(w.is_empty(), "{w:?}");
 }
