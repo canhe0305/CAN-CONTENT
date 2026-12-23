@@ -1,4 +1,4 @@
-import { save } from "@tauri-apps/plugin-dialog";
+import { saveAs } from "../shared/ask";
 import { useEffect, useRef, useState } from "react";
 import { api, assetUrl } from "../shared/api";
 import type { Slide } from "../slides/deck";
@@ -59,7 +59,7 @@ export function ExportMenu({ name, text, slides, style, settle, notify, exported
     setOpen(false);
     if (!(await settle())) return;
     const suffix = f.group === "slides" ? say.slidesSuffix : "";
-    const dest = await save({
+    const dest = await saveAs({
       title: say.exportAs(say[f.group], nameOf(f)),
       defaultPath: `${name}${suffix}.${f.ext}`,
       filters: [{ name: nameOf(f), extensions: [f.ext] }],

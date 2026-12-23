@@ -11,7 +11,8 @@ const heard = new Map<string, () => void>();
 const slides = JSON.stringify({ schema_version: 1, slides: [{ id: "s-001", title: "一" }, { id: "s-002", title: "二" }] });
 vi.mock("@tauri-apps/api/event", () => ({ listen: async (name: string, f: () => void) => (heard.set(name, f), () => {}) }));
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ onCloseRequested: async () => () => {} }) }));
-vi.mock("@tauri-apps/plugin-dialog", () => ({ open: async () => null, save: async () => "/work/課程" }));
+let answer: (path: null) => void;
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: () => new Promise((r) => (answer = r)), save: async () => "/work/課程" }));
 vi.mock("../src/shared/api", async (original) => ({
   ...(await original<typeof import("../src/shared/api")>()),
   assetUrl: () => null,
@@ -35,6 +36,7 @@ vi.mock("../src/shared/api", async (original) => ({
     history: async () => [],
     daily: async () => ({ root: "/docs/CAN-INPUT/Daily", text: "", sha: null }),
     hotkey: async () => true,
+    language: async () => {},
   },
 }));
 const { App } = await import("../src/app/App");
@@ -75,6 +77,50 @@ test("the text stays put; the right side holds one thing at a time", async () =>
     expect(host.querySelector<HTMLElement>(".editor")!.hidden).toBe(false);
   }
   expect(errors.mock.calls.filter((c) => /same key/.test(String(c[0])))).toEqual([]);
+  await act(async () => root.unmount());
+});
+
+test("settings hands the caret back, keeps the keyboard to itself and stays away from other windows", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  await act(async () => root.render(<App />));
+  const show = () => act(async () => heard.get("settings")!());
+  const box = () => host.querySelector<HTMLDialogElement>("dialog.settings");
+  const press = (key: string, on: Element = document.activeElement!) => act(async () => void on.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })));
+  // 正文、名字：關掉後焦點與選取都在原處
+  const name = host.querySelector<HTMLInputElement>(".project input")!;
+  for (const el of [host.querySelector<HTMLElement>(".editor .cm-content")!, name]) {
+    await act(async () => el.focus());
+    if (el === name) name.setSelectionRange(1, 1);
+    await show();
+    await show();
+    expect(host.querySelectorAll("dialog")).toHaveLength(1);
+    expect(document.activeElement).toBe(box());
+    await press("Escape");
+    expect(box()).toBeNull();
+    expect(document.activeElement).toBe(el);
+  }
+  expect(name.selectionStart).toBe(1);
+  // Tab 從選中的語言開始，方向鍵換語言
+  await show();
+  await press("Tab");
+  expect(document.activeElement!.textContent).toBe("中文");
+  await press("ArrowRight");
+  expect([document.activeElement!.textContent, document.activeElement!.getAttribute("aria-checked")]).toEqual(["English", "true"]);
+  await press("ArrowRight");
+  await press("Tab");
+  expect(document.activeElement!.getAttribute("type")).toBe("color");
+  await press("Escape");
+  // 系統的選檔視窗開著時叫不出來，之後也不會自己跳出來
+  await act(async () => void document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "o", metaKey: true, bubbles: true })));
+  const system = [...host.querySelectorAll<HTMLElement>(".browse button")].find((b) => b.textContent === "系統視窗…")!;
+  await act(async () => system.click());
+  await show();
+  expect(box()).toBeNull();
+  await act(async () => answer(null));
+  expect(box()).toBeNull();
+  await show();
+  expect(box()).not.toBeNull();
   await act(async () => root.unmount());
 });
 

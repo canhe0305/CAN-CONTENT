@@ -252,7 +252,8 @@ export function Pieces({ ref, slide, width, update, everyTitle, follow, grab, se
               value={edit!.draft}
               style={{ font: b.font, textAlign: b.align as "left" }}
               onChange={(e) => type(e.target.value)}
-              onBlur={finish}
+              // 打開設置只是暫停，關掉後接著打
+              onBlur={() => document.querySelector("dialog.settings[open]") || finish()}
               onKeyDown={(e) => {
                 // 這裡還沒打字：⌘Z 收回的是上一步，例如剛新增的這一頁
                 if (e.key.toLowerCase() === "z" && (e.metaKey || e.ctrlKey) && !e.shiftKey && edit!.draft === (edit!.key === "t" ? edit!.base.title : (pieces(contentOf(edit!.base))[Number(edit!.key)]?.text ?? ""))) return setEdit(null);

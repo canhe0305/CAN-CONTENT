@@ -38,7 +38,7 @@ shared  ←  home
 - `session.ts` 一份檔案的保存、重試與衝突
 - `weave.ts` 三方合併，兩邊的字都留；`edits.ts` 只找出真正不同的地方
 - `ink.ts` 顏色與字號；`today.ts` 日期小標題；`arrange.ts` 兩份文字的比對與標色
-- `drag.ts` 拖放；`glide.ts` 滑動；`grow.ts` 清單分批畫；`dock.ts` 圓靠在哪裡
+- `ask.ts` 系統的選檔視窗，知道它是不是開著；`drag.ts` 拖放；`glide.ts` 滑動；`grow.ts` 清單分批畫；`dock.ts` 圓靠在哪裡
 - `Popup.tsx` 選單與字號顏色；`Pair.tsx` 兩段並排挑一段
 - `base.css` 色調變數、按鈕；`menus.css` 選單
 
@@ -83,7 +83,7 @@ shared  ←  home
 ### `src/app/` 組裝
 
 - `App.tsx` 只負責把各區接起來：開檔、離開、切換右欄。新功能不要寫在這裡
-- `Header.tsx` 頂欄；`Title.tsx` 文件名；`Notices.tsx` 下方的提示；`Peek.tsx` 偷看原文；`Settings.tsx` 設置（從選單列打開）
+- `Header.tsx` 頂欄；`Title.tsx` 文件名；`Notices.tsx` 下方的提示；`Peek.tsx` 偷看原文；`Settings.tsx` 設置（從選單列打開；關掉時負責把游標還回去，提示這時也畫在它裡面）
 - `small.ts` 縮成小紙與圓；`fileDrop.ts` 檔案扔進視窗；`guards.ts` 整個視窗共用的按鍵與焦點防護
 - `passage.ts` 首頁的紙走過去成為正文，回來時走回原位；`passage.css`
 - `app.css` `settings.css` `drop.css`

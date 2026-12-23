@@ -21,6 +21,7 @@ const HAN = /[\u3001-\u303f\u3400-\u9fff\uff01-\uff0a\uff0c-\uff5e]/;
 const kept = new Map<string, string>();
 beforeAll(() => {
   HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  HTMLDialogElement.prototype.close = function () { this.open = false; };
   Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   vi.stubGlobal("localStorage", { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => kept.set(k, v), removeItem: (k: string) => kept.delete(k) });
