@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { flow, necks, ribbon, tongue, within } from "../src/ribbon";
+import { apart, flow, lanes, necks, ribbon } from "../src/ribbon";
 
 test("a passage lands level with itself, and several keep their order inside the card", () => {
   expect(necks([{ top: 40, bottom: 60 }], { top: 0, bottom: 100 })[0]).toMatchObject({ top: 40, bottom: 60, above: 40, below: 40 });
@@ -44,25 +44,21 @@ test("curves leave and rejoin the straight edge with no change in curvature", ()
   }
 });
 
-test("a partner that leaves the view takes the link with it, one pixel at a time", () => {
+test("a link lets go gradually as the two sides drift apart", () => {
   const a = { top: 200, bottom: 260 };
-  const view = { top: 0, bottom: 500 };
-  // 卡片越來越高，直到完全離開
-  const last = necks([a], within({ top: -99.99, bottom: 0.01 }, view))[0];
-  expect(last.bottom - last.top).toBeLessThan(0.02);
-  const tip = necks([a], within({ top: -140, bottom: -40 }, view))[0];
-  expect([tip.top, tip.bottom]).toEqual([0, 0]);
-  let before: number[] | null = null;
-  for (let t = 0; t <= 1; t += 0.001) {
-    const all = tongue(0, a, 90, tip, t).match(/-?[\d.]+/g)!.map(Number);
-    expect(all.every(Number.isFinite)).toBe(true);
-    // 尖端的位置；曲線分成幾截會變，形狀不會
-    const now = [Math.max(...all.filter((_, i) => i % 2 === 0)), Math.min(...all.filter((_, i) => i % 2))];
-    if (before) now.forEach((v, i) => expect(Math.abs(v - before![i])).toBeLessThan(2));
-    before = now;
-  }
-  // 收完就是平常收住的樣子
-  const rest = tongue(0, a, 90, tip, 1).match(/-?[\d.]+/g)!.map(Number);
-  expect(Math.max(...rest.filter((_, i) => i % 2 === 0))).toBeCloseTo(19, 0);
-  expect(Math.min(...rest.filter((_, i) => i % 2))).toBeGreaterThan(198.5);
+  const at = (y: number) => apart(a, { top: y, bottom: y + 80 });
+  expect(at(220)).toBe(0);
+  expect(at(400)).toBe(1);
+  expect(at(0)).toBe(1);
+  for (let y = 0; y < 500; y++) expect(Math.abs(at(y + 1) - at(y))).toBeLessThan(0.02);
+});
+
+test("several steep links run as one evenly spaced bundle, and one leaving never makes the rest jump", () => {
+  const at = (n: number, last = 1) => lanes(Array.from({ length: n }, (_, i) => ({ x1: 0, x2: 120, a: { top: 600 + i * 70, bottom: 650 + i * 70 }, neck: { top: i * 70, bottom: 50 + i * 70 }, weight: i === n - 1 ? last : 1 })));
+  const five = at(5);
+  const gaps = five.slice(1).map((l, i) => l.at - five[i].at);
+  gaps.forEach((g) => expect(g).toBeCloseTo(gaps[0], 6));
+  expect(gaps[0] - five[0].width).toBeGreaterThan(5);
+  expect(five[0].at + five[4].at).toBeCloseTo(120, 6);
+  at(5, 0).slice(0, 4).forEach((l, i) => expect(l.at).toBeCloseTo(at(4)[i].at, 6));
 });

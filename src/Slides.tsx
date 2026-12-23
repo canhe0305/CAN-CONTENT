@@ -213,7 +213,6 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
     editor,
     pane,
     hot,
-    numbered: true,
     // 備註就連到備註欄；沒展開的頁連到整頁
     targets: (p) => {
       if (p.id >= LOOSE) return [];

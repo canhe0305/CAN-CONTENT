@@ -57,121 +57,101 @@ export function flow(from: Point, a: Point, b: Point, to: Point): Point[] {
   return out;
 }
 
+/** 很陡的幾條排成一束：各走哪一條線（中段的 x），最寬多少 */
+export type Lane = { at: number; width: number };
+const slope = (a: Bank, neck: Bank) => (neck.top + neck.bottom - a.top - a.bottom) / 2;
+/** 多陡：0 是平緩的，自己走；1 是完全照著排好的線走 */
+export const steepness = (a: Bank, neck: Bank) => ease((Math.abs(slope(a, neck)) - 40) / 130);
+
 /**
- * 像水滴碰到水滴：以原文的高度平平地過去，靠岸時向上下漾開，順著卡片的邊緣收掉。
- * 靠近卡片的角時，漾開的弧線與圓角逐漸合成一條，所以捲動時形狀是連續變化的，不會跳。
+ * 把同時很陡的連接排成間距一致的一束。weight 是每一條算多少，慢慢變成 0 時旁邊的會慢慢讓回來，不會跳。
+ * 由上到下給；往上走的，上面那條在左邊；往下走的相反。
  */
-function shape(x1: number, a: Bank, x2: number, neck: Neck, radius: number) {
+export function lanes(list: { x1: number; a: Bank; x2: number; neck: Bank; weight: number }[]): Lane[] {
+  const up = list.map((l) => slope(l.a, l.neck) < 0);
+  return list.map((l, i) => {
+    const [w, mid] = [l.x2 - l.x1, (l.x1 + l.x2) / 2];
+    let [total, before] = [0, 0];
+    list.forEach((o, j) => {
+      if (up[j] !== up[i]) return;
+      total += o.weight;
+      if (j < i) before += o.weight;
+    });
+    const span = Math.min(w * 0.62, total * 30);
+    const place = total > 0 ? (before + l.weight / 2) / total - 0.5 : 0;
+    return { at: mid + (up[i] ? 1 : -1) * place * span, width: Math.min(24, (span / Math.max(1, total)) * 0.56) };
+  });
+}
+
+/** 兩條邊之間最窄的地方有多寬 */
+function narrowest(a: Point[], b: Point[]): number {
+  let least = Infinity;
+  for (let i = 3; i < a.length - 3; i += 3)
+    for (let j = 0; j + 3 < b.length; j += 3) {
+      const [p, q, r] = [a[i], b[j], b[j + 3]];
+      const [dx, dy] = [r[0] - q[0], r[1] - q[1]];
+      const t = Math.max(0, Math.min(1, ((p[0] - q[0]) * dx + (p[1] - q[1]) * dy) / (dx * dx + dy * dy || 1)));
+      least = Math.min(least, Math.hypot(p[0] - q[0] - dx * t, p[1] - q[1] - dy * t));
+    }
+  return least;
+}
+
+/**
+ * 上下兩條邊各是一條弧，從頭到尾只彎一次。
+ * 接點沿著卡片的外框走，包括圓角，並且永遠和它相切，所以不會有缺口；越陡漾得越小，中間才不會被掐細。
+ */
+function shape(x1: number, a: Bank, x2: number, neck: Neck, radius: number, lane?: Lane) {
+  const slant = slope(a, neck);
+  const steep = steepness(a, neck);
   const w = x2 - x1;
-  const slant = (neck.top + neck.bottom - a.top - a.bottom) / 2;
-  // 斜著走時上緣與下緣錯開轉彎，中間才不會變細；本來就厚的不需要，免得擠到隔壁
+  const flare = mix(w * 0.5, 16, ease(Math.abs(slant) / 170));
   const thick = (a.bottom - a.top + neck.bottom - neck.top) / 2;
-  const gentle = w * mix(0.24, 0.08, ease(thick / 90));
-  // 很陡時橫著看的寬度就是全部：太寬的收成一束，才不會和旁邊幾條糊在一起
-  const across = (thick * w) / (1.9 * Math.max(1, Math.abs(slant)));
-  const slim = Math.max(-w * 0.2, Math.min(gentle, (11 - across) * 0.64));
-  const turn = Math.max(-1, Math.min(1, slant / 120)) * mix(gentle, slim, ease((Math.abs(slant) - 110) / 160));
+  // 斜著走時上緣與下緣錯開一點，中間才不會變細；本來就厚的不需要，免得擠到隔壁
+  const gentle = Math.max(-1, Math.min(1, slant / 120)) * w * mix(0.24, 0.08, ease(thick / 90));
+  const { at, width } = lane ?? { at: (x1 + x2) / 2, width: 24 };
+  const half = (Math.sign(slant) * Math.min(width, (thick * w) / (1.9 * Math.max(1, Math.abs(slant))) + 3)) / 2;
   /** side 是 -1 上緣、1 下緣 */
-  const edge = (side: 1 | -1) => {
-    const [y1, y2, room] = side < 0 ? [a.top, neck.top, neck.above] : [a.bottom, neck.bottom, neck.below];
-    const flare = Math.min(Math.max(room, 0), w * 0.5);
-    const left = room - flare;
+  const edge = (side: 1 | -1, more: number) => {
+    const [y1, y2, room] = side < 0 ? [a.top, neck.top, Math.max(0, neck.above)] : [a.bottom, neck.bottom, Math.max(0, neck.below)];
+    const lined = Math.max(-w * 0.46, Math.min(w * 0.46, (at - side * half - (x1 + x2) / 2) / 0.78));
+    const shift = mix(-side * gentle, lined, steep) - side * Math.sign(slant) * more;
     const inner = side < 0 ? !neck.first : !neck.last;
-    // 旁邊還有別的連接時，兩邊的弧在中間相會
-    const up = inner ? ease(room / 5) : ease(left / 22);
-    const y = y2 + side * flare;
-    const angle = (up * Math.PI) / 2;
-    const long = mix(w * 0.48, flare * 0.72, up);
-    const shift = -side * turn * (1 - up);
-    return {
-      y1,
-      y,
-      // 往旁邊漾開的那一側也要提早轉彎，不然會貼到對面那條邊，中間被掐細
-      c1: [x1 + w * mix(0.48, 0.6, up) - side * turn, y1] as Point,
-      c2: [x2 - long * Math.cos(angle) + shift, y - side * long * Math.sin(angle)] as Point,
-      /** 卡片自己的圓角 */
-      r: inner ? 0 : Math.min(radius, Math.max(0, left)),
-      end: inner ? y : y2 + side * room,
-    };
+    // 離角落越近，接點越往圓角的另一頭滑，直到和卡片的邊齊平；兩段之間則各讓一半
+    const turn = inner ? 1 - ease(room / 6) : 1 - ease((room - flare * 0.5) / (flare * 0.5 + radius));
+    const [c, h] = [Math.cos((turn * Math.PI) / 2), Math.sin((turn * Math.PI) / 2)];
+    const reach = inner ? Math.min(room, flare) : mix(Math.min(room - radius, flare), room, turn) - radius * (1 - h) * turn;
+    const end: Point = [x2 + (inner ? 0 : radius * (1 - c)), y2 + side * Math.max(0, reach)];
+    const curve = flow(
+      [x1, y1],
+      [x1 + w * mix(0.48, 0.6, c) + shift, y1],
+      [end[0] - w * 0.48 * h + shift * h, end[1] - side * Math.max(6, Math.abs(end[1] - y2)) * 0.8 * c],
+      end,
+    );
+    return { end, curve };
   };
-  const [t, b] = [edge(-1), edge(1)];
-  return { t, b, top: flow([x1, t.y1], t.c1, t.c2, [x2, t.y]), bottom: flow([x2, b.y], b.c2, b.c1, [x1, b.y1]) };
+  // 中段比該有的粗細還細，就把兩條邊再錯開一點
+  const least = Math.min(10, width * 0.9, (a.bottom - a.top) * 0.8, (neck.bottom - neck.top) * 0.8);
+  let [t, b, more] = [edge(-1, 0), edge(1, 0), 0];
+  for (let i = 0; i < 6 && more < w * 0.3; i++) {
+    const lack = least - narrowest([[x1, a.top], ...t.curve], [[x1, a.bottom], ...b.curve]);
+    if (lack < 0.2) break;
+    more = Math.min(w * 0.3, more + lack * 0.6);
+    [t, b] = [edge(-1, more), edge(1, more)];
+  }
+  return { top: t.curve, bottom: [[x1, a.bottom] as Point, ...b.curve].toReversed().slice(1), t: t.end, b: b.end };
 }
 const p = (...v: number[]) => v.map(n).join(" ");
 
-export function ribbon(x1: number, a: Bank, x2: number, neck: Neck, radius: number): string {
-  const { t, b, top, bottom } = shape(x1, a, x2, neck, radius);
-  // 圓角用三次曲線畫成真正的圓弧
-  const q = 0.5523;
-  return (
-    `M${p(x1, t.y1)}C${p(...top.flat())}` +
-    `V${n(t.end + t.r)}C${p(x2, t.end + t.r * (1 - q), x2 + t.r * (1 - q), t.end, x2 + t.r, t.end)}H${n(x2 + radius)}` +
-    `V${n(b.end)}H${n(x2 + b.r)}C${p(x2 + b.r * (1 - q), b.end, x2, b.end - b.r * (1 - q), x2, b.end - b.r)}` +
-    `V${n(b.y)}C${p(...bottom.flat())}Z`
-  );
+/** 碰著卡片的那一側：伸進卡片裡，接點之間由卡片自己蓋住 */
+const shore = (x2: number, { t, b }: ReturnType<typeof shape>, radius: number) => `L${p(Math.max(t[0], x2 + radius), t[1])}L${p(Math.max(b[0], x2 + radius), b[1])}L${p(...b)}`;
+
+export function ribbon(x1: number, a: Bank, x2: number, neck: Neck, radius: number, lane?: Lane): string {
+  const s = shape(x1, a, x2, neck, radius, lane);
+  return `M${p(x1, a.top)}C${p(...s.top.flat())}${shore(x2, s, radius)}C${p(...s.bottom.flat())}Z`;
 }
 
-/** 只留下看得見的部分；整個在外面時是邊緣上的一點 */
-export const within = (q: Bank, area: Bank): Bank => {
-  const top = Math.max(area.top, Math.min(area.bottom, q.top));
-  return { top, bottom: Math.max(top, Math.min(area.bottom, q.bottom)) };
-};
-
-/** 曲線從起點走到 x 為止的那一截，以及停下來時的方向 */
-function until(from: Point, curve: Point[], x: number): { points: Point[]; end: Point; way: Point } {
-  const out: Point[] = [];
-  let a = from;
-  for (let k = 0; k < curve.length; k += 3) {
-    const [b, c, d] = curve.slice(k, k + 3);
-    if (d[0] < x && k + 3 < curve.length) {
-      out.push(b, c, (a = d));
-      continue;
-    }
-    let [lo, hi] = [0, 1];
-    const cut = (t: number) => {
-      const m = (p: Point, q: Point): Point => [mix(p[0], q[0], t), mix(p[1], q[1], t)];
-      const [ab, bc, cd] = [m(a, b), m(b, c), m(c, d)];
-      const [abc, bcd] = [m(ab, bc), m(bc, cd)];
-      return { ab, abc, bcd, at: m(abc, bcd) };
-    };
-    for (let i = 0; i < 22; i++) {
-      const t = (lo + hi) / 2;
-      if (cut(t).at[0] < x) lo = t;
-      else hi = t;
-    }
-    const { ab, abc, bcd, at } = cut(hi);
-    const [dx, dy] = [bcd[0] - abc[0], bcd[1] - abc[1]];
-    const long = Math.hypot(dx, dy) || 1;
-    return { points: [...out, ab, abc, at], end: at, way: [dx / long, dy / long] };
-  }
-  return { points: out, end: a, way: [1, 0] };
-}
-
-/**
- * 收回到一半的連接。t 是 0 時碰著對岸，是 1 時就是 cap 的樣子；
- * 中間像水滴離開水面，圓圓的一端沿著原本的曲線退回來。
- */
-export function tongue(x1: number, a: Bank, x2: number, neck: Neck, t: number): string {
-  // 最後一段完全放平，和 cap 接得上
-  const flat = ease((t - 0.8) / 0.2);
-  const { b, top, bottom } = shape(x1, a, x2, { ...neck, top: mix(neck.top, a.top, flat), bottom: mix(neck.bottom, a.bottom, flat), above: neck.above * (1 - flat), below: neck.below * (1 - flat) }, 0);
-  const x = mix(x2, x1 + 9, t);
-  const back = [...bottom.toReversed().slice(1), [x2, b.y] as Point];
-  const [up, down] = [until([x1, a.top], top, x), until([x1, a.bottom], back, x)];
-  const gap: Point = [down.end[0] - up.end[0], down.end[1] - up.end[1]];
-  const long = Math.hypot(...gap) || 1;
-  const across: Point = [gap[0] / long, gap[1] / long];
-  let way: Point = [up.way[0] + down.way[0], up.way[1] + down.way[1]];
-  const size = Math.hypot(...way) || 1;
-  way = [way[0] / size, way[1] / size];
-  const r = Math.min(10, long / 2);
-  const at = (o: Point, f: number, c: number): Point => [o[0] + way[0] * r * f + across[0] * r * c, o[1] + way[1] * r * f + across[1] * r * c];
-  const q = 0.5523;
-  const nose = [at(up.end, q, 0), at(up.end, 1, 1 - q), at(up.end, 1, 1)];
-  const chin = [at(down.end, 1, q - 1), at(down.end, q, 0), down.end];
-  const home = [[x1, a.bottom] as Point, ...down.points].toReversed().slice(1);
-  return `M${p(x1, a.top)}C${p(...up.points.flat())}C${p(...nose.flat())}L${p(...at(down.end, 1, -1))}C${p(...chin.flat())}C${p(...home.flat())}Z`;
-}
+/** 離得夠近才連；越拉越遠就慢慢淡掉。0 是連著，1 是完全分開 */
+export const apart = (a: Bank, b: Bank) => ease((Math.max(a.top - b.bottom, b.top - a.bottom) - 24) / 90);
 
 /** 沒有連出去的那一端：圓潤地收住 */
 export function cap(x: number, a: Bank): string {
