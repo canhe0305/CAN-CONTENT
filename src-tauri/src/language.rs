@@ -45,7 +45,7 @@ pub fn start(_app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-/// 關掉視窗（紅色按鈕、⌘W、⌘Q）是收成 Daily，程式還在。真的要結束時先請介面存好，見 `App.tsx` 的 `quit`。
+/// 關掉或縮小視窗（紅色與黃色按鈕、⌘W、⌘M、⌘Q）是收成 Daily，程式還在。真的要結束時先請介面存好，見 `App.tsx` 的 `quit`。
 #[cfg(target_os = "macos")]
 fn install_menu(app: &AppHandle) -> tauri::Result<()> {
     use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
@@ -72,8 +72,10 @@ fn install_menu(app: &AppHandle) -> tauri::Result<()> {
         .paste_with_text(say("貼上", "Paste"))
         .select_all_with_text(say("全選", "Select All"))
         .build()?;
+    // 縮到最小也是收成 Daily，不進 Dock
+    let small = MenuItemBuilder::with_id("minimize", say("縮到最小", "Minimize")).accelerator("Cmd+M").build(app)?;
     let window = SubmenuBuilder::new(app, say("視窗", "Window"))
-        .minimize_with_text(say("縮到最小", "Minimize"))
+        .item(&small)
         .fullscreen_with_text(say("進入全螢幕", "Enter Full Screen"))
         .close_window_with_text(say("關閉視窗", "Close Window"))
         .build()?;

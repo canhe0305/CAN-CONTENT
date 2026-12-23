@@ -431,8 +431,8 @@ export function App() {
         setSetting(false);
         await roundRef.current();
       }),
-      // 圓裡的紙點了 Daily
-      listen("open-daily", () => void api.whole().then(openDaily)),
+      // 圓裡的紙點了 Daily：先打開它，視窗從圓裡流出來時就是它
+      listen("open-daily", () => void openDaily().then(api.whole)),
       // 選單列的「設置」
       listen("settings", () => asking() || setSetting(true)),
       listen("quit", async () => {

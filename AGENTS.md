@@ -11,7 +11,7 @@
 | 正文 | `src/editor/` | `document.rs` | `blocks.rs` `project.rs` `assets.rs` | `editor` `titled` `ribbon` `ink` |
 | 投影片 | `src/slides/` | — | `drift.rs` | `deck` `caret` `ink` `ui` |
 | 版本與對照 | `src/versions/` | `document.rs` | `history.rs` `align.rs` | `ui` `arrange` |
-| Daily | `src/daily/` | `daily.rs` `windows.rs` | `daily.rs` | `orb` `grab` `weave` `session` |
+| Daily | `src/daily/` | `daily.rs` `windows.rs` `pour.rs` `flow.rs` | `daily.rs` | `orb` `grab` `weave` `session` |
 | 匯入與匯出 | `src/transfer/` | `transfer.rs` `print.rs` | `merge.rs` `office.rs` `docx.rs` `export.rs` | `pdf` `pptx` |
 | 首頁 | `src/home/` | `home.rs` | `shelf.rs` | `app` |
 | 插件 | `src/plugins/` | `agent.rs` | `tidy.rs` | `tidy` |
@@ -98,6 +98,7 @@ shared  ←  home
 
 - `main.rs` 啟動、選單、登記命令
 - `language.rs` 選單與換語言；`agent.rs` Agent 插件連各家模型與鑰匙圈；`document.rs` 開著的文件；`daily.rs` Daily；`windows.rs` 圓、小紙、⌥D 與結束；`home.rs` 首頁；`transfer.rs` 匯入匯出
+- `pour.rs` 視窗流進圓、從圓流出來的動畫（macOS）；`flow.rs` 它的曲線與時間（純計算）
 - `place.rs` 視窗擺放的系統呼叫；`board.rs` 剪貼簿；`print.rs` HTML → PDF
 
 ### `crates/core/src/` 檔案邏輯，不依賴 Tauri
@@ -123,6 +124,7 @@ pnpm install
 pnpm exec tsc --noEmit && pnpm exec vitest run   # 前端
 cargo test -p can-input-core                     # 核心
 cargo check -p can-input                         # 桌面命令
+cargo test -p can-input                          # 流進圓裡的曲線
 pnpm tauri build                                 # 打包，產物在 target/release/bundle/macos
 ```
 
@@ -135,6 +137,7 @@ App 會自動保存，試用前先把示範專案複製出去：`cp -R examples/
 - 沒有資料庫。除了使用者自己打開的 Agent 插件，App 完全離線；插件也只給段落的排法，字一個都不能變（`tidy.rs` 逐字比對）。金鑰只進系統的鑰匙圈，不進檔案、不回到介面。
 - 正文永遠在左、永遠可編輯；開關右欄時，正在寫的那一行不動。
 - 介面不用分割線、圖例、說明句，連接永遠是實色。文字有繁體中文與英文兩種，直接寫在畫面裡的字測試會擋下來。
-- 關掉視窗是收成 Daily，不是結束。
+- 關掉或縮小視窗是收成 Daily，不是結束，也不進 Dock。
+- 動畫裡真的視窗要等替身上了螢幕才藏、替身要等真的視窗畫好才收。畫面只用網頁自己的快照，不擷取螢幕，不然系統會跳出錄製權限。
 - 手感的數字在 `README.md`「手感的標準」。
 - 不要改隔壁的 `CAN-CONTENT`。沒有被要求就不要推送。

@@ -3,10 +3,14 @@
 mod board;
 mod daily;
 mod document;
+#[cfg(target_os = "macos")]
+mod flow;
 mod home;
 mod agent;
 mod language;
 mod place;
+#[cfg(target_os = "macos")]
+mod pour;
 mod print;
 mod transfer;
 mod windows;
@@ -49,13 +53,20 @@ fn serve_asset(app: &AppHandle, uri_path: &str) -> Response<Vec<u8>> {
     .unwrap()
 }
 
+/// 打開視窗要等它拍下自己，不能在主執行緒上等
+fn open(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || whole(&app));
+}
+
 fn chosen(app: &AppHandle, id: &str) {
     let Some(main) = app.get_webview_window("main") else { return app.exit(0) };
     let _ = match id {
-        "rest" => main.close(),
+        "rest" | "minimize" => main.close(),
         "quit" => app.emit_to("main", "quit", ()),
-        "whole" => whole(app),
-        "settings" => whole(app).and_then(|()| app.emit_to("main", "settings", ())),
+        "whole" => Ok(open(app)),
+        // 先打開設置，視窗流出來時就已經有它
+        "settings" => app.emit_to("main", "settings", ()).map(|()| open(app)),
         _ => Ok(()),
     };
 }
@@ -79,6 +90,10 @@ fn main() {
         })
         .setup(|_app| {
             language::start(_app.handle())?;
+            #[cfg(target_os = "macos")]
+            if let Some(main) = _app.get_webview_window("main") {
+                pour::catch_minimize(&main)?;
+            }
             // 併不了就先照舊，用到 Daily 時會說明原因。
             // 系統可能先問能不能取用「文件」，回答之前會一直等，所以不能擋住視窗
             let app = _app.handle().clone();
@@ -110,6 +125,7 @@ fn main() {
             daily::daily_file,
             windows::grow, windows::ball, windows::ball_size, windows::ball_drag, windows::note_hide,
             windows::open_whole, windows::quit, windows::ball_menu, windows::ball_gone, windows::ball_back,
+            windows::ball_here,
             language::language, windows::hotkey, windows::float,
             document::open_project, document::save, document::analyze, document::compare, document::import_file,
             document::import_bytes, document::open_link, document::snapshot, document::rename_version,
@@ -145,7 +161,7 @@ fn main() {
             // 點 Dock 圖示
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = _event {
-                let _ = whole(_app);
+                open(_app);
             }
         });
 }
