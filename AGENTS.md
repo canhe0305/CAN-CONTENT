@@ -112,7 +112,7 @@ shared、editor  ←  plugins  ←  settings
 ### `src-tauri/src/` 桌面命令，只轉接，不放檔案邏輯
 
 - `main.rs` 啟動、選單、登記命令
-- `language.rs` 選單與換語言；`agent.rs` Agent 插件連各家模型與鑰匙圈；`original.rs` Word 原檔插件的留下、檢查、存回；`document.rs` 開著的文件；`daily.rs` Daily；`windows.rs` 圓、小紙、⌥D 與結束；`home.rs` 首頁；`transfer.rs` 匯入匯出
+- `language.rs` 選單與換語言；`agent.rs` Agent 插件連各家模型與鑰匙圈；`original.rs` Word 原檔插件的留下、檢查、存回；`bytes.rs` 收介面交來的整個檔案；`document.rs` 開著的文件；`daily.rs` Daily；`windows.rs` 圓、小紙、⌥D 與結束；`home.rs` 首頁；`transfer.rs` 匯入匯出
 - `pour.rs` 視窗流進圓、從圓流出來的動畫（macOS）；`flow.rs` 它的曲線與時間（純計算）
 - `place.rs` 視窗擺放的系統呼叫；`board.rs` 剪貼簿；`print.rs` HTML → PDF
 

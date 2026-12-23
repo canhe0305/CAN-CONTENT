@@ -124,10 +124,10 @@ pub fn daily_save(app: AppHandle, window: WebviewWindow, text: String, base: Opt
 
 #[tauri::command(async)]
 pub fn daily_image(app: AppHandle, request: tauri::ipc::Request) -> Result<String> {
-    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+    let Some(bytes) = crate::bytes::of(&request) else {
         return Err(say("圖片資料格式不符", "The image data isn’t in the expected format").into());
     };
-    assets::import(the_daily(&app)?.root(), bytes)
+    assets::import(the_daily(&app)?.root(), &bytes)
 }
 
 /// 從網頁拖來的圖片只有網址，把圖片本身存下來

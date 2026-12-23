@@ -117,10 +117,10 @@ pub fn import_file(current: State<Current>, path: String) -> Result<String> {
 
 #[tauri::command(async)]
 pub fn import_bytes(current: State<Current>, request: tauri::ipc::Request) -> Result<String> {
-    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+    let Some(bytes) = crate::bytes::of(&request) else {
         return Err(say("圖片資料格式不符", "The image data isn’t in the expected format").into());
     };
-    assets::import(current.get()?.root(), bytes)
+    assets::import(current.get()?.root(), &bytes)
 }
 
 /// 唯一的外部連結出口，只放行三種協議。

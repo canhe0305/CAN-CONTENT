@@ -106,6 +106,10 @@ export type Maker = "gemini" | "openai" | "deepseek" | "ollama" | "custom";
 /** 連到哪裡、用哪個模型 */
 export type ModelLink = { maker: Maker; url: string; model: string };
 
+/** 整個檔案平常是 ArrayBuffer；Tauri 換過另一條路之後是一串數字，見 `src-tauri/src/bytes.rs` */
+type Sent = ArrayBuffer | number[];
+const whole = (b: Sent) => (Array.isArray(b) ? new Uint8Array(b).buffer : b);
+
 export const api = {
   libraries: () => invoke<Library[]>("libraries"),
   isLibrary: (path: string) => invoke<boolean>("is_library", { path }),
@@ -177,9 +181,9 @@ export const api = {
     invoke<void>("export_docx", { dest, text, images, looks }),
   reveal: (path: string) => invoke<void>("reveal", { path }),
   importScan: () => invoke<string[]>("import_scan"),
-  readPdf: (path: string) => invoke<ArrayBuffer>("read_pdf", { path }),
+  readPdf: (path: string) => invoke<Sent>("read_pdf", { path }).then(whole),
   importParse: (files: Incoming[]) => invoke<Parsed[]>("import_parse", { files }),
-  importImage: (path: string) => invoke<ArrayBuffer>("import_image", { path }),
+  importImage: (path: string) => invoke<Sent>("import_image", { path }).then(whole),
   importPlan: (targets: Target[], main: string) => invoke<ImportPlan>("import_plan", { targets, main }),
   importApply: (targets: Target[], base: string, main: string) => invoke<Snapshot>("import_apply", { targets, base, main }),
   importCancel: () => invoke<void>("import_cancel"),

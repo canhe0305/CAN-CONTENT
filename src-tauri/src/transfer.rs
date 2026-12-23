@@ -30,14 +30,14 @@ pub fn stash(request: tauri::ipc::Request) -> Result<String> {
     let (name, slot) = (header("name")?, header("slot")?);
     let name = Path::new(&name).file_name().ok_or(say("檔名不正確", "That file name isn’t valid"))?.to_owned();
     let slot: u32 = slot.parse().map_err(|_| say("檔名不正確", "That file name isn’t valid"))?;
-    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+    let Some(bytes) = crate::bytes::of(&request) else {
         return Err(say("檔案資料格式不符", "The file data isn’t in the expected format").into());
     };
     // 不同資料夾可能有同名檔案，各放一格
     let dir = stash_dir().join(slot.to_string());
     std::fs::create_dir_all(&dir).map_err(|e| say(format!("無法暫存檔案：{e}"), format!("Couldn’t store the file temporarily: {e}")))?;
     let path = dir.join(name);
-    std::fs::write(&path, bytes).map_err(|e| say(format!("無法暫存檔案：{e}"), format!("Couldn’t store the file temporarily: {e}")))?;
+    std::fs::write(&path, &bytes).map_err(|e| say(format!("無法暫存檔案：{e}"), format!("Couldn’t store the file temporarily: {e}")))?;
     Ok(path.to_string_lossy().into())
 }
 
@@ -206,10 +206,10 @@ pub fn export_text(current: State<Current>, dest: String, text: String) -> Resul
 pub fn export_bytes(current: State<Current>, request: tauri::ipc::Request) -> Result<()> {
     let dest = request.headers().get("dest").and_then(|v| v.to_str().ok()).ok_or(say("缺少目標路徑", "The destination is missing"))?;
     let dest = percent_encoding::percent_decode_str(dest).decode_utf8_lossy();
-    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+    let Some(bytes) = crate::bytes::of(&request) else {
         return Err(say("匯出資料格式不符", "The exported data isn’t in the expected format").into());
     };
-    write_outside(current.get()?.root(), Path::new(dest.as_ref()), bytes)
+    write_outside(current.get()?.root(), Path::new(dest.as_ref()), &bytes)
 }
 
 #[tauri::command(async)]
