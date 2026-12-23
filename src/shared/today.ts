@@ -11,7 +11,7 @@ export const MARK = new RegExp(`^${DATE}$`);
 /** 新寫下的日期用現在說的話；已經寫下的不改 */
 export const markOf = (day: string) => {
   const [y, m, d] = day.split("-").map(Number);
-  return language() === "en" ? `## ${MONTHS[m - 1]} ${d}, ${y}` : `## ${y} 年 ${m} 月 ${d} 日`;
+  return language() !== "zh" ? `## ${MONTHS[m - 1]} ${d}, ${y}` : `## ${y} 年 ${m} 月 ${d} 日`;
 };
 /** 這一行是哪一天，例如 2026-12-23；不是日期就是 null */
 export function dayOf(line: string): string | null {

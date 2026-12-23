@@ -7,7 +7,6 @@ import { isOn, turn, type Plugin } from "./plugin";
 export function Plugins() {
   return (
     <div className="plugins" role="group" aria-label={say.plugins}>
-      <h4>{say.plugins}</h4>
       {PLUGINS.map((p) => (
         <Row key={p.id} {...p} />
       ))}
@@ -18,12 +17,12 @@ export function Plugins() {
 function Row({ id, name, Options }: Plugin) {
   const [on, setOn] = useState(() => isOn(id));
   return (
-    <>
+    <div className="plugin-row">
       <button className="plugin" role="switch" aria-checked={on} onClick={() => (turn(id, !on), setOn(!on))}>
         <span>{name()}</span>
         <i />
       </button>
-      {on && Options && <Options />}
-    </>
+      {on && Options && <div className="options"><Options /></div>}
+    </div>
   );
 }

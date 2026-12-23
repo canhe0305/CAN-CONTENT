@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { say } from "../shared/language";
+import { Setting } from "../shared/Setting";
 
 /** 比對時標出不同的字用什麼顏色；是這台電腦的偏好，不屬於專案 */
 const DIFFER = "differ-color";
@@ -17,12 +18,9 @@ export function Differ() {
     applyDiffer(value);
   };
   return (
-    <div className="differ">
-      <label>
-        <input type="color" value={differ ?? "#ab473c"} onChange={(e) => paintDiffer(e.target.value)} />
-        {say.differing}
-      </label>
+    <Setting name={say.differing}>
+      <input type="color" aria-label={say.differing} value={differ ?? "#ab473c"} onChange={(e) => paintDiffer(e.target.value)} />
       {differ && <button onClick={() => paintDiffer(null)}>{say.originalColor}</button>}
-    </div>
+    </Setting>
   );
 }

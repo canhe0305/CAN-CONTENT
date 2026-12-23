@@ -1,20 +1,12 @@
 //! 選單與換語言。語言由介面記住並告訴這裡；介面還沒說之前跟著系統。
 
 use can_input_core::language::{say, use_english};
-use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 
-#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Language {
-    Zh,
-    En,
-}
-
-/// 介面打開時說一次，使用者換的時候再說一次；其他視窗跟著換
+/// 介面打開時說一次，使用者換的時候再說一次；其他視窗跟著換。這邊只有中文與英文，介面用別的語言時說英文
 #[tauri::command(async)]
-pub fn language(app: AppHandle, to: Language) -> tauri::Result<()> {
-    use_english(to == Language::En);
+pub fn language(app: AppHandle, to: String) -> tauri::Result<()> {
+    use_english(to != "zh");
     #[cfg(target_os = "macos")]
     install_menu(&app)?;
     app.emit("language", to)

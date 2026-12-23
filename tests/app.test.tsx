@@ -66,6 +66,7 @@ test("the text stays put; the right side holds one thing at a time", async () =>
     await act(async () => host.querySelectorAll<HTMLElement>(".thumb")[i % 2].click());
     // 設置從選單列叫出來，不佔右邊，也不動正文
     await act(async () => heard.get("settings")!());
+    await act(async () => [...host.querySelectorAll<HTMLElement>("dialog.settings [role=tab]")].at(-1)!.click());
     expect(host.querySelector("dialog.settings .upkeep")).not.toBeNull();
     expect(right()).toEqual(["slides"]);
     await act(async () => host.querySelector<HTMLDialogElement>("dialog.settings")!.close());
@@ -101,13 +102,16 @@ test("settings hands the caret back, keeps the keyboard to itself and stays away
     expect(document.activeElement).toBe(el);
   }
   expect(name.selectionStart).toBe(1);
-  // Tab 從選中的語言開始，方向鍵換語言
+  // Tab 從左邊的那一頁開始，方向鍵換頁，再 Tab 就進到右邊
   await show();
   await press("Tab");
-  expect(document.activeElement!.textContent).toBe("中文");
-  await press("ArrowRight");
-  expect([document.activeElement!.textContent, document.activeElement!.getAttribute("aria-checked")]).toEqual(["English", "true"]);
-  await press("ArrowRight");
+  expect(document.activeElement!.getAttribute("role")).toBe("tab");
+  const first = document.activeElement!.textContent;
+  await press("ArrowDown");
+  expect([document.activeElement!.getAttribute("aria-selected"), document.activeElement!.textContent === first]).toEqual(["true", false]);
+  while (document.activeElement!.textContent !== "一般") await press("ArrowDown");
+  await press("Tab");
+  expect(document.activeElement!.tagName).toBe("SELECT");
   await press("Tab");
   expect(document.activeElement!.getAttribute("type")).toBe("color");
   await press("Escape");
@@ -133,7 +137,7 @@ test("home is where it starts, and the way back", async () => {
   expect(host.querySelector<HTMLElement>(".editor")!.hidden).toBe(true);
   // 首頁也叫得出設置，只有整個軟件的偏好
   await act(async () => heard.get("settings")!());
-  expect(host.querySelector("dialog.settings .choices")).not.toBeNull();
+  expect([...host.querySelectorAll("dialog.settings [role=tab]")].map((x) => x.textContent)).toEqual(["一般", "插件"]);
   expect(host.querySelector("dialog.settings .upkeep")).toBeNull();
   await act(async () => host.querySelector<HTMLDialogElement>("dialog.settings")!.close());
   // 文件放在哪個資料夾看得到，也能在別處新建一個

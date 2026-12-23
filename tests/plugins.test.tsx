@@ -15,7 +15,7 @@ vi.stubGlobal("localStorage", { getItem: (k: string) => kept.get(k) ?? null, set
 const { afterImport, PLUGINS } = await import("../src/plugins");
 const { Plugins } = await import("../src/plugins/Plugins");
 const { isOn, remember, turn } = await import("../src/plugins/plugin");
-const { choice } = await import("../src/plugins/agent/tidyImport");
+const { choice, linkOf } = await import("../src/plugins/agent/tidyImport");
 const real = [...PLUGINS];
 beforeEach(() => (kept.clear(), PLUGINS.splice(0, Infinity, ...real)));
 
@@ -39,12 +39,12 @@ test("every plug-in starts off, has a name in both languages and opens from its 
     const root = createRoot(host);
     await act(async () => root.render(<Plugins />));
     const row = () => host.querySelector<HTMLElement>("[role=switch]")!;
-    expect([row().textContent, row().getAttribute("aria-checked"), host.querySelector(".plugins")!.children.length]).toEqual([p.name(), "false", 2]);
+    expect([row().textContent, row().getAttribute("aria-checked"), host.querySelector(".options")]).toEqual([p.name(), "false", null]);
     await act(async () => row().click());
     expect([row().getAttribute("aria-checked"), isOn(p.id)]).toEqual(["true", true]);
-    expect(host.querySelector(".plugins")!.children.length > 2).toBe(!!p.Options);
+    expect(!!host.querySelector(".options")).toBe(!!p.Options);
     await act(async () => row().click());
-    expect([isOn(p.id), host.querySelector(".plugins")!.children.length]).toEqual([false, 2]);
+    expect([isOn(p.id), host.querySelector(".options")]).toEqual([false, null]);
     await act(async () => root.unmount());
     const zh = p.name();
     speak("en");
@@ -56,6 +56,10 @@ test("every plug-in starts off, has a name in both languages and opens from its 
 test("what was chosen before plug-ins had folders still counts", () => {
   kept.set("agent", '{"on":true,"maker":"deepseek","models":{"deepseek":"m"}}');
   expect([isOn("agent"), choice.read().maker, choice.read().models]).toEqual([true, "deepseek", { deepseek: "m" }]);
+  // 以前沒有網址這一格，照平常的走；改過的、自訂的都記得
+  expect(linkOf()).toEqual({ maker: "deepseek", url: "https://api.deepseek.com", model: "m" });
+  expect(linkOf({ maker: "deepseek", urls: { deepseek: "https://relay.example/v1" }, models: {} })).toEqual({ maker: "deepseek", url: "https://relay.example/v1", model: "" });
+  expect(linkOf({ maker: "custom", urls: {}, models: {} }).url).toBe("");
   turn("agent", false);
   expect(JSON.parse(kept.get("agent")!)).toEqual({ on: false, maker: "deepseek", models: { deepseek: "m" } });
   choice.write({ maker: "openai" });

@@ -62,7 +62,7 @@ export const PLUGINS: Plugin[] = [agent, bullets];
 
 ## 需要更多的時候
 
-- **自己的選項**：加 `Options` 元件，打開後才畫。直接回傳一排元素，不要再包一層；`.choices` 並排挑一個，`input`、`select`、`button`、`p` 已經有樣子。要記住的用 `remember(id, 預設)`。寫法看 `agent/Options.tsx`。
+- **自己的選項**：加 `Options` 元件，打開後才畫。每一列用 `shared/Setting.tsx` 的 `Setting`，要選的用 `Pick`；`input`、`button`、`p` 已經有樣子。要記住的用 `remember(id, 預設)`。寫法看 `agent/Options.tsx`。
 - **新的時機**：`plugin.ts` 的 `Plugin` 加一個可有可無的函式，`index.ts` 仿照 `afterImport` 寫一個跑過全部的，再由 App 在那一刻叫它。有插件真的要用才加。
 - **桌面命令、連網、金鑰**：照 `AGENTS.md`「新增一個桌面命令」。金鑰只進系統的鑰匙圈，看 `src-tauri/src/agent.rs`。
 - **要說的話**：`notify` 等事情做完再叫。一開始就說的，會被「已匯入」蓋掉。

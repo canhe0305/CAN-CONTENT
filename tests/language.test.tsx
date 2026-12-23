@@ -54,7 +54,7 @@ test("a plug-in keeps its own lines, in both languages too", async () => {
 
 test("no words reach the screen without going through the dictionary", () => {
   // 內容本身就是中文、或拿來辨認中文的地方
-  const data: Record<string, number> = { "shared/language.ts": Infinity, "shared/today.ts": 4, "shared/render.ts": 2, "transfer/pdf.ts": 3 };
+  const data: Record<string, number> = { "shared/language.ts": Infinity, "shared/languages/index.ts": 1, "shared/today.ts": 4, "shared/render.ts": 2, "transfer/pdf.ts": 3 };
   for (const id of plugins) data[`plugins/${id}/words.ts`] = Infinity;
   // 兩種語言都這樣寫的
   const names = ["Daily", "CAN CONTENT"];
@@ -86,16 +86,32 @@ test("choosing a language is kept, changes the screen at once and tells the menu
   const { useLanguage } = await import("../src/shared/language");
   const All = () => (useLanguage(), (<Settings close={() => {}} fail={() => {}} tools={{ revision: 0, asset: () => null, settle: async () => true, startImport: () => {}, draft: null, changed: () => {}, notify: () => {} }} />));
   await act(async () => root.render(<All />));
-  expect(host.textContent).toContain("匯入文件");
-  const radio = (name: string) => [...host.querySelectorAll<HTMLElement>("[role=radio]")].find((b) => b.textContent === name)!;
-  await act(async () => radio("English").click());
-  expect(host.textContent).toContain("Import files");
+  const tabs = () => [...host.querySelectorAll<HTMLElement>("[role=tab]")].map((t) => t.textContent);
+  expect(tabs()).toEqual(["一般", "插件", "這份文件"]);
+  const box = () => host.querySelector<HTMLSelectElement>("select")!;
+  const pick = (l: string) => act(async () => ((box().value = l), void box().dispatchEvent(new Event("change", { bubbles: true }))));
+  expect([...box().options].map((o) => [o.value, o.text, o.lang])).toEqual([["zh", "繁體中文", "zh-Hant"], ["en", "English", "en"]]);
+  await pick("en");
+  expect(tabs()).toEqual(["General", "Plug-ins", "This document"]);
   // 語言的名字永遠用它自己的話
-  expect(HAN.test(host.textContent!.replace("中文", ""))).toBe(false);
-  expect([radio("English").getAttribute("aria-checked"), document.documentElement.lang, kept.get("language"), told.at(-1)]).toEqual(["true", "en", "en", "en"]);
-  await act(async () => radio("中文").click());
-  expect([host.textContent!.includes("匯入文件"), document.documentElement.lang, kept.get("language")]).toEqual([true, "zh-Hant", "zh"]);
+  expect(HAN.test(host.textContent!.replace("繁體中文", ""))).toBe(false);
+  expect([box().value, document.documentElement.lang, kept.get("language"), told.at(-1)]).toEqual(["en", "en", "en", "en"]);
+  await pick("zh");
+  expect([tabs().includes("一般"), document.documentElement.lang, kept.get("language")]).toEqual([true, "zh-Hant", "zh"]);
   await act(async () => root.unmount());
+});
+
+test("a language someone adds shows up by itself, and says English where it has no words yet", async () => {
+  vi.resetModules();
+  kept.clear();
+  kept.set("language", "ja");
+  const { MORE } = await import("../src/shared/languages");
+  MORE.ja = { name: "日本語", lines: { settings: "設定" } };
+  const l = await import("../src/shared/language");
+  expect([l.language(), l.NAMES.ja, l.tagOf("ja"), l.say.settings, l.say.close]).toEqual(["ja", "日本語", "ja", "設定", "Close"]);
+  const own = l.words({ a: ["甲", "A"], b: ["乙", "B"] }, { ja: { a: "あ" } });
+  expect([own.a, own.b]).toEqual(["あ", "B"]);
+  delete MORE.ja;
 });
 
 test("until chosen, the language follows the system", async () => {

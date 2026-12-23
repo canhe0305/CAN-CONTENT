@@ -101,7 +101,9 @@ export const isDocument = (path: string) => DOCUMENTS[0].extensions.includes(pat
 
 /** 圓的視窗要裝下什麼 */
 export type Shape = "idle" | "wide" | "down" | "up";
-export type Maker = "gemini" | "openai" | "deepseek" | "ollama";
+export type Maker = "gemini" | "openai" | "deepseek" | "ollama" | "custom";
+/** 連到哪裡、用哪個模型 */
+export type ModelLink = { maker: Maker; url: string; model: string };
 
 export const api = {
   libraries: () => invoke<Library[]>("libraries"),
@@ -191,13 +193,15 @@ export const api = {
   rollback: (id: string, mainOnly: boolean) => invoke<Snapshot>("rollback", { id, mainOnly }),
   /** Agent 插件。金鑰只進不出 */
   agentReady: (maker: Maker) => invoke<boolean>("agent_ready", { maker }),
-  agentKey: (maker: Maker, key: string) => invoke<string[]>("agent_key", { maker, key }),
-  agentModels: (maker: Maker) => invoke<string[]>("agent_models", { maker }),
+  agentKey: (maker: Maker, key: string) => invoke<void>("agent_key", { maker, key }),
+  agentModels: (link: ModelLink) => invoke<string[]>("agent_models", { link }),
+  /** 回傳花了幾毫秒 */
+  agentTest: (link: ModelLink) => invoke<number>("agent_test", { link }),
   agentStop: () => invoke<void>("agent_stop"),
-  agentTidy: (maker: Maker, model: string, text: string, old: string, piece: (p: { at: number; before: string; after: string }) => void) => {
+  agentTidy: (link: ModelLink, text: string, old: string, piece: (p: { at: number; before: string; after: string }) => void) => {
     const each = new Channel<{ at: number; before: string; after: string }>();
     each.onmessage = piece;
-    return invoke<void>("agent_tidy", { maker, model, text, old, each });
+    return invoke<void>("agent_tidy", { link, text, old, each });
   },
 };
 

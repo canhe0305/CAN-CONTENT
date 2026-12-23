@@ -13,7 +13,7 @@ const time = {
 function when(i: HistoryItem) {
   const d = new Date(i.timestamp);
   const old = d.getFullYear() !== new Date().getFullYear();
-  if (language() === "en") return (old ? time.past : time.en).format(d);
+  if (language() !== "zh") return (old ? time.past : time.en).format(d);
   return (old ? `${d.getFullYear()}/` : "") + time.zh.format(d);
 }
 

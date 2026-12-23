@@ -1,12 +1,15 @@
 import { useSyncExternalStore } from "react";
+import { MORE } from "./languages";
 
 /**
  * 介面說的兩種話。每一句寫成 [中文, English]，少了一邊就編譯不過；要數字或名字的寫成函式。
  * 只有介面的字在這裡：使用者的文件、版本名稱與檔案格式都不受影響。Rust 那邊的在 `language.rs`。
  */
-export type Language = "zh" | "en";
-/** 每種語言都用自己的名字 */
-export const NAMES: Record<Language, string> = { zh: "中文", en: "English" };
+export type Language = "zh" | "en" | (string & {});
+/** 可以選的語言，都用自己的名字。別人翻譯的從 `languages/` 來 */
+export const NAMES: Record<Language, string> = { zh: "繁體中文", en: "English", ...Object.fromEntries(Object.entries(MORE).map(([k, l]) => [k, l.name])) };
+/** 給瀏覽器看的語言代號，選字型與斷行用 */
+export const tagOf = (l: Language) => (l === "zh" ? "zh-Hant" : l);
 
 type Line = string | ((...args: never[]) => string);
 type Pair = readonly [zh: string, en: string] | readonly [zh: (...args: never[]) => string, en: (...args: never[]) => string];
@@ -19,6 +22,7 @@ export const LINES = lines({
   slides: ["投影片", "Slides"],
   versions: ["版本", "Versions"],
   settings: ["設置", "Settings"],
+  general: ["一般", "General"],
   notes: ["備註", "Notes"],
   image: ["圖片", "Image"],
   import: ["匯入", "Import"],
@@ -77,7 +81,7 @@ export const LINES = lines({
   documents: ["文件", "Documents"],
 
   // 設置
-  documentSettings: ["專案設置", "Document settings"],
+  documentSettings: ["這份文件", "This document"],
   language: ["語言", "Language"],
   importFiles: ["匯入文件", "Import files"],
   draftFromSlides: ["由投影片產生正文", "Create text from slides"],
@@ -301,14 +305,16 @@ type Said<T extends Line> = T extends string ? string : T;
 type Spoken<T extends Record<string, Pair>> = { readonly [K in keyof T]: Said<T[K][0]> };
 export type Words = Spoken<typeof LINES>;
 const pick = (n: 0 | 1) => Object.fromEntries(Object.entries(LINES).map(([k, pair]) => [k, pair[n]])) as unknown as Words;
-const WORDS = { zh: pick(0), en: pick(1) };
+const english = pick(1);
+/** 還沒翻到的句子先說英文 */
+const WORDS: Record<Language, Words> = { zh: pick(0), en: english, ...Object.fromEntries(Object.entries(MORE).map(([k, l]) => [k, { ...english, ...l.lines }])) };
 
 const KEY = "language";
 /** 選過就照選的，沒選過就跟著系統 */
 function chosen(): Language {
   try {
     const kept = localStorage.getItem(KEY);
-    if (kept === "zh" || kept === "en") return kept;
+    if (kept && Object.hasOwn(NAMES, kept)) return kept;
   } catch {
     /* 沒有地方記 */
   }
@@ -325,10 +331,10 @@ let now = chosen();
 export let say: Words = WORDS[now];
 export const language = () => now;
 
-/** 一個插件自己的字：格式和 LINES 一樣，用法和 `say` 一樣，每次讀都是現在的語言 */
-export function words<T extends Record<string, Pair>>(all: T): Spoken<T> {
+/** 一個插件自己的字：格式和 LINES 一樣，用法和 `say` 一樣，每次讀都是現在的語言。more 是別的語言，沒翻到的說英文 */
+export function words<T extends Record<string, Pair>>(all: T, more: { [code: string]: Partial<Spoken<T>> } = {}): Spoken<T> {
   const own = {};
-  for (const [name, [zh, en]] of Object.entries(all)) Object.defineProperty(own, name, { enumerable: true, get: () => (now === "zh" ? zh : en) });
+  for (const [name, [zh, en]] of Object.entries(all)) Object.defineProperty(own, name, { enumerable: true, get: () => (now === "zh" ? zh : (more[now]?.[name] ?? en)) });
   return own as Spoken<T>;
 }
 
@@ -339,7 +345,7 @@ export function onLanguage(f: () => void) {
 }
 /** 換成這種話，畫面馬上跟著換 */
 export function speak(next: Language) {
-  if (typeof document !== "undefined") document.documentElement.lang = next === "zh" ? "zh-Hant" : "en";
+  if (typeof document !== "undefined") document.documentElement.lang = tagOf(next);
   if (next === now) return;
   now = next;
   say = WORDS[next];

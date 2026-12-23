@@ -135,7 +135,7 @@ fn main() {
             transfer::import_image, transfer::import_plan, transfer::import_apply, transfer::import_cancel,
             transfer::export_text, transfer::export_bytes, transfer::export_pdf, transfer::export_docx,
             transfer::reveal,
-            agent::agent_ready, agent::agent_key, agent::agent_models, agent::agent_tidy, agent::agent_stop,
+            agent::agent_ready, agent::agent_key, agent::agent_models, agent::agent_test, agent::agent_tidy, agent::agent_stop,
         ])
         .on_menu_event(|app, e| chosen(app, e.id().as_ref()))
         .on_window_event(|w, e| match (w.label(), e) {

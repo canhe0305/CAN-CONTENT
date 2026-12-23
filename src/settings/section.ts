@@ -20,5 +20,15 @@ export type SectionProps = {
   fail: (e: unknown) => void;
 };
 
+/** 左邊的一頁 */
+export type Page = {
+  id: string;
+  /** 寫成函式，換語言才會跟著換 */
+  name: () => string;
+  parts: Section[];
+  /** 沒有開著文件時不出現 */
+  needsDocument?: boolean;
+};
+
 /** 設置裡的一段：自己讀寫自己的偏好，不認識外框，也不認識別的段落 */
 export type Section = (props: SectionProps) => ReactNode;

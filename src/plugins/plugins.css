@@ -1,11 +1,9 @@
-/* 插件不帶自己的樣式：開關、輸入格、選單、次要的按鈕與說明都在這裡，每個插件長得一樣 */
-.plugins { margin-top: 18px; display: grid; gap: 8px; justify-items: start; }
-.plugins > * { margin: 0 !important; }
-.plugin { display: flex; align-items: center; justify-content: space-between; width: 100%; text-align: left; }
-.plugin i { width: 30px; height: 18px; border-radius: 9px; background: var(--tone-2); transition: background 0.16s; }
+/* 插件不帶自己的樣式。輸入格與選單的樣子在 settings.css，這裡只有開關 */
+.plugins { display: grid; gap: 14px; }
+.plugin { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 8px 12px; text-align: left; }
+.plugin i { flex: none; width: 30px; height: 18px; border-radius: 9px; background: var(--tone-2); transition: background 0.16s; }
 .plugin i::after { content: ""; display: block; width: 14px; height: 14px; margin: 2px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / 0.25); transition: translate 0.18s cubic-bezier(0.22, 1, 0.36, 1); }
 .plugin[aria-checked="true"] i { background: var(--text); }
 .plugin[aria-checked="true"] i::after { translate: 12px; background: var(--bg); }
-.plugins :is(input, select) { width: 100%; height: 32px; padding: 0 10px; border: 0; border-radius: 8px; background: var(--tone); appearance: none; -webkit-appearance: none; }
-.plugins > button:not(.plugin) { color: var(--muted); }
+.options { padding: 14px 12px 2px; }
 @media (prefers-reduced-motion: reduce) { .plugin i, .plugin i::after { transition: none; } }

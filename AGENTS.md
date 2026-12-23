@@ -38,6 +38,7 @@ shared、editor  ←  plugins  ←  settings
 - `api.ts` 所有桌面命令的唯一入口，和兩邊共用的型別
 - `loose.ts` 中文緊貼標點的粗體；`render.ts` Markdown → HTML 與純文字
 - `language.ts` 介面的每一句話，中文與英文並排寫；畫面用 `say.…`，不直接寫字
+- `Setting.tsx` 設置裡的一列與選單框；`languages/index.ts` 別人翻譯的語言
 - `session.ts` 一份檔案的保存、重試與衝突
 - `weave.ts` 三方合併，兩邊的字都留；`edits.ts` 只找出真正不同的地方
 - `ink.ts` 顏色與字號；`today.ts` 日期小標題；`arrange.ts` 兩份文字的比對與標色
@@ -86,15 +87,15 @@ shared、editor  ←  plugins  ←  settings
 
 ### `src/settings/` 設置，從選單列打開
 
-- `Settings.tsx` 只有外框：開關、焦點與 Tab，提示這時也畫在它裡面；`caret.ts` 關掉時把游標還回去
-- `sections.ts` 有哪些段落、什麼順序；`section.ts` 一段拿得到什麼
+- `Settings.tsx` 只有外框：左邊的頁、開關、焦點與 Tab，提示這時也畫在它裡面；`caret.ts` 關掉時把游標還回去
+- `sections.ts` 有哪幾頁、每頁有哪些段落；`section.ts` 一頁與一段長什麼樣
 - `Language.tsx` 語言；`Differ.tsx` 比對的顏色；`Upkeep.tsx` 開著的那份文件的整理
 - `settings.css`
 
 ### `src/plugins/` 可開可關的插件，怎麼加見 `src/plugins/README.md`
 
 - `index.ts` 有哪些插件，和匯入後輪流叫它們；`plugin.ts` 一個插件長什麼樣、開關與選擇記在哪裡；`Plugins.tsx` 設置裡的開關；`plugins.css`；`README.md`
-- Agent，匯入後請模型整理段落：`agent/index.ts` 登記用的說明；`agent/tidyImport.ts` 做完一段換一段；`agent/Options.tsx` 選哪一家與金鑰；`agent/words.ts` 它的字
+- Agent，匯入後請模型整理段落：`agent/index.ts` 登記用的說明；`agent/tidyImport.ts` 做完一段換一段；`agent/Options.tsx` 服務、網址、金鑰、模型與測試連線；`agent/words.ts` 它的字
 
 ### `src/app/` 組裝
 
@@ -138,8 +139,9 @@ shared、editor  ←  plugins  ←  settings
 
 - **新增一個桌面命令**：邏輯寫在 `crates/core` 並加測試 → 對應的 `src-tauri/src/*.rs` 加一個函式 → `main.rs` 登記 → `src/shared/api.ts` 加一行。
 - **右邊多一種欄**：`Header.tsx` 的 `Side` 加一個名字，元件寫在自己那一區，`App.tsx` 只接一行。
-- **設置多一段**：`src/settings/` 加一個檔案，匯出一個 `Section`，`sections.ts` 加一行。偏好自己存；沒有開著文件時 `tools` 是 `null`，不該出現就回傳 `null`。
+- **設置多一段**：`src/settings/` 加一個檔案，匯出一個 `Section`，`sections.ts` 加進那一頁。一列用 `shared/Setting.tsx` 的 `Setting`，要選的用 `Pick`。偏好自己存；沒有開著文件時 `tools` 是 `null`，不該出現就回傳 `null`。
 - **新增一個插件**：照 `src/plugins/README.md`，一個資料夾加一行。
+- **多一種語言**：照 `src/shared/languages/README.md`，一個檔案加一行登記，設置裡就選得到；沒翻到的說英文。
 - **新增一句介面上的字**：寫進 `src/shared/language.ts`（插件的寫在自己的 `words.ts`；Rust 用 `say(中文, 英文)`），兩種語言一起寫。使用者的內容與檔案格式不翻譯。
 - **改樣式**：改那一區的 `.css`。顏色一律用 `base.css` 開頭的變數。
 - **改投影片的樣子**：`slide.css` 同時影響畫面與所有匯出，改完要用真的 PowerPoint 開一次。

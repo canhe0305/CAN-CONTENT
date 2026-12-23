@@ -1,4 +1,5 @@
-//! Agent 插件：把匯入的正文分段問模型，照它說的整理。只有打開插件、選好哪一家之後才會連網。
+//! Agent 插件：把匯入的正文分段問模型，照它說的整理。
+//! 只在三個時候連出去：使用者按了「取得清單」或「測試連線」，以及打開插件後匯入。不會自己去探任何位址。
 //! 金鑰只放在系統的鑰匙圈；介面只知道有沒有，拿不回來。
 
 use can_input_core::language::say;
@@ -15,26 +16,76 @@ pub enum Maker {
     Gemini,
     Openai,
     Deepseek,
-    /// 本機，不用金鑰，文字不離開這台電腦
+    /// 用它自己的接法，不是 OpenAI 的
     Ollama,
+    /// 中轉、自己架的、別家的：只要照 OpenAI 的接法
+    Custom,
+}
+
+/// 連到哪裡、用哪個模型。網址由使用者填，預設值在介面那邊
+#[derive(Clone, Deserialize)]
+pub struct Link {
+    maker: Maker,
+    url: String,
+    #[serde(default)]
+    model: String,
+}
+
+impl Link {
+    /// 貼上來的網址常常多一截，或少了前面
+    fn new(self) -> Result<Link> {
+        let mut url = self.url.trim().trim_end_matches('/');
+        for tail in ["/chat/completions", "/models", "/api/chat", "/api/tags"] {
+            url = url.strip_suffix(tail).unwrap_or(url);
+        }
+        if self.maker == Maker::Ollama {
+            url = ["/v1", "/api"].iter().find_map(|t| url.strip_suffix(t)).unwrap_or(url);
+        }
+        if url.is_empty() {
+            return Err(say("還沒有填網址", "There’s no URL yet").into());
+        }
+        let url = if url.contains("://") { url.to_string() } else { format!("{}://{url}", if near(url) { "http" } else { "https" }) };
+        if !(url.starts_with("http://") || url.starts_with("https://")) || host(&url).is_empty() || url.ends_with(':') {
+            return Err(say("網址要以 https:// 或 http:// 開頭", "The URL must start with https:// or http://").into());
+        }
+        Ok(Link { url, model: self.model.trim().into(), ..self })
+    }
+}
+
+fn host(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |x| x.1);
+    let rest = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let rest = rest.rsplit('@').next().unwrap_or("");
+    match rest.strip_prefix('[') {
+        Some(six) => six.split(']').next().unwrap_or(""),
+        None => rest.split(':').next().unwrap_or(""),
+    }
+}
+
+/// 這台電腦或同一個網路裡的，不走代理，也一次只問一份
+fn near(url: &str) -> bool {
+    use std::net::IpAddr;
+    let h = host(url);
+    match h.parse::<IpAddr>() {
+        Ok(IpAddr::V4(a)) => a.is_loopback() || a.is_private() || a.is_link_local(),
+        Ok(IpAddr::V6(a)) => a.is_loopback(),
+        Err(_) => h == "localhost" || h.ends_with(".local"),
+    }
 }
 
 impl Maker {
-    fn base(self) -> &'static str {
-        match self {
-            Maker::Gemini => "https://generativelanguage.googleapis.com/v1beta/openai",
-            Maker::Openai => "https://api.openai.com/v1",
-            Maker::Deepseek => "https://api.deepseek.com",
-            Maker::Ollama => "http://127.0.0.1:11434",
-        }
-    }
     fn id(self) -> &'static str {
         match self {
             Maker::Gemini => "gemini",
             Maker::Openai => "openai",
             Maker::Deepseek => "deepseek",
             Maker::Ollama => "ollama",
+            Maker::Custom => "custom",
         }
+    }
+    /// 官方的一定要金鑰；自己架的有的要、有的不要
+    fn needs_key(self) -> bool {
+        !matches!(self, Maker::Ollama | Maker::Custom)
     }
     /// 便宜又夠用的小模型排前面；型號一直在換，所以看名字，不寫死
     fn rank(self, name: &str) -> usize {
@@ -42,7 +93,7 @@ impl Maker {
             Maker::Gemini => &["flash-lite-latest", "flash-lite", "flash"],
             Maker::Openai => &["nano", "mini"],
             Maker::Deepseek => &["flash", "chat"],
-            Maker::Ollama => &[],
+            Maker::Ollama | Maker::Custom => &[],
         };
         order.iter().position(|w| name.contains(w)).unwrap_or(order.len()) * 2 + usize::from(name.contains("preview"))
     }
@@ -61,6 +112,11 @@ mod safe {
     pub fn get(m: Maker) -> Option<String> {
         String::from_utf8(get_generic_password(SERVICE, m.id()).ok()?).ok()
     }
+    /// 只問有沒有，不讀內容，系統就不會跳出來問
+    pub fn has(m: Maker) -> bool {
+        use security_framework::item::{ItemClass, ItemSearchOptions};
+        ItemSearchOptions::new().class(ItemClass::generic_password()).service(SERVICE).account(m.id()).load_attributes(true).search().is_ok_and(|r| !r.is_empty())
+    }
     pub fn set(m: Maker, key: &str) -> Result<()> {
         if key.is_empty() {
             // 本來就沒有也算清掉了
@@ -75,6 +131,9 @@ mod safe {
     use super::*;
     pub fn get(_: Maker) -> Option<String> {
         None
+    }
+    pub fn has(_: Maker) -> bool {
+        false
     }
     pub fn set(_: Maker, _: &str) -> Result<()> {
         Err(say("目前只有 macOS 能存金鑰", "Saving a key only works on macOS for now").into())
@@ -96,20 +155,23 @@ fn proxy() -> Option<ureq::Proxy> {
     ureq::Proxy::try_from_env()
 }
 
-/// 先照系統的代理走，代理沒開著就直接連；本機的不走代理
-fn call(m: Maker, key: Option<&str>, path: &str, body: Option<&Value>, wait: u64) -> std::result::Result<Value, (u16, String)> {
-    match proxy().filter(|_| m != Maker::Ollama) {
-        Some(p) => match send(m, key, path, body, wait, Some(p)) {
-            Err((0, why)) if !why.contains("timeout") => send(m, key, path, body, wait, None),
+/// 沒有成功：HTTP 的代碼（沒連上是 0）與對方說的話
+type Trouble = (u16, String);
+
+/// 先照系統的代理走，代理沒開著就直接連；近的不走代理
+fn call(link: &Link, key: Option<&str>, path: &str, body: Option<&Value>, wait: u64) -> std::result::Result<Value, Trouble> {
+    match proxy().filter(|_| !near(&link.url)) {
+        Some(p) => match send(link, key, path, body, wait, Some(p)) {
+            Err((0, why)) if !why.contains("timeout") => send(link, key, path, body, wait, None),
             r => r,
         },
-        None => send(m, key, path, body, wait, None),
+        None => send(link, key, path, body, wait, None),
     }
 }
 
-fn send(m: Maker, key: Option<&str>, path: &str, body: Option<&Value>, wait: u64, proxy: Option<ureq::Proxy>) -> std::result::Result<Value, (u16, String)> {
+fn send(link: &Link, key: Option<&str>, path: &str, body: Option<&Value>, wait: u64, proxy: Option<ureq::Proxy>) -> std::result::Result<Value, Trouble> {
     let agent: ureq::Agent = ureq::Agent::config_builder().proxy(proxy).timeout_global(Some(Duration::from_secs(wait))).http_status_as_error(false).build().into();
-    let url = format!("{}{path}", m.base());
+    let url = format!("{}{path}", link.url);
     let auth = key.map(|k| format!("Bearer {k}"));
     let sent = match body {
         Some(b) => {
@@ -126,36 +188,43 @@ fn send(m: Maker, key: Option<&str>, path: &str, body: Option<&Value>, wait: u64
     let text = res.body_mut().read_to_string().map_err(|e| (0, e.to_string()))?;
     let value: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
     if code < 300 {
-        return Ok(value);
+        // 網址填錯時常常拿到一整頁網頁
+        return if value.is_object() { Ok(value) } else { Err((code, String::new())) };
     }
     // Gemini 會包成陣列
     let v = value.get(0).unwrap_or(&value);
-    let said = v["error"]["message"].as_str().or(v["error"].as_str()).unwrap_or("").lines().next().unwrap_or("").chars().take(160).collect();
+    let said = v["error"]["message"].as_str().or(v["error"].as_str()).or(v["message"].as_str()).unwrap_or("").lines().next().unwrap_or("").chars().take(160).collect();
     Err((code, said))
 }
 
-fn explain(m: Maker, (code, said): (u16, String)) -> String {
-    match code {
-        0 if m == Maker::Ollama => say("Ollama 沒有開著", "Ollama isn’t running").into(),
-        0 => say("連不上網路", "Couldn’t connect").into(),
-        401 | 403 => say("金鑰不正確", "The key isn’t valid").into(),
+/// 說清楚是哪一種，並留著對方的原話：同樣是「不行」，金鑰、網址、地區與餘額要改的地方不一樣
+fn explain(link: &Link, (code, said): Trouble) -> String {
+    let h = host(&link.url);
+    let what: String = match code {
+        0 if said.contains("timeout") => return say(format!("{h} 太久沒有回應"), format!("{h} took too long to answer")),
+        0 => return say(format!("連不上 {h}"), format!("Couldn’t connect to {h}")),
+        200..=299 => return say(format!("{h} 回的不是模型的答覆，檢查一下網址"), format!("{h} didn’t answer like a model service. Check the URL")),
+        401 => say("金鑰不正確", "The key isn’t valid").into(),
         // Gemini 的金鑰不對時回 400
         400 if said.to_lowercase().contains("api key") => say("金鑰不正確", "The key isn’t valid").into(),
         402 => say("帳戶裡沒有餘額了", "The account has no credit left").into(),
+        403 => say(format!("{h} 拒絕了，可能是權限或地區"), format!("{h} refused. It may be permissions or your region")),
+        404 | 405 => say("找不到，檢查一下網址與模型", "Not found. Check the URL and model").into(),
         429 => say("用得太快，或額度用完了", "Too many requests, or the quota is used up").into(),
-        _ if said.is_empty() => say(format!("對方回報錯誤 {code}"), format!("The service reported error {code}")),
-        _ => said,
-    }
+        _ => say(format!("{h} 回報錯誤"), format!("{h} reported an error")),
+    };
+    if said.is_empty() { format!("{what} ({code})") } else { format!("{what} ({code}): {said}") }
 }
 
-fn models(m: Maker, key: Option<&str>) -> Result<Vec<String>> {
-    let local = m == Maker::Ollama;
-    let v = call(m, key, if local { "/api/tags" } else { "/models" }, None, if local { 4 } else { 20 }).map_err(|e| explain(m, e))?;
-    let list = v[if local { "models" } else { "data" }].as_array().cloned().unwrap_or_default();
+fn models(link: &Link, key: Option<&str>) -> Result<Vec<String>> {
+    let m = link.maker;
+    let own = m == Maker::Ollama;
+    let v = call(link, key, if own { "/api/tags" } else { "/models" }, None, 20).map_err(|e| explain(link, e))?;
+    let list = v[if own { "models" } else { "data" }].as_array().cloned().unwrap_or_default();
     let mut all: Vec<(usize, i64, String)> = list
         .iter()
         .filter_map(|x| {
-            let name = x[if local { "name" } else { "id" }].as_str()?;
+            let name = x[if own { "name" } else { "id" }].as_str()?;
             let name = name.strip_prefix("models/").unwrap_or(name).to_string();
             (!OTHER.iter().any(|o| name.contains(o))).then(|| (m.rank(&name), -x["created"].as_i64().unwrap_or(0), name))
         })
@@ -168,56 +237,79 @@ fn models(m: Maker, key: Option<&str>) -> Result<Vec<String>> {
 /// 有沒有存過金鑰
 #[tauri::command(async)]
 pub fn agent_ready(maker: Maker) -> bool {
-    maker == Maker::Ollama || safe::get(maker).is_some()
+    safe::has(maker)
 }
 
-/// 存金鑰；先確認能用才存。空的就是清掉
-#[tauri::command(async)]
-pub fn agent_key(maker: Maker, key: String) -> Result<Vec<String>> {
-    let key = key.trim();
-    let found = if key.is_empty() { vec![] } else { models(maker, Some(key))? };
-    safe::set(maker, key)?;
-    Ok(found)
+/// 貼上來的金鑰：去掉前後的引號、Bearer，和看不見的字
+fn clean(key: &str) -> String {
+    let key = key.trim().trim_matches(['"', '\'', '`']);
+    key.strip_prefix("Bearer ").unwrap_or(key).chars().filter(char::is_ascii_graphic).collect()
 }
 
-/// 這一家現在有哪些模型，最適合的在最前面
+/// 存金鑰，不連網；能不能用由「測試連線」說。空的就是清掉
 #[tauri::command(async)]
-pub fn agent_models(maker: Maker) -> Result<Vec<String>> {
-    models(maker, key_of(maker)?.as_deref())
+pub fn agent_key(maker: Maker, key: String) -> Result<()> {
+    safe::set(maker, &clean(&key))
+}
+
+/// 這個網址有哪些模型，最適合的在最前面
+#[tauri::command(async)]
+pub fn agent_models(link: Link) -> Result<Vec<String>> {
+    let link = link.new()?;
+    models(&link, key_of(link.maker)?.as_deref())
+}
+
+/// 真的請這個模型說一句話，回傳花了幾毫秒
+#[tauri::command(async)]
+pub fn agent_test(link: Link) -> Result<u64> {
+    let link = link.new()?;
+    let key = key_of(link.maker)?;
+    let from = std::time::Instant::now();
+    let said = answer(&link, key.as_deref(), "Reply with the single word OK.", "OK?").map_err(|e| explain(&link, e))?;
+    if said.trim().is_empty() {
+        return Err(explain(&link, (200, String::new())));
+    }
+    Ok(from.elapsed().as_millis() as u64)
 }
 
 fn key_of(m: Maker) -> Result<Option<String>> {
-    if m == Maker::Ollama {
-        return Ok(None);
+    match safe::get(m) {
+        None if m.needs_key() => Err(say("還沒有金鑰", "There’s no key yet").into()),
+        key => Ok(key),
     }
-    safe::get(m).map(Some).ok_or(say("還沒有金鑰", "There’s no key yet").into())
 }
 
-fn answer(m: Maker, key: Option<&str>, model: &str, ask: &str) -> std::result::Result<String, (u16, String)> {
-    let messages = json!([{ "role": "system", "content": tidy::RULES }, { "role": "user", "content": ask }]);
-    if m == Maker::Ollama {
+fn answer(link: &Link, key: Option<&str>, rules: &str, ask: &str) -> std::result::Result<String, Trouble> {
+    let model = &link.model;
+    let messages = json!([{ "role": "system", "content": rules }, { "role": "user", "content": ask }]);
+    if link.maker == Maker::Ollama {
         // 用它自己的接法才能指定讀得下多長，預設常常太短
         let body = json!({ "model": model, "messages": messages, "stream": false, "think": false, "options": { "num_ctx": 8192, "temperature": 0 } });
-        let v = match call(m, None, "/api/chat", Some(&body), 300) {
+        let v = match call(link, key, "/api/chat", Some(&body), 300) {
             // 不會想的模型不認得 think
             Err((400, _)) => {
                 let mut plain = body.clone();
                 plain.as_object_mut().unwrap().remove("think");
-                call(m, None, "/api/chat", Some(&plain), 300)?
+                call(link, key, "/api/chat", Some(&plain), 300)?
             }
             r => r?,
         };
         return Ok(v["message"]["content"].as_str().unwrap_or("").into());
     }
     let plain = json!({ "model": model, "messages": messages });
+    // 不知道是誰，就不說它可能不認得的話
+    if link.maker == Maker::Custom {
+        let v = call(link, key, "/chat/completions", Some(&plain), 120)?;
+        return Ok(v["choices"][0]["message"]["content"].as_str().unwrap_or("").into());
+    }
     // 這件事不用想很久；各家關掉的方法不同，不認得時就照預設
     let mut quick = plain.clone();
-    match m {
+    match link.maker {
         Maker::Deepseek => quick["thinking"] = json!({ "type": "disabled" }),
         _ => quick["reasoning_effort"] = json!("none"),
     }
-    let v = match call(m, key, "/chat/completions", Some(&quick), 90) {
-        Err((400 | 422, _)) => call(m, key, "/chat/completions", Some(&plain), 120)?,
+    let v = match call(link, key, "/chat/completions", Some(&quick), 90) {
+        Err((400 | 422, _)) => call(link, key, "/chat/completions", Some(&plain), 120)?,
         r => r?,
     };
     Ok(v["choices"][0]["message"]["content"].as_str().unwrap_or("").into())
@@ -240,22 +332,23 @@ pub fn agent_stop() {
 
 /// 一段好了就送一段，全部問完才回來。old 是匯入前的正文
 #[tauri::command(async)]
-pub fn agent_tidy(maker: Maker, model: String, text: String, old: String, each: Channel<Change>) -> Result<()> {
+pub fn agent_tidy(link: Link, text: String, old: String, each: Channel<Change>) -> Result<()> {
     let round = ROUND.fetch_add(1, Ordering::SeqCst) + 1;
-    let key = key_of(maker)?;
+    let link = link.new()?;
+    let key = key_of(link.maker)?;
     let pieces = tidy::pieces(&text, &old);
     let next = AtomicUsize::new(0);
     let failed = std::sync::Mutex::new(None);
     let live = || ROUND.load(Ordering::SeqCst) == round && failed.lock().unwrap().is_none();
     std::thread::scope(|s| {
-        // 本機一次只算得動一份
-        for _ in 0..if maker == Maker::Ollama { 1 } else { 4 } {
+        // 自己的電腦一次只算得動一份
+        for _ in 0..if near(&link.url) { 1 } else { 4 } {
             s.spawn(|| loop {
                 let Some(p) = pieces.get(next.fetch_add(1, Ordering::SeqCst)).filter(|_| live()) else { return };
-                let mut reply = answer(maker, key.as_deref(), &model, &p.ask);
+                let mut reply = answer(&link, key.as_deref(), tidy::RULES, &p.ask);
                 if matches!(reply, Err((0 | 429 | 500..=599, _))) && live() {
                     std::thread::sleep(Duration::from_secs(2));
-                    reply = answer(maker, key.as_deref(), &model, &p.ask);
+                    reply = answer(&link, key.as_deref(), tidy::RULES, &p.ask);
                 }
                 match reply {
                     Ok(r) if live() => {
@@ -264,7 +357,7 @@ pub fn agent_tidy(maker: Maker, model: String, text: String, old: String, each: 
                         }
                     }
                     Ok(_) => return,
-                    Err(e) => return *failed.lock().unwrap() = Some(explain(maker, e)),
+                    Err(e) => return *failed.lock().unwrap() = Some(explain(&link, e)),
                 }
             });
         }
@@ -283,36 +376,102 @@ mod tests {
         assert_eq!(pick(Maker::Deepseek, &["deepseek-v4-pro", "deepseek-v4-flash"]), "deepseek-v4-flash");
     }
 
-    /// 假的 Ollama：第一次說不認得 think，第二次才答
+    fn link(maker: Maker, url: &str) -> Link {
+        Link { maker, url: url.into(), model: "m".into() }.new().unwrap()
+    }
+
+    /// 一個假的服務：照順序回答，並留下收到的話。用系統給的空位址，不碰別人的
+    fn fake(answers: Vec<(&'static str, &'static str)>) -> (String, std::thread::JoinHandle<Vec<String>>) {
+        use std::io::{Read, Write};
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", server.local_addr().unwrap());
+        let seen = std::thread::spawn(move || {
+            answers
+                .into_iter()
+                .map(|(status, body)| {
+                    let (mut s, _) = server.accept().unwrap();
+                    let (mut got, mut buf) = (String::new(), [0; 65536]);
+                    loop {
+                        let n = s.read(&mut buf).unwrap();
+                        got += &String::from_utf8_lossy(&buf[..n]);
+                        let Some((head, rest)) = got.split_once("\r\n\r\n") else { continue };
+                        let size = head.lines().find_map(|l| l.to_lowercase().strip_prefix("content-length:")?.trim().parse().ok()).unwrap_or(0);
+                        if n == 0 || rest.len() >= size {
+                            break;
+                        }
+                    }
+                    write!(s, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+                    got
+                })
+                .collect()
+        });
+        (url, seen)
+    }
+
+    /// 第一次說不認得 think，第二次才答
     #[test]
     fn asks_again_without_what_it_does_not_know() {
-        use std::io::{Read, Write};
-        let Ok(server) = std::net::TcpListener::bind("127.0.0.1:11434") else { return };
-        let seen = std::thread::spawn(move || {
-            [("400 Bad Request", r#"{"error":"does not support thinking"}"#), ("200 OK", r#"{"message":{"content":"J 1 2"}}"#)].map(|(status, body)| {
-                let (mut s, _) = server.accept().unwrap();
-                let mut got = String::new();
-                let mut buf = [0; 65536];
-                while !got.contains("num_ctx") {
-                    let n = s.read(&mut buf).unwrap();
-                    got += &String::from_utf8_lossy(&buf[..n]);
-                }
-                write!(s, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
-                got
-            })
-        });
-        assert_eq!(answer(Maker::Ollama, None, "m", "1 a"), Ok("J 1 2".into()));
-        let [first, second] = seen.join().unwrap();
-        assert!(first.contains("\"think\"") && !second.contains("\"think\""));
-        assert!(!second.to_lowercase().contains("authorization"));
+        let (url, seen) = fake(vec![("400 Bad Request", r#"{"error":"does not support thinking"}"#), ("200 OK", r#"{"message":{"content":"J 1 2"}}"#)]);
+        assert_eq!(answer(&link(Maker::Ollama, &url), None, "r", "1 a"), Ok("J 1 2".into()));
+        let seen = seen.join().unwrap();
+        assert!(seen[0].contains("\"think\"") && !seen[1].contains("\"think\""));
+        assert!(!seen[1].to_lowercase().contains("authorization"));
+    }
+
+    #[test]
+    fn a_custom_address_gets_the_key_the_model_and_nothing_unusual() {
+        let (url, seen) = fake(vec![("200 OK", r#"{"data":[{"id":"big"},{"id":"text-embed"}]}"#), ("200 OK", r#"{"choices":[{"message":{"content":"OK"}}]}"#)]);
+        let l = link(Maker::Custom, &format!("{url}/v1/chat/completions"));
+        assert_eq!(models(&l, Some("k")), Ok(vec!["big".into()]));
+        assert_eq!(answer(&l, Some("k"), "r", "q"), Ok("OK".into()));
+        let seen = seen.join().unwrap();
+        assert!(seen[0].starts_with("GET /v1/models ") && seen[1].starts_with("POST /v1/chat/completions "));
+        assert!(seen.iter().all(|s| s.to_lowercase().contains("authorization: bearer k")));
+        assert!(!seen[1].contains("reasoning_effort") && !seen[1].contains("thinking"));
+    }
+
+    #[test]
+    fn says_which_thing_is_wrong() {
+        let (url, seen) = fake(vec![
+            ("401 Unauthorized", r#"{"error":{"message":"bad key"}}"#),
+            ("403 Forbidden", "<html>"),
+            ("404 Not Found", r#"{"message":"no such model"}"#),
+            ("200 OK", "<html>hello</html>"),
+        ]);
+        let l = link(Maker::Custom, &url);
+        let said: Vec<String> = (0..4).map(|_| models(&l, None).unwrap_err()).collect();
+        seen.join().unwrap();
+        assert_eq!(said[0], "金鑰不正確 (401): bad key");
+        assert!(said[1].contains("拒絕") && said[1].contains("403"), "{}", said[1]);
+        assert!(said[2].contains("網址與模型") && said[2].contains("no such model"), "{}", said[2]);
+        assert!(said[3].contains("檢查一下網址"), "{}", said[3]);
+        // 已經沒有人在聽了
+        assert!(models(&l, None).unwrap_err().contains("連不上 127.0.0.1"));
+    }
+
+    #[test]
+    fn what_people_paste_is_put_right() {
+        let url = |m: Maker, u: &str| Link { maker: m, url: u.into(), model: " m ".into() }.new().map(|l| l.url);
+        assert_eq!(url(Maker::Deepseek, " https://api.deepseek.com/ ").unwrap(), "https://api.deepseek.com");
+        assert_eq!(url(Maker::Custom, "relay.example.com/v1/chat/completions").unwrap(), "https://relay.example.com/v1");
+        assert_eq!(url(Maker::Custom, "localhost:1234/v1").unwrap(), "http://localhost:1234/v1");
+        assert_eq!(url(Maker::Ollama, "http://192.168.1.5:11434/v1/").unwrap(), "http://192.168.1.5:11434");
+        for wrong in ["", "  ", "ftp://a.b", "https://"] {
+            assert!(url(Maker::Custom, wrong).is_err(), "{wrong}");
+        }
+        assert_eq!(clean(" \"Bearer sk-a\u{200b}b\n\" "), "sk-ab");
+        for (u, is) in [("http://127.0.0.1:1", true), ("http://[::1]:1/v1", true), ("http://10.0.0.2", true), ("http://mac.local:1", true), ("https://api.deepseek.com", false), ("http://localhost.evil.com", false), ("http://localhost@evil.com", false)] {
+            assert_eq!(near(u), is, "{u}");
+        }
     }
 
     /// 要連網，也會碰鑰匙圈：`cargo test -p can-input -- --ignored`
     #[test]
     #[ignore]
     fn the_real_services_say_the_key_is_wrong() {
-        for m in [Maker::Gemini, Maker::Openai, Maker::Deepseek] {
-            assert_eq!(models(m, Some("not-a-key")), Err(say("金鑰不正確", "The key isn’t valid").into()));
+        for (m, url) in [(Maker::Gemini, "https://generativelanguage.googleapis.com/v1beta/openai"), (Maker::Openai, "https://api.openai.com/v1"), (Maker::Deepseek, "https://api.deepseek.com")] {
+            let said = models(&link(m, url), Some("not-a-key")).unwrap_err();
+            assert!(said.starts_with(say("金鑰不正確", "The key isn’t valid")), "{said}");
         }
     }
     #[cfg(target_os = "macos")]
@@ -324,7 +483,11 @@ mod tests {
         set_generic_password(s, a, b"one").unwrap();
         set_generic_password(s, a, b"two").unwrap();
         assert_eq!(get_generic_password(s, a).unwrap(), b"two");
+        use security_framework::item::{ItemClass, ItemSearchOptions};
+        let has = || ItemSearchOptions::new().class(ItemClass::generic_password()).service(s).account(a).load_attributes(true).search().is_ok_and(|r| !r.is_empty());
+        assert!(has());
         delete_generic_password(s, a).unwrap();
+        assert!(!has());
         assert!(get_generic_password(s, a).is_err());
     }
 }

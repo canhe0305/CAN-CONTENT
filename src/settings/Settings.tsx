@@ -1,13 +1,20 @@
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { say, useLanguage } from "../shared/language";
 import { caret } from "./caret";
 import type { SectionProps } from "./section";
-import { SECTIONS } from "./sections";
+import { PAGES } from "./sections";
 
-/** 從選單列打開，在哪裡叫出來都一樣。這裡只有外框：開關、焦點與 Tab；裡面有什麼在 `sections.ts` */
+/** 上次看的那一頁，下次打開還在那裡 */
+let last = PAGES[0].id;
+
+/** 從選單列打開，在哪裡叫出來都一樣。這裡只有外框：開關、焦點與 Tab；左邊有哪幾頁、裡面有什麼在 `sections.ts` */
 export function Settings({ tools, close, fail, notices }: SectionProps & { notices?: ReactNode }) {
   useLanguage();
   const box = useRef<HTMLDialogElement>(null);
+  const pages = PAGES.filter((p) => tools || !p.needsDocument);
+  const [at, setAt] = useState(last);
+  const page = pages.find((p) => p.id === at) ?? pages[0];
+  const turnTo = (id: string) => setAt((last = id));
   /** 關掉，游標馬上回到原來的地方；之後要去別處的自己再移 */
   const shut = useRef(() => {});
   useLayoutEffect(() => {
@@ -46,8 +53,25 @@ export function Settings({ tools, close, fail, notices }: SectionProps & { notic
   const pressed = useRef(false);
   return (
     <dialog ref={box} className="settings" aria-label={say.settings} tabIndex={-1} onClose={(e) => e.target === box.current && close()} onPointerDown={(e) => (pressed.current = outside(e))} onClick={(e) => pressed.current && outside(e) && shut.current()}>
-      <section>
-        {SECTIONS.map((Part, i) => (
+      <nav
+        role="tablist"
+        aria-label={say.settings}
+        aria-orientation="vertical"
+        onKeyDown={(e) => {
+          const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+          if (!step) return;
+          e.preventDefault();
+          const to = (pages.indexOf(page) + step + pages.length) % pages.length;
+          turnTo(pages[to].id);
+          (e.currentTarget.children[to] as HTMLElement).focus();
+        }}
+      >
+        {pages.map((p) => (
+          <button key={p.id} role="tab" aria-selected={p === page} tabIndex={p === page ? 0 : -1} onClick={() => turnTo(p.id)}>{p.name()}</button>
+        ))}
+      </nav>
+      <section role="tabpanel" aria-label={page.name()} key={page.id}>
+        {page.parts.map((Part, i) => (
           <Part key={i} tools={tools} close={() => shut.current()} fail={fail} />
         ))}
       </section>
