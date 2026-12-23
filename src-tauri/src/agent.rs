@@ -157,7 +157,7 @@ mod safe {
             let _ = unsafe { CredDeleteW(&name, CRED_TYPE_GENERIC, None) };
             return Ok(());
         }
-        let mut name_w: Vec<u16> = name.as_wide().iter().copied().chain(std::iter::once(0)).collect();
+        let mut name_w: Vec<u16> = format!("app.can.content.agent/{}", m.id()).encode_utf16().chain(std::iter::once(0)).collect();
         let mut user_w: Vec<u16> = m.id().encode_utf16().chain(std::iter::once(0)).collect();
         let mut blob = key.as_bytes().to_vec();
         let cred = CREDENTIALW {
