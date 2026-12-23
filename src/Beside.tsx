@@ -55,7 +55,7 @@ const cleared = new Map<string, number[]>();
 
 /**
  * 正文旁邊的參考欄。左邊始終是正在寫的內容，這裡隨著它的改動即時變化。
- * 只有兩條規則：連在一起的就是對應的；墨色深的就是正文還沒有的。看完的可以刪掉，也可以放著不管。
+ * 只有兩條規則：連在一起的就是對應的；紅字就是不同的字。整段都是新的或幾乎重寫的，墨色保持深黑。看完的可以刪掉，也可以放著不管。
  */
 export function Beside({ item, view, editor, deck, current, select, asset, fail }: Props) {
   const doc = view === "doc";
@@ -115,14 +115,6 @@ export function Beside({ item, view, editor, deck, current, select, asset, fail 
     locate();
     return editor.watch((edited) => !edited && locate());
   }, [doc, editor, live]);
-  useEffect(() => {
-    if (cursor === null) return;
-    const e = find(right.findIndex((r, j) => r.link === cursor && !gone.includes(j)));
-    const p = pane.current!;
-    if (e && (e.offsetTop + 40 > p.scrollTop + p.clientHeight || e.offsetTop + e.offsetHeight < p.scrollTop + 40))
-      p.scrollTop = e.offsetTop - p.clientHeight * 0.3;
-  }, [cursor]);
-
   // 左邊的顏色
   const cache = useRef(new Map<string, [number, number][][]>());
   const differing = (a: string, b: string) => {
@@ -139,6 +131,9 @@ export function Beside({ item, view, editor, deck, current, select, asset, fail 
     }
     return cache.current.get(k)!;
   };
+  /** 大半都不同時逐字標示只會滿版紅，看不出重點 */
+  const rewritten = (a: string, b: string) =>
+    differing(a, b).flat().reduce((n, [from, to]) => n + to - from, 0) > (a.length + b.length) / 2;
   useEffect(() => {
     if (!doc || !live || editor.text() !== live.text) return;
     const { left } = live.data;
@@ -146,7 +141,7 @@ export function Beside({ item, view, editor, deck, current, select, asset, fail 
       right.flatMap((r, j) => {
         if (r.link === null || gone.includes(j)) return [];
         const { start, end, text } = left[r.link];
-        return [{ id: r.link, start, end, differs: r.same ? null : differing(text, r.text)[0] }];
+        return [{ id: r.link, start, end, differs: r.same ? null : rewritten(text, r.text) ? [] : differing(text, r.text)[0] }];
       }),
     );
   }, [doc, editor, live, gone]);
@@ -159,7 +154,7 @@ export function Beside({ item, view, editor, deck, current, select, asset, fail 
     if (!doc || !data || typeof CSS === "undefined" || !CSS.highlights) return;
     const ranges = right.flatMap((r, j) => {
       const e = r.link !== null && !r.same && find(j)?.querySelector(".text");
-      if (!e) return [];
+      if (!e || rewritten(data.left[r.link!].text, r.text)) return [];
       return differing(plainText(data.left[r.link!].text), e.textContent!)[1].flatMap(([a, b]) => rangesIn(e, a, b));
     });
     CSS.highlights.set("differs", new Highlight(...ranges));
@@ -211,44 +206,6 @@ export function Beside({ item, view, editor, deck, current, select, asset, fail 
     };
   }, [doc, editor, live, gone, hot, asset]);
 
-  // 兩邊一起捲：對得上的段落是錨點，錨點之間按比例換算
-  useEffect(() => {
-    if (!doc || !live) return;
-    const [a, b] = [editor.scroller, pane.current!];
-    let leader: Element | null = null;
-    const lead = (e: Event) => (leader = e.currentTarget as Element);
-    const follow = (e: Event) => {
-      const from = e.currentTarget as HTMLElement;
-      if (leader !== from) return;
-      const to = from === a ? b : a;
-      const eye = from.clientHeight * 0.3;
-      const y = from.scrollTop + eye;
-      const points: [number, number][] = [[0, 0]];
-      right.forEach((r, j) => {
-        const e = r.link !== null && !r.moved && find(j);
-        if (!e) return;
-        const at = [editor.top(live.data.left[r.link!].start), e.offsetTop];
-        points.push(from === a ? [at[0], at[1]] : [at[1], at[0]]);
-      });
-      points.push([from.scrollHeight, to.scrollHeight]);
-      const k = Math.max(1, points.findIndex((p) => p[0] > y));
-      const [p, q] = [points[k - 1], points[k]];
-      to.scrollTop = p[1] + ((y - p[0]) / Math.max(1, q[0] - p[0])) * (q[1] - p[1]) - eye + to.getBoundingClientRect().top - from.getBoundingClientRect().top;
-    };
-    for (const e of [a, b]) {
-      e.addEventListener("wheel", lead, { passive: true });
-      e.addEventListener("pointerdown", lead);
-      e.addEventListener("scroll", follow);
-    }
-    return () => {
-      for (const e of [a, b]) {
-        e.removeEventListener("wheel", lead);
-        e.removeEventListener("pointerdown", lead);
-        e.removeEventListener("scroll", follow);
-      }
-    };
-  }, [doc, editor, live, gone]);
-
   /** 把這段抄進正文，接在它對應或前一段的後面；正文原有的字一個都不動 */
   const insert = async (j: number) => {
     const text = await bring(right[j].text, item.images);
@@ -293,6 +250,7 @@ export function Beside({ item, view, editor, deck, current, select, asset, fail 
             className="passage"
             data-index={j}
             data-kind={r.same ? "same" : r.link !== null ? "similar" : "only"}
+            data-rewritten={(doc && r.link !== null && !r.same && rewritten(data!.left[r.link].text, r.text)) || undefined}
             data-hot={(r.link !== null && r.link === hot) || undefined}
             onPointerEnter={() => setOver(r.link)}
             onClick={(e) => {
