@@ -2,6 +2,13 @@
 
 更新於 2026-12-23。寫給接手的 agent；你看不到先前的對話，需要知道的都在這個資料夾裡。
 
+## 2026-12-23 · 本機收口（圖示統一、正式安裝與快取治理）
+
+- 工作區位於 `~/Developer/GitHub/CAN SERIES/CAN-CONTENT`；總索引見 [../AGENTS.md](../AGENTS.md)。
+- 圖示已統一至 `CAN PDF` 風格冷白灰漸層（`#FCFCFD` → `#E3E7EC`）、macOS `824×824` 圓角矩形（`r=185`）與外陰影；原 `src-tauri/icons/source.png` 未改動。已重編並以 `ditto -X`、`xattr -cr`、`codesign --force --deep --sign -`、`lsregister -f` 安裝至 `/Applications/CAN CONTENT.app`（`app.can.input`，`0.1.0`），並移除 `target/release/bundle/macos/CAN CONTENT.app` 暫存副本。
+- 全域已啟用 `sccache 0.20.1`（`~/Library/Caches/Mozilla.sccache`，上限 `20 GiB` LRU）與 `~/.cargo/config.toml`（`debug = "line-tables-only"`、第三方依賴 `debug = false`）；沙盒內若 `sccache` 報 `Operation not permitted`，改用 `RUSTC_WRAPPER="" cargo ...`。本專案 `target/` 已放入 `.metadata_never_index`。
+- `target/debug`（8.3 GB）目前仍為啟用瘦身規則前留下的舊全量 debug 快取，未強制清除（已安裝 App 使用 `release`）；後續新建置會依新規則縮小。
+
 | 先讀 | 內容 |
 |---|---|
 | `AGENTS.md` | 檔案在哪裡、怎麼分工、不能破的規矩、怎麼檢查 |
