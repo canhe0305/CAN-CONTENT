@@ -5,6 +5,7 @@
 - `main.md`：正文，標準 Markdown（CommonMark 與 GFM）。
 - `slides.json`：投影片。沒有投影片時這個檔案不存在。
 - `_assets/`：圖片。在正文裡寫成 `![說明](_assets/檔名)`。
+- `_word/`：匯入時留下的 Word 原檔，不要改也不要刪；沒有時這個資料夾不存在。
 - `.can-history.jsonl`：版本歷史，不要讀寫。
 
 ## 修改時

@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { afterImport } from "../plugins";
+import { afterImport, filed } from "../plugins";
 import { api, isDocument, type Noise, type Snapshot } from "../shared/api";
 import { pick } from "../shared/ask";
 import { say } from "../shared/language";
@@ -97,13 +97,16 @@ export function useIntake(needs: Needs) {
       fail(e);
     }
   };
-  const imported = async (snap: Snapshot, wrote: boolean, items: Reference[], text: string, warnings: string[], noises: Noise[]) => {
+  const imported = async (snap: Snapshot, wrote: boolean, items: Reference[], text: string, warnings: string[], noises: Noise[], files: string[]) => {
     const p = project.current!;
     const fresh = importing?.fresh;
     const was = editor.current!.text().split("\n");
     const pages = store.current!.slides.length;
     p.main.adopt(snap.main.text ?? "", snap.main.sha);
     p.slides.adopt(snap.slides.text ?? "", snap.slides.sha);
+    // 匯入視窗一收，剛讀的檔案就放掉了，插件要留的先留
+    const lost = files.length ? await filed({ root: p.root, files }) : [];
+    if (project.current !== p) return;
     setImporting(null);
     setEaten(together(noises));
     setBeside(items.length ? { items, at: 0 } : null);
@@ -118,9 +121,9 @@ export function useIntake(needs: Needs) {
     const at = now.findIndex((l, i) => l !== was[i] && l.trim());
     if (at >= 0) reveal(fresh ? 1 : at + 1);
     void afterImport({ editor: editor.current!, old: fresh ? "" : was.join("\n"), notify: setNotice }, () => project.current === p, fail).then(tidied);
-    if (fresh) return setNotice(warnings.join("　"));
+    if (fresh) return setNotice([...warnings, ...lost].join("　"));
     const before = (await api.history())[1]?.id;
-    setNotice(say.imported, before ? () => void restore(before) : undefined);
+    setNotice([say.imported, ...lost].join("　"), before ? () => void restore(before) : undefined);
   };
 
   return { eaten, setEaten, importAs, cancelImport, pickImages, saveImages, insertPicture, startImport, takeFiles, imported };

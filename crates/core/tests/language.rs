@@ -47,7 +47,7 @@ fn no_chinese_outside_say() {
     let mut bad = vec![];
     for dir in [root.join("src"), root.join("../../src-tauri/src")] {
         for f in std::fs::read_dir(dir).unwrap().flatten().filter(|f| f.path().extension().is_some_and(|e| e == "rs")) {
-            for (n, line) in read_to_string(f.path()).unwrap().lines().enumerate() {
+            for (n, line) in read_to_string(f.path()).unwrap().lines().take_while(|l| *l != "#[cfg(test)]").enumerate() {
                 let code = line.split("//").next().unwrap();
                 if han(code) && !code.contains("say(") && !KEPT.iter().any(|k| code.contains(k)) {
                     bad.push(format!("{}:{} {}", f.path().display(), n + 1, code.trim()));

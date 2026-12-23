@@ -171,7 +171,7 @@ impl Reading {
 
 /// 和匯入時同一個讀法。圖片只算檔名；路徑無效，所以不會碰到任何檔案
 fn read(docx: &[u8]) -> Result<String> {
-    Ok(word::read(docx.to_vec(), &mut Media::new(Path::new("\0")))?.0)
+    Ok(word::read(docx, &mut Media::new(Path::new("\0")))?.0)
 }
 
 /// 註腳編號帶著檔案的哈希、站內連結帶著標題的字，檔案一改就會變，比對時不看

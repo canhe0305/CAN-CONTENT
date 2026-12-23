@@ -63,6 +63,8 @@ export const PLUGINS: Plugin[] = [agent, bullets];
 ## 需要更多的時候
 
 - **自己的選項**：加 `Options` 元件，打開後才畫。直接回傳一排元素，不要再包一層；`.choices` 並排挑一個，`input`、`select`、`button`、`p` 已經有樣子。要記住的用 `remember(id, 預設)`。寫法看 `agent/Options.tsx`。
+- **匯入寫好、畫面換過去之前**：`filed({ root, files })`。`files` 是字進了正文的檔案；匯入視窗等它做完才收，所以要快。丟出的錯會接在「已匯入」後面說，匯入照常。剛讀的內容只留到視窗收起。
+- **匯出選單多幾項**：`exports({ root })` 回傳 `Extra`（`shared/extra.ts`），每次打開選單都會問，只做馬上有答案的事。`title` 是選單上的字；同名的有好幾項時，`title` 變成小標題，用 `item` 挑。選了才叫 `check`，可以慢；做不到的回傳 `Stuck`，選單會逐處列出、點了到那一段，`rest` 是「其餘照做」的字。`write` 寫檔，回傳接在「已匯出」後面的一句。寫法看 `original/back.ts`。
 - **新的時機**：`plugin.ts` 的 `Plugin` 加一個可有可無的函式，`index.ts` 仿照 `afterImport` 寫一個跑過全部的，再由 App 在那一刻叫它。有插件真的要用才加。
 - **桌面命令、連網、金鑰**：照 `AGENTS.md`「新增一個桌面命令」。金鑰只進系統的鑰匙圈，看 `src-tauri/src/agent.rs`。
 - **要說的話**：`notify` 等事情做完再叫。一開始就說的，會被「已匯入」蓋掉。

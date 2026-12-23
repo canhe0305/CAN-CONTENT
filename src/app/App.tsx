@@ -29,6 +29,7 @@ import { Reading, type Showing } from "../versions/Reading";
 import { History } from "../versions/History";
 import { Home } from "../home/Home";
 import { Import } from "../transfer/Import";
+import { moreExports } from "../plugins";
 import { Mini } from "../daily/Mini";
 import { everyoneSaved, journal } from "../daily/journal";
 import type { PadHandle } from "../daily/Pad";
@@ -500,6 +501,7 @@ export function App() {
             slides: store.current!.slides,
             style: () => editor.current!.style(),
             settle, notify: setNotice, exported: setExported,
+            more: () => moreExports({ root: p.root }, fail), go: reveal,
           },
         }}
       />

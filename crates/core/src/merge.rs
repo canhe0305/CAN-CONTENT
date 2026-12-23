@@ -57,6 +57,9 @@ pub enum Target {
 #[derive(Default)]
 pub struct Source {
     pub name: String,
+    pub path: PathBuf,
+    /// Word 檔原封不動的內容，讀到的就是這一份；其他格式是空的
+    pub original: Vec<u8>,
     pub md: String,
     pub slides: Vec<SlideDraft>,
     pub warnings: Vec<String>,
@@ -102,11 +105,15 @@ impl Draft {
     }
 
     pub fn office(&mut self, path: &Path) {
-        let mut s = Source { name: name_of(path), ..Source::default() };
+        let mut s = Source { name: name_of(path), path: path.into(), ..Source::default() };
         let read = std::fs::read(path).map_err(|e| say(format!("無法讀取：{e}"), format!("Can’t read it: {e}")));
         let parsed = read.inspect(|bytes| s.noise = noise::read(bytes)).and_then(|bytes| match kind_of(path) {
-            Some("docx") => word::read(bytes, &mut self.media).map(|(md, w)| (md, vec![], w)),
-            Some("pptx") => powerpoint::read(bytes, &mut self.media).map(|(slides, w)| (String::new(), slides, w)),
+            Some("docx") => {
+                let done = word::read(&bytes, &mut self.media).map(|(md, w)| (md, vec![], w));
+                s.original = bytes;
+                done
+            }
+            Some("pptx") => powerpoint::read(&bytes, &mut self.media).map(|(slides, w)| (String::new(), slides, w)),
             Some("md") => String::from_utf8(bytes)
                 .map(|t| (t.trim_start_matches('\u{feff}').replace("\r\n", "\n").trim().to_string(), vec![], vec![]))
                 .map_err(|_| say("不是 UTF-8 編碼的文字檔", "Not a UTF-8 text file").into()),
@@ -142,7 +149,7 @@ impl Draft {
                 _ => md.push(block),
             }
         }
-        self.sources.push(Source { name: name_of(path), md: md.join("\n\n"), warnings, error, ..Source::default() });
+        self.sources.push(Source { name: name_of(path), path: path.into(), md: md.join("\n\n"), warnings, error, ..Source::default() });
     }
 }
 

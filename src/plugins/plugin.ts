@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { Editor } from "../editor/editor";
+import type { Extra } from "../shared/extra";
 
 /** 剛匯入的這一次 */
 export type Imported = {
@@ -10,6 +11,11 @@ export type Imported = {
   notify: (text: string, undo?: () => void) => void;
 };
 
+/** 剛寫好的一次匯入：哪一份文件，和字進了正文的檔案 */
+export type Filed = { root: string; files: string[] };
+/** 開著的文件 */
+export type Opened = { root: string };
+
 /** 一個插件。開關由設置畫、由這裡記，插件不用管自己開著沒有：關著時下面的都不會被叫到 */
 export type Plugin = {
   /** 和資料夾同名；也是 localStorage 的名字，用了就不能改 */
@@ -18,6 +24,10 @@ export type Plugin = {
   name: () => string;
   /** 打開後，開關下面多出來的東西 */
   Options?: () => ReactNode;
+  /** 匯入確認了、文件也寫好了，畫面還沒換過去；做完匯入視窗才收，所以要快。出錯只會說一聲，不影響匯入 */
+  filed?: (now: Filed) => Promise<void>;
+  /** 每次打開匯出選單時問：這份文件要多哪幾項 */
+  exports?: (now: Opened) => Promise<Extra[]>;
   /** 匯入完成、文字已經在畫面上之後。回傳有沒有動到正文 */
   afterImport?: (now: Imported) => Promise<boolean>;
 };

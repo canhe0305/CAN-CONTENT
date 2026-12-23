@@ -12,7 +12,7 @@ const here = fileURLToPath(new URL(".", import.meta.url));
 const root = join(here, "../..");
 const out = join(root, "target/feel");
 const dist = join(out, "dist");
-const GROUPS = [["leaf", "trip", "flow", "pad", "bond"], ["agent"], ["quick"], ["perf"]]; // 量時間的各自跑，才不會互相拖慢
+const GROUPS = [["leaf", "trip", "flow", "pad", "bond", "original"], ["agent"], ["quick"], ["perf"]]; // 量時間的各自跑，才不會互相拖慢
 const only = process.argv.slice(2);
 const unknown = only.filter((n) => !GROUPS.flat().includes(n));
 if (unknown.length) throw new Error(`沒有 ${unknown.join("、")}；有 ${GROUPS.flat().join("、")}`);
