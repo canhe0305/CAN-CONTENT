@@ -18,7 +18,10 @@ const MAY_USE: Record<string, string[]> = {
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 const list = (path: string) => readdirSync(new URL(`../${path}`, import.meta.url)).filter((f) => f !== ".DS_Store");
 /** 資料夾裡的每個檔案，子資料夾的寫成 agent/index.ts */
-const deep = (folder: string) => (readdirSync(new URL(`../src/${folder}`, import.meta.url), { recursive: true }) as string[]).filter((f) => /\.\w+$/.test(f) && !f.endsWith(".DS_Store"));
+const deep = (folder: string) =>
+  (readdirSync(new URL(`../src/${folder}`, import.meta.url), { recursive: true }) as string[])
+    .map((f) => f.replaceAll("\\", "/"))
+    .filter((f) => /\.\w+$/.test(f) && !f.endsWith(".DS_Store"));
 
 /** 每一條 import："plugins/agent/index.ts" → "shared/api" */
 const uses = Object.keys(MAY_USE).flatMap((folder) =>

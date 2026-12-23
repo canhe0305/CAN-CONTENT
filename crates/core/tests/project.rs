@@ -203,8 +203,11 @@ fn assets_dedupe_and_stay_inside_project() {
     assert!(locate(&d, &a).is_some());
     fs::write(root.join("secret.png"), png).unwrap();
     assert!(locate(&d, "../secret.png").is_none());
-    std::os::unix::fs::symlink(root.join("secret.png"), d.join("_assets/l.png")).unwrap();
-    assert!(locate(&d, "_assets/l.png").is_none());
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(root.join("secret.png"), d.join("_assets/l.png")).unwrap();
+        assert!(locate(&d, "_assets/l.png").is_none());
+    }
 }
 
 #[test]

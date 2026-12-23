@@ -75,6 +75,7 @@ pub fn browse(path: PathBuf) -> Result<Listing> {
 #[tauri::command(async)]
 pub fn places(app: AppHandle) -> Vec<(String, PathBuf)> {
     let p = app.path();
+    #[cfg_attr(target_os = "linux", allow(unused_mut))]
     let mut out: Vec<(String, PathBuf)> = [(say("桌面", "Desktop"), p.desktop_dir()), (say("文件", "Documents"), p.document_dir()), (say("下載", "Downloads"), p.download_dir()), (say("個人", "Home"), p.home_dir())]
         .into_iter()
         .filter_map(|(n, d)| Some((n.into(), d.ok()?)))
