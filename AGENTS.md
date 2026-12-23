@@ -185,3 +185,12 @@ App 會自動保存，試用前先把示範專案複製出去：`cp -R examples/
 - **前端套件**：使用 `pnpm`，共用全域商店 `~/Library/pnpm/store`（本機為 `node_modules/`）。
 - **跨倉庫依賴**：無，本專案可獨立建置。
 - **安裝紀律**：安裝至 `/Applications/CAN CONTENT.app` 後移除 `target/release/bundle/macos/CAN CONTENT.app` 暫存副本，避免 Spotlight 顯示重複版本。
+
+## 發版與版本譜系（GitHub Releases）
+
+- **保留歷代迭代**：發新版本時只新增 Release 並更新 `Latest`，不刪除先前世代的 Release 與產物。
+- **既有遠端譜系**（`canhe0305/CAN-CONTENT`，標籤存於遠端，本機未拉回）：
+  - `v0.1.0`（`CAN CONTENT 0.1.0`，`Latest`，`d10d5e2`）：macOS arm64 `.dmg`、`.zip` 與 `SHA256SUMS.txt`（ad-hoc 簽名）。
+  - `v0.0.2`（`CAN CONTENT 0.0.2`，`6a09fa5`，原 `0.3.60` 歷史建置）：macOS App、macOS CLI、Linux x64 / arm64 CLI 與 `SHA256SUMS.txt`。
+  - `v0.0.1`（`CAN WORD 0.0.1`，`0c0c737`）：舊版 `CAN WORD` macOS `.dmg`、`.zip` 與 `SHA256SUMS.txt`。
+- **發版清理**：用 `pnpm tauri build` 產出安裝包並上傳後，同樣移除 `target/release/bundle/macos/CAN CONTENT.app` 暫存副本；沒有被要求就不要推送本機提交。
