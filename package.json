@@ -9,7 +9,8 @@
     "build": "tsc && vite build",
     "tauri": "tauri",
     "test": "vitest run && cargo test -p can-input-core",
-    "feel": "node tools/feel/run.mjs"
+    "feel": "node tools/feel/run.mjs",
+    "move": "bash tools/move.sh"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.2",
