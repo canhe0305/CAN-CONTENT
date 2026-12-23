@@ -8,7 +8,7 @@
 |---|---|
 | `src/plugins/<id>/` | 新資料夾，插件的全部 |
 | `src/plugins/index.ts` | import 一行，`PLUGINS` 加一個名字 |
-| `AGENTS.md` | 地圖的「插件」加一行，檔名寫成 `<id>/index.ts` |
+| `AGENTS.md` | 檔案說明的「插件」加一行，檔名寫成 `<id>/index.ts` |
 | `tests/<id>.test.ts` | 它自己的測試 |
 
 設置的外框、`App.tsx`、`shared/language.ts`、樣式都不用動。開關、記住開著沒有、打開才執行，由 `Plugins.tsx`、`plugin.ts` 與 `index.ts` 負責。
