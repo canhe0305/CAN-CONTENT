@@ -26,6 +26,8 @@ import { many, words } from "../../shared/language";
 
 export const say = words({
   name: ["匯入時把圓點改成清單", "Turn bullets into lists on import"],
+  about: ["匯入後把「• 」開頭的行改成真正的清單。", "Turns lines starting with “• ” into real lists after an import."],
+  note: ["不連網。", "Stays offline."],
   done: [(n: number) => `已改 ${n} 處`, (n: number) => `Changed ${many(n, "place")}`],
 });
 ```
@@ -39,6 +41,8 @@ import { say } from "./words";
 export const bullets: Plugin = {
   id: "bullets",
   name: () => say.name,
+  about: () => say.about,
+  note: () => say.note,
   async afterImport({ editor, old, notify }) {
     const before = new Set(old.split("\n"));
     const tidy = editor.tidy();
@@ -62,6 +66,7 @@ export const PLUGINS: Plugin[] = [agent, bullets];
 
 ## 需要更多的時候
 
+- **描述與註明**：每個插件都要有，畫在開關旁邊。`about` 一句話說做什麼；`note` 說打開前該知道的：先說連不連網，再說花不花錢、東西留在哪裡、做不到什麼。
 - **自己的選項**：加 `Options` 元件，打開後才畫。每一列用 `shared/Setting.tsx` 的 `Setting`，要選的用 `Pick`；`input`、`button`、`p` 已經有樣子。要記住的用 `remember(id, 預設)`。寫法看 `agent/Options.tsx`。
 - **匯入寫好、畫面換過去之前**：`filed({ root, files })`。`files` 是字進了正文的檔案；匯入視窗等它做完才收，所以要快。丟出的錯會接在「已匯入」後面說，匯入照常。剛讀的內容只留到視窗收起。
 - **匯出選單多幾項**：`exports({ root })` 回傳 `Extra`（`shared/extra.ts`），每次打開選單都會問，只做馬上有答案的事。`title` 是選單上的字；同名的有好幾項時，`title` 變成小標題，用 `item` 挑。選了才叫 `check`，可以慢；做不到的回傳 `Stuck`，選單會逐處列出、點了到那一段，`rest` 是「其餘照做」的字。`write` 寫檔，回傳接在「已匯出」後面的一句。寫法看 `original/back.ts`。
@@ -76,7 +81,7 @@ export const PLUGINS: Plugin[] = [agent, bullets];
 - 沒打開就連網。會把文字送出去的，要在 `Options` 裡寫明送給誰。
 - 用 `shared`、`editor` 以外的區，或用另一個插件；外面也不能直接用插件裡面的檔案。
 - 只寫一種語言。畫面上的字都放 `words.ts`，函式的參數只用數字與字串。
-- 在視窗裡加按鈕、分割線或說明句，或帶自己的 `.css`。真的缺一種樣子，加在 `plugins.css` 給大家用。
+- 在視窗裡加按鈕、分割線或說明句（`about` 與 `note` 除外），或帶自己的 `.css`。真的缺一種樣子，加在 `plugins.css` 給大家用。
 
 ## 測試
 

@@ -2,6 +2,8 @@ import { many, words } from "../../shared/language";
 
 export const say = words({
   name: ["Agent：匯入時整理段落", "Agent: tidy paragraphs on import"],
+  about: ["匯入後請 AI 接回被切斷的段落，分出標題與清單。字一個都不改，⌘Z 可以收回。", "After an import, AI rejoins broken paragraphs and marks headings and lists. Your words never change, and ⌘Z takes it back."],
+  note: ["會連網：匯入的文字會傳到你填的 API 地址，費用由那家服務計算。", "Goes online: imported text is sent to the Base URL you set, and that service may charge you."],
   provider: ["服務", "Provider"],
   custom: ["自訂（相容 OpenAI）", "Custom (OpenAI-compatible)"],
   url: ["API 地址（Base URL）", "Base URL"],

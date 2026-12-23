@@ -39,13 +39,15 @@ test("every plug-in starts off, has a name in both languages and opens from its 
     const root = createRoot(host);
     await act(async () => root.render(<Plugins />));
     const row = () => host.querySelector<HTMLElement>("[role=switch]")!;
-    expect([row().textContent, row().getAttribute("aria-checked"), host.querySelector(".plugin-options")]).toEqual([p.name(), "false", null]);
+    expect([row().getAttribute("aria-label"), row().getAttribute("aria-checked"), host.querySelector(".plugin-options")]).toEqual([p.name(), "false", null]);
     await act(async () => row().click());
     expect([row().getAttribute("aria-checked"), isOn(p.id)]).toEqual(["true", true]);
     expect(!!host.querySelector(".plugin-options")).toBe(!!p.Options);
     await act(async () => row().click());
     expect([isOn(p.id), host.querySelector(".plugin-options")]).toEqual([false, null]);
     await act(async () => root.unmount());
+    // 描述與註明都要有，註明先說連不連網
+    expect(host.textContent === "" && p.about().length > 8 && /^(不連網|會連網)/.test(p.note()), p.id).toBe(true);
     const zh = p.name();
     speak("en");
     expect(p.name()).not.toBe(zh);
@@ -73,8 +75,8 @@ test("what was chosen before plug-ins had folders still counts", () => {
 
 test("after an import only the ones switched on are asked, in order, and one failing does not stop the next", async () => {
   const asked: string[] = [];
-  const fake = (id: string, does: () => boolean): Plugin => ({ id, name: () => id, afterImport: async () => (asked.push(id), does()) });
-  PLUGINS.splice(0, Infinity, fake("a", () => true), fake("off", () => true), fake("b", () => never("壞了")), { id: "none", name: () => "" }, fake("c", () => false));
+  const fake = (id: string, does: () => boolean): Plugin => ({ id, name: () => id, about: () => id, note: () => id, afterImport: async () => (asked.push(id), does()) });
+  PLUGINS.splice(0, Infinity, fake("a", () => true), fake("off", () => true), fake("b", () => never("壞了")), { id: "none", name: () => "", about: () => "", note: () => "" }, fake("c", () => false));
   for (const id of ["a", "b", "none", "c"]) turn(id, true);
   const failed: unknown[] = [];
   expect(await afterImport(now, () => true, (e) => failed.push(e))).toBe(true);

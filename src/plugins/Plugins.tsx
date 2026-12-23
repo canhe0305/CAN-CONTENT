@@ -14,12 +14,16 @@ export function Plugins() {
   );
 }
 
-function Row({ id, name, Options }: Plugin) {
+function Row({ id, name, about, note, Options }: Plugin) {
   const [on, setOn] = useState(() => isOn(id));
   return (
     <div className="plugin-row">
-      <button className="plugin" role="switch" aria-checked={on} onClick={() => (turn(id, !on), setOn(!on))}>
-        <span>{name()}</span>
+      <button className="plugin" role="switch" aria-checked={on} aria-label={name()} aria-describedby={`about-${id}`} onClick={() => (turn(id, !on), setOn(!on))}>
+        <span id={`about-${id}`}>
+          <b>{name()}</b>
+          <span>{about()}</span>
+          <small>{note()}</small>
+        </span>
         <i />
       </button>
       {on && Options && <div className="plugin-options"><Options /></div>}

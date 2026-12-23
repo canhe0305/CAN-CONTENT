@@ -1,6 +1,11 @@
 /* 插件不帶自己的樣式。輸入格與選單的樣子在 settings.css，這裡只有開關 */
-.plugins { display: grid; gap: 14px; margin: -4px -12px 0; }
+.plugins { display: grid; gap: 18px; margin: -4px -12px 0; }
 .plugin { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 8px 12px; text-align: left; }
+.plugin { gap: 24px; white-space: normal; align-items: flex-start; }
+.plugin > span { display: grid; gap: 3px; max-width: 58ch; line-height: 1.5; }
+.plugin b { font-weight: 600; }
+.plugin > span > span { color: var(--muted); }
+.plugin small { font-size: 12px; color: var(--muted); }
 .plugin i { flex: none; width: 30px; height: 18px; border-radius: 9px; background: var(--tone-2); transition: background 0.16s; }
 .plugin i::after { content: ""; display: block; width: 14px; height: 14px; margin: 2px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / 0.25); transition: translate 0.18s cubic-bezier(0.22, 1, 0.36, 1); }
 .plugin[aria-checked="true"] i { background: var(--text); }
