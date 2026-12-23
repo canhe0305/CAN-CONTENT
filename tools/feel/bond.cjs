@@ -1,0 +1,15 @@
+const { open } = require("./real.cjs"); const fs = require("fs");
+const { webkit } = require("./browser.cjs");
+(async () => {
+  const one = async (dark) => { const dir = process.env.OUT + "/proj/bond" + dark; fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true });
+  const t = ["# 三維", "AI 時代的生成工具。", "Principles of reconstruction. Input precision is critical: solid backgrounds and uniform lighting dramatically improve output quality.", "DEMO PLATFORM (FREE)\nTencent Hunyuan 3D\n3d.hunyuan.tencent.com", "ALTERNATIVE (PREMIUM)\nTripo 3D Studio\nstudio.tripo3d.ai", ...Array.from({ length: 14 }, (_, k) => `第 ${k + 6} 段。系統先讀取正文並切成頂層區塊${k % 3 ? "，為每個區塊計算哈希，接著與投影清單裡記錄的哈希比對，再決定要不要採用" : ""}。`)];
+  fs.writeFileSync(dir + "/main.md", t.join("\n\n") + "\n");
+  const of = [[1], [2], [3, null, 4], [5, 6], [7], [8, null, 10], [9], [12, 13, 14], [16]];
+  fs.writeFileSync(dir + "/slides.json", JSON.stringify({ schema_version: 1, title: "", aspect: "16:9", slides: of.map((l, k) => { const c = l.indexOf(null); return { id: "s-" + k, title: "頁 " + (k + 1), mode: "distill", layout: "text", body: (c < 0 ? l : l.slice(0, c)).map((i) => t[i]).join("\n\n"), notes: c < 0 ? "" : t[l[c + 1]] }; }) }));
+  const { page, errors, close } = await open(dir, { width: 1360, height: 860, port: +process.env.PORT, dark }); page.setDefaultTimeout(5000); const shots = [];
+  await page.click("header >> text=投影片"); await page.waitForTimeout(900);
+  const snap = async (n) => { const x = await page.evaluate(() => document.querySelector(".slides").getBoundingClientRect().left); await page.mouse.move(5, 5); shots.push([n, (await page.screenshot({ clip: { x: x - 330, y: 40, width: 640, height: 820 } })).toString("base64")]); };
+  for (const n of dark ? [2] : [2, 5]) { await page.locator(`li[data-page="${n}"] .thumb`).click({ position: { x: 90, y: 30 } }); await page.waitForTimeout(900); await snap("第" + (n + 1) + "頁"); for (const by of dark ? [250] : [-260, -120, 130, 320, 700]) { const at = await page.evaluate((v) => { const d = document.querySelector(".deck"), o = d.scrollTop; d.scrollTop += v; return o; }, by); await page.waitForTimeout(250); await snap("右捲" + by); await page.evaluate((v) => (document.querySelector(".deck").scrollTop = v), at); } }
+  if (errors.length) console.log(errors.slice(0, 3)); await close(); return shots; };
+  const all = (await Promise.all([one(false), one(true)])).flat(); const b = await webkit.launch(); const q = await b.newPage({ viewport: { width: 1960, height: 1290 } }); for (let k = 0; k * 6 < all.length; k++) { await q.setContent(`<body style="margin:0;background:#777;font:11px system-ui;display:grid;grid-template-columns:repeat(3,650px)">${all.slice(k * 6, k * 6 + 6).map(([n, s]) => `<div><img style="display:block;width:${process.env.W || 500}px" src="data:image/png;base64,${s}">${n}</div>`).join("")}`); await q.waitForTimeout(200); await q.screenshot({ path: `${process.env.OUT}/bond-${k}.png`, fullPage: true }); } await b.close(); process.exit(0);
+})().catch((e) => { console.log("FAIL", String(e).slice(0, 500)); process.exit(1); });

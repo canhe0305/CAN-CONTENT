@@ -2,7 +2,7 @@ use can_input_core::audit::{audit, discard, Use};
 use can_input_core::blocks::analyze;
 use can_input_core::merge::{scan, Draft, PdfItem, Target};
 use can_input_core::project::Project;
-use can_input_core::{docx, office};
+use can_input_core::{docx, word};
 use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
@@ -65,7 +65,7 @@ fn li(level: usize, s: &str) -> String {
 
 fn parse(d: &Path, bytes: Vec<u8>) -> (String, Vec<String>, usize) {
     let mut draft = Draft::new(d);
-    let (md, w) = office::docx(bytes, &mut draft.media).unwrap();
+    let (md, w) = word::read(bytes, &mut draft.media).unwrap();
     (md, w, draft.media.files.len())
 }
 

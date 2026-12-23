@@ -12,7 +12,7 @@
 | 投影片 | `src/slides/` | — | `drift.rs` | `deck` `caret` `ink` `ui` |
 | 版本與對照 | `src/versions/` | `document.rs` | `history.rs` `align.rs` | `ui` `arrange` |
 | Daily | `src/daily/` | `daily.rs` `windows.rs` `pour.rs` `flow.rs` | `daily.rs` | `orb` `grab` `weave` `session` |
-| 匯入與匯出 | `src/transfer/` | `transfer.rs` `print.rs` | `merge.rs` `office.rs` `docx.rs` `export.rs` | `pdf` `pptx` |
+| 匯入與匯出 | `src/transfer/` | `transfer.rs` `print.rs` | `merge.rs` `office.rs` `word.rs` `powerpoint.rs` `docx.rs` `export.rs` | `pdf` `pptx` |
 | 首頁 | `src/home/` | `home.rs` | `shelf.rs` | `app` |
 | 插件 | `src/plugins/` | `agent.rs` | `tidy.rs` | `tidy` |
 | 組裝 | `src/app/` | `main.rs` | — | `app` |
@@ -56,7 +56,7 @@ shared  ←  home
 
 - `deck.ts` 資料與所有改動，純函式加上 `DeckStore`（撤銷在這裡）
 - `slide.ts` 一頁的 HTML，畫面、放映、匯出共用；`slide.css` 固定畫布 1280×720
-- `SlideView.tsx` 顯示一頁；`Slides.tsx` 整欄；`Pieces.tsx` 直接在頁上改字、拖動、換順序；`Present.tsx` 放映
+- `SlideView.tsx` 顯示一頁；`Slides.tsx` 整欄；`Tools.tsx` 目前這頁的版面、顏色、備註與原文改動；`Pieces.tsx` 直接在頁上改字、拖動、換順序；`Present.tsx` 放映
 - `slides.css` `present.css`
 
 ### `src/versions/` 版本與對照
@@ -88,7 +88,9 @@ shared  ←  home
 
 ### `src/app/` 組裝
 
-- `App.tsx` 只負責把各區接起來：開檔、離開、切換右欄。新功能不要寫在這裡
+- `App.tsx` 只負責把各區接起來：開檔、離開、切換右欄。新功能不要寫在這裡，寫成下面這樣的一個 `use…`；測試會擋下太長的 `App.tsx`
+- `desk.ts` 桌上攤開的東西（編輯器、投影片、哪一份），下面每一個都拿同一份
+- `intake.ts` 放進來的檔案與圖片；`folders.ts` 選位置；`revisions.ts` 版本的存、還原與對調；`outside.ts` 別的程式改了檔案；`keys.ts` 整個視窗的快捷鍵；`assets.ts` 圖片網址；`notice.ts` 那一句提示
 - `Header.tsx` 頂欄；`Title.tsx` 文件名；`Notices.tsx` 下方的提示；`Peek.tsx` 偷看原文；`Settings.tsx` 設置（從選單列打開；關掉時負責把游標還回去，提示這時也畫在它裡面）
 - `small.ts` 縮成小紙與圓；`fileDrop.ts` 檔案扔進視窗；`guards.ts` 整個視窗共用的按鍵與焦點防護
 - `passage.ts` 首頁的紙走過去成為正文，回來時走回原位；`passage.css`
@@ -105,9 +107,15 @@ shared  ←  home
 
 - `lib.rs` 入口；`language.rs` 說中文還是英文；`project.rs` 讀寫與還原；`fsio.rs` 原子寫入；`watch.rs` 監看外部改動
 - `blocks.rs` 段落索引；`align.rs` 兩版對齊；`drift.rs` 投影片的來源有沒有變；`history.rs` 版本；`assets.rs` 圖片；`audit.rs` 資產體檢
-- `merge.rs` 匯入；`office.rs` 讀 Word 與 PowerPoint；`noise.rs` 匯入時丟掉的格式；`tidy.rs` 匯入後的整理，模型只說怎麼動，由這裡動手並逐字比對；`docx.rs` 產生 Word；`export.rs` 只能寫到專案外
+- `merge.rs` 匯入；`word.rs` 讀 Word；`powerpoint.rs` 讀 PowerPoint；`office.rs` 兩者共用的；`noise.rs` 匯入時丟掉的格式；`tidy.rs` 匯入後的整理，模型只說怎麼動，由這裡動手並逐字比對；`docx.rs` 產生 Word；`export.rs` 只能寫到專案外
 - `shelf.rs` 首頁清單；`daily.rs` Daily 的檔案
 - `AGENTS.md` 不是給你看的：它是 App 放進使用者資料夾、給其他 AI 工具看的檔案說明
+
+### `tools/` 測手感，不進 App
+
+- `feel/run.mjs` 一次跑完或挑幾組：`leaf` 圓與紙、`trip` 首頁進出、`flow` 設置、`agent` 插件、`pad` Daily、`bond` 連接的曲線、`quick` 紙開關的毫秒、`perf` 長文的停頓。圖片存在 `target/feel`
+- `feel/home.cjs` `feel/paper.cjs` 是假的桌面；`feel/real.cjs` 接真的檔案邏輯（`crates/core/examples/bridge.rs`）
+- `film/` 逐格拍打包後的 App：`film.swift` 只拍指定程式自己的視窗，`jump.py` 找出跳動的格，`sheet.py` 排成一張
 
 ## 常見的改動
 
@@ -125,6 +133,7 @@ pnpm exec tsc --noEmit && pnpm exec vitest run   # 前端
 cargo test -p can-input-core                     # 核心
 cargo check -p can-input                         # 桌面命令
 cargo test -p can-input                          # 流進圓裡的曲線
+pnpm feel                                        # 手感：在 WebKit 裡操作一遍，量每格與反應；pnpm feel trip 只跑一組
 pnpm tauri build                                 # 打包，產物在 target/release/bundle/macos
 ```
 

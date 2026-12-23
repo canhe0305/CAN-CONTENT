@@ -3,7 +3,7 @@ use crate::language::say;
 use crate::blocks::{analyze, Block};
 use crate::history::canonical_json;
 use crate::noise::{self, Noise};
-use crate::{assets, office, Result};
+use crate::{assets, office, powerpoint, word, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
@@ -105,8 +105,8 @@ impl Draft {
         let mut s = Source { name: name_of(path), ..Source::default() };
         let read = std::fs::read(path).map_err(|e| say(format!("無法讀取：{e}"), format!("Can’t read it: {e}")));
         let parsed = read.inspect(|bytes| s.noise = noise::read(bytes)).and_then(|bytes| match kind_of(path) {
-            Some("docx") => office::docx(bytes, &mut self.media).map(|(md, w)| (md, vec![], w)),
-            Some("pptx") => office::pptx(bytes, &mut self.media).map(|(slides, w)| (String::new(), slides, w)),
+            Some("docx") => word::read(bytes, &mut self.media).map(|(md, w)| (md, vec![], w)),
+            Some("pptx") => powerpoint::read(bytes, &mut self.media).map(|(slides, w)| (String::new(), slides, w)),
             Some("md") => String::from_utf8(bytes)
                 .map(|t| (t.trim_start_matches('\u{feff}').replace("\r\n", "\n").trim().to_string(), vec![], vec![]))
                 .map_err(|_| say("不是 UTF-8 編碼的文字檔", "Not a UTF-8 text file").into()),

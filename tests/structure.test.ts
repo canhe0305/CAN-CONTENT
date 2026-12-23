@@ -31,3 +31,7 @@ test("AGENTS.md names every source file", () => {
   const files = Object.keys(MAY_USE).flatMap((d) => list(`src/${d}`)).concat(list("src-tauri/src"), list("crates/core/src"));
   expect(files.filter((f) => !map.includes(`\`${f}\``))).toEqual([]);
 });
+
+test("App.tsx only puts the parts together", () => {
+  expect(read("src/app/App.tsx").split("\n").length).toBeLessThan(620);
+});

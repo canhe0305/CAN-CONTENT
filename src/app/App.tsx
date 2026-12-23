@@ -1,14 +1,14 @@
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
-import { api, assetUrl, DOCUMENTS, isDocument, type Analysis, type Block, type External, type HistoryItem, type Library, type Noise, type Snapshot, type Wrote } from "../shared/api";
+import { api, isDocument, type Analysis, type Block, type External, type Library, type Wrote } from "../shared/api";
 import { telling } from "../shared/arrange";
-import { Browse, type Wanted } from "../home/Browse";
-import { bring, useImages, type Reference } from "../versions/Beside";
+import { Browse } from "../home/Browse";
+import { useImages } from "../versions/Beside";
 import { TextMenu } from "../editor/TextMenu";
 import { Marks } from "../slides/SlideView";
 import { Days } from "../daily/Days";
-import { Devour, together } from "../transfer/Devour";
+import { Devour } from "../transfer/Devour";
 import { cardsOf, DeckStore, draftOf, pageFor, slugOf, type Slide } from "../slides/deck";
 import { Editor, type Place } from "../editor/editor";
 import { Header, type Side } from "./Header";
@@ -16,10 +16,17 @@ import { enter, leave } from "./passage";
 import { Notices, FILE } from "./Notices";
 import { Peek } from "./Peek";
 import { useFileDrop } from "./fileDrop";
-import { useGuards } from "./guards";
+import type { Project } from "./desk";
+import { useAssets } from "./assets";
+import { useFolders } from "./folders";
+import { useIntake, type Importing } from "./intake";
+import { useKeys } from "./keys";
+import { useNotice } from "./notice";
+import { useOutside } from "./outside";
+import { useRevisions } from "./revisions";
 import { useSmall } from "./small";
 import { Reading, type Showing } from "../versions/Reading";
-import { History, nameOf } from "../versions/History";
+import { History } from "../versions/History";
 import { Home } from "../home/Home";
 import { Import } from "../transfer/Import";
 import { Mini } from "../daily/Mini";
@@ -30,9 +37,8 @@ import { today } from "../shared/today";
 import { Present } from "../slides/Present";
 import { langOf, titleOf } from "../shared/render";
 import { Session } from "../shared/session";
-import { asking, pick as pickFolder } from "../shared/ask";
+import { asking } from "../shared/ask";
 import { Settings } from "./Settings";
-import { tidyImport } from "../plugins/tidyImport";
 import { Slides } from "../slides/Slides";
 import { say, useLanguage } from "../shared/language";
 
@@ -41,40 +47,25 @@ const ASKED = "import-asked:";
 const NOTHING: Analysis & { text: string } = { text: "", blocks: [], stats: { words: 0, minutes: 0 }, links: [] };
 const tick = (n: number) => n + 1;
 
-type Project = { root: string; name: string; main: Session; slides: Session };
-
 export function App() {
   const speaking = useLanguage();
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<Editor>(null);
   const project = useRef<Project>(null);
+  const store = useRef<DeckStore>(null);
+  const desk = { editor, store, project };
   /** 這次由 App 建立的資料夾；什麼都沒寫就離開時收回 */
   const made = useRef<string>(null);
   const [, redraw] = useReducer(tick, 0);
   const [analysis, setAnalysis] = useState(NOTHING);
-  const [{ text: notice, undo, lasting }, putNotice] = useState<{ text: string; undo?: () => void; lasting?: boolean }>({ text: "" });
-  const setNotice = useCallback((text: string, undo?: () => void) => putNotice({ text, undo }), []);
+  const { notice, undo, setNotice, fail } = useNotice();
+  const { asset, assetRevision, bumpAssets } = useAssets();
   const [folders, setFolders] = useState<Library[]>([]);
   const [slidesError, setSlidesError] = useState(false);
   const [side, setSide] = useState<Side>(null);
   const [setting, setSetting] = useState(false);
-  const [importing, setImporting] = useState<{ paths: string[]; fresh?: boolean; auto?: boolean } | null>(null);
+  const [importing, setImporting] = useState<Importing>(null);
   const [revision, bump] = useReducer(tick, 0);
-  /** 每張圖各有版本：多一張圖時，其他的不重新載入 */
-  const versions = useRef({ base: 0, names: new Map<string, number>() });
-  const [assetRevision, seeAssets] = useReducer(tick, 0);
-  const bumpAssets = useCallback((names?: string[]) => {
-    const now = Date.now();
-    if (!names) versions.current = { base: now, names: new Map() };
-    else {
-      // 名字取自內容的圖不會變，除非之前缺了現在才有
-      const broken = [...document.images].filter((i) => i.complete && !i.naturalWidth).map((i) => decodeURIComponent(i.src));
-      const stale = names.filter((n) => !/^img-[\da-f]{8,}\.\w+$/.test(n) || broken.some((src) => src.includes(n)));
-      if (!stale.length) return;
-      for (const n of stale) versions.current.names.set(n, now);
-    }
-    seeAssets();
-  }, []);
   /** 放在旁邊參考的內容；version 有值代表是以前的版本 */
   const [beside, setBeside] = useState<Showing | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
@@ -83,13 +74,10 @@ export function App() {
   const [current, setCurrent] = useState<string | null>(null);
   const [presenting, setPresenting] = useState(false);
   const [exported, setExported] = useState<{ path: string; note: string } | null>(null);
-  /** 剛匯入的檔案裡被丟掉的格式 */
-  const [eaten, setEaten] = useState<Noise | null>(null);
   const [peek, setPeek] = useState<Block[] | null>(null);
   const closePeek = useCallback(() => setPeek(null), []);
 
-  const fail = useCallback((e: unknown) => putNotice({ text: String(e), lasting: true }), []);
-  const asset = useCallback((href: string) => assetUrl(href, (n) => versions.current.names.get(n) ?? (/^img-[\da-f]{8,}\.\w+$/.test(n) ? 0 : versions.current.base)), [assetRevision]);
+  const { outside, forget, wrote } = useOutside({ ...desk, setBeside, setSide, bump, fail });
 
   const keepStyleRef = useRef(() => {});
   const analyzeTimer = useRef(0);
@@ -112,11 +100,9 @@ export function App() {
     store.current!.regroup(analysis.blocks, analysis.links);
   }, [analysis]);
 
-  const wroteRef = useRef(() => {});
-  const store = useRef<DeckStore>(null);
   store.current ??= new DeckStore(
     () => project.current?.name ?? "",
-    () => (wroteRef.current(), project.current?.slides.edited()),
+    () => (wrote(), project.current?.slides.edited()),
   );
 
   /** 正文的顏色與字號寫回檔案；unsaved 代表使用者動過正文，位置可能跟著變了 */
@@ -130,40 +116,6 @@ export function App() {
     unsaved.current = false;
     editor.current!.setStyle(store.current!.style);
   };
-
-  /** 別的程式（例如 Gemini）開始改之前的內容。作者自己動筆或看完關掉後，下一次改動另起一份 */
-  const since = useRef<{ main: string; slides: string; id?: string } | null>(null);
-  const noticing = useRef(0);
-  const forget = useCallback(() => {
-    editor.current?.untidy();
-    clearTimeout(noticing.current);
-    noticing.current = 0;
-    since.current = null;
-  }, []);
-  /** 工具常常連續改好幾次，等它停下來才顯示 */
-  const outside = useCallback(() => {
-    since.current ??= { main: editor.current!.text(), slides: store.current!.text() };
-    clearTimeout(noticing.current);
-    noticing.current = window.setTimeout(async () => {
-      noticing.current = 0;
-      const [s, p] = [since.current, project.current];
-      if (!s || !p) return;
-      const [main, deck] = [s.main !== editor.current!.text(), s.slides !== store.current!.text()];
-      if (!main && !deck) return setBeside((b) => (b?.before ? null : b));
-      try {
-        s.id ??= await api.keep(p.root, s.main || null, s.slides || null, "");
-        if (since.current !== s || project.current !== p) return bump();
-        const item: Reference = { id: s.id, name: say.beforeEdit, text: s.main, slides: deck ? s.slides : undefined };
-        setBeside((b) => ({ version: s.id, before: true, at: 0, tab: b?.version === s.id && b?.before && (b.tab === "slides" ? deck : main) ? b.tab : main ? "doc" : "slides", items: [item] }));
-        setSide(null);
-        bump();
-      } catch (e) {
-        fail(e);
-      }
-    }, 500);
-  }, [fail]);
-  /** 作者自己動筆了 */
-  wroteRef.current = () => void (noticing.current || (since.current = null));
 
   const changed = useCallback(() => {
     redraw();
@@ -296,25 +248,10 @@ export function App() {
     void api.hotkey().then((ok) => ok || setNotice(say.hotkeyTaken), () => {});
     return () => void off.then((f) => f());
   }, []);
-  /** 正在選位置 */
-  const [browsing, setBrowsing] = useState<Wanted | null>(null);
-  const choose = useCallback(() => setBrowsing("folder"), []);
-  /** 裝文件的資料夾就換過去；本身是一份文件就打開它 */
-  const openFolder = useCallback(async (path: string) => {
-    setBrowsing(null);
-    try {
-      if (!(await api.isLibrary(path))) return void (await openPath(path));
-      await api.enterLibrary(path);
-      await (project.current ? goHome() : loadFolders());
-    } catch (e) {
-      fail(e);
-    }
-  }, [fail, goHome, loadFolders, openPath]);
-  const newFolder = async (parent: string, name: string) => {
-    await api.newLibrary(parent, name);
-    setBrowsing(null);
-    await (project.current ? goHome() : loadFolders());
-  };
+  const { save, restore, rename, openVersion, swap } = useRevisions({ ...desk, beside, setBeside, settle, forget, bump, setNotice, fail });
+  const reveal = useCallback((line: number) => {
+    requestAnimationFrame(() => editor.current!.goToLine(line));
+  }, []);
 
   const create = useCallback(
     async (name = "") => {
@@ -337,34 +274,11 @@ export function App() {
     setCurrent(store.current!.insert([{ layout: "cover", valign: "middle" }]));
     setSide("slides");
   };
-  /** 匯入成一份新的文件，不併進任何現有的 */
-  const importAs = useCallback(
-    async (paths: string[]) => {
-      const name = paths[0].split(/[\\/]/).pop()!.replace(/\.[^.]+$/, "");
-      if (await create(name)) setImporting({ paths, fresh: true, auto: true });
-    },
-    [create],
-  );
-  const importFiles = async (paths: string[]) => {
-    setBrowsing(null);
-    if (paths.length) await importAs(paths);
-  };
-  /** 系統的視窗：可以一次選好幾個檔案 */
-  const bySystem = async () => {
-    const want = browsing;
-    setBrowsing(null);
-    if (want === "file") return void (await importFiles((await pickFolder({ multiple: true, title: say.import, filters: DOCUMENTS })) ?? []));
-    const path = await pickFolder({ directory: true, title: say.openFolder });
-    if (path) await openFolder(path);
-  };
-  const cancelImport = async () => {
-    if (importing?.fresh) await goHome();
-    else setImporting(null);
-  };
-
-  const reveal = useCallback((line: number) => {
-    requestAnimationFrame(() => editor.current!.goToLine(line));
-  }, []);
+  const { eaten, setEaten, importAs, cancelImport, pickImages, saveImages, insertPicture, startImport, takeFiles, imported } = useIntake({
+    ...desk, importing, setImporting, create, goHome, settle, restore, reveal, setBeside, setSide, setCurrent, bumpAssets, bump, setNotice, fail,
+    tidied: (did) => (repin.current = did) && reanalyze(),
+  });
+  const { browsing, setBrowsing, choose, openFolder, newFolder, importFiles, bySystem } = useFolders({ project, openPath, importAs, goHome, loadFolders, fail });
 
   /** 全應用唯一的連結規則：#slug 先找投影頁，找不到再看正文；其餘交給系統瀏覽器 */
   const follow = (href: string, from: "text" | "slides" = "slides") => {
@@ -393,7 +307,7 @@ export function App() {
     editor.current = new Editor(host.current!, {
       edited: () => {
         unsaved.current = true;
-        wroteRef.current();
+        wrote();
         project.current?.main.edited();
       },
       inked: () => keepStyleRef.current(),
@@ -466,195 +380,13 @@ export function App() {
     };
   }, [fail, goHome, importAs, loadFolders, openDaily, openPath, settle]);
 
-  const save = useCallback(
-    async (label: string) => {
-      if (!(await settle())) return;
-      try {
-        setNotice((await api.snapshot(label)) ? "" : say.nothingNew);
-        bump();
-      } catch (e) {
-        fail(e);
-      }
-    },
-    [fail, settle],
-  );
-
-  const restore = useCallback(
-    async (id: string, mainOnly = false) => {
-      if (!(await settle())) return;
-      try {
-        const snap: Snapshot = await api.rollback(id, mainOnly);
-        project.current!.main.adopt(snap.main.text ?? "", snap.main.sha);
-        if (!mainOnly) project.current!.slides.adopt(snap.slides.text ?? "", snap.slides.sha);
-        forget();
-        setBeside((b) => (b?.before ? null : b));
-        editor.current!.focus();
-        const before = (await api.history())[1]?.id;
-        setNotice(say.restored, before ? () => void restoreRef.current(before, mainOnly) : undefined);
-        bump();
-      } catch (e) {
-        fail(e);
-      }
-    },
-    [fail, settle, setNotice],
-  );
-  const restoreRef = useRef(restore);
-  restoreRef.current = restore;
-
-  const rename = async (id: string, label: string) => {
-    try {
-      await api.renameVersion(id, label);
-      const item = (await api.history()).find((i) => i.id === id);
-      if (item) setBeside((b) => (b?.version === id && !b.before ? { ...b, items: b.items.map((x) => ({ ...x, name: nameOf(item) })) } : b));
-      bump();
-    } catch (e) {
-      fail(e);
-    }
-  };
-
-  const openVersion = async (item: HistoryItem) => {
-    if (!(await settle())) return;
-    try {
-      const v = await api.historyCompare(item.id);
-      setBeside({ version: item.id, at: 0, tab: v.slides_changed && !v.main_changed ? "slides" : "doc", items: [{ id: item.id, name: nameOf(item), text: v.main_then, slides: v.slides_changed ? v.slides_then : undefined }] });
-    } catch (e) {
-      fail(e);
-    }
-  };
-  /** 圖片存進 _assets；存不了的說明原因，其餘照常 */
-  const keepImages = async <T,>(list: T[], save: (x: T) => Promise<string>) => {
-    const names: string[] = [];
-    for (const x of list) {
-      try {
-        names.push(await save(x));
-      } catch (e) {
-        fail(e);
-      }
-    }
-    return names;
-  };
-  const pickImages = async () => {
-    const paths = await pickFolder({
-      multiple: true,
-      title: say.chooseImages,
-      filters: [{ name: say.images, extensions: ["png", "jpg", "jpeg", "webp", "gif", "svg"] }],
-    });
-    return keepImages(paths ?? [], api.importFile);
-  };
-  const saveImages = (files: File[]) => keepImages(files, async (f) => api.importBytes(new Uint8Array(await f.arrayBuffer())));
-  const insertPicture = async () => editor.current!.addPictures(await pickImages());
   const newPage = (after: string | null, page?: Partial<Slide>) =>
     setCurrent(store.current!.insert([page ?? (store.current!.slides.length ? {} : { layout: "cover", valign: "middle" })], after ?? undefined));
-  const startImport = async () => {
-    if (!(await settle())) return;
-    try {
-      setImporting({ paths: await api.importScan() });
-    } catch (e) {
-      fail(e);
-    }
-  };
-  /** 扔進視窗的檔案：首頁上成為新文件，打開的文件則併進去。圖片在這裡只處理沒有落在正文或投影片上的 */
-  const takeFiles = async (files: File[]) => {
-    const [docs, images] = [files.filter((f) => isDocument(f.name)), files.filter((f) => f.type.startsWith("image/"))];
-    const other = files.find((f) => !docs.includes(f) && !images.includes(f));
-    if (other) setNotice(/\.(doc|ppt)$/i.test(other.name) ? say.oldFormat(other.name) : say.unreadable(other.name));
-    if (!docs.length && !images.length) return;
-    try {
-      const fresh = !project.current;
-      const paths: string[] = [];
-      for (const [i, f] of docs.entries()) paths.push(await api.stash(f, i));
-      if (fresh && !(await create(docs[0]?.name.replace(/\.[^.]+$/, "") ?? ""))) return;
-      if (images.length) editor.current!.addPictures(await saveImages(images));
-      if (paths.length && (await settle())) setImporting({ paths, fresh: fresh && !images.length, auto: true });
-    } catch (e) {
-      fail(e);
-    }
-  };
   const busy = !!(importing || eaten || presenting);
   const dropping = useFileDrop({ takeFiles, busy, small });
-  /** 選錯主稿時對調：旁邊這份成為正文，原本的正文放到旁邊 */
-  const swap = async () => {
-    if (!beside || !(await settle())) return;
-    try {
-      const item = beside.items[beside.at];
-      const mine = editor.current!.text();
-      const text = await bring(item.text, item.images);
-      await api.snapshot("");
-      editor.current!.replace(text, true);
-      const items = beside.items.with(beside.at, { ...item, id: `${item.id}*`, text: mine });
-      setBeside({ ...beside, items });
-      setNotice("");
-      bump();
-    } catch (e) {
-      fail(e);
-    }
-  };
-  const imported = async (snap: Snapshot, wrote: boolean, items: Reference[], text: string, warnings: string[], noises: Noise[]) => {
-    const p = project.current!;
-    const fresh = importing?.fresh;
-    const was = editor.current!.text().split("\n");
-    const pages = store.current!.slides.length;
-    p.main.adopt(snap.main.text ?? "", snap.main.sha);
-    p.slides.adopt(snap.slides.text ?? "", snap.slides.sha);
-    setImporting(null);
-    setEaten(together(noises));
-    setBeside(items.length ? { items, at: 0 } : null);
-    if (items.length) setSide(null);
-    else if (store.current!.slides.length > pages) setSide("slides");
-    setCurrent(store.current!.slides[pages]?.id ?? null);
-    bumpAssets();
-    bump();
-    if (!wrote) return;
-    // 帶到剛匯入的地方，不必自己去找
-    const now = text.split("\n");
-    const at = now.findIndex((l, i) => l !== was[i] && l.trim());
-    if (at >= 0) reveal(fresh ? 1 : at + 1);
-    void tidyImport(editor.current!, fresh ? "" : was.join("\n"), setNotice).then((did) => (repin.current = did) && reanalyze(), fail);
-    if (fresh) return setNotice(warnings.join("　"));
-    const before = (await api.history())[1]?.id;
-    setNotice(say.imported, before ? () => void restore(before) : undefined);
-  };
   const writeDraft = () => {
     editor.current!.replace(draftOf(store.current!.slides), true);
   };
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (importing || small || setting) return;
-      // Esc 一層一層退：這一版 → 每一版 → 正文
-      if (e.key === "Escape" && !e.defaultPrevented && !e.isComposing && e.keyCode !== 229 && project.current && side === "history" && !menu && !peek && !browsing && !document.querySelector(".cm-search, .popover, .text-menu")) {
-        if (beside?.version) setBeside(null);
-        else setSide(null);
-        return editor.current!.focus();
-      }
-      if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
-      const key = e.key.toLowerCase();
-      if (key === "s" && !e.shiftKey) void settle();
-      else if (key === "o" && !e.shiftKey) void choose();
-      else if (key === "d" && !e.shiftKey) hopRef.current();
-      else if (key === "z" && side === "slides" && !(e.target as Element).closest?.(".cm-editor"))
-        ((id) => id && setCurrent(id))(store.current!.step(e.shiftKey ? "redo" : "undo"));
-      else return;
-      e.preventDefault();
-    };
-    addEventListener("keydown", onKey);
-    return () => removeEventListener("keydown", onKey);
-  }, [choose, settle, side, importing, small, setting, beside, menu, peek, browsing]);
-
-  useGuards();
-
-  // ⌘Enter：從這一頁開始放映
-  useEffect(() => {
-    if (side !== "slides" || presenting || small || importing || setting) return;
-    const show = (e: KeyboardEvent) => {
-      if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey) || e.isComposing || !store.current!.slides.length) return;
-      e.preventDefault();
-      e.stopPropagation();
-      setPresenting(true);
-    };
-    addEventListener("keydown", show, true);
-    return () => removeEventListener("keydown", show, true);
-  }, [side, presenting, small, importing, setting]);
 
   /** 正在匯入、放映或選檔案時不打斷，也不留到之後才跳出來 */
   const occupied = busy || !!browsing;
@@ -694,13 +426,6 @@ export function App() {
       if (document.activeElement === document.body) editor.current?.focus();
     }
   }, [importing]);
-  // 說完就自己收起來；出錯的留著
-  useEffect(() => {
-    if (!notice || lasting) return;
-    const timer = setTimeout(() => setNotice(""), undo ? 8000 : 4000);
-    return () => clearTimeout(timer);
-  }, [notice, undo, lasting]);
-
   const p = project.current;
   const onDaily = !!p && p.root === dailyRoot;
   const sessions = p ? [p.main, p.slides] : [];
@@ -726,6 +451,10 @@ export function App() {
   };
   const hopRef = useRef(hop);
   hopRef.current = hop;
+  useKeys({
+    ...desk, side, setSide, beside, setBeside, small, setting, presenting, settle, choose, setCurrent, setPresenting,
+    importing: !!importing, menu: !!menu, peek: !!peek, browsing: !!browsing, hop: hopRef,
+  });
   useEffect(() => {
     const off = listen("daily-key", () => hopRef.current());
     return () => void off.then((f) => f());
