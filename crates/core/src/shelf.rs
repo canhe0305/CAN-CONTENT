@@ -36,6 +36,9 @@ fn write(file: &Path, all: &[PathBuf]) -> Result<()> {
 
 pub fn remember(file: &Path, path: &Path) -> Result<()> {
     let mut all = list(file);
+    if all.first().is_some_and(|p| p == path) {
+        return Ok(());
+    }
     all.retain(|p| p != path);
     all.insert(0, path.into());
     all.truncate(KEEP);
@@ -50,7 +53,7 @@ pub fn forget(file: &Path, path: &Path) -> Result<()> {
 }
 
 /// 放文件的資料夾。軟體與內容分開：資料夾可以在任何地方，這裡只記得它們在哪
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Libraries {
     pub current: PathBuf,
@@ -137,6 +140,20 @@ pub fn is_library(dir: &Path) -> bool {
     !documents(dir).is_empty() || std::fs::read_dir(dir).is_ok_and(|all| all.flatten().all(|e| hidden(&e.path())))
 }
 
+fn cover(slides: &Path) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Page {
+        #[serde(default)]
+        title: serde_json::Value,
+    }
+    #[derive(Deserialize)]
+    struct Deck {
+        slides: Vec<Page>,
+    }
+    let deck: Deck = serde_json::from_str(&read_opt(slides).ok()??).ok()?;
+    Some(deck.slides.first()?.title.as_str()?.into())
+}
+
 fn glance(root: &Path) -> Option<Paper> {
     if !root.is_dir() {
         return None;
@@ -147,8 +164,8 @@ fn glance(root: &Path) -> Option<Paper> {
         let _ = f.take(HEAD).read_to_end(&mut head);
     }
     let text = String::from_utf8_lossy(&head).trim_end_matches('\u{fffd}').replace("\r\n", "\n");
-    let deck: serde_json::Value =
-        read_opt(&slides).ok().flatten().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    // 正文有字就用不到第一頁的標題，不必讀整份投影片
+    let cover = if text.lines().any(|l| !l.trim().is_empty() && !l.trim_start().starts_with("![")) { None } else { cover(&slides) };
     let time = |p: &Path| Some(p.metadata().ok()?.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_millis() as u64);
     // 資料夾自己的時間只在還沒有任何檔案時才算數
     let modified = time(&main).max(time(&slides)).or_else(|| time(root));
@@ -156,7 +173,7 @@ fn glance(root: &Path) -> Option<Paper> {
         path: root.to_string_lossy().into(),
         name: root.file_name().unwrap_or_default().to_string_lossy().into(),
         text,
-        cover: deck["slides"][0]["title"].as_str().unwrap_or("").into(),
+        cover: cover.unwrap_or_default(),
         modified: modified.unwrap_or(0),
     })
 }

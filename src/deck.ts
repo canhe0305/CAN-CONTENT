@@ -392,6 +392,48 @@ export const cardsOf = (slides: Slide[]) =>
     ...(parts ?? []).map((p, n) => ({ id: `${id}${PART}${n}`, title: "", source: p.source, snapshot: p.snapshot })),
   ]);
 
+/** 內容相同的段落算一筆；all 是它們的序號 */
+type Known = { b: Block; all: number[]; title: string; image?: string; body: string };
+type Index = { hashes: Map<string, number[]>; lines: Map<string, Known[]>; notes: () => Map<string, Known[]> };
+const indexes = new WeakMap<Block[], Index>();
+/** 正文沒變就不必重算；以每段的第一行為索引 */
+function indexOf(blocks: Block[]): Index {
+  const old = indexes.get(blocks);
+  if (old) return old;
+  const add = <T,>(map: Map<string, T[]>, key: string, v: T) => {
+    const list = map.get(key);
+    if (list) list.push(v);
+    else map.set(key, [v]);
+  };
+  const first = (md: string) => tidyLines(md).split("\n", 1)[0];
+  const alike = new Map<string, number[]>();
+  const hashes = new Map<string, number[]>();
+  blocks.forEach((b, i) => (add(alike, b.source, i), add(hashes, b.hash, i)));
+  const lines = new Map<string, Known[]>();
+  const all = [...alike.values()].map((all): Known => {
+    const b = blocks[all[0]];
+    const heading = b.block_type === "heading" ? headingText(b.source) : "";
+    const k = { b, all, title: heading, image: imageIn(b), body: heading ? `**${heading}**` : b.source };
+    for (const key of new Set([first(k.body), first(b.source), k.title, k.image ?? ""])) if (key) add(lines, key, k);
+    return k;
+  });
+  let notes: Map<string, Known[]> | undefined;
+  const made: Index = {
+    hashes,
+    lines,
+    // 多數頁沒有備註，用到才算
+    notes: () => {
+      if (!notes) {
+        notes = new Map();
+        for (const k of all) for (const key of new Set([first(noteOf(k.b)), first(k.b.source)])) if (key) add(notes, key, k);
+      }
+      return notes;
+    },
+  };
+  indexes.set(blocks, made);
+  return made;
+}
+
 /** page 是 -1 代表還沒放；bound 是整頁由它而來；loose 是只有標題的字相同，並不是放進去的 */
 export type Place = { page: number; note: boolean; bound?: boolean; loose?: boolean; part?: Part };
 
@@ -402,16 +444,11 @@ export type Place = { page: number; note: boolean; bound?: boolean; loose?: bool
  */
 export function placesOf(blocks: Block[], slides: Slide[], links: Link[]): Place[] {
   const at = new Map(links.map((l) => [l.id, l.block]));
-  const alike = new Map<string, number[]>();
-  blocks.forEach((b, i) => alike.set(b.source, [...(alike.get(b.source) ?? []), i]));
-  const looks = [...alike.values()].map((all) => {
-    const b = blocks[all[0]];
-    return { b, all, title: b.block_type === "heading" ? headingText(b.source) : "", image: imageIn(b), body: bodyOf(b) };
-  });
+  const known = indexOf(blocks);
   const seek = (id: string, s: Source) => {
     const near = (b: Block) => +(b.heading_path.join("\n") === s.heading_path.join("\n")) * 2 + +(b.ordinal === s.ordinal);
     let best = -1;
-    if (!at.has(id)) blocks.forEach((b, i) => b.hash === s.hash && (best < 0 || near(b) > near(blocks[best])) && (best = i));
+    if (!at.has(id)) for (const i of known.hashes.get(s.hash) ?? []) if (best < 0 || near(blocks[i]) > near(blocks[best])) best = i;
     return at.get(id) ?? best;
   };
   const on = blocks.map((): Place[] => []);
@@ -428,12 +465,18 @@ export function placesOf(blocks: Block[], slides: Slide[], links: Link[]): Place
         const far = (i: number) => Math.abs(i - near) + (before && i > near ? blocks.length : 0);
         return far(b) < far(a) ? b : a;
       });
+    // 先用這一頁有的每一行去找可能的段落，不必拿全文每一段來比
     const content = contentOf(s);
-    for (const { b, all, title, image, body } of looks) {
+    const lines = new Set([...tidyLines(content).split("\n"), ...mediaOf(s)]);
+    const notes = s.notes.trim() ? new Set(tidyLines(s.notes).split("\n")) : null;
+    const maybe = new Set<Known>([...lines, s.title].flatMap((l) => known.lines.get(l) ?? []));
+    if (notes) for (const l of notes) for (const k of known.notes().get(l) ?? []) maybe.add(k);
+    for (const k of [...maybe].sort((a, b) => a.all[0] - b.all[0])) {
+      const { b, all, title, image, body } = k;
       if (all.some((i) => mine.has(i))) continue;
       if (has(content, body) || has(content, b.source) || (image && mediaOf(s).includes(image))) claim(closest(all), { note: false });
       else if (title && s.title === title) claim(closest(all, true), { note: false, loose: true });
-      else if (s.notes && holdsNote(s, b)) claim(closest(all), { note: true });
+      else if (notes && holdsNote(s, b)) claim(closest(all), { note: true });
     }
     near = Math.max(near, ...mine);
   });

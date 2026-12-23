@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import type { Analysis, Block, Link } from "./api";
 import { Pair } from "./Beside";
 import { useBonds } from "./bonds";
+import { useGrowing } from "./grow";
 import { useDrag } from "./drag";
 import {
   ALIGN_NAME, LAYOUT_NAME, VALIGN_NAME, addImages, adoptSource, contentOf, detach, distillCard, dropNote, eject, gather, halve, holdsNote, inject, mediaOf, note, noteOf, originOf, placesOf, pieces, repinSource, sliceInfo, sourceOf,
@@ -117,6 +118,8 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
   const closePlug = useCallback(() => setPlug(null), []);
   const [over, setOver] = useState<number | null>(null);
   const [cursor, setCursor] = useState<number | null>(null);
+  /** 離目前這頁多遠以內的縮圖已經畫出來 */
+  const drawn = useGrowing(slides.length, 8);
   /** 選取的字橫跨的好幾段，當成一塊 */
   const [span, setSpan] = useState<number[]>([]);
   const [width, setWidth] = useState(0);
@@ -466,7 +469,11 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
                   }}
                 >
                   <span className="number">{i + 1}</span>
-                  {width > 0 && !on && <SlideView slide={s} width={Math.round(width * 0.5)} asset={asset} />}
+                  {width > 0 && !on && (Math.abs(i - index) < drawn ? (
+                    <SlideView slide={s} width={Math.round(width * 0.5)} asset={asset} />
+                  ) : (
+                    <div className="stage" style={{ width: Math.round(width * 0.5), height: (Math.round(width * 0.5) * 9) / 16 }} />
+                  ))}
                   {width > 0 && on && <Current {...{ store, asset, follow, width, adder }} slide={s} grab={(e, p, label) => grab(e, { piece: p }, label)} seek={(key) => seek(i, key)} />}
                 </div>
                 <button className="toss" aria-label={`刪除第 ${i + 1} 頁`} title="刪除這一頁" onClick={() => remove(i)}>

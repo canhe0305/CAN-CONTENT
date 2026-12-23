@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
+import { useGrowing } from "./grow";
 import { api, type Paper } from "./api";
 import { langOf, renderMarkdown, titleOf } from "./render";
 
@@ -21,7 +22,9 @@ type Props = {
 /** 首頁：每份文件是一張紙，看得到開頭的內容 */
 export function Home({ open, dropping, notify }: Props) {
   const [papers, setPapers] = useState<Paper[]>([]);
-  const load = () => api.papers().then(setPapers, (e) => notify(String(e)));
+  const load = () =>
+    api.papers().then((next) => setPapers((old) => (JSON.stringify(old) === JSON.stringify(next) ? old : next)), (e) => notify(String(e)));
+  const shown = useGrowing(papers.length, 24);
   useEffect(() => {
     void load();
     addEventListener("focus", load);
@@ -45,9 +48,9 @@ export function Home({ open, dropping, notify }: Props) {
     <div className="home">
       <ul className="papers">
         {dropping && <li className="blank"><span className="sheet" /></li>}
-        {papers.map((p) => (
+        {papers.slice(0, shown).map((p) => (
           <li key={p.path}>
-            <Sheet paper={p} open={() => open(p.path)} />
+            <Sheet paper={p} open={open} />
             <button className="off" aria-label="從首頁拿掉" title="從首頁拿掉" onClick={() => void forget(p)}>
               ✕
             </button>
@@ -58,11 +61,11 @@ export function Home({ open, dropping, notify }: Props) {
   );
 }
 
-function Sheet({ paper: p, open }: { paper: Paper; open: () => void }) {
+const Sheet = memo(function Sheet({ paper: p, open }: { paper: Paper; open: (path: string) => void }) {
   const title = titleOf(p.text) || p.cover || p.name;
   const html = useMemo(() => ({ __html: renderMarkdown(p.text.replace(/!\[[^\]]*\]\([^)]*\)/g, "").slice(0, 1500), () => null) }), [p.text]);
   return (
-    <button className="paper" lang={langOf(p.text + p.cover + p.name)} title={p.path} onClick={open}>
+    <button className="paper" lang={langOf(p.text + p.cover + p.name)} title={p.path} onClick={() => open(p.path)}>
       <span className="sheet" inert aria-hidden="true">
         {p.text.trim() ? <span className="prose" dangerouslySetInnerHTML={html} /> : <b>{p.cover}</b>}
       </span>
@@ -70,4 +73,4 @@ function Sheet({ paper: p, open }: { paper: Paper; open: () => void }) {
       <small>{when(p.modified)}</small>
     </button>
   );
-}
+});

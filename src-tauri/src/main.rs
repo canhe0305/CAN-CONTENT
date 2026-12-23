@@ -19,18 +19,20 @@ use can_input_core::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use tauri::http::{header, Response, StatusCode};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
 #[derive(Default)]
-struct Current(Mutex<Option<(Arc<Project>, Watch)>>);
+struct Current(Mutex<Option<(Arc<Project>, Option<Watch>)>>);
 
 impl Current {
+    fn lock(&self) -> MutexGuard<'_, Option<(Arc<Project>, Option<Watch>)>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
     fn get(&self) -> Result<Arc<Project>> {
-        let guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        guard.as_ref().map(|(p, _)| p.clone()).ok_or_else(|| "尚未開啟專案".into())
+        self.lock().as_ref().map(|(p, _)| p.clone()).ok_or_else(|| "尚未開啟專案".into())
     }
 }
 
@@ -63,9 +65,17 @@ fn library(app: &AppHandle) -> Result<Libraries> {
 }
 
 fn change_library(app: &AppHandle, change: impl FnOnce(&mut Libraries)) -> Result<()> {
+    // 讀、改、寫是一件事，兩邊同時改不會互相蓋掉；沒變就不寫
+    static LOCK: Mutex<()> = Mutex::new(());
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let file = libraries_file(app)?;
     let mut l = library(app)?;
+    let was = l.clone();
     change(&mut l);
-    l.save(&libraries_file(app)?)
+    if l != was || !file.exists() {
+        l.save(&file)?;
+    }
+    Ok(())
 }
 
 #[derive(Serialize)]
@@ -160,24 +170,41 @@ fn drop_empty(app: AppHandle, path: PathBuf) -> Result<()> {
 #[tauri::command(async)]
 fn open_project(app: AppHandle, current: State<Current>, path: String) -> Result<Snapshot> {
     let project = Arc::new(Project::open(Path::new(&path))?);
-    let root = project.root().to_string_lossy().into_owned();
-    let app_handle = app.clone();
-    let watcher = watch(project.clone(), move |event| {
-        let _ = app.emit("external", Payload { root: root.clone(), event });
-    })?;
     let snapshot = project.load()?;
+    *current.lock() = Some((project.clone(), None));
+    std::thread::spawn(move || after_open(&app, project));
+    Ok(snapshot)
+}
+
+/// 內容已經交給畫面，其餘的事在背後做：啟動檔案監看就要二十多毫秒，寫入清單要等磁碟確實落盤
+fn after_open(app: &AppHandle, project: Arc<Project>) {
+    let root = project.root().to_path_buf();
+    let (sender, name) = (app.clone(), root.to_string_lossy().into_owned());
+    let emit = move |event| drop(sender.emit("external", Payload { root: name.clone(), event }));
+    let started = watch(project.clone(), emit.clone());
+    {
+        let state = app.state::<Current>();
+        let mut current = state.lock();
+        // 這段時間裡已經換到別的文件，就不必看了
+        let Some((_, slot)) = current.as_mut().filter(|(p, _)| Arc::ptr_eq(p, &project)) else { return };
+        match started {
+            Ok(w) => *slot = Some(w),
+            Err(e) => emit(External::MainUnreadable { error: format!("無法監看檔案的變動：{e}") }),
+        }
+    }
+    // 記不進清單不該妨礙開啟
+    let _ = shelf_file(app).and_then(|f| shelf::remember(&f, &root));
     // 回首頁時就在這份文件所在的資料夾
-    let _ = change_library(&app_handle, |l| {
-        l.hidden.retain(|p| p != project.root());
-        if let (true, Some(parent)) = (l.owns(project.root()), project.root().parent()) {
+    let _ = change_library(app, |l| {
+        l.hidden.retain(|p| *p != root);
+        if let (true, Some(parent)) = (l.owns(&root), root.parent()) {
             shelf::guide(parent);
             l.current = parent.into();
         }
     });
-    // 記不進清單不該妨礙開啟
-    let _ = shelf_file(&app_handle).and_then(|f| shelf::remember(&f, project.root()));
-    *current.0.lock().unwrap_or_else(|e| e.into_inner()) = Some((project, watcher));
-    Ok(snapshot)
+    // 監看啟動之前的改動也不漏掉
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    [Doc::Main, Doc::Slides].into_iter().filter_map(|d| project.poll(d)).for_each(emit);
 }
 
 #[tauri::command(async)]

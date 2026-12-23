@@ -75,7 +75,7 @@ export function App() {
   const [peek, setPeek] = useState<Block[] | null>(null);
 
   const fail = useCallback((e: unknown) => setNotice(String(e)), [setNotice]);
-  const asset = useCallback((href: string) => assetUrl(href, (n) => versions.current.names.get(n) ?? versions.current.base), [assetRevision]);
+  const asset = useCallback((href: string) => assetUrl(href, (n) => versions.current.names.get(n) ?? (/^img-[\da-f]{8,}\.\w+$/.test(n) ? 0 : versions.current.base)), [assetRevision]);
 
   const keepStyleRef = useRef(() => {});
   const analyzeTimer = useRef(0);
@@ -357,7 +357,9 @@ export function App() {
       // 首頁出現以前用過的那一份
       const last = localStorage.getItem(LAST);
       if (last) await api.remember(last).then(() => localStorage.removeItem(LAST), fail);
-      await loadFolders();
+      // 有指定的文件就不必等資料夾清單；首頁則等它，免得畫兩次
+      const folders = loadFolders();
+      if (!path) await folders;
       if (path) await (isDocument(path) ? importAs([path]) : openPath(path));
       setReady(true);
     })();
@@ -604,7 +606,7 @@ export function App() {
   const { stats } = analysis;
   const title = p ? titleOf(editor.current!.text().slice(0, 6000)) || store.current!.slides[0]?.title.trim() || p.name : "";
   const lang = useMemo(
-    () => langOf(analysis.blocks.map((b) => b.source).join("") + (store.current!.text())),
+    () => langOf(analysis.text.length > 2000 ? analysis.text.slice(0, 20000) : analysis.text + store.current!.text()),
     [analysis],
   );
 
@@ -764,7 +766,7 @@ export function App() {
           </aside>
         )}
         {!p && ready && (
-          <Home key={folders.find((f) => f.current)?.path} open={(path) => void openPath(path)} notify={setNotice} dropping={dropping} />
+          <Home key={folders.find((f) => f.current)?.path} open={openPath} notify={setNotice} dropping={dropping} />
         )}
         {p && side === "settings" && (
           <Settings

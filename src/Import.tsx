@@ -3,7 +3,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, DOCUMENTS, type Comparison, type Noise, type ImportPlan, type Incoming, type Parsed, type Snapshot, type Target } from "./api";
 import { append, telling } from "./arrange";
 import type { Reference } from "./Beside";
-import { parsePdf } from "./pdf";
 
 const isPdf = (path: string) => /\.pdf$/i.test(path);
 const nameOf = (path: string) => path.split(/[\\/]/).pop()!;
@@ -63,7 +62,7 @@ export function Import({ paths, main, auto, close, done }: Props) {
           item = { path };
           if (isPdf(path)) {
             try {
-              Object.assign(item, await parsePdf(await api.readPdf(path)));
+              Object.assign(item, await (await import("./pdf")).parsePdf(await api.readPdf(path)));
             } catch (e) {
               item.error = message(e);
             }

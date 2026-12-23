@@ -161,3 +161,12 @@ test("several passages become one page: the first heading leads, the rest follow
   expect(gather([pic, pic2])).toMatchObject({ layout: "grid", media: ["a.png", "b.png"] });
   expect(gather(text("# 大", "# 小"))).toMatchObject({ title: "大", layout: "cover", body: "**小**" });
 });
+
+test("finding where thousands of passages went stays instant", () => {
+  const blocks = text(...Array.from({ length: 3000 }, (_, i) => (i % 20 ? `第 ${i} 段，` + "內容".repeat(40) : `## 第 ${i} 節`)));
+  const slides = Array.from({ length: 120 }, (_, i) => page({ id: `s${i}`, title: "頁", body: `${blocks[i * 9 + 1].source}\n\n自己寫的`, notes: "備註" }));
+  const start = performance.now();
+  const got = placesOf(blocks, slides, []);
+  expect(performance.now() - start).toBeLessThan(300);
+  expect(got.filter((p) => p.page >= 0).length).toBeGreaterThan(100);
+});
