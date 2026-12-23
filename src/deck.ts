@@ -229,7 +229,9 @@ export function pickCard(b: Block): Partial<Slide> {
 
 /** 這一頁是否已經有這段內容 */
 export const holds = (s: Slide, b: Block) =>
-  s.source?.hash === b.hash || (b.block_type === "image" ? !!imageIn(b) && mediaOf(s).includes(imageIn(b)!) : contentOf(s).includes(b.source));
+  s.source?.hash === b.hash ||
+  (b.block_type === "heading" && s.title === headingText(b.source)) ||
+  (b.block_type === "image" ? !!imageIn(b) && mediaOf(s).includes(imageIn(b)!) : contentOf(s).includes(b.source));
 
 const imageIn = (b: Block) => /^!\[[^\]]*\]\(<?([^)>\s]+)>?\)$/.exec(b.source)?.[1];
 

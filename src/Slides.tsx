@@ -88,40 +88,44 @@ type Props = {
 
 export function Slides({ store, analysis, asset, current, select, follow, present, fail }: Props) {
   const { slides } = store;
-  const [picking, setPicking] = useState(false);
   /** 正在為哪一頁重新選擇來源 */
   const [relinking, setRelinking] = useState<string | null>(null);
   const [drag, setDrag] = useState<string | null>(null);
   const index = Math.max(0, slides.findIndex((s) => s.id === current));
   const slide = slides[index] as Slide | undefined;
   const linkOf = (id: string) => analysis.links.find((l) => l.id === id);
-  const showPicker = picking || relinking !== null || (!slides.length && analysis.blocks.length > 0);
+  const rail = useRef<HTMLElement>(null);
+  useEffect(() => {
+    rail.current!.querySelector('[aria-current="true"]')?.scrollIntoView?.({ block: "nearest" });
+  }, [slide?.id, slides.length]);
 
   const add = (card: Partial<Slide>) => select(store.insert([card], slide?.id));
-  const choose = (b: Block, how: How) => {
-    const target = relinking && slides.find((s) => s.id === relinking);
-    if (target) {
-      store.update(target.id, { ...adoptSource(target, b), source: sourceOf(b) });
-      setRelinking(null);
-    } else if (how === "here" && slide) store.update(slide.id, inject(slide, b));
-    else add(pickCard(b));
+  /** 段落所在的頁：先看哪頁取自這一段（原文改過的也算），再看哪頁含有它；都有時目前這頁優先 */
+  const pageOf = (b: Block, i: number) => {
+    for (const on of [(s: Slide) => linkOf(s.id)?.block === i, (s: Slide) => holds(s, b)]) {
+      const at = slide && on(slide) ? index : slides.findIndex(on);
+      if (at >= 0) return at;
+    }
+    return -1;
+  };
+  const pages = analysis.blocks.map(pageOf);
+  const relinkTo = (i: number) => {
+    const target = slides.find((s) => s.id === relinking);
+    const b = analysis.blocks[i];
+    if (target) store.update(target.id, { ...adoptSource(target, b), source: sourceOf(b) });
+    setRelinking(null);
+  };
+  /** 新頁依正文的順序就位：接在前一段所在的頁後面 */
+  const addPage = (i: number) => {
+    const before = pages.slice(0, i).findLast((n) => n >= 0);
+    const next = pages.slice(i + 1).find((n) => n >= 0);
+    const after = before ?? (next ? next - 1 : index);
+    select(store.insert([pickCard(analysis.blocks[i])], slides[after]?.id));
   };
 
   return (
     <div className="slides">
-      <nav className="rail" aria-label="投影片">
-        <div className="tabs" role="group">
-          <button aria-pressed={!showPicker} onClick={() => (setPicking(false), setRelinking(null))}>
-            頁面
-          </button>
-          <button aria-pressed={showPicker} onClick={() => setPicking(true)}>
-            正文
-          </button>
-        </div>
-        {showPicker ? (
-          <Picker blocks={analysis.blocks} slides={slides} current={slide} asset={asset} relinking={relinking !== null} choose={choose} select={select} />
-        ) : (
-          <>
+      <nav className="rail" aria-label="頁面" ref={rail}>
             <ol>
               {slides.map((s, i) => {
                 const status = linkOf(s.id)?.status;
@@ -165,9 +169,19 @@ export function Slides({ store, analysis, asset, current, select, follow, presen
             <button className="add" aria-label="新增空白頁" onClick={() => add(slides.length ? {} : { layout: "cover", valign: "middle" })}>
               ＋
             </button>
-          </>
-        )}
       </nav>
+      {analysis.blocks.some((b) => TYPE.has(b.block_type)) && (
+        <Script
+          blocks={analysis.blocks}
+          pages={pages}
+          current={slide ? index : -1}
+          asset={asset}
+          relinkTo={relinking ? relinkTo : null}
+          addPage={addPage}
+          addHere={(i) => store.update(slide!.id, inject(slide!, analysis.blocks[i]))}
+          open={(n) => select(slides[n].id)}
+        />
+      )}
       {slide ? (
         <Workspace
           key={slide.id}
@@ -175,7 +189,8 @@ export function Slides({ store, analysis, asset, current, select, follow, presen
           position={`${index + 1} / ${slides.length}`}
           link={linkOf(slide.id)}
           blocks={analysis.blocks}
-          relink={() => setRelinking(slide.id)}
+          relinking={relinking === slide.id}
+          relink={() => setRelinking(relinking ? null : slide.id)}
           removed={() => select((slides[index + 1] ?? slides[index - 1])?.id ?? null)}
           select={select}
         />
@@ -190,47 +205,75 @@ export function Slides({ store, analysis, asset, current, select, follow, presen
   );
 }
 
-type How = "here" | "new";
-type PickerProps = {
+/** 約四行；全形字算兩格 */
+function brief(text: string) {
+  let room = 92;
+  let out = "";
+  for (const c of text) {
+    room -= c > "\u2e80" ? 2 : 1;
+    if (room < 0) return `${out}…`;
+    out += c;
+  }
+  return out;
+}
+
+type ScriptProps = {
   blocks: Block[];
-  slides: Slide[];
-  current?: Slide;
+  /** 每一段所在的頁，-1 是還沒上投影片 */
+  pages: number[];
+  current: number;
   asset: Asset;
-  relinking: boolean;
-  choose: (b: Block, how: How) => void;
-  select: (id: string) => void;
+  /** 正在為某頁重新選擇來源時，點哪段就用哪段 */
+  relinkTo: ((i: number) => void) | null;
+  addPage: (i: number) => void;
+  addHere: (i: number) => void;
+  open: (page: number) => void;
 };
 
-/** 點一段就放進目前這頁；有顏色的已經在這頁上，數字是它所在的別頁 */
-function Picker({ blocks, slides, current, asset, relinking, choose, select }: PickerProps) {
+/** 正文：同一頁的段落在同一個框裡，框上是頁碼；沒有框的還沒上投影片 */
+function Script({ blocks, pages, current, asset, relinkTo, addPage, addHere, open }: ScriptProps) {
+  const el = useRef<HTMLOListElement>(null);
+  useEffect(() => {
+    el.current!.querySelector("[data-on]")?.scrollIntoView?.({ block: "nearest" });
+  }, [current]);
+  const groups: { page: number; items: number[] }[] = [];
+  blocks.forEach((b, i) => {
+    if (!TYPE.has(b.block_type)) return;
+    const last = groups.at(-1);
+    if (last && last.page === pages[i] && last.page >= 0) last.items.push(i);
+    else groups.push({ page: pages[i], items: [i] });
+  });
   return (
-    <ul className="picker">
-      {blocks.filter((b) => TYPE.has(b.block_type)).map((b, i) => {
-        const here = !relinking && !!current && holds(current, b);
-        const at = here || relinking ? -1 : slides.findIndex((s) => holds(s, b));
-        return (
-          <li key={i} data-type={b.block_type} data-on={here || undefined}>
-            <button className="block" disabled={here} onClick={() => choose(b, current ? "here" : "new")}>
-              {b.block_type === "image" ? (
-                <div dangerouslySetInnerHTML={{ __html: renderMarkdown(b.source, asset) }} />
-              ) : (
-                <span>{b.heading?.text ?? plainText(b.source).slice(0, 90)}</span>
-              )}
-            </button>
-            {at >= 0 && (
-              <button className="corner" aria-label={`前往第 ${at + 1} 頁`} onClick={() => select(slides[at].id)}>
-                {at + 1}
-              </button>
-            )}
-            {at < 0 && !here && !relinking && current && (
-              <button className="corner" aria-label="另開新頁" title="另開新頁" onClick={() => choose(b, "new")}>
-                ＋
-              </button>
-            )}
-          </li>
-        );
-      })}
-    </ul>
+    <ol className="script" aria-label="正文" ref={el} data-relinking={!!relinkTo || undefined}>
+      {groups.map(({ page, items }) => (
+        <li key={items[0]} data-page={page >= 0 ? page + 1 : undefined} data-on={(page >= 0 && page === current) || undefined}>
+          {items.map((i) => {
+            const b = blocks[i];
+            return (
+              <div key={i} data-type={b.block_type}>
+                <button className="block" onClick={() => (relinkTo ? relinkTo(i) : page < 0 ? addPage(i) : open(page))}>
+                  {b.block_type === "image" ? (
+                    <span dangerouslySetInnerHTML={{ __html: renderMarkdown(b.source, asset) }} />
+                  ) : (
+                    <span>{b.heading?.text ?? brief(plainText(b.source))}</span>
+                  )}
+                </button>
+                {!relinkTo && page !== current && current >= 0 && (
+                  <button className="here" aria-label={`加進第 ${current + 1} 頁`} title={`加進第 ${current + 1} 頁`} onClick={() => addHere(i)}>
+                    → {current + 1}
+                  </button>
+                )}
+                {!relinkTo && page < 0 && (
+                  <button className="new" aria-label="新增一頁" title="新增一頁" onClick={() => addPage(i)}>
+                    ＋
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </li>
+      ))}
+    </ol>
   );
 }
 
@@ -243,6 +286,7 @@ type WorkspaceProps = {
   position: string;
   follow: (href: string) => void;
   present: () => void;
+  relinking: boolean;
   relink: () => void;
   removed: () => void;
   select: (id: string) => void;
@@ -393,7 +437,7 @@ function Slice(p: { info: NonNullable<ReturnType<typeof sliceInfo>>; apply: (s: 
 }
 
 /** 原文變了：左邊是這頁現在的，右邊是正文新的，點哪塊用哪塊 */
-function Drift({ store, slide, link, blocks, relink }: WorkspaceProps) {
+function Drift({ store, slide, link, blocks, relinking, relink }: WorkspaceProps) {
   const status = link && STATUS[link.status];
   const block = link?.block != null ? blocks[link.block] : undefined;
   if (!status) return null;
@@ -402,7 +446,7 @@ function Drift({ store, slide, link, blocks, relink }: WorkspaceProps) {
     return (
       <div className="bar danger" role="status">
         <span>{status}</span>
-        <button onClick={relink}>重新關聯</button>
+        <button aria-pressed={relinking} onClick={relink}>重新關聯</button>
         <button onClick={() => update(detach(slide))}>保留</button>
       </div>
     );
