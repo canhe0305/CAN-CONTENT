@@ -1,5 +1,6 @@
 //! 首頁：資料夾清單、瀏覽、建立與移除文件。
 
+use can_input_core::language::say;
 use can_input_core::shelf::{self, Libraries, Listing, Paper};
 use can_input_core::Result;
 use serde::Serialize;
@@ -74,7 +75,7 @@ pub fn browse(path: PathBuf) -> Result<Listing> {
 #[tauri::command(async)]
 pub fn places(app: AppHandle) -> Vec<(String, PathBuf)> {
     let p = app.path();
-    let mut out: Vec<(String, PathBuf)> = [("桌面", p.desktop_dir()), ("文件", p.document_dir()), ("下載", p.download_dir()), ("個人", p.home_dir())]
+    let mut out: Vec<(String, PathBuf)> = [(say("桌面", "Desktop"), p.desktop_dir()), (say("文件", "Documents"), p.document_dir()), (say("下載", "Downloads"), p.download_dir()), (say("個人", "Home"), p.home_dir())]
         .into_iter()
         .filter_map(|(n, d)| Some((n.into(), d.ok()?)))
         .collect();
@@ -95,7 +96,7 @@ pub fn new_library(app: AppHandle, parent: PathBuf, name: String) -> Result<()> 
 #[tauri::command(async)]
 pub fn enter_library(app: AppHandle, path: PathBuf, create: bool) -> Result<()> {
     if create {
-        std::fs::create_dir_all(&path).map_err(|e| format!("無法建立資料夾：{e}"))?;
+        std::fs::create_dir_all(&path).map_err(|e| say(format!("無法建立資料夾：{e}"), format!("Couldn’t create the folder: {e}")))?;
         shelf::guide(&path);
     }
     let path = std::fs::canonicalize(&path).unwrap_or(path);
@@ -134,7 +135,7 @@ pub fn create_project(app: AppHandle, name: String) -> Result<String> {
     let l = library(&app)?;
     // 外接磁碟拔掉時不要在原處造出一個空的
     if l.current != l.all[0] && !l.current.is_dir() {
-        return Err(format!("找不到資料夾 {}", l.current.display()));
+        return Err(say(format!("找不到資料夾 {}", l.current.display()), format!("Can’t find the folder {}", l.current.display())));
     }
     let path = shelf::create(&l.current, &name)?;
     shelf::guide(&l.current);

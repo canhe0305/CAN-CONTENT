@@ -6,9 +6,6 @@ import type { Buffer } from "../shared/session";
 
 export const LAYOUTS = ["cover", "text", "split", "grid", "quote"] as const;
 export type Layout = (typeof LAYOUTS)[number];
-export const LAYOUT_NAME: Record<Layout, string> = { cover: "封面", text: "文字", split: "圖文", grid: "卡片", quote: "引言" };
-export const ALIGN_NAME = { left: "靠左", center: "置中", right: "靠右" } as const;
-export const VALIGN_NAME = { top: "靠上", middle: "置中", bottom: "靠下" } as const;
 export type Density = "auto" | "L" | "M" | "S";
 export type Source = {
   heading_path: string[];
@@ -804,11 +801,12 @@ export function compareDecks(now: string, then: string): Comparison {
     text: [
       s.title,
       plainText(contentOf(s)),
-      mediaOf(s).length && `圖片：${mediaOf(s).join("、")}`,
-      s.notes && `備註：${s.notes}`,
-      `${LAYOUT_NAME[s.layout]}，水平${ALIGN_NAME[s.align]}，垂直${VALIGN_NAME[s.valign]}，字號${s.density === "auto" ? "自動" : s.density}`,
-      s.looks && `文字樣式 ${JSON.stringify(s.looks)}`,
-      (s.color || s.background) && `文字色 ${s.color ?? "預設"}，底色 ${s.background ?? "預設"}`,
+      // 以下只用來比對這一頁有沒有變，不顯示
+      mediaOf(s).length && `media ${mediaOf(s).join()}`,
+      s.notes && `notes ${s.notes}`,
+      [s.layout, s.align, s.valign, s.density].join(),
+      s.looks && `looks ${JSON.stringify(s.looks)}`,
+      (s.color || s.background) && `color ${s.color} ${s.background}`,
     ]
       .filter(Boolean)
       .join("\n"),

@@ -1,12 +1,20 @@
 import { useEffect, useState } from "react";
 import { api, type HistoryItem } from "../shared/api";
+import { language, say } from "../shared/language";
 
-const time = new Intl.DateTimeFormat("zh-Hant", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const time = {
+  zh: new Intl.DateTimeFormat("zh-Hant", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }),
+  en: new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }),
+  /** 今年以前的 */
+  past: new Intl.DateTimeFormat("en-US", { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }),
+};
 
 /** 今年的不寫年份 */
 function when(i: HistoryItem) {
   const d = new Date(i.timestamp);
-  return (d.getFullYear() === new Date().getFullYear() ? "" : `${d.getFullYear()}/`) + time.format(d);
+  const old = d.getFullYear() !== new Date().getFullYear();
+  if (language() === "en") return (old ? time.past : time.en).format(d);
+  return (old ? `${d.getFullYear()}/` : "") + time.zh.format(d);
 }
 
 /** 有命名就用名字，否則時間已經說明一切 */
@@ -35,15 +43,15 @@ export function History({ revision, save, select, fail }: Props) {
   const items = useHistory(revision, fail);
   const [label, setLabel] = useState("");
   return (
-    <aside className="history" aria-label="版本">
+    <aside className="history" aria-label={say.versions}>
       <form
         onSubmit={(e) => {
           e.preventDefault();
           void save(label).then(() => setLabel(""));
         }}
       >
-        <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="名稱" aria-label="版本名稱" />
-        <button className="primary">保存</button>
+        <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder={say.name} aria-label={say.versionName} />
+        <button className="primary">{say.save}</button>
       </form>
       <ol>
         {items.map((i) => (
@@ -53,8 +61,8 @@ export function History({ revision, save, select, fail }: Props) {
               {(i.label || !i.restorable || i.trigger === "before_outside") && (
                 <small>
                   {i.label && when(i)}
-                  {!i.label && i.trigger === "before_outside" && "外部修改前"}
-                  {!i.restorable && " 已損壞"}
+                  {!i.label && i.trigger === "before_outside" && say.beforeOutside}
+                  {!i.restorable && say.damaged}
                 </small>
               )}
             </button>
@@ -78,13 +86,13 @@ export function Version({ id, revision, rename, select, back, done, fail }: Pick
   const [newer, older] = [near(-1), near(1)];
   return (
     <>
-      <button className="back" aria-label="回到每一版" title="回到每一版" onClick={back}>‹</button>
+      <button className="back" aria-label={say.allVersions} title={say.allVersions} onClick={back}>‹</button>
       <input
         key={`${id}:${item?.label}`}
         defaultValue={item?.label}
         placeholder={item ? when(item) : ""}
         title={item && when(item)}
-        aria-label="改這一版的名稱"
+        aria-label={say.renameVersion}
         onBlur={(e) => item && e.target.value.trim() !== item.label && void rename(id, e.target.value.trim())}
         onKeyDown={(e) => {
           if (e.nativeEvent.isComposing || e.keyCode === 229) return;
@@ -92,8 +100,8 @@ export function Version({ id, revision, rename, select, back, done, fail }: Pick
           if (e.key === "Enter" || e.key === "Escape") (e.preventDefault(), e.currentTarget.blur(), done());
         }}
       />
-      <button aria-label="新一版" title="新一版" disabled={!newer} onClick={() => select(newer!)}>↑</button>
-      <button aria-label="舊一版" title="舊一版" disabled={!older} onClick={() => select(older!)}>↓</button>
+      <button aria-label={say.newer} title={say.newer} disabled={!newer} onClick={() => select(newer!)}>↑</button>
+      <button aria-label={say.older} title={say.older} disabled={!older} onClick={() => select(older!)}>↓</button>
     </>
   );
 }

@@ -3,7 +3,7 @@ import { getAllWindows, getCurrentWindow } from "@tauri-apps/api/window";
 import { api, type Wrote } from "../shared/api";
 import type { Editor } from "../editor/editor";
 import { Session } from "../shared/session";
-import { dated, MARK, markOf, today } from "../shared/today";
+import { dated, dayOf, MARK, markOf, today } from "../shared/today";
 import { after, weave } from "../shared/weave";
 
 /**
@@ -28,12 +28,13 @@ const bare = () => {
   const now = raw().trimEnd();
   return empty && now.endsWith(`\n${empty}`) ? `${now.slice(0, -empty.length).trimEnd()}\n` : raw();
 };
+/** 最後一個日期是哪一天 */
+const lastDay = (t: string) => dayOf(t.split("\n").findLast((l) => MARK.test(l)) ?? "");
 /** 換成 next，停在今天、可以接著寫的樣子 */
 const show = (next: string, byUser = false) => {
   // 日期被清掉了，正在寫的還在：放到今天下面
   if (written(next) && !next.split("\n").some((l) => MARK.test(l))) next = after(dated("", today()), without(next));
-  const day = markOf(today());
-  empty = next.split("\n").findLast((l) => MARK.test(l)) === day ? "" : day;
+  empty = lastDay(next) === today() ? "" : markOf(today());
   text = dated(next, today());
   if (!editor) return;
   if (byUser) editor.replace(text, true);
@@ -112,7 +113,7 @@ export const journal = {
   /** 看看磁碟上有沒有新的；順便換到今天 */
   async refresh() {
     if (!session) return void (await read());
-    if (raw().split("\n").findLast((l) => MARK.test(l)) !== markOf(today())) {
+    if (lastDay(raw()) !== today() || (empty && empty !== markOf(today()) && raw().trimEnd().endsWith(`\n${empty}`))) {
       const end = editor?.trailing();
       show(bare());
       if (end) editor!.toEnd("end", false);

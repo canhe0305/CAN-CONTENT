@@ -1,0 +1,149 @@
+// @vitest-environment jsdom
+import { undo } from "@codemirror/commands";
+import { openSearchPanel } from "@codemirror/search";
+import { EditorView } from "@codemirror/view";
+import { readdirSync, readFileSync } from "node:fs";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { parseAst } from "vite";
+
+const told: string[] = [];
+vi.mock("../src/shared/api", () => ({ api: { history: async () => [], language: async (l: string) => void told.push(l) } }));
+const words = await import("../src/shared/language");
+const { choose, language, LINES, speak } = await import("../src/shared/language");
+const { dated, dayOf, MARK, markOf, todayOf } = await import("../src/shared/today");
+const { after, weave } = await import("../src/shared/weave");
+const { Editor } = await import("../src/editor/editor");
+const { Settings } = await import("../src/app/Settings");
+
+const HAN = /[\u3001-\u303f\u3400-\u9fff\uff01-\uff0a\uff0c-\uff5e]/;
+const kept = new Map<string, string>();
+beforeAll(() => {
+  Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  vi.stubGlobal("localStorage", { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => kept.set(k, v), removeItem: (k: string) => kept.delete(k) });
+});
+beforeEach(() => kept.clear());
+
+const sample: Record<string, unknown[]> = { allLikeThis: ["h2"], date: [new Date(), true], pdfScanned: [[1, 2]], pdfMath: [[1, 2]], pdfVector: [[1, 2]] };
+test("every line exists in both languages", () => {
+  for (const [name, [zh, en]] of Object.entries(LINES)) {
+    expect(typeof en, name).toBe(typeof zh);
+    const said = [zh, en].map((l) => (typeof l === "string" ? l : (l as (...a: unknown[]) => string)(...(sample[name] ?? [1, 2, 3]))));
+    expect(said[0].trim(), name).not.toBe("");
+    expect(said[1].trim(), name).not.toBe("");
+    expect(HAN.test(said[1]), `${name}: ${said[1]}`).toBe(false);
+  }
+});
+
+test("no Chinese reaches the screen without going through the dictionary", () => {
+  // 內容本身就是中文、或拿來辨認中文的地方
+  const data: Record<string, number> = { "shared/language.ts": Infinity, "shared/today.ts": 4, "shared/render.ts": 2, "transfer/pdf.ts": 3 };
+  const wrong: string[] = [];
+  for (const folder of readdirSync("src").filter((f) => !f.includes(".")))
+    for (const file of readdirSync(`src/${folder}`).filter((f) => /\.tsx?$/.test(f))) {
+      const code = readFileSync(`src/${folder}/${file}`, "utf8");
+      const found: string[] = [];
+      const walk = (n: unknown) => {
+        if (Array.isArray(n)) return n.forEach(walk);
+        if (!n || typeof n !== "object") return;
+        const { type, start, end } = n as { type?: string; start: number; end: number };
+        if (type && ["Literal", "TemplateElement", "JSXText"].includes(type) && HAN.test(code.slice(start, end))) found.push(`${folder}/${file}:${code.slice(0, start).split("\n").length} ${code.slice(start, end).trim()}`);
+        else Object.values(n).forEach(walk);
+      };
+      walk(parseAst(code, { lang: file.endsWith("x") ? "tsx" : "ts" }));
+      if (found.length > (data[`${folder}/${file}`] ?? 0)) wrong.push(...found);
+    }
+  expect(wrong).toEqual([]);
+});
+
+test("choosing a language is kept, changes the screen at once and tells the menus", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const { useLanguage } = await import("../src/shared/language");
+  const All = () => (useLanguage(), (<Settings revision={0} asset={() => null} settle={async () => true} startImport={() => {}} draft={null} changed={() => {}} notify={() => {}} />));
+  await act(async () => root.render(<All />));
+  expect(host.textContent).toContain("匯入文件");
+  const radio = (name: string) => [...host.querySelectorAll<HTMLElement>("[role=radio]")].find((b) => b.textContent === name)!;
+  await act(async () => radio("English").click());
+  expect(host.textContent).toContain("Import files");
+  // 語言的名字永遠用它自己的話
+  expect(HAN.test(host.textContent!.replace("中文", ""))).toBe(false);
+  expect([radio("English").getAttribute("aria-checked"), document.documentElement.lang, kept.get("language"), told.at(-1)]).toEqual(["true", "en", "en", "en"]);
+  await act(async () => radio("中文").click());
+  expect([host.textContent!.includes("匯入文件"), document.documentElement.lang, kept.get("language")]).toEqual([true, "zh-Hant", "zh"]);
+  await act(async () => root.unmount());
+});
+
+test("until chosen, the language follows the system", async () => {
+  const at = async (system: string, chosen?: string) => {
+    vi.resetModules();
+    kept.clear();
+    if (chosen) kept.set("language", chosen);
+    vi.stubGlobal("navigator", { language: system });
+    const { language } = await import("../src/shared/language");
+    vi.stubGlobal("navigator", window.navigator);
+    return language();
+  };
+  expect([await at("zh-TW"), await at("zh-Hans-CN"), await at("en-GB"), await at("fr-FR"), await at("en-US", "zh"), await at("zh-TW", "en")]).toEqual(["zh", "zh", "en", "en", "zh", "en"]);
+});
+
+test("the editor changes language without touching text, caret, undo or the search", () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const edited = vi.fn();
+  const editor = new Editor(host, { edited, asset: () => null, open: () => {}, paste: async () => null });
+  editor.reset("甲乙丙\n\n| 甲 | 乙 |\n| --- | --- |\n| 1 | 2 |\n");
+  const view = EditorView.findFromDOM(host.querySelector<HTMLElement>(".cm-editor")!)!;
+  view.dispatch({ changes: { from: 1, insert: "字" }, selection: { anchor: 2 }, userEvent: "input" });
+  openSearchPanel(view);
+  const find = () => host.querySelector<HTMLInputElement>('.cm-search [name="search"]')!;
+  find().value = "丙";
+  find().dispatchEvent(new Event("change"));
+  expect(find().placeholder).toBe("尋找");
+  edited.mockClear();
+  speak("en");
+  expect([find().placeholder, find().value]).toEqual(["Find", "丙"]);
+  expect(view.contentDOM.getAttribute("aria-label")).toBe("Text");
+  expect(host.querySelector<HTMLElement>(".more-row")!.title).toBe("Add row");
+  expect([view.state.sliceDoc(0, 4), view.state.selection.main.head]).toEqual(["甲字乙丙", 2]);
+  expect(edited).not.toHaveBeenCalled();
+  undo(view);
+  expect(view.state.sliceDoc(0, 3)).toBe("甲乙丙");
+  editor.destroy();
+});
+
+test("dates written in either language are the same day", () => {
+  const [zh, day] = [markOf("2026-12-03"), "2026-12-03"];
+  expect(zh).toBe("## 2026 年 12 月 3 日");
+  speak("en");
+  expect(language()).toBe("en");
+  expect(markOf(day)).toBe("## December 3, 2026");
+  for (const m of [zh, markOf(day)]) expect([MARK.test(m), dayOf(m)]).toEqual([true, day]);
+  for (const not of ["## December", "## Dec 3, 2026", "### December 3, 2026", "## December 3, 2026 plan", "December 3, 2026"]) expect(dayOf(not)).toBeNull();
+  // 已經有的不改寫，也不再加一次
+  const old = `# Daily\n\n${zh}\n\n甲\n\n`;
+  expect(dated(old, day)).toBe(old);
+  expect(todayOf(old, day).trim()).toBe("甲");
+  expect(dated(old, "2026-12-04")).toBe(`${old}## December 4, 2026\n\n`);
+  speak("zh");
+  expect(dated(`# Daily\n\n## December 3, 2026\n\nx`, day)).toBe("# Daily\n\n## December 3, 2026\n\nx\n\n");
+});
+
+test("two windows writing under dates in different languages end up under one", () => {
+  const base = "# Daily\n";
+  expect(weave(base, "# Daily\n\n## 2026 年 12 月 3 日\n\n甲\n", "# Daily\n\n## December 3, 2026\n\nx\n").match(/^## .*/gm)).toHaveLength(1);
+  expect(after("# Daily\n\n## December 3, 2026\n\nx", "## December 3, 2026\n\ny")).toBe("# Daily\n\n## December 3, 2026\n\nx\n\ny");
+  expect(after("# Daily\n\nx## December 3, 2026", "y")).toBe("# Daily\n\nx\n\n## December 3, 2026\n\ny");
+  // 使用者自己寫的 ### 標題不動
+  const own = "# Daily\n\n### December 3, 2026\n\nx";
+  expect(after(own, "y")).toBe(`${own}\n\ny`);
+});
+
+test("numbers read naturally", () => {
+  speak("en");
+  expect([words.say.words(1), words.say.words(1234), words.say.compactNow(1), words.say.exported("a.pdf", "")]).toEqual(["1 word", "1,234 words", "Permanently remove the oldest version", "Exported a.pdf"]);
+  expect([words.say.pdfScanned([3]), words.say.pdfMath([1, 2, 3])]).toEqual(["Page 3 is scanned; some text may be missing", "Check the formulas on pages 1, 2 and 3; symbols may be wrong"]);
+  choose("zh");
+  expect(words.say.words(1234)).toBe("1,234 字");
+});

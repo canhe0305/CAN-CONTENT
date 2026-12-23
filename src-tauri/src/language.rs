@@ -1,0 +1,65 @@
+//! 選單與換語言。語言由介面記住並告訴這裡；介面還沒說之前跟著系統。
+
+use can_input_core::language::{say, use_english};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter};
+
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Language {
+    Zh,
+    En,
+}
+
+/// 介面打開時說一次，使用者換的時候再說一次；其他視窗跟著換
+#[tauri::command(async)]
+pub fn language(app: AppHandle, to: Language) -> tauri::Result<()> {
+    use_english(to == Language::En);
+    #[cfg(target_os = "macos")]
+    install_menu(&app)?;
+    app.emit("language", to)
+}
+
+/// 視窗出現之前先有選單
+pub fn start(_app: &AppHandle) -> tauri::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        let first = objc2_foundation::NSLocale::preferredLanguages().firstObject();
+        use_english(!first.is_some_and(|l| l.to_string().starts_with("zh")));
+        install_menu(_app)?;
+    }
+    Ok(())
+}
+
+/// 關掉視窗（紅色按鈕、⌘W、⌘Q）是收成 Daily，程式還在。真的要結束時先請介面存好，見 `App.tsx` 的 `quit`。
+#[cfg(target_os = "macos")]
+fn install_menu(app: &AppHandle) -> tauri::Result<()> {
+    use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
+    let rest = MenuItemBuilder::with_id("rest", say("收成 Daily", "Minimize to Daily")).accelerator("Cmd+Q").build(app)?;
+    let quit = MenuItemBuilder::with_id("quit", say("完全結束", "Quit CAN-INPUT")).accelerator("Alt+Cmd+Q").build(app)?;
+    let main = SubmenuBuilder::new(app, "CAN-INPUT")
+        .about_with_text(say("關於 CAN-INPUT", "About CAN-INPUT"), None)
+        .separator()
+        .hide_with_text(say("隱藏 CAN-INPUT", "Hide CAN-INPUT"))
+        .hide_others_with_text(say("隱藏其他", "Hide Others"))
+        .show_all_with_text(say("顯示全部", "Show All"))
+        .separator()
+        .items(&[&rest, &quit])
+        .build()?;
+    let edit = SubmenuBuilder::new(app, say("編輯", "Edit"))
+        .undo_with_text(say("還原", "Undo"))
+        .redo_with_text(say("重做", "Redo"))
+        .separator()
+        .cut_with_text(say("剪下", "Cut"))
+        .copy_with_text(say("拷貝", "Copy"))
+        .paste_with_text(say("貼上", "Paste"))
+        .select_all_with_text(say("全選", "Select All"))
+        .build()?;
+    let window = SubmenuBuilder::new(app, say("視窗", "Window"))
+        .minimize_with_text(say("縮到最小", "Minimize"))
+        .fullscreen_with_text(say("進入全螢幕", "Enter Full Screen"))
+        .close_window_with_text(say("關閉視窗", "Close Window"))
+        .build()?;
+    app.set_menu(MenuBuilder::new(app).items(&[&main, &edit, &window]).build()?)?;
+    Ok(())
+}

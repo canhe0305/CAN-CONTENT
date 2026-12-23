@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import { api, type Library } from "../shared/api";
 import { Popup, type Point } from "../shared/Popup";
+import { say } from "../shared/language";
 
 type Props = {
   folders: Library[];
@@ -16,7 +17,7 @@ export function Folders({ folders, changed, create, fail }: Props) {
   const close = useCallback(() => setAt(null), []);
   const now = folders.find((f) => f.current);
   // 預設的資料夾和 App 同名，不重複寫
-  const nameOf = (f: Library) => (f === folders[0] ? "文件" : f.name);
+  const nameOf = (f: Library) => (f === folders[0] ? say.documents : f.name);
   const run = async (act: () => Promise<unknown>, stay = false) => {
     if (!stay) close();
     try {
@@ -43,21 +44,21 @@ export function Folders({ folders, changed, create, fail }: Props) {
         <span aria-hidden="true">⌄</span>
       </button>
       {at && (
-        <Popup narrow at={at} label="資料夾" close={close}>
+        <Popup narrow at={at} label={say.folder} close={close}>
           {folders.map((f, i) => (
             <div key={f.path} className="folder-row">
               <button role="menuitem" title={f.path} disabled={f.missing} data-on={f.current || undefined} onClick={() => void run(() => api.enterLibrary(f.path))}>
                 {nameOf(f)}
               </button>
               {i > 0 && (
-                <button aria-label="從這裡拿掉" title="從這裡拿掉，檔案不動" onClick={() => void run(() => api.leaveLibrary(f.path), true)}>
+                <button aria-label={say.takeAway} title={say.takeAwayHint} onClick={() => void run(() => api.leaveLibrary(f.path), true)}>
                   ✕
                 </button>
               )}
             </div>
           ))}
-          <button role="menuitem" className="folder-new" onClick={() => (close(), create())}>新資料夾…</button>
-          {!now.missing && <button role="menuitem" onClick={() => void run(() => api.reveal(now.path))}>顯示位置</button>}
+          <button role="menuitem" className="folder-new" onClick={() => (close(), create())}>{say.newFolderMenu}</button>
+          {!now.missing && <button role="menuitem" onClick={() => void run(() => api.reveal(now.path))}>{say.showInFinder}</button>}
         </Popup>
       )}
     </>

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type Entry, type Listing } from "../shared/api";
 import { useGrowing } from "../shared/grow";
+import { language, say, type Language } from "../shared/language";
 
 /** folder 選一個資料夾；create 直接取名新建；file 選要匯入的檔案 */
 export type Wanted = "folder" | "create" | "file";
@@ -20,8 +21,8 @@ type Props = {
 const LAST = "browse";
 const order = new Intl.Collator("zh-Hant", { numeric: true });
 const sorted = (all: Entry[]) => [...all].sort((a, b) => order.compare(a.name, b.name));
-// 常去的地方很少變，整個執行期間只問一次
-let known: Promise<[string, string][]> | undefined;
+// 常去的地方很少變，每種語言只問一次
+const known: { [K in Language]?: Promise<[string, string][]> } = {};
 
 /** 選位置。系統的視窗第一次打開會讓畫面停住好幾秒，這裡只讀需要的那一層，按下去就有 */
 export function Browse({ want, from, close, folder, file, create, system }: Props) {
@@ -51,7 +52,8 @@ export function Browse({ want, from, close, folder, file, create, system }: Prop
     root.current!.showModal();
     // showModal 會把焦點給第一個按鈕
     root.current!.querySelector<HTMLElement>(want === "create" ? "footer input" : "section > input")?.focus();
-    void (known ??= api.places()).then(setPlaces, () => (known = undefined));
+    const speaking = language();
+    void (known[speaking] ??= api.places()).then(setPlaces, () => delete known[speaking]);
     void (async () => {
       const last = localStorage.getItem(LAST);
       if (!(last && (await go(last)))) await go(from);
@@ -75,13 +77,13 @@ export function Browse({ want, from, close, folder, file, create, system }: Prop
   const press = (e: (typeof rows)[number]) => (e.file ? file([e.path]) : e.document && want !== "file" ? folder(e.path) : void go(e.path));
 
   return (
-    <dialog ref={root} className="browse" aria-label={want === "file" ? "匯入" : "資料夾"} onClose={close} onPointerDown={(e) => e.target === root.current && close()}>
+    <dialog ref={root} className="browse" aria-label={want === "file" ? say.import : say.folder} onClose={close} onPointerDown={(e) => e.target === root.current && close()}>
       <nav>
         {places.map(([n, path]) => (
           <button key={path} data-on={here?.path === path || undefined} onClick={() => void go(path)}>{n}</button>
         ))}
         <span />
-        <button onClick={system}>系統視窗…</button>
+        <button onClick={system}>{say.systemDialog}</button>
       </nav>
       <section>
         <div className="trail">
@@ -91,8 +93,8 @@ export function Browse({ want, from, close, folder, file, create, system }: Prop
         </div>
         <input
           autoFocus={name === null}
-          aria-label="尋找"
-          placeholder="尋找"
+          aria-label={say.find}
+          placeholder={say.find}
           value={find}
           onChange={(e) => setFind(e.target.value)}
           onKeyDown={(e) => {
@@ -112,21 +114,21 @@ export function Browse({ want, from, close, folder, file, create, system }: Prop
           <footer>
             {name === null ? (
               <>
-                <button className="outlined" onClick={() => setName("")}>新資料夾</button>
+                <button className="outlined" onClick={() => setName("")}>{say.newFolder}</button>
                 <span />
-                <button className="primary" onClick={() => folder(here.path)}>打開「{here.trail.at(-1)!.name}」</button>
+                <button className="primary" onClick={() => folder(here.path)}>{say.openThis(here.trail.at(-1)!.name)}</button>
               </>
             ) : (
               <>
                 <input
                   autoFocus
-                  aria-label="新資料夾的名稱"
-                  placeholder="新資料夾的名稱"
+                  aria-label={say.folderName}
+                  placeholder={say.folderName}
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && void make()}
                 />
-                <button className="primary" disabled={!name.trim()} onClick={() => void make()}>建立</button>
+                <button className="primary" disabled={!name.trim()} onClick={() => void make()}>{say.create}</button>
               </>
             )}
           </footer>

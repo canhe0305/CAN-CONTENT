@@ -34,6 +34,7 @@ shared  ←  home
 
 - `api.ts` 所有桌面命令的唯一入口，和兩邊共用的型別
 - `render.ts` Markdown → HTML 與純文字
+- `language.ts` 介面的每一句話，中文與英文並排寫；畫面用 `say.…`，不直接寫字
 - `session.ts` 一份檔案的保存、重試與衝突
 - `weave.ts` 三方合併，兩邊的字都留；`edits.ts` 只找出真正不同的地方
 - `ink.ts` 顏色與字號；`today.ts` 日期小標題；`arrange.ts` 兩份文字的比對與標色
@@ -90,12 +91,12 @@ shared  ←  home
 ### `src-tauri/src/` 桌面命令，只轉接，不放檔案邏輯
 
 - `main.rs` 啟動、選單、登記命令
-- `document.rs` 開著的文件；`daily.rs` Daily；`windows.rs` 圓、小紙、⌥D 與結束；`home.rs` 首頁；`transfer.rs` 匯入匯出
+- `language.rs` 選單與換語言；`document.rs` 開著的文件；`daily.rs` Daily；`windows.rs` 圓、小紙、⌥D 與結束；`home.rs` 首頁；`transfer.rs` 匯入匯出
 - `place.rs` 視窗擺放的系統呼叫；`board.rs` 剪貼簿；`print.rs` HTML → PDF
 
 ### `crates/core/src/` 檔案邏輯，不依賴 Tauri
 
-- `lib.rs` 入口；`project.rs` 讀寫與還原；`fsio.rs` 原子寫入；`watch.rs` 監看外部改動
+- `lib.rs` 入口；`language.rs` 說中文還是英文；`project.rs` 讀寫與還原；`fsio.rs` 原子寫入；`watch.rs` 監看外部改動
 - `blocks.rs` 段落索引；`align.rs` 兩版對齊；`drift.rs` 投影片的來源有沒有變；`history.rs` 版本；`assets.rs` 圖片；`audit.rs` 資產體檢
 - `merge.rs` 匯入；`office.rs` 讀 Word 與 PowerPoint；`noise.rs` 匯入時丟掉的格式；`docx.rs` 產生 Word；`export.rs` 只能寫到專案外
 - `shelf.rs` 首頁清單；`daily.rs` Daily 的檔案
@@ -105,6 +106,7 @@ shared  ←  home
 
 - **新增一個桌面命令**：邏輯寫在 `crates/core` 並加測試 → 對應的 `src-tauri/src/*.rs` 加一個函式 → `main.rs` 登記 → `src/shared/api.ts` 加一行。
 - **右邊多一種欄**：`Header.tsx` 的 `Side` 加一個名字，元件寫在自己那一區，`App.tsx` 只接一行。
+- **新增一句介面上的字**：寫進 `src/shared/language.ts`（Rust 用 `say(中文, 英文)`），兩種語言一起寫。使用者的內容與檔案格式不翻譯。
 - **改樣式**：改那一區的 `.css`。顏色一律用 `base.css` 開頭的變數。
 - **改投影片的樣子**：`slide.css` 同時影響畫面與所有匯出，改完要用真的 PowerPoint 開一次。
 
@@ -126,7 +128,7 @@ App 會自動保存，試用前先把示範專案複製出去：`cp -R examples/
 - `main.md` 是純 Markdown，不注入任何標記，也不從投影片反寫。不自動刪 `_assets/`。
 - App 裡沒有 AI、沒有資料庫。
 - 正文永遠在左、永遠可編輯；開關右欄時，正在寫的那一行不動。
-- 介面不用分割線、圖例、說明句，連接永遠是實色。文字用繁體中文。
+- 介面不用分割線、圖例、說明句，連接永遠是實色。文字有繁體中文與英文兩種，直接寫在畫面裡的字測試會擋下來。
 - 關掉視窗是收成 Daily，不是結束。
 - 手感的數字在 `README.md`「手感的標準」。
 - 不要改隔壁的 `CAN-CONTENT`。沒有被要求就不要推送。

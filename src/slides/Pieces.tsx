@@ -4,6 +4,7 @@ import type { Look } from "../shared/ink";
 import { Paint, Popup, type Point } from "../shared/Popup";
 import { plainText } from "../shared/render";
 import { elements, MIN_PT } from "./slide";
+import { say } from "../shared/language";
 
 type Box = { key: string; left: number; top: number; width: number; height: number; font: string; align: string; size: number };
 /** 拖著的一塊；放到別頁就搬過去，放到投影片以外就拿掉 */
@@ -202,15 +203,15 @@ export function Pieces({ ref, slide, width, update, everyTitle, follow, grab, se
     return (
       // 選單的事件不傳回下面的文字塊與縮圖
       <div className="menu-host" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
-        <Popup at={at} label="這一塊" close={closeMenu}>
+        <Popup at={at} label={say.piece} close={closeMenu}>
           {text && <Paint min={MIN_PT} look={{ size: box.size, color: own?.color }} set={(patch) => update(withLook(slide, key, patch), `look-${key}`)} />}
-          {key === "t" && own && <button role="menuitem" onClick={done(() => everyTitle(own))}>每頁標題都這樣</button>}
+          {key === "t" && own && <button role="menuitem" onClick={done(() => everyTitle(own))}>{say.everyTitle}</button>}
           {text && key !== "t" && own && pieces(contentOf(slide)).length > 1 && (
-            <button role="menuitem" onClick={done(() => update({ looks: { ...slide.looks, body: pieces(contentOf(slide)).map(() => own) } }))}>這一頁都這樣</button>
+            <button role="menuitem" onClick={done(() => update({ looks: { ...slide.looks, body: pieces(contentOf(slide)).map(() => own) } }))}>{say.wholeSlide}</button>
           )}
-          {own && <button role="menuitem" onClick={done(() => update(withLook(slide, key, { size: undefined, color: undefined })))}>恢復原樣</button>}
-          {text && <button role="menuitem" onClick={done(() => update({ ...drop(slide, key), ...addNote(slide, plainText(textOf(key))) }))}>移到備註</button>}
-          <button role="menuitem" onClick={done(() => update(drop(slide, key)))}>從這一頁拿掉</button>
+          {own && <button role="menuitem" onClick={done(() => update(withLook(slide, key, { size: undefined, color: undefined })))}>{say.resetLook}</button>}
+          {text && <button role="menuitem" onClick={done(() => update({ ...drop(slide, key), ...addNote(slide, plainText(textOf(key))) }))}>{say.toNotes}</button>}
+          <button role="menuitem" onClick={done(() => update(drop(slide, key)))}>{say.offSlide}</button>
         </Popup>
       </div>
     );
@@ -228,7 +229,7 @@ export function Pieces({ ref, slide, width, update, everyTitle, follow, grab, se
           style={{ left: b.left, top: b.top, width: b.width, height: editing === b.key ? b.height : Math.min(b.height, Math.max(0, (width * 9) / 16 - b.top)) }}
           onPointerDown={(e) => {
             e.stopPropagation();
-            if (editing !== b.key && !(e.target as Element).closest("button")) grab(e, { page: slide.id, key: b.key }, b.key[0] === "m" ? "圖片" : plainText(textOf(b.key)));
+            if (editing !== b.key && !(e.target as Element).closest("button")) grab(e, { page: slide.id, key: b.key }, b.key[0] === "m" ? say.image : plainText(textOf(b.key)));
           }}
           onContextMenu={(e) => {
             e.preventDefault();
@@ -246,8 +247,8 @@ export function Pieces({ ref, slide, width, update, everyTitle, follow, grab, se
           {editing === b.key ? (
             <textarea
               ref={field}
-              aria-label={b.key === "t" ? "這一頁的標題" : "這一頁的文字"}
-              placeholder={b.key === "t" ? "標題" : "文字"}
+              aria-label={b.key === "t" ? say.slideTitle : say.slideText}
+              placeholder={b.key === "t" ? say.title : say.textOnly}
               value={edit!.draft}
               style={{ font: b.font, textAlign: b.align as "left" }}
               onChange={(e) => type(e.target.value)}
@@ -283,8 +284,8 @@ export function Pieces({ ref, slide, width, update, everyTitle, follow, grab, se
             />
           ) : (
             <button
-              aria-label="從這一頁拿掉"
-              title="從這一頁拿掉"
+              aria-label={say.offSlide}
+              title={say.offSlide}
               onClick={(e) => {
                 e.stopPropagation();
                 update(drop(slide, b.key));

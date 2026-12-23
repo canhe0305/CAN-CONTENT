@@ -1,23 +1,31 @@
 import { ChangeSet, Text as CMText } from "@codemirror/state";
 import { edits } from "./edits";
-import { MARK } from "./today";
+import { DATE, dayOf } from "./today";
+
+const EMPTY = new RegExp(`^(${DATE})\\n\\s*(?=${DATE}\\n)()`, "gm");
+// 行首的 ### 是使用者自己的標題，不是黏住的日期
+const GLUED = new RegExp(`([^\\n#]#*)(${DATE})(?=\\n|$)`, "g");
 
 /** 同一天的日期只留第一個 */
 const once = (text: string) => {
-  let last = "";
+  let last: string | null = null;
   let gap = false;
   // 空著的日期，別處還有同一天的就不留
-  const spare = (_: string, mark: string, rest: string, at: number, all: string) => (all.slice(0, at).includes(mark) || all.slice(at + mark.length).includes(`\n${mark}\n`) ? rest : `${mark}\n\n${rest}`);
+  const spare = (_: string, mark: string, rest: string, at: number, all: string) => {
+    const same = (l: string) => dayOf(l) === dayOf(mark);
+    return all.slice(0, at).includes(mark) || all.slice(0, at).split("\n").some(same) || all.slice(at + mark.length).split("\n").slice(0, -1).some(same) ? rest : `${mark}\n\n${rest}`;
+  };
   return text
-    .replace(/^(## \d+ 年 \d+ 月 \d+ 日)\n\s*(?=## \d+ 年 \d+ 月 \d+ 日\n)()/gm, spare)
+    .replace(EMPTY, spare)
     // 日期自己一行，不會接在別的字後面
-    .replace(/([^\n])(## \d+ 年 \d+ 月 \d+ 日)(?=\n|$)/g, "$1\n\n$2")
+    .replace(GLUED, "$1\n\n$2")
     .split("\n")
     .filter((l) => {
       // 拿掉的日期，後面的空行也一起
-      if (!MARK.test(l)) return (gap &&= !l.trim()), !gap;
-      gap = l === last;
-      last = l;
+      const day = dayOf(l);
+      if (!day) return (gap &&= !l.trim()), !gap;
+      gap = day === last;
+      last = day;
       return !gap;
     })
     .join("\n");

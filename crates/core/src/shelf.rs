@@ -1,4 +1,5 @@
 //! 首頁：最近用過的文件。只記路徑，內容永遠現讀，文件本身不受影響。
+use crate::language::say;
 use crate::fsio::{quick_write, read_opt};
 use crate::Result;
 use serde::{Deserialize, Serialize};
@@ -158,7 +159,7 @@ pub struct Listing {
 pub fn browse(dir: &Path) -> Result<Listing> {
     let entry = |p: PathBuf, document| Entry { name: p.file_name().unwrap_or(p.as_os_str()).to_string_lossy().into(), path: p, document };
     let (mut folders, mut files) = (vec![], vec![]);
-    for e in std::fs::read_dir(dir).map_err(|e| format!("無法讀取這個資料夾：{e}"))?.flatten() {
+    for e in std::fs::read_dir(dir).map_err(|e| say(format!("無法讀取這個資料夾：{e}"), format!("Can’t read this folder: {e}")))?.flatten() {
         let (path, name) = (e.path(), e.file_name());
         let name = name.to_string_lossy();
         if name.starts_with(['.', '~']) {
@@ -230,11 +231,11 @@ pub fn guide(parent: &Path) {
 
 /// 在 parent 裡開一個新資料夾；同名時加上編號，不碰既有的
 pub fn create(parent: &Path, name: &str) -> Result<PathBuf> {
-    std::fs::create_dir_all(parent).map_err(|e| format!("無法建立 {}：{e}", parent.display()))?;
+    std::fs::create_dir_all(parent).map_err(|e| say(format!("無法建立 {}：{e}", parent.display()), format!("Couldn’t create {}: {e}", parent.display())))?;
     let clean: String = name.chars().map(|c| if c.is_control() || r#"\/:*?"<>|"#.contains(c) { ' ' } else { c }).collect();
     let clean: String = clean.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect();
     let clean = match clean.trim_matches(['.', ' ']) {
-        "" => "未命名",
+        "" => say("未命名", "Untitled"),
         s => s,
     };
     for n in 1..10_000 {
@@ -242,8 +243,8 @@ pub fn create(parent: &Path, name: &str) -> Result<PathBuf> {
         match std::fs::create_dir(&path) {
             Ok(()) => return Ok(path),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(format!("無法建立資料夾：{e}")),
+            Err(e) => return Err(say(format!("無法建立資料夾：{e}"), format!("Couldn’t create the folder: {e}"))),
         }
     }
-    Err("同名的文件太多了".into())
+    Err(say("同名的文件太多了", "Too many documents have this name").into())
 }

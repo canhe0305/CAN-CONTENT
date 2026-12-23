@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Editor } from "./editor";
 import { Paint, Popup, type Point } from "../shared/Popup";
+import { say } from "../shared/language";
 
 type Props = { at: Point; editor: Editor; picture: () => void; close: () => void; fail: (e: unknown) => void };
 
@@ -22,12 +23,12 @@ export function TextMenu({ at, editor, picture, close, fail }: Props) {
   };
 
   return (
-    <Popup at={at} label="文字" close={close}>
+    <Popup at={at} label={say.textStyle} close={close}>
       {level !== null && kind !== "a" && (
-        <div className="levels" role="radiogroup" aria-label="層級">
+        <div className="levels" role="radiogroup" aria-label={say.level}>
           {[1, 2, 3, 0].map((n) => (
             <button key={n} role="radio" aria-checked={level === n} className={`level-${n}`} title={`⌘${n}`} onClick={() => (editor.setLevel(n), redraw())}>
-              {n ? `H${n}` : "內文"}
+              {n ? `H${n}` : say.body}
             </button>
           ))}
         </div>
@@ -35,15 +36,15 @@ export function TextMenu({ at, editor, picture, close, fail }: Props) {
       {level !== null && <Paint look={look} extra={editor.colors()} set={(patch, again) => (editor.setLook(patch, again), redraw())} />}
       {own && level !== null && (
         <button role="menuitem" onClick={() => (editor.spreadLook(), redraw())}>
-          所有{kind === "a" ? "連結" : kind === "p" ? "內文" : ` ${kind.toUpperCase()} `}都這樣
+          {say.allLikeThis(kind)}
         </button>
       )}
-      <button role="menuitem" onClick={() => done(picture)}>插入圖片</button>
-      <button role="menuitem" onClick={() => done(() => editor.addTable())}>插入表格</button>
+      <button role="menuitem" onClick={() => done(picture)}>{say.insertImage}</button>
+      <button role="menuitem" onClick={() => done(() => editor.addTable())}>{say.insertTable}</button>
       <div className="clip">
-        <button role="menuitem" disabled={!chosen} onClick={() => done(async () => (await navigator.clipboard.writeText(chosen), editor.type("")))}>剪下</button>
-        <button role="menuitem" disabled={!chosen} onClick={() => done(() => navigator.clipboard.writeText(chosen))}>拷貝</button>
-        <button role="menuitem" onClick={() => done(async () => editor.type(await navigator.clipboard.readText()))}>貼上</button>
+        <button role="menuitem" disabled={!chosen} onClick={() => done(async () => (await navigator.clipboard.writeText(chosen), editor.type("")))}>{say.cut}</button>
+        <button role="menuitem" disabled={!chosen} onClick={() => done(() => navigator.clipboard.writeText(chosen))}>{say.copy}</button>
+        <button role="menuitem" onClick={() => done(async () => editor.type(await navigator.clipboard.readText()))}>{say.paste}</button>
       </div>
     </Popup>
   );

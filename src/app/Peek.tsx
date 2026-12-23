@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from "react";
 import type { Block } from "../shared/api";
 import { renderMarkdown, type Asset } from "../shared/render";
+import { say } from "../shared/language";
 
 type Props = { blocks: Block[]; asset: Asset; follow: (href: string) => void; close: () => void };
 
@@ -13,9 +14,9 @@ export function Peek({ blocks, asset, follow, close }: Props) {
   }, [close]);
   const html = useMemo(() => ({ __html: renderMarkdown(blocks.map((b) => b.source).join("\n\n"), asset) }), [blocks, asset]);
   return (
-    <aside className="peek" aria-label="正文原文">
+    <aside className="peek" aria-label={say.sourceText}>
       <button className="outlined" autoFocus onClick={close}>
-        關閉
+        {say.close}
       </button>
       <div
         className="prose"

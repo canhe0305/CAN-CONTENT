@@ -1,4 +1,5 @@
 //! 資產體檢：只在用戶手動觸發時執行，也只有用戶確認的檔案才會移走。
+use crate::language::say;
 use crate::blocks::options;
 use crate::fsio::{err, read_opt};
 use crate::{history, Result};
@@ -78,7 +79,7 @@ pub fn audit(root: &Path) -> Result<Vec<Asset>> {
     let mut raw = String::new();
     collect(&read_opt(&root.join("main.md"))?.unwrap_or_default(), &mut refs, &mut raw);
     if let Some(t) = read_opt(&root.join("slides.json"))? {
-        let v = serde_json::from_str(&t).map_err(|e| format!("slides.json 目前無法解析，無法判斷哪些圖片在使用：{e}"))?;
+        let v = serde_json::from_str(&t).map_err(|e| say(format!("slides.json 目前無法解析，無法判斷哪些圖片在使用：{e}"), format!("slides.json can’t be read, so there’s no way to tell which images are in use: {e}")))?;
         strings(&v, &mut |s| {
             refs.insert(normal(s));
             collect(s, &mut refs, &mut raw);

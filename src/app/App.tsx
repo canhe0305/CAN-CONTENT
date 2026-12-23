@@ -33,6 +33,7 @@ import { langOf, titleOf } from "../shared/render";
 import { Session } from "../shared/session";
 import { Settings } from "./Settings";
 import { Slides } from "../slides/Slides";
+import { say, useLanguage } from "../shared/language";
 
 const LAST = "last-project";
 const ASKED = "import-asked:";
@@ -42,6 +43,7 @@ const tick = (n: number) => n + 1;
 type Project = { root: string; name: string; main: Session; slides: Session };
 
 export function App() {
+  const speaking = useLanguage();
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<Editor>(null);
   const project = useRef<Project>(null);
@@ -141,7 +143,7 @@ export function App() {
       try {
         s.id ??= await api.keep(p.root, s.main || null, s.slides || null, "");
         if (since.current !== s || project.current !== p) return bump();
-        const item: Reference = { id: s.id, name: "修改前", text: s.main, slides: deck ? s.slides : undefined };
+        const item: Reference = { id: s.id, name: say.beforeEdit, text: s.main, slides: deck ? s.slides : undefined };
         setBeside((b) => ({ version: s.id, before: true, at: 0, tab: b?.version === s.id && b?.before && (b.tab === "slides" ? deck : main) ? b.tab : main ? "doc" : "slides", items: [item] }));
         setSide(null);
         bump();
@@ -167,12 +169,12 @@ export function App() {
     for (const s of p ? [p.main, p.slides] : []) {
       if (await s.flush()) continue;
       setNotice(
-        s.state === "conflict" ? `請先處理 ${FILE[s.doc]} 的外部修改` : `${FILE[s.doc]} 儲存失敗：${s.error}`,
+        s.state === "conflict" ? say.settleFirst(FILE[s.doc]) : say.fileSaveFailed(FILE[s.doc], s.error),
       );
       return false;
     }
     if (await journal.flush()) return true;
-    setNotice(`Daily 儲存失敗：${journal.error}`);
+    setNotice(say.dailySaveFailed(journal.error));
     return false;
   }, []);
 
@@ -281,7 +283,7 @@ export function App() {
       const p = project.current;
       if (p?.root === d.root) void p.main.sync(api.daily, d.sha).catch(fail);
     });
-    void api.hotkey().then((ok) => ok || setNotice("⌥D 已經被別的程式用掉"), () => {});
+    void api.hotkey().then((ok) => ok || setNotice(say.hotkeyTaken), () => {});
     return () => void off.then((f) => f());
   }, []);
   /** 正在選位置 */
@@ -341,8 +343,8 @@ export function App() {
   const bySystem = async () => {
     const want = browsing;
     setBrowsing(null);
-    if (want === "file") return void (await importFiles((await pickFolder({ multiple: true, title: "匯入", filters: DOCUMENTS })) ?? []));
-    const path = await pickFolder({ directory: true, title: "開啟資料夾" });
+    if (want === "file") return void (await importFiles((await pickFolder({ multiple: true, title: say.import, filters: DOCUMENTS })) ?? []));
+    const path = await pickFolder({ directory: true, title: say.openFolder });
     if (path) await openFolder(path);
   };
   const cancelImport = async () => {
@@ -361,12 +363,12 @@ export function App() {
     const at = analysis.blocks.findIndex((b) => b.heading?.slug === slug);
     if (from === "text") {
       if (at >= 0) reveal(analysis.blocks[at].start_line);
-      else setNotice(`找不到 #${slug}`);
+      else setNotice(say.notFound(`#${slug}`));
       return;
     }
     const page = pageFor(slug, analysis);
     if (page) return setCurrent(page);
-    if (at < 0) return setNotice(`找不到 #${slug}`);
+    if (at < 0) return setNotice(say.notFound(`#${slug}`));
     const level = analysis.blocks[at].heading!.level;
     const end = analysis.blocks.findIndex((b, i) => i > at && b.heading && b.heading.level <= level);
     setPeek(analysis.blocks.slice(at, end < 0 ? undefined : end));
@@ -454,7 +456,7 @@ export function App() {
     async (label: string) => {
       if (!(await settle())) return;
       try {
-        setNotice((await api.snapshot(label)) ? "" : "沒有新的改動");
+        setNotice((await api.snapshot(label)) ? "" : say.nothingNew);
         bump();
       } catch (e) {
         fail(e);
@@ -474,7 +476,7 @@ export function App() {
         setBeside((b) => (b?.before ? null : b));
         editor.current!.focus();
         const before = (await api.history())[1]?.id;
-        setNotice("已還原", before ? () => void restoreRef.current(before, mainOnly) : undefined);
+        setNotice(say.restored, before ? () => void restoreRef.current(before, mainOnly) : undefined);
         bump();
       } catch (e) {
         fail(e);
@@ -520,8 +522,8 @@ export function App() {
   const pickImages = async () => {
     const paths = await pickFolder({
       multiple: true,
-      title: "選擇圖片",
-      filters: [{ name: "圖片", extensions: ["png", "jpg", "jpeg", "webp", "gif", "svg"] }],
+      title: say.chooseImages,
+      filters: [{ name: say.images, extensions: ["png", "jpg", "jpeg", "webp", "gif", "svg"] }],
     });
     return keepImages(paths ?? [], api.importFile);
   };
@@ -541,7 +543,7 @@ export function App() {
   const takeFiles = async (files: File[]) => {
     const [docs, images] = [files.filter((f) => isDocument(f.name)), files.filter((f) => f.type.startsWith("image/"))];
     const other = files.find((f) => !docs.includes(f) && !images.includes(f));
-    if (other) setNotice(/\.(doc|ppt)$/i.test(other.name) ? `${other.name} 是舊格式，請先另存為 .docx 或 .pptx` : `無法解析 ${other.name}`);
+    if (other) setNotice(/\.(doc|ppt)$/i.test(other.name) ? say.oldFormat(other.name) : say.unreadable(other.name));
     if (!docs.length && !images.length) return;
     try {
       const fresh = !project.current;
@@ -595,7 +597,7 @@ export function App() {
     if (at >= 0) reveal(fresh ? 1 : at + 1);
     if (fresh) return setNotice(warnings.join("　"));
     const before = (await api.history())[1]?.id;
-    setNotice("已匯入", before ? () => void restore(before) : undefined);
+    setNotice(say.imported, before ? () => void restore(before) : undefined);
   };
   const writeDraft = () => {
     editor.current!.replace(draftOf(store.current!.slides), true);
@@ -642,7 +644,7 @@ export function App() {
   const item = beside?.items[beside.at];
   const labels = useMemo(
     () => beside?.items.map((x, i) => (beside.version ? x.name : telling([...beside.items.map((y) => y.text), editor.current!.text()], i) || x.name)),
-    [beside],
+    [beside, speaking],
   );
   const sideAsset = useImages(item?.images, asset);
 
@@ -685,7 +687,7 @@ export function App() {
   const worst = (["conflict", "error", "dirty"] as const).find((k) => sessions.some((s) => s.state === k)) ?? "saved";
   const title = p ? titleOf(editor.current!.text().slice(0, 6000)) || store.current!.slides[0]?.title.trim() || p.name : "";
   const lang = useMemo(
-    () => langOf(analysis.text.length > 2000 ? analysis.text.slice(0, 20000) : analysis.text + store.current!.text()),
+    () => ((t) => (/[\u3400-\u9fff]/.test(t) ? langOf(t) : undefined))(analysis.text.length > 2000 ? analysis.text.slice(0, 20000) : analysis.text + store.current!.text()),
     [analysis],
   );
 

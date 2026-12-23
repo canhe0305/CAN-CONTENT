@@ -1,4 +1,5 @@
 //! 匯入：把 Word、PowerPoint、PDF 解析成正文與投影片。正文的去留由用戶在對照畫面決定。原始檔案從不改動。
+use crate::language::say;
 use crate::blocks::{analyze, Block};
 use crate::history::canonical_json;
 use crate::noise::{self, Noise};
@@ -83,7 +84,7 @@ pub fn kind_of(path: &Path) -> Option<&'static str> {
 
 /// 專案根目錄裡可匯入的檔案，按檔名排序；略過 Office 的鎖定檔與隱藏檔
 pub fn scan(root: &Path) -> Result<Vec<PathBuf>> {
-    let dir = std::fs::read_dir(root).map_err(|e| format!("無法讀取資料夾：{e}"))?;
+    let dir = std::fs::read_dir(root).map_err(|e| say(format!("無法讀取資料夾：{e}"), format!("Can’t read the folder: {e}")))?;
     let mut out: Vec<PathBuf> = dir
         .flatten()
         .map(|e| e.path())
@@ -102,14 +103,14 @@ impl Draft {
 
     pub fn office(&mut self, path: &Path) {
         let mut s = Source { name: name_of(path), ..Source::default() };
-        let read = std::fs::read(path).map_err(|e| format!("無法讀取：{e}"));
+        let read = std::fs::read(path).map_err(|e| say(format!("無法讀取：{e}"), format!("Can’t read it: {e}")));
         let parsed = read.inspect(|bytes| s.noise = noise::read(bytes)).and_then(|bytes| match kind_of(path) {
             Some("docx") => office::docx(bytes, &mut self.media).map(|(md, w)| (md, vec![], w)),
             Some("pptx") => office::pptx(bytes, &mut self.media).map(|(slides, w)| (String::new(), slides, w)),
             Some("md") => String::from_utf8(bytes)
                 .map(|t| (t.trim_start_matches('\u{feff}').replace("\r\n", "\n").trim().to_string(), vec![], vec![]))
-                .map_err(|_| "不是 UTF-8 編碼的文字檔".into()),
-            _ => Err("不支援的格式".into()),
+                .map_err(|_| say("不是 UTF-8 編碼的文字檔", "Not a UTF-8 text file").into()),
+            _ => Err(say("不支援的格式", "This format isn’t supported").into()),
         });
         match parsed {
             Ok((md, slides, warnings)) => (s.md, s.slides, s.warnings) = (md, slides, warnings),
@@ -225,10 +226,10 @@ fn counterpart<'a>(s: &SlideDraft, blocks: &'a [Block], sets: &[HashSet<[char; 3
 
 fn deck(old: Option<&str>, drafts: &[&SlideDraft], blocks: &[Block], plan: &mut Plan) -> Result<Option<String>> {
     let mut deck: Value = match old {
-        Some(t) => serde_json::from_str(t).map_err(|e| format!("slides.json 目前無法解析，未匯入：{e}"))?,
+        Some(t) => serde_json::from_str(t).map_err(|e| say(format!("slides.json 目前無法解析，未匯入：{e}"), format!("Nothing was imported because slides.json can’t be read: {e}")))?,
         None => json!({ "schema_version": 1, "title": drafts[0].title, "aspect": "16:9", "slides": [] }),
     };
-    let slides = deck["slides"].as_array_mut().ok_or("slides.json 格式不符，未匯入")?;
+    let slides = deck["slides"].as_array_mut().ok_or(say("slides.json 格式不符，未匯入", "Nothing was imported because slides.json isn’t in the expected format"))?;
     let number = |v: &Value| v["id"].as_str().and_then(|s| s.strip_prefix("s-")?.parse::<usize>().ok());
     let mut next = slides.iter().filter_map(number).max().unwrap_or(0);
     let sets: Vec<_> = blocks.iter().map(|b| shingles(&b.source)).collect();

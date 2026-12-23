@@ -3,6 +3,7 @@ import type { Asset } from "../shared/render";
 import type { Editor } from "../editor/editor";
 import { Beside, type Reference } from "./Beside";
 import { Version } from "./History";
+import { say } from "../shared/language";
 
 /** 放在旁邊參考的內容；version 有值代表是以前的版本 */
 export type Showing = { items: Reference[]; at: number; version?: string; before?: boolean; tab?: "doc" | "slides" };
@@ -32,7 +33,7 @@ type Props = {
 export function Reading({ beside, item, labels, version, closable, revision, editor, deck, asset, show, shut, rename, select, restore, swap, fail }: Props) {
   const tab = beside.tab ?? "doc";
   return (
-    <aside className="beside" data-view={tab} aria-label="參考">
+    <aside className="beside" data-view={tab} aria-label={say.reference}>
       <div className="page-name">
         {version && (
           <Version id={version} revision={revision} rename={rename} select={select} back={() => show(null)} done={() => editor.focus()} fail={fail} />
@@ -45,20 +46,20 @@ export function Reading({ beside, item, labels, version, closable, revision, edi
         {item.slides !== undefined &&
           (["doc", "slides"] as const).map((t) => (
             <button key={t} aria-pressed={tab === t} onClick={() => show({ ...beside, tab: t })}>
-              {t === "doc" ? "正文" : "投影片"}
+              {t === "doc" ? say.text : say.slides}
             </button>
           ))}
         <span />
         {beside.version && (
-          <button onClick={() => restore(beside.version!, tab === "doc")}>{tab === "doc" ? "還原" : "全部還原"}</button>
+          <button onClick={() => restore(beside.version!, tab === "doc")}>{tab === "doc" ? say.restore : say.restoreAll}</button>
         )}
         {!beside.version && (
-          <button aria-label="和正文對調" title="和正文對調" onClick={swap}>
+          <button aria-label={say.swap} title={say.swap} onClick={swap}>
             ⇄
           </button>
         )}
         {closable && (
-          <button aria-label="關閉" onClick={shut}>
+          <button aria-label={say.close} onClick={shut}>
             ✕
           </button>
         )}

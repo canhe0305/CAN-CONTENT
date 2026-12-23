@@ -1,5 +1,6 @@
 import type { Noise, PdfItem, PdfResult } from "../shared/api";
 import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
+import { say } from "../shared/language";
 
 /** 頁面上的一行字；y 向上遞增，與 PDF 座標一致 */
 export type Line = { text: string; x: number; end: number; y: number; size: number; bold: boolean };
@@ -243,12 +244,11 @@ export async function readPdf(
     pages.push({ ...p, pictures });
     page.cleanup();
   }
-  const at = (n: number[]) => (n.length > 6 ? `${n.slice(0, 6).join("、")} 等 ${n.length} 頁` : `${n.join("、")} 頁`);
-  const warnings = ["PDF 不記錄段落與表格，內容由版面推斷，請核對"];
-  if (hits.scanned.length) warnings.push(`第 ${at(hits.scanned)}是掃描影像，文字可能不完整`);
-  if (hits.math.length) warnings.push(`第 ${at(hits.math)}有公式，符號可能錯亂`);
-  if (hits.vector.length) warnings.push(`第 ${at(hits.vector)}有向量圖，不會匯入`);
-  if (lost) warnings.push(`${lost} 張圖片無法讀取，已略過`);
+  const warnings = [say.pdfGuess];
+  if (hits.scanned.length) warnings.push(say.pdfScanned(hits.scanned));
+  if (hits.math.length) warnings.push(say.pdfMath(hits.math));
+  if (hits.vector.length) warnings.push(say.pdfVector(hits.vector));
+  if (lost) warnings.push(say.pdfLost(lost));
   const items = structure(pages).map((i) => (i.kind === "image" ? { kind: "image" as const, base64: i.image } : i));
   const kept = items.reduce((s, i) => s + (i.kind === "image" ? 0 : new TextEncoder().encode(i.text).length), 0);
   const images = items.filter((i) => i.kind === "image").length;
@@ -289,7 +289,7 @@ const files = new Map(Object.entries(extras).map(([path, url]) => [path.split("/
 class Files {
   async fetch({ filename }: { filename: string }) {
     const url = files.get(filename);
-    if (!url) throw new Error(`缺少 ${filename}`);
+    if (!url) throw new Error(say.missingFile(filename));
     return new Uint8Array(await (await fetch(url)).arrayBuffer());
   }
 }
@@ -305,7 +305,7 @@ export async function parsePdf(data: ArrayBuffer): Promise<PdfResult> {
     result.noise!.total = total;
     return result;
   } catch (e) {
-    throw new Error(e instanceof Error && e.name === "PasswordException" ? "檔案有密碼保護" : `PDF 無法解析：${e instanceof Error ? e.message : e}`);
+    throw new Error(e instanceof Error && e.name === "PasswordException" ? say.locked : say.pdfFailed(e instanceof Error ? e.message : String(e)));
   } finally {
     void task.destroy();
   }

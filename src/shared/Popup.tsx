@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { Look } from "./ink";
+import { say } from "./language";
 
 export const SWATCHES = [
-  ["紅", "#b23a2a"], ["橙", "#bd6a1c"], ["黃", "#96771a"], ["綠", "#43784d"],
-  ["青", "#2c7a80"], ["藍", "#3a63a0"], ["紫", "#7a5396"], ["灰", "#7c7d73"],
+  ["red", "#b23a2a"], ["orange", "#bd6a1c"], ["yellow", "#96771a"], ["green", "#43784d"],
+  ["teal", "#2c7a80"], ["blue", "#3a63a0"], ["purple", "#7a5396"], ["gray", "#7c7d73"],
 ] as const;
 
 export type Point = { x: number; y: number };
@@ -79,28 +80,28 @@ export function Paint({ look, min = 6, extra = [], set }: PaintProps) {
   return (
     <>
       {look.size !== undefined && (
-        <div className="sizes" role="group" aria-label="字號">
-          <button aria-label="縮小" onClick={() => size(Math.ceil(look.size! - 1))}>A</button>
+        <div className="sizes" role="group" aria-label={say.size}>
+          <button aria-label={say.smaller} onClick={() => size(Math.ceil(look.size! - 1))}>A</button>
           <input
             key={look.size}
-            aria-label="字號"
+            aria-label={say.size}
             inputMode="decimal"
             defaultValue={look.size}
             onBlur={(e) => Number(e.target.value) !== look.size && size(Number(e.target.value) || look.size!)}
             onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
           />
-          <button aria-label="放大" onClick={() => size(Math.floor(look.size! + 1))}>A</button>
+          <button aria-label={say.larger} onClick={() => size(Math.floor(look.size! + 1))}>A</button>
         </div>
       )}
-      <div className="swatches" role="radiogroup" aria-label="顏色">
-        <button role="radio" aria-checked={!look.color} aria-label="原色" title="原色" className="none" onClick={() => set({ color: undefined })} />
-        {[...SWATCHES, ...others.map((c) => [c, c] as const)].map(([name, c]) => (
+      <div className="swatches" role="radiogroup" aria-label={say.color}>
+        <button role="radio" aria-checked={!look.color} aria-label={say.originalColor} title={say.originalColor} className="none" onClick={() => set({ color: undefined })} />
+        {[...SWATCHES.map(([name, c]) => [say[name], c] as const), ...others.map((c) => [c, c] as const)].map(([name, c]) => (
           <button key={c} role="radio" aria-checked={look.color === c} aria-label={name} title={name} style={{ background: c }} onClick={() => set({ color: c })} />
         ))}
-        <label className="wheel" title="自選顏色" data-on={(look.color && !known) || undefined}>
+        <label className="wheel" title={say.customColor} data-on={(look.color && !known) || undefined}>
           <input
             type="color"
-            aria-label="自選顏色"
+            aria-label={say.customColor}
             value={look.color ?? "#b23a2a"}
             onChange={(e) => {
               set({ color: e.target.value }, picking.current);

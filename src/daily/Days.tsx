@@ -6,6 +6,7 @@ import { journal } from "./journal";
 import { Round } from "./Mini";
 import { Pad, type PadHandle } from "./Pad";
 import { plainText } from "../shared/render";
+import { say } from "../shared/language";
 
 type Props = {
   editor: Editor;
@@ -63,9 +64,9 @@ export function Days({ editor, pad, open, round, fail }: Props) {
   return (
     <aside className="beside days" aria-label="Daily">
       <div className="page-name">
-        <button onClick={open}>打開</button>
-        <button onClick={() => void journal.clear().catch(fail)}>清空</button>
-        {cleared && <button onClick={() => void journal.restore().then(() => pad.current?.focus())}>收回</button>}
+        <button onClick={open}>{say.open}</button>
+        <button onClick={() => void journal.clear().catch(fail)}>{say.clear}</button>
+        {cleared && <button onClick={() => void journal.restore().then(() => pad.current?.focus())}>{say.bringBack}</button>}
         <span />
         <Round round={round} />
       </div>
@@ -74,9 +75,9 @@ export function Days({ editor, pad, open, round, fail }: Props) {
         className="take"
         ref={handle}
         hidden
-        aria-label="放進正文"
-        title="放進正文"
-        onPointerDown={(e) => (e.preventDefault(), piece.current && grab(e, piece.current, plainText(piece.current.text) || "圖片"))}
+        aria-label={say.putInText}
+        title={say.putInText}
+        onPointerDown={(e) => (e.preventDefault(), piece.current && grab(e, piece.current, plainText(piece.current.text) || say.image))}
         onMouseLeave={(e) => !(e.relatedTarget as Element | null)?.closest?.(".pad") && hover(null)}
         onClick={() => piece.current && send(piece.current)}
       >

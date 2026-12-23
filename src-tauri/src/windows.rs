@@ -1,6 +1,7 @@
 //! 視窗：螢幕邊的圓、旁邊的小紙、⌥D 的那張紙。擺放位置的系統呼叫在 `place.rs`。
 
 use crate::place::{self, Rect};
+use can_input_core::language::say;
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
@@ -132,7 +133,7 @@ pub fn quit(app: AppHandle) {
 #[tauri::command(async)]
 pub fn ball_menu(app: AppHandle, window: WebviewWindow) -> tauri::Result<()> {
     use tauri::menu::MenuBuilder;
-    let menu = MenuBuilder::new(&app).text("whole", "打開 CAN-INPUT").separator().text("quit", "完全結束").build()?;
+    let menu = MenuBuilder::new(&app).text("whole", say("打開 CAN-INPUT", "Open CAN-INPUT")).separator().text("quit", say("完全結束", "Quit CAN-INPUT")).build()?;
     window.popup_menu(&menu)
 }
 

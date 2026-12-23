@@ -1,9 +1,9 @@
 import { defaultKeymap, history, historyKeymap, indentWithTab, undo } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
-import { search, searchKeymap } from "@codemirror/search";
+import { closeSearchPanel, getSearchQuery, openSearchPanel, search, searchKeymap, searchPanelOpen, setSearchQuery } from "@codemirror/search";
 import { syntaxTree } from "@codemirror/language";
-import { EditorState, Prec, StateEffect, StateField, Transaction, type Range } from "@codemirror/state";
+import { Compartment, EditorState, Prec, StateEffect, StateField, Transaction, type Range } from "@codemirror/state";
 import { Decoration, drawSelection, dropCursor, EditorView, keymap, placeholder, ViewPlugin, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import { tags as t } from "@lezer/highlight";
 import { SIZE, type Kind, type Look, type Style } from "../shared/ink";
@@ -13,6 +13,8 @@ import type { Asset } from "../shared/render";
 import { edits } from "../shared/edits";
 import { bodyStart, rename, titled } from "./titled";
 import { MARK } from "../shared/today";
+import { onLanguage, say } from "../shared/language";
+import { label } from "./table";
 
 /** 離開時的游標與捲動位置 */
 export type Place = { text: string; selection: EditorState["selection"]; scroll: ReturnType<EditorView["scrollSnapshot"]> };
@@ -120,6 +122,14 @@ const dates = ViewPlugin.fromClass(
 
 const imagesIn = (data: DataTransfer | null) => [...(data?.files ?? [])].filter((f) => f.type.startsWith("image/"));
 
+/** 編輯器裡會說的話，換語言時只換這一塊，游標、撤銷與捲動都不動 */
+const words = new Compartment();
+const spoken = () => [
+  EditorState.phrases.of({ Find: say.find, Replace: say.replace, next: "↓", previous: "↑", all: say.selectAll, replace: say.replace, "replace all": say.replaceAll, close: say.close }),
+  EditorView.contentAttributes.of({ "aria-label": say.text }),
+  placeholder(say.startWriting),
+];
+
 /** 行首 # 之後，文字開始的位置；不是標題則為 null */
 function headingStart(state: EditorState, pos: number): number | null {
   const line = state.doc.lineAt(pos);
@@ -135,6 +145,7 @@ export class Editor {
   /** 游標那一排離它那一段的上緣多遠 */
   private row = 0;
   private pins = new Set<{ at: number }>();
+  private unhear: () => void;
   private watchers = new Set<(edited: boolean) => void>();
 
   constructor(
@@ -142,6 +153,28 @@ export class Editor {
     private hooks: EditorHooks,
   ) {
     this.view = new EditorView({ parent, state: this.state("") });
+    this.unhear = onLanguage(() => this.respeak());
+  }
+
+  /** 換一種話說。尋找欄的字是打開時寫下的，所以重開一次 */
+  private respeak() {
+    const { view } = this;
+    const was = document.activeElement as HTMLElement | null;
+    const finding = searchPanelOpen(view.state) ? getSearchQuery(view.state) : null;
+    const seat = was?.closest(".cm-search") && view.dom.contains(was) ? was.getAttribute("name") : null;
+    const seen = view.scrollSnapshot();
+    if (finding) closeSearchPanel(view);
+    view.dispatch({ effects: words.reconfigure(spoken()) });
+    if (finding) {
+      openSearchPanel(view);
+      view.dispatch({ effects: setSearchQuery.of(finding) });
+      const back = seat ? view.dom.querySelector<HTMLElement>(`.cm-search [name="${seat}"]`) : was;
+      if (back && back !== document.body) back.focus({ preventScroll: true });
+      else (document.activeElement as HTMLElement | null)?.blur();
+    }
+    view.dispatch({ effects: seen });
+    label(view.dom);
+    for (const el of view.dom.querySelectorAll(".cm-level")) el.setAttribute("aria-label", say.heading(Number(el.textContent!.slice(1))));
   }
 
   private state(doc: string) {
@@ -151,7 +184,7 @@ export class Editor {
         history(),
         drawSelection(),
         search({ top: true }),
-        EditorState.phrases.of({ Find: "尋找", Replace: "取代", next: "↓", previous: "↑", all: "全選", replace: "取代", "replace all": "全部取代", close: "關閉" }),
+        words.of(spoken()),
         // ⌘D 是到 Daily
         keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap.filter((k) => k.key !== "Mod-d"), indentWithTab]),
         markdown({ base: markdownLanguage }),
@@ -221,8 +254,7 @@ export class Editor {
             return true;
           },
         }),
-        EditorView.contentAttributes.of({ "aria-label": "正文", spellcheck: "false" }),
-        placeholder("開始寫"),
+        EditorView.contentAttributes.of({ spellcheck: "false" }),
         EditorView.updateListener.of((u) => {
           if (u.docChanged && !u.transactions.some((tr) => tr.annotation(fromDisk))) this.hooks.edited();
           if (u.transactions.some((tr) => !tr.annotation(fromDisk) && tr.effects.some((e) => e.is(setInks)))) this.hooks.inked?.();
@@ -702,6 +734,7 @@ export class Editor {
   }
 
   destroy() {
+    this.unhear();
     this.view.destroy();
   }
 }

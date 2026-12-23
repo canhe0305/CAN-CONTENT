@@ -6,18 +6,20 @@ import { useGrowing } from "../shared/grow";
 import { glide } from "../shared/glide";
 import { useDrag } from "../shared/drag";
 import {
-  ALIGN_NAME, LAYOUT_NAME, VALIGN_NAME, addImages, adoptSource, contentOf, detach, distillCard, dropNote, eject, gather, halve, holdsNote, inject, mediaOf, note, noteOf, originOf, placesOf, pieces, repinSource, sliceInfo, sourceOf,
-  type DeckStore, type Density, type Layout, type Slide,
+  addImages, adoptSource, contentOf, detach, distillCard, dropNote, eject, gather, halve, holdsNote, inject, mediaOf, note, noteOf, originOf, placesOf, pieces, repinSource, sliceInfo, sourceOf,
+  type DeckStore, type Layout, type Slide,
 } from "./deck";
 import type { Editor } from "../editor/editor";
 import { Popup, type Point } from "../shared/Popup";
 import { drop as dropPiece, Pieces, placeAt, shift, type Adder, type Gap, type Grab, type Piece } from "./Pieces";
 import { SlideView } from "./SlideView";
 import { plainText, type Asset } from "../shared/render";
+import { say } from "../shared/language";
 
-const DENSITY: Partial<Record<Density, string>> = { S: "小", M: "中", L: "大" };
+const DENSITY = { S: "small", M: "medium", L: "large" } as const;
+const LAYOUT = { cover: "cover", text: "textOnly", split: "split", grid: "grid", quote: "quote" } as const;
 const TYPE = new Set<Block["block_type"]>(["heading", "paragraph", "list", "code", "table", "quote", "image"]);
-const STATUS: Partial<Record<Link["status"], string>> = { modified: "原文已更新", split: "原文已拆段", missing: "原文已移除" };
+const news = (status?: Link["status"]) => (status === "modified" ? say.sourceModified : status === "split" ? say.sourceSplit : status === "missing" ? say.sourceMissing : undefined);
 
 /** 布局縮影：[x, y, 寬, 高] */
 const SHAPE: Record<Layout, number[][]> = {
@@ -44,12 +46,12 @@ function Look({ slide, set }: { slide: Slide; set: (patch: Partial<Slide>) => vo
   return (
     <>
       <Options
-        label="布局"
+        label={say.layout}
         on={slide.layout}
         pick={(layout) => set({ layout })}
         items={(Object.keys(SHAPE) as Layout[]).map((k) => [
           k,
-          LAYOUT_NAME[k],
+          say[LAYOUT[k]],
           <svg viewBox="0 0 32 22" width="32" height="22" aria-hidden>
             {SHAPE[k].map(([x, y, w, h], i) => (
               <rect key={i} x={x} y={y} width={w} height={h} rx="1" />
@@ -57,14 +59,14 @@ function Look({ slide, set }: { slide: Slide; set: (patch: Partial<Slide>) => vo
           </svg>,
         ])}
       />
-      <div className="place" role="radiogroup" aria-label="位置">
+      <div className="place" role="radiogroup" aria-label={say.position}>
         {(["top", "middle", "bottom"] as const).flatMap((valign) =>
           (["left", "center", "right"] as const).map((align) => (
             <button
               key={valign + align}
               role="radio"
               aria-checked={slide.align === align && slide.valign === valign}
-              aria-label={`${ALIGN_NAME[align]}，${VALIGN_NAME[valign]}`}
+              aria-label={say[align] + say.comma + say[valign]}
               onClick={() => set({ align, valign })}
             />
           )),
@@ -72,10 +74,10 @@ function Look({ slide, set }: { slide: Slide; set: (patch: Partial<Slide>) => vo
       </div>
       {/* 再點一次目前的字號就回到自動 */}
       <Options
-        label="字號"
+        label={say.size}
         on={slide.density}
         pick={(d) => set({ density: d === slide.density ? "auto" : d })}
-        items={(["S", "M", "L"] as Density[]).map((k) => [k, DENSITY[k]!, <span className={`size-${k}`}>A</span>])}
+        items={(["S", "M", "L"] as const).map((k) => [k, say[DENSITY[k]], <span className={`size-${k}`}>A</span>])}
       />
     </>
   );
@@ -345,7 +347,7 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
   };
   const files = (e: React.DragEvent) => e.dataTransfer.types.includes("Files");
   const gap = (after: string | null) => (
-    <button className="gap" aria-label="在這裡新增一頁" title="在這裡新增一頁" onClick={() => newPage(after)}>
+    <button className="gap" aria-label={say.newSlideHere} title={say.newSlideHere} onClick={() => newPage(after)}>
       ＋
     </button>
   );
@@ -401,7 +403,7 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
     <section
       className="slides"
       ref={deckRef}
-      aria-label="投影片"
+      aria-label={say.slides}
       tabIndex={-1}
       // 讓 ⌘Z 在點過這一欄之後作用於投影片
       onPaste={(e) => {
@@ -419,7 +421,7 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
       <div className="plugs" ref={plugs} data-relinking={relinking !== null || undefined}>
         {(["up", "down"] as const).map((way) => (
           <div key={way} data-way={way}>
-            <button className="far" aria-label="捲到這一頁的出處" title="捲到這一頁的出處" onClick={() => goFar(way === "up")}>
+            <button className="far" aria-label={say.toSource} title={say.toSource} onClick={() => goFar(way === "up")}>
               {way === "up" ? "↑" : "↓"}
             </button>
           </div>
@@ -433,8 +435,8 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
             onPointerLeave={() => setOver(null)}
           >
             <button
-              aria-label={relinking ? "改用這一段" : "放進投影片"}
-              title={relinking ? "改用這一段" : "放進投影片"}
+              aria-label={relinking ? say.useThis : say.putOnSlide}
+              title={relinking ? say.useThis : say.putOnSlide}
               data-open={plug?.blocks.join() === list.join() || undefined}
               onPointerDown={(e) => !relinking && grab(e, { blocks: list }, plainText(blocks[list[0]].source))}
               onClick={(e) => {
@@ -451,23 +453,23 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
         ))}
         {groups.filter((g) => g.id < LOOSE && !span.includes(g.block)).map((g) => (
           <div key={`in-${g.block}`} data-key={g.block} onPointerEnter={() => setOver(g.id)} onPointerLeave={() => setOver(null)}>
-            <button className="placed" aria-label={`從第 ${g.id + 1} 頁拿出來`} title={`從第 ${g.id + 1} 頁拿出來`} onClick={() => takeOut(g)}>
-              <span>{g.id + 1}{g.note && <small>備註</small>}</span>
+            <button className="placed" aria-label={say.takeOut(g.id + 1)} title={say.takeOut(g.id + 1)} onClick={() => takeOut(g)}>
+              <span>{g.id + 1}{g.note && <small>{say.notes}</small>}</span>
               <span>✕</span>
             </button>
           </div>
         ))}
       </div>
       {plug && slide && (
-        <Popup narrow at={plug.at} label="放進投影片" close={closePlug}>
+        <Popup narrow at={plug.at} label={say.putOnSlide} close={closePlug}>
           {(
             [
-              [plug.blocks.length > 1 ? "合成一頁" : "新的一頁", () => put(plug.blocks, null)],
-              [`第 ${index + 1} 頁的內容`, () => put(plug.blocks, index)],
-              [`第 ${index + 1} 頁的備註`, () => putNotes(plug.blocks, slide)],
+              [plug.blocks.length > 1 ? say.asOneSlide : say.asNewSlide, () => put(plug.blocks, null), true],
+              [say.onSlide(index + 1), () => put(plug.blocks, index), true],
+              [say.inNotes(index + 1), () => putNotes(plug.blocks, slide), plug.blocks.some((i) => noteOf(blocks[i]))],
             ] as const
-          ).map(([name, act]) => (
-            <button key={name} role="menuitem" disabled={name.endsWith("備註") && !plug.blocks.some((i) => noteOf(blocks[i]))} onClick={() => (closePlug(), act())}>
+          ).map(([name, act, can]) => (
+            <button key={name} role="menuitem" disabled={!can} onClick={() => (closePlug(), act())}>
               {name}
             </button>
           ))}
@@ -482,7 +484,7 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
         <ol>
           {slides.map((s, i) => {
             const link = linkOf(s.id);
-            const news = link && STATUS[link.status];
+            const changed = news(link?.status);
             const on = s === slide;
             return (
               <li
@@ -491,7 +493,7 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
                 data-linked={pages.includes(i) || undefined}
                 data-hot={i === hot || undefined}
                 data-target={i === target || undefined}
-                data-status={news ? link.status : undefined}
+                data-status={changed && link!.status}
                 onPointerEnter={(e) => hover(e, i)}
                 onPointerMove={(e) => hover(e, i)}
                 onPointerLeave={() => setOver(null)}
@@ -508,8 +510,8 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
                   role="button"
                   tabIndex={0}
                   aria-current={on}
-                  aria-label={[`第 ${i + 1} 頁`, s.title, news].filter(Boolean).join("，")}
-                  title={news}
+                  aria-label={[say.slide(i + 1), s.title, changed].filter(Boolean).join(say.comma)}
+                  title={changed}
                   onPointerDown={(e) => !(e.target as Element).closest("textarea, button, input, .text-menu") && grab(e, { page: s.id }, `${i + 1}　${s.title}`)}
                   onClick={() => pick(i)}
                   onKeyDown={(e) => {
@@ -531,7 +533,7 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
                   ))}
                   {width > 0 && on && <Current {...{ store, asset, follow, width, adder }} gap={landing} slide={s} grab={(e, p, label) => grab(e, { piece: p }, label)} seek={(key) => seek(i, key)} />}
                 </div>
-                <button className="toss" aria-label={`刪除第 ${i + 1} 頁`} title="刪除這一頁" onClick={() => remove(i)}>
+                <button className="toss" aria-label={say.deleteSlideN(i + 1)} title={say.deleteSlide} onClick={() => remove(i)}>
                   ✕
                 </button>
                 {on && (
@@ -549,7 +551,7 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
         </ol>
         {!slides.length && (
           <button className="add" onClick={() => newPage(null)}>
-            新增一頁
+            {say.newSlide}
           </button>
         )}
       </div>
@@ -586,8 +588,8 @@ function Current({ store, slide, width, asset, follow, grab, seek, adder, gap }:
       </div>
       {overflow && (
         <div className="over" role="status">
-          <span>超出畫面</span>
-          {halves && <button onClick={() => store.split(slide.id, halves)}>拆成兩頁</button>}
+          <span>{say.overflow}</span>
+          {halves && <button onClick={() => store.split(slide.id, halves)}>{say.splitInTwo}</button>}
         </div>
       )}
     </>
@@ -628,7 +630,7 @@ function Tools(p: ToolsProps) {
         <Look slide={slide} set={set} />
         <div className="paints">
           {(["color", "background"] as const).map((k) => {
-            const name = k === "color" ? "文字色" : "底色";
+            const name = k === "color" ? say.textColor : say.background;
             const value = slide[k] ?? (k === "color" ? "#1d1e1a" : "#ffffff");
             return (
               <label key={k} className={k} title={name} style={{ "--now": value, "--paper": slide.background ?? "#ffffff" } as React.CSSProperties}>
@@ -636,34 +638,34 @@ function Tools(p: ToolsProps) {
               </label>
             );
           })}
-          {(slide.color || slide.background) && <button onClick={() => set({ color: undefined, background: undefined })}>原色</button>}
-          {others && <button onClick={() => store.updateAll({ color: slide.color, background: slide.background })}>每頁都用</button>}
+          {(slide.color || slide.background) && <button onClick={() => set({ color: undefined, background: undefined })}>{say.originalColor}</button>}
+          {others && <button onClick={() => store.updateAll({ color: slide.color, background: slide.background })}>{say.onEverySlide}</button>}
         </div>
       </div>
       {slice && <Slice key={`${slice.from}-${slice.to}`} info={slice} apply={(r) => set({ source: { ...slide.source!, slice: r } })} />}
       <div className="media">
-        {!slide.title && <button className="outlined" onClick={() => p.adder.current?.add("title")}>{slide.layout === "quote" ? "出處" : "標題"}</button>}
-        <button className="outlined" onClick={() => p.adder.current?.add("text")}>文字</button>
+        {!slide.title && <button className="outlined" onClick={() => p.adder.current?.add("title")}>{slide.layout === "quote" ? say.attribution : say.title}</button>}
+        <button className="outlined" onClick={() => p.adder.current?.add("text")}>{say.textOnly}</button>
         {usesMedia &&
           media.map((m, i) => (
             <span key={i} className="chip">
               <img src={asset(m) ?? ""} alt={m} />
-              <button aria-label={`移除圖片 ${i + 1}`} onClick={() => setMedia(media.filter((_, j) => j !== i))}>
+              <button aria-label={say.removeImage(i + 1)} onClick={() => setMedia(media.filter((_, j) => j !== i))}>
                 ✕
               </button>
             </span>
           ))}
         {(media.length < 4 || !usesMedia) && (
           <button className="outlined" onClick={() => void addMedia()}>
-            圖片
+            {say.image}
           </button>
         )}
       </div>
       <textarea
         className="notes"
         rows={2}
-        aria-label="備註"
-        placeholder="備註"
+        aria-label={say.notes}
+        placeholder={say.notes}
         value={slide.notes}
         onChange={(e) => set({ notes: e.target.value }, "notes")}
       />
@@ -696,23 +698,23 @@ function Slice(p: { info: NonNullable<ReturnType<typeof sliceInfo>>; apply: (s: 
   );
   return (
     <div className="slice">
-      顯示第 {field("起始行", a, setA)} 至 {field("結束行", b, setB)} 行，共 {count} 行
+      {say.showLines} {field(say.firstLine, a, setA)} {say.toLine} {field(say.lastLine, b, setB)} {say.ofLines(count)}
     </div>
   );
 }
 
 /** 原文變了：左邊是這頁現在的，右邊是正文新的，點哪塊用哪塊 */
 function Drift({ store, slide, link, blocks, relinking, relink }: ToolsProps) {
-  const status = link && STATUS[link.status];
+  const status = news(link?.status);
   const block = link?.block != null ? blocks[link.block] : undefined;
-  if (!status) return null;
+  if (!link || !status) return null;
   const update = (patch: Partial<Slide>) => store.update(slide.id, patch);
   if (!block)
     return (
       <div className="bar danger" role="status">
         <span>{status}</span>
-        <button aria-pressed={relinking} onClick={relink}>重新關聯</button>
-        <button onClick={() => update(detach(slide))}>保留</button>
+        <button aria-pressed={relinking} onClick={relink}>{say.relink}</button>
+        <button onClick={() => update(detach(slide))}>{say.keepAsIs}</button>
       </div>
     );
   const second = link.status === "split" ? blocks[link.block! + 1] : undefined;
@@ -727,7 +729,7 @@ function Drift({ store, slide, link, blocks, relinking, relink }: ToolsProps) {
     <Pair
       left={plainText(slide.snapshot)}
       right={[block, second].flatMap((b) => (b ? [plainText(b.source)] : [])).join("\n\n")}
-      names={["保留這頁的內容", second ? "採用新的正文，拆成兩頁" : "採用新的正文"]}
+      names={[say.keepSlide, second ? say.takeNewSplit : say.takeNew]}
       choose={(n) => (n ? adopt() : update(repinSource(slide, block)))}
     />
   );

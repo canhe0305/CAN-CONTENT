@@ -1,3 +1,4 @@
+use crate::language::say;
 use crate::Result;
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -10,13 +11,13 @@ pub fn sha256(bytes: &[u8]) -> String {
 
 pub fn err(path: &Path, e: impl std::fmt::Display) -> String {
     let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
-    format!("{name}：{e}")
+    say(format!("{name}：{e}"), format!("{name}: {e}"))
 }
 
 /// 檔案不存在回傳 None；存在但不是 UTF-8 則報錯，絕不猜測編碼。
 pub fn read_opt(path: &Path) -> Result<Option<String>> {
     match fs::read(path) {
-        Ok(b) => String::from_utf8(b).map(Some).map_err(|_| err(path, "不是 UTF-8 編碼")),
+        Ok(b) => String::from_utf8(b).map(Some).map_err(|_| err(path, say("不是 UTF-8 編碼", "not UTF-8 text"))),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
         Err(e) => Err(err(path, e)),
     }
@@ -36,7 +37,7 @@ impl Staged {
     fn write(path: &Path, bytes: &[u8], sync: bool) -> Result<Self> {
         // 目標是符號連結時寫入其真身，不把連結換成普通檔案。
         let dest = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        let name = dest.file_name().ok_or("無效路徑")?.to_string_lossy().into_owned();
+        let name = dest.file_name().ok_or(say("無效路徑", "That path isn’t valid"))?.to_string_lossy().into_owned();
         let staged = Staged { tmp: dest.with_file_name(format!(".{name}.can.tmp")), dest };
         let write = || -> std::io::Result<()> {
             let mut f = fs::File::create(&staged.tmp)?;

@@ -8,6 +8,7 @@ import { Orb, ringsOf, SIZE, toneOf, type Meal } from "./orb";
 import { Pad, type PadHandle } from "./Pad";
 import { plainText, tokenize } from "../shared/render";
 import { today, todayOf } from "../shared/today";
+import { say, useLanguage } from "../shared/language";
 
 /** 螢幕的邊在畫布上的位置；視窗小的時候也對得上，見 .ball 的 CSS */
 const edgeOf = (right: boolean) => (right ? SIZE - 16 : 16);
@@ -42,6 +43,7 @@ const PIN = "daily-pin";
  * 點一下，紙從它長出來，它成了紙的一角；在原地再點一下，紙縮回圓裡。圓和紙是同一個視窗，不互換。
  */
 export function Ball() {
+  useLanguage();
   const canvas = useRef<HTMLCanvasElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const pad = useRef<PadHandle>(null);
@@ -99,7 +101,7 @@ export function Ball() {
       }, () => {});
     };
     const show = (text: string, grow: boolean) => {
-      const rings = ringsOf(`# 今天\n\n${todayOf(text, day)}`);
+      const rings = ringsOf(`# Daily\n\n${todayOf(text, day)}`);
       for (const r of rings.slice(-40)) if (r.image) paint(r.image);
       orb.show(rings, grow);
     };
@@ -237,7 +239,7 @@ export function Ball() {
     const r = canvas.current!.getBoundingClientRect();
     return [e.clientX - r.left, e.clientY - r.top] as const;
   };
-  const label = pinned ? "取消一直置頂" : "一直置頂";
+  const label = pinned ? say.unpin : say.pin;
   return (
     <div
       className="ball"
@@ -249,7 +251,7 @@ export function Ball() {
       <div className="leaf">
         <section className="mini" aria-label="Daily">
           <header>
-            <button className="state" title="在 CAN-INPUT 打開 Daily" onClick={() => act.current.daily()}>Daily</button>
+            <button className="state" title={say.openDailyHere} onClick={() => act.current.daily()}>Daily</button>
             <span />
             <button
               className="pin"
@@ -260,7 +262,7 @@ export function Ball() {
             >
               <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.2 1.8h5.6M6.2 1.8v4.4L4 9h8L9.8 6.2V1.8M8 9v5.2" /></svg>
             </button>
-            <button aria-label="打開 CAN-INPUT" title="打開 CAN-INPUT" onClick={() => act.current.whole()}>⤢</button>
+            <button aria-label={say.openApp} title={say.openApp} onClick={() => act.current.whole()}>⤢</button>
           </header>
           <Pad ref={pad} escape={() => act.current.close(true)} />
         </section>

@@ -5,16 +5,18 @@ import type { Slide } from "../slides/deck";
 import { walk } from "../shared/Popup";
 import type { Style } from "../shared/ink";
 import { deckHtml, deckPptx, docHtml, docImages, inked, type Report } from "./export";
+import { say } from "../shared/language";
 
 const FORMATS = [
-  { id: "doc-pdf", group: "正文", name: "PDF", ext: "pdf" },
-  { id: "doc-docx", group: "正文", name: "Word", ext: "docx" },
-  { id: "doc-html", group: "正文", name: "網頁", ext: "html" },
-  { id: "deck-pptx", group: "投影片", name: "PowerPoint", ext: "pptx" },
-  { id: "deck-pdf", group: "投影片", name: "PDF", ext: "pdf" },
-  { id: "deck-html", group: "投影片", name: "可放映網頁", ext: "html" },
+  { id: "doc-pdf", group: "text", name: "PDF", ext: "pdf" },
+  { id: "doc-docx", group: "text", name: "Word", ext: "docx" },
+  { id: "doc-html", group: "text", name: "webPage", ext: "html" },
+  { id: "deck-pptx", group: "slides", name: "PowerPoint", ext: "pptx" },
+  { id: "deck-pdf", group: "slides", name: "PDF", ext: "pdf" },
+  { id: "deck-html", group: "slides", name: "webSlides", ext: "html" },
 ] as const;
 type Format = (typeof FORMATS)[number];
+const nameOf = ({ name }: Format) => (name === "webPage" || name === "webSlides" ? say[name] : name);
 
 type Props = {
   name: string;
@@ -56,20 +58,20 @@ export function ExportMenu({ name, text, slides, style, settle, notify, exported
   const run = async (f: Format) => {
     setOpen(false);
     if (!(await settle())) return;
-    const suffix = f.group === "投影片" ? "-投影片" : "";
+    const suffix = f.group === "slides" ? say.slidesSuffix : "";
     const dest = await save({
-      title: `匯出${f.group}為 ${f.name}`,
+      title: say.exportAs(say[f.group], nameOf(f)),
       defaultPath: `${name}${suffix}.${f.ext}`,
-      filters: [{ name: f.name, extensions: [f.ext] }],
+      filters: [{ name: nameOf(f), extensions: [f.ext] }],
     });
     if (!dest) return;
     setBusy(true);
     exported(null);
     try {
       const report = await write(f, dest);
-      exported({ path: dest, note: report?.broken ? `有 ${report.broken} 個內部連結找不到對應位置，已轉為純文字。` : "" });
+      exported({ path: dest, note: report?.broken ? say.brokenLinks(report.broken) : "" });
     } catch (e) {
-      notify(`匯出失敗：${e instanceof Error ? e.message : String(e)}`);
+      notify(say.exportFailed(e instanceof Error ? e.message : String(e)));
     } finally {
       setBusy(false);
     }
@@ -94,7 +96,7 @@ export function ExportMenu({ name, text, slides, style, settle, notify, exported
         return report;
       }
       default: {
-        const deck = f.group === "投影片";
+        const deck = f.group === "slides";
         const { html, report } = deck
           ? await deckHtml(name, slides, analysis, asset, looks, pdf)
           : await docHtml(name, md, analysis, asset, looks, pdf);
@@ -107,16 +109,16 @@ export function ExportMenu({ name, text, slides, style, settle, notify, exported
   return (
     <div className="menu" ref={root}>
       <button aria-expanded={open} disabled={busy} onClick={() => setOpen(!open)}>
-        {busy ? "匯出中…" : "匯出"}
+        {busy ? say.exporting : say.export}
       </button>
       {open && (
         <div className="popover" tabIndex={-1}>
-          {(["正文", "投影片"] as const).map((g) => (
-            <div key={g} role="group" aria-label={g}>
-              <small>{g}</small>
+          {(["text", "slides"] as const).map((g) => (
+            <div key={g} role="group" aria-label={say[g]}>
+              <small>{say[g]}</small>
               {FORMATS.filter((f) => f.group === g).map((f) => (
-                <button key={f.id} disabled={g === "投影片" && !slides.length} onClick={() => void run(f)}>
-                  {f.name}
+                <button key={f.id} disabled={g === "slides" && !slides.length} onClick={() => void run(f)}>
+                  {nameOf(f)}
                 </button>
               ))}
             </div>
