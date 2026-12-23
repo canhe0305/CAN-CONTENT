@@ -20,41 +20,36 @@
 .mini .to-round svg { width: 17px; height: 17px; }
 .landing { position: fixed; z-index: 5; height: 6px; margin-top: -3px; border-radius: 3px; background: var(--mine); pointer-events: none; }
 
-/* Daily 收起來是一顆靠在螢幕邊上的圓，紙從它長出來。視窗有三種大小：64、160、裝得下紙；
-   靠螢幕邊的那一側始終不動，所以一切都從那一側量起，視窗怎麼變，圓都在原地。數字和 windows.rs 的 berth 一致 */
+/* Daily 收起來是一顆靠在螢幕邊上的圓，紙從它長出來。網頁永遠一樣大、畫布永遠在正中，視窗只是一個會變大變小的洞，
+   所以視窗怎麼變這裡都不必重排。螢幕的邊離正中 64。數字和 windows.rs 的 berth、sheet 一致 */
 .round, .round body { background: transparent; }
-.ball { position: fixed; inset: 0; --shift: clamp(0px, calc((160px - 100vw) / 6), 16px); user-select: none; -webkit-user-select: none; }
+.ball { position: fixed; inset: 0; user-select: none; -webkit-user-select: none; }
 .ball canvas {
-  position: absolute; width: 160px; height: 160px; pointer-events: none;
-  top: min(0px, calc(50vh - 80px)); left: calc(100vw - 160px - var(--shift));
+  position: absolute; width: 160px; height: 160px; pointer-events: none; top: calc(50% - 80px); left: calc(50% - 80px);
   color: var(--text); caret-color: light-dark(#fcfbf7, #3a3b35); outline-color: var(--del); column-rule-color: var(--accent);
 }
-.ball[data-side="left"] canvas { left: var(--shift); }
-.ball[data-up] canvas { top: max(calc(50vh - 80px), calc(100vh - 160px)); }
 /* 按得到的地方：圓，連同它和螢幕邊之間 */
-.knob { position: absolute; outline: none; border-radius: 32px; width: 80px; height: 64px; top: min(48px, calc(50vh - 32px)); right: 0; }
-.ball[data-side="left"] .knob { right: auto; left: 0; }
-.ball[data-up] .knob { top: auto; bottom: min(48px, calc(50vh - 32px)); }
-.ball[data-open] .knob { width: 44px; height: 44px; top: 58px; right: 24px; }
-.ball[data-open][data-side="left"] .knob { right: auto; left: 24px; }
-.ball[data-open][data-up] .knob { top: auto; bottom: 58px; }
-/* 紙：收著時和圓一樣大、一樣圓 */
+.knob { position: absolute; outline: none; border-radius: 32px; width: 80px; height: 64px; top: calc(50% - 32px); left: 50%; }
+.ball[data-side="left"] .knob { left: calc(50% - 80px); }
+.ball[data-open] .knob { width: 44px; height: 44px; top: calc(50% - 22px); left: calc(50% + 12px); }
+.ball[data-open][data-side="left"] .knob { left: calc(50% - 56px); }
+/* 紙：收著時和圓一樣大、一樣圓。clip 不是 hidden：hidden 會被游標捲走，打開時字就從別處飛進來 */
 .leaf {
   /* 自成一層，標題列才不會蓋住圓、把點擊吃掉 */
-  isolation: isolate; position: absolute; top: 56px; right: calc(22px - var(--lag, 0px)); width: 48px; height: 48px; overflow: hidden; border-radius: 24px; visibility: hidden;
+  isolation: isolate; position: absolute; top: calc(50% - 24px); right: calc(50% - 58px - var(--lag, 0px)); width: 48px; height: 48px; overflow: clip; border-radius: 24px; visibility: hidden;
   background: light-dark(#fcfbf7, #3a3b35); box-shadow: 0 1px 4px rgb(0 0 0 / 0.2);
   --fold: 200ms cubic-bezier(0.3, 0.1, 0.1, 1);
   transition: width var(--fold), height var(--fold), top var(--fold), bottom var(--fold), left var(--fold), right var(--fold), border-radius var(--fold), background var(--fold), box-shadow var(--fold), visibility 0s 200ms;
 }
-.ball[data-side="left"] .leaf { right: auto; left: calc(22px - var(--lag, 0px)); }
-.ball[data-up] .leaf { top: auto; bottom: 56px; }
+.ball[data-side="left"] .leaf { right: auto; left: calc(50% - 58px - var(--lag, 0px)); }
+.ball[data-up] .leaf { top: auto; bottom: calc(50% - 24px); }
 .ball[data-open] .leaf {
   --fold: 170ms cubic-bezier(0.1, 0.9, 0.2, 1);
-  top: 58px; right: 24px; width: 300px; height: 340px; border-radius: 16px; visibility: visible; background: var(--bg); box-shadow: 0 8px 26px rgb(0 0 0 / 0.24);
+  top: calc(50% - 22px); right: calc(50% - 56px); width: 300px; height: 340px; border-radius: 16px; visibility: visible; background: var(--bg); box-shadow: 0 8px 26px rgb(0 0 0 / 0.24);
   transition-delay: 0s;
 }
-.ball[data-open][data-side="left"] .leaf { right: auto; left: 24px; }
-.ball[data-open][data-up] .leaf { top: auto; bottom: 58px; }
+.ball[data-open][data-side="left"] .leaf { right: auto; left: calc(50% - 56px); }
+.ball[data-open][data-up] .leaf { top: auto; bottom: calc(50% - 22px); }
 /* 裡面的內容不跟著擠，也不淡入：紙到哪裡，字就在哪裡 */
 .ball .mini { position: absolute; inset: 0 0 auto auto; width: 300px; height: 340px; background: none; user-select: text; -webkit-user-select: text; }
 .ball[data-side="left"] .mini { inset: 0 auto auto 0; }

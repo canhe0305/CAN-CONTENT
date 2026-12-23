@@ -16,7 +16,7 @@ pub use os::*;
 mod os {
     use super::*;
     use objc2::MainThreadMarker;
-    use objc2_app_kit::{NSApplicationActivationOptions, NSEvent, NSRunningApplication, NSScreen, NSWindow, NSWindowButton, NSWorkspace};
+    use objc2_app_kit::{NSApplicationActivationOptions, NSAutoresizingMaskOptions, NSEvent, NSRunningApplication, NSScreen, NSWindow, NSWindowButton, NSWorkspace};
     use objc2_foundation::{NSPoint, NSRect, NSSize};
     use std::time::Duration;
 
@@ -64,6 +64,18 @@ mod os {
     }
     pub fn put(window: &WebviewWindow, r: Rect) -> tauri::Result<()> {
         on_main(window, move |w, mtm| w.setFrame_display(NSRect::new(NSPoint::new(r.x, top(mtm) - r.y - r.h), NSSize::new(r.w, r.h)), true))
+    }
+    /// 視窗是一個洞，後面的網頁不動：洞變大變小時網頁不必重排，畫面才不會閃到別處一格。web 也是螢幕上的位置
+    pub fn frame_over(window: &WebviewWindow, hole: Rect, web: Rect) -> tauri::Result<()> {
+        on_main(window, move |w, mtm| {
+            if let Some(view) = w.contentView().and_then(|c| c.subviews().firstObject()) {
+                // 不然網頁伸出視窗上緣的部分會被當成標題列擋住，整頁往下推
+                w.setTitlebarAppearsTransparent(true);
+                view.setAutoresizingMask(NSAutoresizingMaskOptions::empty());
+                view.setFrame(NSRect::new(NSPoint::new(web.x - hole.x, hole.y + hole.h - web.y - web.h), NSSize::new(web.w, web.h)));
+            }
+            w.setFrame_display(NSRect::new(NSPoint::new(hole.x, top(mtm) - hole.y - hole.h), NSSize::new(hole.w, hole.h)), true);
+        })
     }
     /// 按著的時候跟著滑鼠
     pub fn follow(window: &WebviewWindow) -> tauri::Result<()> {
@@ -138,6 +150,10 @@ mod os {
     pub fn put(window: &WebviewWindow, r: Rect) -> tauri::Result<()> {
         window.set_size(LogicalSize::new(r.w, r.h))?;
         window.set_position(LogicalPosition::new(r.x, r.y))
+    }
+    /// 這裡沒有洞可用，視窗就和網頁一樣大
+    pub fn frame_over(window: &WebviewWindow, _hole: Rect, web: Rect) -> tauri::Result<()> {
+        put(window, web)
     }
     /// 交給系統拖；停下來一會兒就當作放開了
     pub fn follow(window: &WebviewWindow) -> tauri::Result<()> {

@@ -10,7 +10,7 @@ import { plainText, tokenize } from "../shared/render";
 import { today, todayOf } from "../shared/today";
 import { say, useLanguage } from "../shared/language";
 
-/** 螢幕的邊在畫布上的位置；視窗小的時候也對得上，見 .ball 的 CSS */
+/** 螢幕的邊在畫布上的位置 */
 const edgeOf = (right: boolean) => (right ? SIZE - 16 : 16);
 const picture = (src: string) =>
   new Promise<HTMLImageElement>((ok, no) => {

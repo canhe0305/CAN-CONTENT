@@ -52,6 +52,13 @@ pub fn berth(area: Rect, right: bool, cy: f64, shape: Shape) -> Rect {
     }
 }
 
+/// 圓後面的網頁，永遠一樣大，圓的畫布在正中：紙往上下左右哪邊開都裝得下
+fn sheet(area: Rect, right: bool, cy: f64) -> Rect {
+    let wide = berth(area, right, cy, Shape::Wide);
+    let (w, h) = (2.0 * (PAPER.0 + 54.0) - WIDE, 2.0 * (PAPER.1 + 18.0));
+    Rect { x: wide.x + (WIDE - w) / 2.0, y: wide.y + (WIDE - h) / 2.0, w, h }
+}
+
 /// 從小紙回到原本的大小
 #[tauri::command(async)]
 pub fn grow(window: WebviewWindow) -> tauri::Result<()> {
@@ -94,7 +101,7 @@ pub fn ball(app: AppHandle, dock: Dock) -> tauri::Result<()> {
             .build()?;
         let cy = area.y + dock.y.clamp(0.0, 1.0) * area.h;
         *CENTER.lock().unwrap_or_else(|e| e.into_inner()) = cy;
-        place::put(&ball, berth(area, dock.right, cy, Shape::Idle))?;
+        place::frame_over(&ball, berth(area, dock.right, cy, Shape::Idle), sheet(area, dock.right, cy))?;
         ball.show()?;
     }
     main.hide()
@@ -143,7 +150,8 @@ pub fn ball_size(window: WebviewWindow, shape: Shape, right: bool, focus: bool) 
     // 滑鼠一靠近就先記住正在用的程式，點下去時前面已經是我們了
     remember_front(&window)?;
     let cy = *CENTER.lock().unwrap_or_else(|e| e.into_inner());
-    place::put(&window, berth(place::area(&window)?, right, cy, shape))?;
+    let area = place::area(&window)?;
+    place::frame_over(&window, berth(area, right, cy, shape), sheet(area, right, cy))?;
     if focus {
         window.set_focus()?;
     }
