@@ -162,7 +162,7 @@ pnpm feel                                        # 手感：在 WebKit 裡操作
 pnpm tauri build                                 # 打包，產物在 target/release/bundle/macos
 ```
 
-App 會自動保存，試用前先把示範專案複製出去：`cp -R examples/demo /tmp/can-demo`，再用 `--args /tmp/can-demo` 打開。Daily 在 `~/Documents/CAN-INPUT/Daily`，是使用者真的內容；測試時換一個 `HOME`，不要碰它。
+App 會自動保存，試用前先把示範專案複製出去：`cp -R examples/demo /tmp/can-demo`，再用 `--args /tmp/can-demo` 打開。Daily 在 `~/Documents/CAN CONTENT/Daily`，是使用者真的內容；測試時換一個 `HOME`，不要碰它。
 
 ## 不能破的規矩
 

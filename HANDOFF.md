@@ -11,7 +11,7 @@
 
 ## 名字
 
-這個軟件叫 **CAN CONTENT**，取代以前同名的專案（已不用，不必去找）。看得到的地方都已改名；專案資料夾、程式套件與 `app.can.input` 仍是最早的代號 can-input，不要改：使用者的偏好、鑰匙圈與最近的文件都認它。使用者的文件也還在 `~/Documents/CAN-INPUT`。
+這個軟件叫 **CAN CONTENT**，取代以前同名的專案（已不用，不必去找）。看得到的地方都已改名；專案資料夾、程式套件與 `app.can.input` 仍是最早的代號 can-input，不要改：偏好、鑰匙圈與最近的文件都認它。文件在 `~/Documents/CAN CONTENT`。
 
 ## 進度
 
@@ -25,7 +25,7 @@
 
 白皮書之外，後來加上的都已完成：Daily（右欄、小紙、⌥D）、螢幕邊的圓、關掉與縮小時視窗流進圓裡、首頁與正文之間的過場、中英文介面、Agent 插件、Word 原檔插件。
 
-全部在本機 `main` 分支，沒有設定遠端，也沒有推送過。只有這一份，換位置或刪舊資料夾之前先確認新的那份沒問題。
+遠端是公開的 `canhe0305/CAN-CONTENT`，分支 `main`。沒有被要求就不要推送；提交一律用 GitHub 的 noreply 信箱。
 
 ## 接手第一件事
 
@@ -41,7 +41,7 @@ pnpm test && pnpm feel
 
 搬動這個資料夾不會影響它們，也不會帶走它們。
 
-- `~/Documents/CAN-INPUT/`：使用者真的文件，Daily 也在裡面。測試時換一個 `HOME`，不要碰。
+- `~/Documents/CAN CONTENT/`：使用者真的文件，Daily 也在裡面。測試時換一個 `HOME`，不要碰。
 - `~/Library/Application Support/app.can.input/`：記得哪些資料夾與最近的文件。
 - `~/Library/WebKit/app.can.input/`：介面偏好（語言、圓的位置、插件開關）。
 - 鑰匙圈的 `app.can.input.agent`：Agent 插件的金鑰。

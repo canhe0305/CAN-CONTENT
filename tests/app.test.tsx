@@ -19,7 +19,7 @@ vi.mock("../src/shared/api", async (original) => ({
   api: {
     initialPath: async () => start,
     remember: async () => {},
-    libraries: async () => ["/docs/CAN-INPUT", "/work/課程"].map((path, i) => ({ path, name: path.split("/").pop()!, missing: false, current: i === at })),
+    libraries: async () => ["/docs/CAN CONTENT", "/work/課程"].map((path, i) => ({ path, name: path.split("/").pop()!, missing: false, current: i === at })),
     places: async () => [["桌面", "/desk"]],
     browse: async (path: string) => ({ path, trail: [{ name: "work", path, document: false }], folders: [{ name: "丙", path: "/work/丙", document: true }], files: [] }),
     newLibrary: async (parent: string, name: string) => void (entered.push([`${parent}/${name}`, true]), (at = 1)),
@@ -34,7 +34,7 @@ vi.mock("../src/shared/api", async (original) => ({
     open: async () => ({ root: "/p", name: "p", main: { text: "# 甲\n", sha: "a" }, slides: { text: slides, sha: "b" }, slides_error: null }),
     analyze: async () => ({ blocks: [], stats: { words: 0, minutes: 0 }, links: [] }),
     history: async () => [],
-    daily: async () => ({ root: "/docs/CAN-INPUT/Daily", text: "", sha: null }),
+    daily: async () => ({ root: "/docs/CAN CONTENT/Daily", text: "", sha: null }),
     hotkey: async () => true,
     language: async () => {},
   },
