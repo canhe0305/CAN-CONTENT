@@ -33,7 +33,7 @@ shared  ←  home
 ### `src/shared/` 共用，不認識任何一區
 
 - `api.ts` 所有桌面命令的唯一入口，和兩邊共用的型別
-- `render.ts` Markdown → HTML 與純文字
+- `loose.ts` 中文緊貼標點的粗體；`render.ts` Markdown → HTML 與純文字
 - `language.ts` 介面的每一句話，中文與英文並排寫；畫面用 `say.…`，不直接寫字
 - `session.ts` 一份檔案的保存、重試與衝突
 - `weave.ts` 三方合併，兩邊的字都留；`edits.ts` 只找出真正不同的地方
@@ -91,14 +91,14 @@ shared  ←  home
 ### `src-tauri/src/` 桌面命令，只轉接，不放檔案邏輯
 
 - `main.rs` 啟動、選單、登記命令
-- `language.rs` 選單與換語言；`document.rs` 開著的文件；`daily.rs` Daily；`windows.rs` 圓、小紙、⌥D 與結束；`home.rs` 首頁；`transfer.rs` 匯入匯出
+- `language.rs` 選單與換語言；`agent.rs` Agent 插件連各家模型與鑰匙圈；`document.rs` 開著的文件；`daily.rs` Daily；`windows.rs` 圓、小紙、⌥D 與結束；`home.rs` 首頁；`transfer.rs` 匯入匯出
 - `place.rs` 視窗擺放的系統呼叫；`board.rs` 剪貼簿；`print.rs` HTML → PDF
 
 ### `crates/core/src/` 檔案邏輯，不依賴 Tauri
 
 - `lib.rs` 入口；`language.rs` 說中文還是英文；`project.rs` 讀寫與還原；`fsio.rs` 原子寫入；`watch.rs` 監看外部改動
 - `blocks.rs` 段落索引；`align.rs` 兩版對齊；`drift.rs` 投影片的來源有沒有變；`history.rs` 版本；`assets.rs` 圖片；`audit.rs` 資產體檢
-- `merge.rs` 匯入；`office.rs` 讀 Word 與 PowerPoint；`noise.rs` 匯入時丟掉的格式；`docx.rs` 產生 Word；`export.rs` 只能寫到專案外
+- `merge.rs` 匯入；`office.rs` 讀 Word 與 PowerPoint；`noise.rs` 匯入時丟掉的格式；`tidy.rs` 匯入後的整理，模型只說怎麼動，由這裡動手並逐字比對；`docx.rs` 產生 Word；`export.rs` 只能寫到專案外
 - `shelf.rs` 首頁清單；`daily.rs` Daily 的檔案
 - `AGENTS.md` 不是給你看的：它是 App 放進使用者資料夾、給其他 AI 工具看的檔案說明
 

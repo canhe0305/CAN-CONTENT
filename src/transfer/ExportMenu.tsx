@@ -6,6 +6,7 @@ import { walk } from "../shared/Popup";
 import type { Style } from "../shared/ink";
 import { deckHtml, deckPptx, docHtml, docImages, inked, type Report } from "./export";
 import { say } from "../shared/language";
+import { loosen } from "../shared/loose";
 
 const FORMATS = [
   { id: "doc-pdf", group: "text", name: "PDF", ext: "pdf" },
@@ -87,7 +88,7 @@ export function ExportMenu({ name, text, slides, style, settle, notify, exported
     switch (f.id) {
       case "doc-docx": {
         const { text: colored, looks: inks } = inked(md, looks);
-        await api.exportDocx(dest, colored, await docImages(md, analysis, asset), { kinds: looks.kinds, inks });
+        await api.exportDocx(dest, loosen(colored), await docImages(md, analysis, asset), { kinds: looks.kinds, inks });
         return;
       }
       case "deck-pptx": {

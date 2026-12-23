@@ -1,5 +1,6 @@
-import { Lexer, lexer, type Token, type Tokens } from "marked";
+import { Lexer, Marked, type Token, type Tokens } from "marked";
 import { say } from "./language";
+import { loose } from "./loose";
 
 /** 圖片路徑 → 可顯示網址；null 代表不載入 */
 export type Asset = (href: string) => string | null;
@@ -9,7 +10,31 @@ const escapeAll = (s: string) =>
 /** 內文保留合法實體（&amp; 等），其餘全部轉義 */
 const escapeText = (s: string) => escapeAll(s).replace(/&amp;(#\d{1,7}|#x[\da-f]{1,6}|\w{2,31});/gi, "&$1;");
 
-export const tokenize = (md: string): Token[] => lexer(md, { gfm: true }).filter((t) => t.type !== "space");
+const pair = (src: string, before: string) => {
+  const line = src.split("\n", 1)[0];
+  // 前一個字也要看得到，才知道兩邊緊不緊
+  const p = loose(before + line).find((x) => x.from === before.length);
+  return p && { mark: p.mark, raw: line.slice(0, p.to - before.length) };
+};
+/** 標準的 Markdown，加上中文緊貼標點的粗體、斜體與刪除線 */
+const parser = new Marked({
+  gfm: true,
+  tokenizer: {
+    emStrong(src, _masked, before = "") {
+      const p = pair(src, before.slice(-1));
+      if (!p || p.mark === "~~") return false;
+      const text = p.raw.slice(p.mark.length, -p.mark.length);
+      return { type: p.mark === "*" ? "em" : "strong", raw: p.raw, text, tokens: this.lexer.inlineTokens(text) } as Tokens.Strong;
+    },
+    del(src) {
+      const p = pair(src, "");
+      if (!p || p.mark !== "~~") return false;
+      const text = p.raw.slice(2, -2);
+      return { type: "del", raw: p.raw, text, tokens: this.lexer.inlineTokens(text) };
+    },
+  },
+});
+export const tokenize = (md: string): Token[] => parser.lexer(md).filter((t) => t.type !== "space");
 
 function inline(tokens: Token[] | undefined, asset: Asset): string {
   return (tokens ?? [])
@@ -96,7 +121,7 @@ export function blocks(tokens: Token[], asset: Asset, slugs?: string[]): string 
 /** slugs 依序對應頂層標題，由 Rust 索引提供 */
 export const renderMarkdown = (md: string, asset: Asset, slugs?: string[]) => blocks(tokenize(md), asset, slugs);
 /** 只有一行的內容，例如表格的一格；開頭的 # 或 - 就只是字 */
-export const renderInline = (md: string, asset: Asset) => inline(Lexer.lexInline(md, { gfm: true }), asset);
+export const renderInline = (md: string, asset: Asset) => inline(new Lexer(parser.defaults).inlineTokens(md), asset);
 export { escapeAll, escapeText };
 
 /** 去掉所有標記的純文字，用於清單摘要 */

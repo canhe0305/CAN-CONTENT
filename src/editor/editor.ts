@@ -29,6 +29,8 @@ export type EditorHooks = {
   inked?: () => void;
   /** 在游標處打開文字選單 */
   menu?: (x: number, y: number) => void;
+  /** Markdown 的符號永遠不現出來，游標走進去也一樣 */
+  still?: boolean;
 };
 
 /** 與旁邊參考內容對得上的段落。differs 是段落內寫法不同的字；null 代表完全相同。 */
@@ -209,7 +211,7 @@ export class Editor {
             ...[0, 1, 2, 3].map((n) => ({ key: `Mod-${n}`, run: () => (this.setLevel(n), true) })),
           ]),
         ),
-        livePreview(() => this.hooks.asset, this.hooks.open),
+        livePreview(() => this.hooks.asset, this.hooks.open, this.hooks.still),
         dropCursor(),
         EditorView.domEventHandlers({
           // 最後一塊是表格時，後面沒有能放游標的地方：要打字才補一行，只看不會動到檔案

@@ -1,4 +1,5 @@
 /* 即時預覽 */
+.cm-editor .cm-strong { font-weight: 650; } .cm-editor .cm-em { font-style: italic; } .cm-editor .cm-del { text-decoration: line-through; }
 .cm-editor .cm-bullet { color: var(--muted); }
 .cm-editor .cm-link { color: var(--c-a, var(--accent)); }
 .cm-editor .cm-code { background: color-mix(in srgb, var(--text) 8%, transparent); border-radius: 4px; padding: 1px 4px; }

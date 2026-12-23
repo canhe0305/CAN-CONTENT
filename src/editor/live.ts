@@ -1,7 +1,8 @@
 import { syntaxTree } from "@codemirror/language";
-import { StateEffect, StateField, type EditorState, type Extension, type Range } from "@codemirror/state";
-import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
+import { EditorState, findClusterBreak, Prec, StateEffect, StateField, type Extension, type Range } from "@codemirror/state";
+import { Decoration, EditorView, keymap, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
+import { loose } from "../shared/loose";
 import { renderMarkdown, type Asset } from "../shared/render";
 import { tables } from "./table";
 import { say } from "../shared/language";
@@ -134,6 +135,7 @@ const bullet = Decoration.replace({ widget: new Html("span", "cm-bullet", "•")
 const rule = Decoration.replace({ widget: new Html("span", "cm-rule", "···") });
 const linkMark = Decoration.mark({ class: "cm-link" });
 const codeMark = Decoration.mark({ class: "cm-code" });
+const LOOSE = { "**": Decoration.mark({ class: "cm-strong" }), "*": Decoration.mark({ class: "cm-em" }), "~~": Decoration.mark({ class: "cm-del" }) };
 
 function touched(state: EditorState, from: number, to: number) {
   return state.selection.ranges.some((r) => r.from <= to && r.to >= from);
@@ -160,11 +162,12 @@ const released = (a: EditorState, b: EditorState) => a.field(held) && !b.field(h
 
 type Built = { all: DecorationSet; whole: DecorationSet };
 
-function build(view: EditorView, asset: () => Asset): Built {
+/** still：符號永遠不現出來，游標走進去也一樣 */
+function build(view: EditorView, asset: () => Asset, still: boolean): Built {
   const { state } = view;
   const out: Range<Decoration>[] = [];
   const whole: Range<Decoration>[] = [];
-  const active = (from: number, to: number) => view.hasFocus && touched(state, from, to);
+  const active = (from: number, to: number) => !still && view.hasFocus && touched(state, from, to);
   const lineActive = (pos: number) => {
     const l = state.doc.lineAt(pos);
     return active(l.from, l.to);
@@ -266,9 +269,90 @@ function build(view: EditorView, asset: () => Asset): Built {
         }
       },
     });
+    // 標準認不出來的中文寫法
+    for (let p = range.from; p <= range.to; ) {
+      const l = state.doc.lineAt(p);
+      p = l.to + 1;
+      for (const { from, to, mark } of loose(l.text)) {
+        const [a, b] = [l.from + from, l.from + to];
+        const inside = [a + 1, b - 1].map((at) => syntaxTree(state).resolveInner(at, 0).name);
+        if (inside.some((n) => /Mark|Code|URL|HTML|Escape|Table/.test(n))) continue;
+        out.push(LOOSE[mark].range(a, b));
+        if (active(a, b)) continue;
+        conceal(a, a + mark.length);
+        conceal(b - mark.length, b);
+      }
+    }
   }
   return { all: Decoration.set(out, true), whole: Decoration.set(whole, true) };
 }
+
+type Hidden = { open: [number, number]; close: [number, number] };
+/** 這個節點藏起來的頭尾 */
+function hiddenOf(n: SyntaxNode): Hidden | null {
+  if (n.name === "Link") {
+    const marks = n.getChildren("LinkMark");
+    return marks.length > 1 && (n.getChild("URL") || n.getChild("LinkLabel")) ? { open: [marks[0].from, marks[0].to], close: [marks[1].from, n.to] } : null;
+  }
+  if (!/^(StrongEmphasis|Emphasis|Strikethrough|InlineCode)$/.test(n.name)) return null;
+  const [a, b] = [n.firstChild, n.lastChild];
+  return a && b && a !== b ? { open: [a.from, a.to], close: [b.from, b.to] } : null;
+}
+/** 這一段裡所有看不見的成對符號 */
+function hiddenIn(state: EditorState, from: number, to: number): Hidden[] {
+  const out: Hidden[] = [];
+  syntaxTree(state).iterate({ from, to, enter: (n) => void ((h) => h && out.push(h))(hiddenOf(n.node)) });
+  for (let l = state.doc.lineAt(from); ; l = state.doc.line(l.number + 1)) {
+    for (const { from: a, to: b, mark } of loose(l.text)) out.push({ open: [l.from + a, l.from + a + mark.length], close: [l.from + b - mark.length, l.from + b] });
+    if (l.to >= to) return out;
+  }
+}
+/** 從 pos 往一邊看，越過看不見的符號 */
+function past(state: EditorState, pos: number, side: -1 | 1): number {
+  const l = state.doc.lineAt(pos);
+  const all = hiddenIn(state, l.from, l.to).flatMap((h) => [h.open, h.close]);
+  for (let m; (m = all.find(([a, b]) => (side < 0 ? b : a) === pos && a < b)); ) pos = side < 0 ? m[0] : m[1];
+  return pos;
+}
+/** 符號看不見，所以刪除鍵刪的是看得見的那個字；裡面刪空了，符號一起走 */
+const erase = (side: -1 | 1) => (view: EditorView) => {
+  const { state } = view;
+  const { main } = state.selection;
+  if (!main.empty || state.selection.ranges.length > 1) return false;
+  const at = past(state, main.head, side);
+  const line = state.doc.lineAt(at);
+  if (at === (side < 0 ? line.from : line.to)) return false;
+  const next = line.from + findClusterBreak(line.text, at - line.from, side > 0);
+  let [a, b] = side < 0 ? [next, at] : [at, next];
+  let whole = false;
+  for (let h; (h = hiddenIn(state, line.from, line.to).find((h) => h.open[1] === a && h.close[0] === b)); whole = true) [a, b] = [h.open[0], h.close[1]];
+  if (!whole && at === main.head) return false;
+  view.dispatch({ changes: { from: a, to: b }, selection: { anchor: whole ? a : side < 0 ? main.head - (b - a) : main.head }, userEvent: "delete", scrollIntoView: true });
+  return true;
+};
+/** 先越過看不見的，再照平常走一格 */
+const step = (side: -1 | 1) => (view: EditorView) => {
+  const { main } = view.state.selection;
+  const to = main.empty ? past(view.state, main.head, side) : main.head;
+  if (to !== main.head) view.dispatch({ selection: { anchor: to } });
+  return false;
+};
+/** 選了一段刪掉或取代，只切到一對裡的一個：另一個也拿掉，不會單獨留在那裡 */
+const orphans = EditorState.transactionFilter.of((tr) => {
+  if (!tr.docChanged || !(tr.isUserEvent("delete") || tr.isUserEvent("input"))) return tr;
+  const left = new Map<number, number>();
+  tr.changes.iterChanges((from, to) => {
+    if (from === to) return;
+    const gone = ([a, b]: [number, number]) => a < to && b > from;
+    for (const h of hiddenIn(tr.startState, from, to)) if (gone(h.open) !== gone(h.close)) left.set(...(gone(h.open) ? h.close : h.open));
+  });
+  const more = [...left].map(([a, b]) => ({ from: tr.changes.mapPos(a, 1), to: tr.changes.mapPos(b, -1) })).filter((m) => m.to > m.from);
+  return more.length ? [tr, { changes: more, sequential: true }] : tr;
+});
+const pairs: Extension = [
+  Prec.high(keymap.of([{ key: "Backspace", run: erase(-1) }, { key: "Delete", run: erase(1) }, { key: "ArrowLeft", run: step(-1) }, { key: "ArrowRight", run: step(1) }])),
+  orphans,
+];
 
 /** Cmd / Ctrl + 點擊開啟連結 */
 function links(open: (href: string) => void) {
@@ -289,15 +373,16 @@ function links(open: (href: string) => void) {
   });
 }
 
-export function livePreview(asset: () => Asset, open: (href: string) => void): Extension {
+export function livePreview(asset: () => Asset, open: (href: string) => void, still = false): Extension {
   return [
+    still ? pairs : [],
     held,
     holding,
     ViewPlugin.fromClass(
       class {
         built: Built;
         constructor(view: EditorView) {
-          this.built = build(view, asset);
+          this.built = build(view, asset, still);
         }
         update(u: ViewUpdate) {
           if (
@@ -306,7 +391,7 @@ export function livePreview(asset: () => Asset, open: (href: string) => void): E
             u.transactions.some(reload) ||
             syntaxTree(u.state) !== syntaxTree(u.startState)
           )
-            this.built = build(u.view, asset);
+            this.built = build(u.view, asset, still);
         }
       },
       {

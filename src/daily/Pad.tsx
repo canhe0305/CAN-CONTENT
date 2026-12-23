@@ -32,6 +32,7 @@ export function Pad({ ref, hover, give, escape }: Props) {
 
   useEffect(() => {
     const editor = (pad.current = new Editor(host.current!, {
+      still: true,
       edited: () => (wrote.current++, journal.edited()),
       asset: (href) => assetUrl(`~daily/${href.replace(/^\.\//, "")}`, () => 0),
       open: (href) => void (!href.startsWith("#") && api.openLink(href).catch((e) => setProblem(String(e)))),
