@@ -41,12 +41,12 @@
 /* 紙：收著時和圓一樣大、一樣圓 */
 .leaf {
   /* 自成一層，標題列才不會蓋住圓、把點擊吃掉 */
-  isolation: isolate; position: absolute; top: 56px; right: 22px; width: 48px; height: 48px; overflow: hidden; border-radius: 24px; visibility: hidden;
+  isolation: isolate; position: absolute; top: 56px; right: calc(22px - var(--lag, 0px)); width: 48px; height: 48px; overflow: hidden; border-radius: 24px; visibility: hidden;
   background: light-dark(#fcfbf7, #3a3b35); box-shadow: 0 1px 4px rgb(0 0 0 / 0.2);
   --fold: 320ms cubic-bezier(0.5, 0, 0.12, 1);
   transition: width var(--fold), height var(--fold), top var(--fold), bottom var(--fold), left var(--fold), right var(--fold), border-radius var(--fold), background var(--fold), box-shadow var(--fold), visibility 0s 320ms;
 }
-.ball[data-side="left"] .leaf { right: auto; left: 22px; }
+.ball[data-side="left"] .leaf { right: auto; left: calc(22px - var(--lag, 0px)); }
 .ball[data-up] .leaf { top: auto; bottom: 56px; }
 .ball[data-open] .leaf {
   --fold: 220ms cubic-bezier(0.16, 1, 0.3, 1);

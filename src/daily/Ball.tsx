@@ -147,6 +147,14 @@ export function Ball() {
       clearTimeout(away);
       folding = 0;
       opened = wide = true;
+      // 圓可能還在邊上：紙從它現在的位置長出來，不是從它要去的地方
+      const leaf = root.current!.querySelector<HTMLElement>(".leaf")!;
+      if (getComputedStyle(leaf).visibility === "hidden") {
+        leaf.style.transition = "none";
+        leaf.style.setProperty("--lag", `${orb.lag}px`);
+        void leaf.offsetWidth;
+        leaf.style.transition = "";
+      }
       orb.place(true);
       orb.size(14);
       // 下面放不下就往上打開
@@ -155,6 +163,7 @@ export function Ball() {
       await api.ballSize(up ? "up" : "down", dock.right);
       if (!opened) return;
       root.current!.dataset.open = "";
+      leaf.style.setProperty("--lag", "0px");
       pad.current!.end();
     };
     const close = (back: boolean) => {

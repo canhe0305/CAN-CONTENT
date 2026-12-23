@@ -101,6 +101,10 @@ export class Orb {
   private get home() {
     return this.edge > SIZE / 2 ? this.edge - 30 : this.edge + 30;
   }
+  /** 離整顆出來的位置還差多少 */
+  get lag() {
+    return Math.abs(this.x.x - this.home);
+  }
   size(r: number) {
     this.r.to = this.base = r;
     this.wake();
