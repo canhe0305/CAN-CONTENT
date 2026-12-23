@@ -1,5 +1,5 @@
-use can_input_core::blocks::analyze;
-use can_input_core::drift::{resolve, Card, SourceRef, Status};
+use can_content_core::blocks::analyze;
+use can_content_core::drift::{resolve, Card, SourceRef, Status};
 
 const DOC: &str = "# 管線
 

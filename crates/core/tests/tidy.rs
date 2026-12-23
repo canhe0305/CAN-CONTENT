@@ -1,4 +1,4 @@
-use can_input_core::tidy::{apply, pieces};
+use can_content_core::tidy::{apply, pieces};
 
 const BROKEN: &str = "# 報告\n\n第一章 緒論\n\n這是一個被切\n\n斷的句子，還沒說\n\n完。\n\nThis line was cut\nin the middle of it.\n\n• 甲\n\n• 乙\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n第一段說完了。第二段從這裡開始，和前面無關。";
 

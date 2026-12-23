@@ -2,8 +2,8 @@
 //! 只在三個時候連出去：使用者按了「取得清單」或「測試連線」，以及打開插件後匯入。不會自己去探任何位址。
 //! 金鑰只放在系統的鑰匙圈；介面只知道有沒有，拿不回來。
 
-use can_input_core::language::say;
-use can_input_core::{tidy, Result};
+use can_content_core::language::say;
+use can_content_core::{tidy, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -108,7 +108,7 @@ const OTHER: [&str; 17] = [
 mod safe {
     use super::*;
     use security_framework::passwords::{delete_generic_password, get_generic_password, set_generic_password};
-    const SERVICE: &str = "app.can.input.agent";
+    const SERVICE: &str = "app.can.content.agent";
     pub fn get(m: Maker) -> Option<String> {
         String::from_utf8(get_generic_password(SERVICE, m.id()).ok()?).ok()
     }
@@ -126,7 +126,107 @@ mod safe {
         set_generic_password(SERVICE, m.id(), key.as_bytes()).map_err(|e| say(format!("存不進鑰匙圈：{e}"), format!("Couldn’t save to the Keychain: {e}")))
     }
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+mod safe {
+    use super::*;
+    use windows::Win32::Security::Credentials::{CredDeleteW, CredFree, CredReadW, CredWriteW, CREDENTIALW, CRED_FLAGS, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC};
+    use windows_core::{HSTRING, PWSTR};
+
+    fn target(m: Maker) -> HSTRING {
+        HSTRING::from(format!("app.can.content.agent/{}", m.id()))
+    }
+    pub fn get(m: Maker) -> Option<String> {
+        let name = target(m);
+        let mut ptr: *mut CREDENTIALW = std::ptr::null_mut();
+        unsafe {
+            CredReadW(&name, CRED_TYPE_GENERIC, None, &mut ptr).ok()?;
+            let cred = &*ptr;
+            let out = (!cred.CredentialBlob.is_null() && cred.CredentialBlobSize > 0)
+                .then(|| std::slice::from_raw_parts(cred.CredentialBlob, cred.CredentialBlobSize as usize).to_vec())
+                .and_then(|b| String::from_utf8(b).ok());
+            CredFree(ptr as *const _);
+            out
+        }
+    }
+    pub fn has(m: Maker) -> bool {
+        get(m).is_some()
+    }
+    pub fn set(m: Maker, key: &str) -> Result<()> {
+        let name = target(m);
+        if key.is_empty() {
+            let _ = unsafe { CredDeleteW(&name, CRED_TYPE_GENERIC, None) };
+            return Ok(());
+        }
+        let mut name_w: Vec<u16> = name.as_wide().iter().copied().chain(std::iter::once(0)).collect();
+        let mut user_w: Vec<u16> = m.id().encode_utf16().chain(std::iter::once(0)).collect();
+        let mut blob = key.as_bytes().to_vec();
+        let cred = CREDENTIALW {
+            Flags: CRED_FLAGS(0),
+            Type: CRED_TYPE_GENERIC,
+            TargetName: PWSTR(name_w.as_mut_ptr()),
+            Comment: PWSTR::null(),
+            LastWritten: Default::default(),
+            CredentialBlobSize: blob.len() as u32,
+            CredentialBlob: blob.as_mut_ptr(),
+            Persist: CRED_PERSIST_LOCAL_MACHINE,
+            AttributeCount: 0,
+            Attributes: std::ptr::null_mut(),
+            TargetAlias: PWSTR::null(),
+            UserName: PWSTR(user_w.as_mut_ptr()),
+        };
+        unsafe { CredWriteW(&cred, 0) }
+            .map_err(|e| say(format!("存不進 Windows 認證管理員：{e}"), format!("Couldn’t save to Windows Credential Manager: {e}")))
+    }
+}
+#[cfg(target_os = "linux")]
+mod safe {
+    use super::*;
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    const SERVICE: &str = "app.can.content.agent";
+    pub fn get(m: Maker) -> Option<String> {
+        let out = Command::new("secret-tool")
+            .args(["lookup", "service", SERVICE, "account", m.id()])
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let s = String::from_utf8(out.stdout).ok()?;
+        let trimmed = s.trim_end_matches(['\r', '\n']);
+        (!trimmed.is_empty()).then(|| trimmed.to_string())
+    }
+    pub fn has(m: Maker) -> bool {
+        get(m).is_some()
+    }
+    pub fn set(m: Maker, key: &str) -> Result<()> {
+        if key.is_empty() {
+            let _ = Command::new("secret-tool")
+                .args(["clear", "service", SERVICE, "account", m.id()])
+                .output();
+            return Ok(());
+        }
+        let label = format!("CAN CONTENT ({})", m.id());
+        let mut child = Command::new("secret-tool")
+            .args(["store", "--label", &label, "service", SERVICE, "account", m.id()])
+            .stdin(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| say(format!("找不到 secret-tool，無法儲存金鑰：{e}"), format!("secret-tool isn’t available to save the key: {e}")))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin.write_all(key.as_bytes()).map_err(|e| say(format!("寫入金鑰失敗：{e}"), format!("Couldn’t write the key: {e}")))?;
+        }
+        let out = child.wait_with_output().map_err(|e| say(format!("存不進系統鑰匙圈：{e}"), format!("Couldn’t save to the keyring: {e}")))?;
+        if out.status.success() {
+            Ok(())
+        } else {
+            let msg = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            Err(say(format!("存不進系統鑰匙圈：{msg}"), format!("Couldn’t save to the keyring: {msg}")))
+        }
+    }
+}
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 mod safe {
     use super::*;
     pub fn get(_: Maker) -> Option<String> {
@@ -136,7 +236,7 @@ mod safe {
         false
     }
     pub fn set(_: Maker, _: &str) -> Result<()> {
-        Err(say("目前只有 macOS 能存金鑰", "Saving a key only works on macOS for now").into())
+        Err(say("這個平台尚未支援儲存金鑰", "Saving a key isn’t supported on this platform yet").into())
     }
 }
 
@@ -150,9 +250,48 @@ fn proxy() -> Option<ureq::Proxy> {
     let (host, port) = of("HTTPS").or_else(|| of("HTTP"))?;
     ureq::Proxy::new(&format!("http://{host}:{port}")).ok()
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+fn proxy() -> Option<ureq::Proxy> {
+    if let Some(p) = ureq::Proxy::try_from_env() {
+        return Some(p);
+    }
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RRF_RT_REG_SZ};
+    use windows_core::w;
+    let subkey = w!(r"Software\Microsoft\Windows\CurrentVersion\Internet Settings");
+    let mut enabled: u32 = 0;
+    let mut len: u32 = std::mem::size_of::<u32>() as u32;
+    let err = unsafe { RegGetValueW(HKEY_CURRENT_USER, subkey, w!("ProxyEnable"), RRF_RT_REG_DWORD, None, Some(&mut enabled as *mut u32 as *mut _), Some(&mut len)) };
+    if err.is_err() || enabled == 0 {
+        return None;
+    }
+    let mut bytes: u32 = 0;
+    let err = unsafe { RegGetValueW(HKEY_CURRENT_USER, subkey, w!("ProxyServer"), RRF_RT_REG_SZ, None, None, Some(&mut bytes)) };
+    if err.is_err() || bytes < 2 {
+        return None;
+    }
+    let mut buf = vec![0u16; (bytes as usize + 1) / 2];
+    let err = unsafe { RegGetValueW(HKEY_CURRENT_USER, subkey, w!("ProxyServer"), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr() as *mut _), Some(&mut bytes)) };
+    if err.is_err() {
+        return None;
+    }
+    let raw = String::from_utf16_lossy(&buf).trim_end_matches('\0').trim().to_string();
+    // 可能是 "127.0.0.1:7890" 或 "http=127.0.0.1:7890;https=127.0.0.1:7890"
+    let pick = |scheme: &str| raw.split(';').find_map(|p| p.trim().strip_prefix(&format!("{scheme}=")));
+    let addr = pick("https").or_else(|| pick("http")).unwrap_or(&raw).trim();
+    if addr.is_empty() {
+        return None;
+    }
+    let url = if addr.contains("://") { addr.to_string() } else { format!("http://{addr}") };
+    ureq::Proxy::new(&url).ok()
+}
+#[cfg(not(any(target_os = "macos", windows)))]
 fn proxy() -> Option<ureq::Proxy> {
     ureq::Proxy::try_from_env()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn system_proxy() -> Option<ureq::Proxy> {
+    proxy()
 }
 
 /// 沒有成功：HTTP 的代碼（沒連上是 0）與對方說的話
@@ -465,7 +604,7 @@ mod tests {
         }
     }
 
-    /// 要連網，也會碰鑰匙圈：`cargo test -p can-input -- --ignored`
+    /// 要連網，也會碰鑰匙圈：`cargo test -p can-content -- --ignored`
     #[test]
     #[ignore]
     fn the_real_services_say_the_key_is_wrong() {
@@ -479,7 +618,7 @@ mod tests {
     #[ignore]
     fn the_keychain_keeps_and_forgets() {
         use security_framework::passwords::{delete_generic_password, get_generic_password, set_generic_password};
-        let (s, a) = ("app.can.input.agent.test", "test");
+        let (s, a) = ("app.can.content.agent.test", "test");
         set_generic_password(s, a, b"one").unwrap();
         set_generic_password(s, a, b"two").unwrap();
         assert_eq!(get_generic_password(s, a).unwrap(), b"two");

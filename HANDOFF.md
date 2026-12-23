@@ -13,7 +13,7 @@
 ## 2026-12-23 · 本機收口（圖示統一、正式安裝與快取治理）
 
 - 工作區位於 `~/Developer/GitHub/CAN SERIES/CAN-CONTENT`；總索引見 [../AGENTS.md](../AGENTS.md)。
-- 圖示已統一至 `CAN PDF` 風格冷白灰漸層（`#FCFCFD` → `#E3E7EC`）、macOS `824×824` 圓角矩形（`r=185`）與外陰影；原 `src-tauri/icons/source.png` 未改動。已重編並以 `ditto -X`、`xattr -cr`、`codesign --force --deep --sign -`、`lsregister -f` 安裝至 `/Applications/CAN CONTENT.app`（`app.can.input`，`0.1.0`），並移除 `target/release/bundle/macos/CAN CONTENT.app` 暫存副本。
+- 圖示已統一至 `CAN PDF` 風格冷白灰漸層（`#FCFCFD` → `#E3E7EC`）、macOS `824×824` 圓角矩形（`r=185`）與外陰影；原 `src-tauri/icons/source.png` 未改動。先前安裝版本為 `0.1.0`（舊識別碼已更名為 `app.can.content`），並已移除 `target/release/bundle/macos/CAN CONTENT.app` 暫存副本。
 - 全域已啟用 `sccache 0.20.1`（`~/Library/Caches/Mozilla.sccache`，上限 `20 GiB` LRU）與 `~/.cargo/config.toml`（`debug = "line-tables-only"`、第三方依賴 `debug = false`）；沙盒內若 `sccache` 報 `Operation not permitted`，改用 `RUSTC_WRAPPER="" cargo ...`。本專案 `target/` 已放入 `.metadata_never_index`。
 - `target/debug`（8.3 GB）目前仍為啟用瘦身規則前留下的舊全量 debug 快取，未強制清除（已安裝 App 使用 `release`）；後續新建置會依新規則縮小。
 
@@ -26,7 +26,7 @@
 
 ## 名字
 
-這個軟件叫 **CAN CONTENT**，取代以前同名的專案（已不用，不必去找）。看得到的地方與專案資料夾（`CAN-CONTENT`）都已改名；程式套件與 `app.can.input` 仍是最早的代號 can-input，不要改：偏好、鑰匙圈與最近的文件都認它。文件在 `~/Documents/CAN CONTENT`。
+這個軟件叫 **CAN CONTENT**，取代以前同名的專案（已不用，不必去找）。程式套件、Rust crate、`Cargo.toml`、`package.json`、Tauri identifier（`app.can.content`）、鑰匙圈服務名稱（`app.can.content.agent`）、暫存前綴與文件已全部統一為 `can-content` / `app.can.content`。文件在 `~/Documents/CAN CONTENT`。
 
 ## 進度
 
@@ -57,9 +57,9 @@ pnpm test && pnpm feel
 搬動這個資料夾不會影響它們，也不會帶走它們。
 
 - `~/Documents/CAN CONTENT/`：使用者真的文件，Daily 也在裡面。測試時換一個 `HOME`，不要碰。
-- `~/Library/Application Support/app.can.input/`：記得哪些資料夾與最近的文件。
-- `~/Library/WebKit/app.can.input/`：介面偏好（語言、圓的位置、插件開關）。
-- 鑰匙圈的 `app.can.input.agent`：Agent 插件的金鑰。
+- `~/Library/Application Support/app.can.content/`：記得哪些資料夾與最近的文件。
+- `~/Library/WebKit/app.can.content/`：介面偏好（語言、圓的位置、插件開關）。
+- 鑰匙圈的 `app.can.content.agent`：Agent 插件的金鑰。
 - `~/.claude/projects/<路徑換成 - >/memory/`：Claude Code 對這個資料夾的記憶，跟著路徑走，所以搬家要另外抄。
 
 ## 換位置
@@ -73,7 +73,7 @@ pnpm move "/Volumes/新的磁碟/放專案的資料夾"
 - 外接磁碟要用 APFS。exFAT、FAT 沒有執行權限，套件與打包會壞。
 - 使用者平常打開的是 `/Applications/CAN CONTENT.app`，搬資料夾不影響它。換新版：打包、從選單「完全結束」、用新的蓋過去再打開。只有本機簽名，每次換版 macOS 都可能再問一次能不能讀「文件」，要請使用者按「允許」。
 - 開著 agent 的工作樹時不能搬，先合併或收掉。
-- 資料夾改名或搬走後，`crates/core/tests/language.rs` 會因為舊的編譯結果還記著舊路徑而失敗。先 `cargo clean -p can-input-core` 再跑測試。
+- 資料夾改名或搬走後，`crates/core/tests/language.rs` 會因為舊的編譯結果還記著舊路徑而失敗。先 `cargo clean -p can-content-core` 再跑測試。
 
 ## 已驗證
 
@@ -93,12 +93,13 @@ pnpm move "/Volumes/新的磁碟/放專案的資料夾"
 - 兩個視窗同時打字；圓上按右鍵。
 - 真人用 Office 做的複雜檔案、掃描版與加密 PDF。
 - 衝突列的按鈕、壓縮舊版本、由投影片產生正文草稿：只有自動測試。
-- Windows 與 Linux 完全沒跑過。
+- 跨平台（Windows / Linux）：已拆分 `tauri.macos.conf.json`、`tauri.windows.conf.json`、`tauri.linux.conf.json`，補齊 PDF 匯出（WebView2 / WebKitGTK）、資源回收桶／垃圾桶、憑證管理員／`secret-tool`、系統匣與選單、`Ctrl+,` 設置快捷鍵、剪貼簿圖片讀取、HTTPS 圖片下載及 `.github/workflows/release.yml` 建置流程；實機表現仍待在 Windows 與 Linux 桌面環境驗證。
 
 ## 已知限制
 
-- PDF 匯出、移到垃圾桶、下載網頁圖片只支援 macOS。
-- 打包只有 Apple 晶片版，沒有開發者簽章；傳給別人時第一次打開很可能被系統擋下。
+- macOS 打包目前為 Apple 晶片 ad-hoc 簽名，傳給別人時第一次打開可能被系統擋下。
+- 「視窗流進圓裡」的動畫與「視窗當洞縮放」僅實作於 macOS；Windows 與 Linux 退回直接開合視窗，並由系統匣喚回。
+- Linux 的金鑰儲存依賴 `secret-tool`（`libsecret-tools`），移到垃圾桶依賴 `gio` 或 `trash-cli`。
 - 溢出的投影片在 PDF 會被裁切（App 內有告警）；沒有講者檢視。
 - PDF 的表格會拆成一行一段，公式會錯亂；圖表、SmartArt、EMF/WMF 不匯入，會提示數量。
 - 圖片的說明文字與大小不能在畫面上改；投影片的字號顏色是整塊一起。

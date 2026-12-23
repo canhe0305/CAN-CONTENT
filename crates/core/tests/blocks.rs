@@ -1,4 +1,4 @@
-use can_input_core::blocks::{analyze, slugify};
+use can_content_core::blocks::{analyze, slugify};
 
 fn hashes(md: &str) -> Vec<String> {
     analyze(md).blocks.into_iter().map(|b| b.hash).collect()

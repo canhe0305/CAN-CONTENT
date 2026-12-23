@@ -1,15 +1,15 @@
 //! 開著的這份文件：開啟、保存、分析、版本、圖片、資產體檢。
 
-use can_input_core::language::say;
+use can_content_core::language::say;
 use crate::daily::{writing, wrote, DAILY_AT};
 use crate::home::{change_library, shelf_file};
-use can_input_core::align::{align, Comparison};
-use can_input_core::audit::{self, Asset};
-use can_input_core::blocks::{self, Analysis};
-use can_input_core::drift::{resolve, Card, Link};
-use can_input_core::project::{Content, Doc, External, HistoryItem, Project, SaveResult, Snapshot, VersionCompare};
-use can_input_core::watch::{watch, Watch};
-use can_input_core::{assets, shelf, Result};
+use can_content_core::align::{align, Comparison};
+use can_content_core::audit::{self, Asset};
+use can_content_core::blocks::{self, Analysis};
+use can_content_core::drift::{resolve, Card, Link};
+use can_content_core::project::{Content, Doc, External, HistoryItem, Project, SaveResult, Snapshot, VersionCompare};
+use can_content_core::watch::{watch, Watch};
+use can_content_core::{assets, shelf, Result};
 use serde::Serialize;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -184,10 +184,50 @@ pub fn trash(path: &Path) -> Result<()> {
             .trashItemAtURL_resultingItemURL_error(&url, None)
             .map_err(|e| say(format!("無法移到垃圾桶：{}", e.localizedDescription()), format!("Couldn’t move it to the Trash: {}", e.localizedDescription())))
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::Shell::{SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FO_DELETE, SHFILEOPSTRUCTW};
+        use windows_core::PCWSTR;
+        let mut from: Vec<u16> = path.as_os_str().encode_wide().collect();
+        from.push(0);
+        from.push(0);
+        let mut op = SHFILEOPSTRUCTW {
+            hwnd: HWND::default(),
+            wFunc: FO_DELETE,
+            pFrom: PCWSTR(from.as_ptr()),
+            pTo: PCWSTR::null(),
+            fFlags: (FOF_ALLOWUNDO.0 | FOF_NOCONFIRMATION.0 | FOF_NOERRORUI.0 | FOF_SILENT.0) as u16,
+            fAnyOperationsAborted: false.into(),
+            hNameMappings: std::ptr::null_mut(),
+            lpszProgressTitle: PCWSTR::null(),
+        };
+        let code = unsafe { SHFileOperationW(&mut op) };
+        if code != 0 || op.fAnyOperationsAborted.as_bool() {
+            return Err(say(format!("無法移到資源回收桶（代碼 {code}）"), format!("Couldn’t move it to the Recycle Bin (code {code})")));
+        }
+        Ok(())
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let run = |bin: &str, args: &[&str]| {
+            std::process::Command::new(bin).args(args).arg(path).output()
+        };
+        let first = run("gio", &["trash", "--"]);
+        if matches!(first, Ok(ref o) if o.status.success()) {
+            return Ok(());
+        }
+        let second = run("trash-put", &["--"]);
+        if matches!(second, Ok(ref o) if o.status.success()) {
+            return Ok(());
+        }
+        Err(say("無法移到垃圾桶，請確認系統已安裝 gio 或 trash-cli", "Couldn’t move it to the Trash. Make sure gio or trash-cli is installed.").into())
+    }
+    #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
     {
         let _ = path;
-        Err(say("目前只有 macOS 支援移到垃圾桶，請在檔案管理員中手動刪除", "Moving to the Trash only works on macOS for now. Delete the files yourself in your file manager.").into())
+        Err(say("這個平台尚未支援移到垃圾桶，請在檔案管理員中手動刪除", "Moving to the Trash isn’t supported on this platform yet. Delete the files yourself in your file manager.").into())
     }
 }
 

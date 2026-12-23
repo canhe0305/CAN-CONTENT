@@ -1,7 +1,7 @@
 //! 一段裡的字：從 Markdown 取出來、對到原檔、找出改了哪些，再決定新的字接在哪一小段後面。
 use crate::sheet::{Edit, Spot};
 use crate::why::Why;
-use can_input_core::blocks::is_cjk;
+use can_content_core::blocks::is_cjk;
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use similar::{Algorithm, DiffOp};
 use std::collections::HashMap;

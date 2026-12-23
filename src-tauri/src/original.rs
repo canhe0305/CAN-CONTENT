@@ -2,10 +2,10 @@
 
 use crate::document::Current;
 use crate::transfer::Importing;
-use can_input_core::export::write_outside;
-use can_input_core::language::say;
-use can_input_core::project::Project;
-use can_input_core::Result;
+use can_content_core::export::write_outside;
+use can_content_core::language::say;
+use can_content_core::project::Project;
+use can_content_core::Result;
 use can_word_original::{keep, kept, plan, write, write_partial, Why, FOLDER};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -112,9 +112,9 @@ mod sample;
 mod tests {
     use super::*;
     use crate::transfer::written;
-    use can_input_core::merge::{Draft, Target};
-    use can_input_core::watch::watch;
-    use can_input_core::{audit, history, merge, shelf};
+    use can_content_core::merge::{Draft, Target};
+    use can_content_core::watch::watch;
+    use can_content_core::{audit, history, merge, shelf};
     use std::io::Read;
     use std::sync::mpsc::channel;
     use std::time::Duration;

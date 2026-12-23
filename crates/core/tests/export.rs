@@ -1,4 +1,4 @@
-use can_input_core::{docx, export::write_outside};
+use can_content_core::{docx, export::write_outside};
 use std::collections::HashMap;
 
 #[test]

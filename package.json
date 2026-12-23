@@ -1,5 +1,5 @@
 {
-  "name": "can-input",
+  "name": "can-content",
   "private": true,
   "version": "0.1.0",
   "type": "module",
@@ -8,7 +8,7 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "tauri": "tauri",
-    "test": "vitest run && cargo test -p can-input-core",
+    "test": "vitest run && cargo test -p can-content-core",
     "feel": "node tools/feel/run.mjs",
     "move": "bash tools/move.sh"
   },

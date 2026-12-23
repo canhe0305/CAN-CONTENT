@@ -5,7 +5,7 @@ edition = "2021"
 license = "MIT"
 
 [dependencies]
-can-input-core = { path = "../core" }
+can-content-core = { path = "../core" }
 pulldown-cmark = "0.13.6"
 roxmltree = "0.21.3"
 serde = { version = "1.0.230", features = ["derive"] }

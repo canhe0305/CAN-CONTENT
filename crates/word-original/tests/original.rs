@@ -1,5 +1,5 @@
-use can_input_core::merge::Media;
-use can_input_core::{audit, merge, word};
+use can_content_core::merge::Media;
+use can_content_core::{audit, merge, word};
 use can_word_original::{keep, kept, plan, write, write_partial, State, Why};
 use std::io::{Cursor, Read, Write};
 use std::path::Path;
@@ -408,7 +408,7 @@ fn random_word_edits_come_back_exactly() {
 fn wild_edits_are_refused_or_right() {
     let d = rich();
     let base = md(&d);
-    let plain = |s: &str| can_input_core::blocks::analyze(&tagless(s).replace("&amp;", "&")).blocks.iter().flat_map(|b| b.source.chars().collect::<Vec<_>>()).filter(|c| c.is_alphanumeric()).collect::<String>();
+    let plain = |s: &str| can_content_core::blocks::analyze(&tagless(s).replace("&amp;", "&")).blocks.iter().flat_map(|b| b.source.chars().collect::<Vec<_>>()).filter(|c| c.is_alphanumeric()).collect::<String>();
     let mut rng = fastrand::Rng::with_seed(11);
     let bits = ["**", "*", "~~", "`", "\n\n", "\n", " ", "# ", "- ", "\\", "[", "](", "<b>", "&amp;", "，", "。", "|", "![", "\u{b}", "字"];
     let (mut wrote, mut no) = (0, 0);

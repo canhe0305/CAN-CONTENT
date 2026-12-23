@@ -1,8 +1,8 @@
-use can_input_core::audit::{audit, discard, Use};
-use can_input_core::blocks::analyze;
-use can_input_core::merge::{scan, Draft, PdfItem, Target};
-use can_input_core::project::Project;
-use can_input_core::{docx, word};
+use can_content_core::audit::{audit, discard, Use};
+use can_content_core::blocks::analyze;
+use can_content_core::merge::{scan, Draft, PdfItem, Target};
+use can_content_core::project::Project;
+use can_content_core::{docx, word};
 use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
@@ -217,7 +217,7 @@ fn messy_folder_becomes_clean_project() {
     assert_eq!((plan.slides, plan.linked, plan.images), (3, 1, 1));
     assert!(!d.join("main.md").exists(), "預覽不寫入");
     // 第二份論文：重複的認得出來，改寫過的對到原段
-    let c = can_input_core::align::align(&merged, &draft.sources[2].text());
+    let c = can_content_core::align::align(&merged, &draft.sources[2].text());
     let same: Vec<_> = c.right.iter().map(|r| (r.link.is_some(), r.same)).collect();
     assert_eq!((same[1], c.related), ((true, true), true), "{c:?}");
 
@@ -242,7 +242,7 @@ fn messy_folder_becomes_clean_project() {
     let load = load(d);
     let again = project.plan_import(&load, &[Main, Main, Skip, Main, Slides], &main).unwrap();
     assert_eq!((again.slides, again.same_slides), (0, 3), "{again:?}");
-    let c = can_input_core::align::align(&main, &load.sources[1].text());
+    let c = can_content_core::align::align(&main, &load.sources[1].text());
     assert!(c.right.iter().all(|r| r.same), "{c:?}");
     // 原始檔案都還在，而且整批可以反悔
     assert!(d.join("paper.docx").exists() && d.join("talk.pptx").exists());

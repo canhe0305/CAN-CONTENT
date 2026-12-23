@@ -1,5 +1,5 @@
-use can_input_core::daily::*;
-use can_input_core::project::{Doc, SaveResult};
+use can_content_core::daily::*;
+use can_content_core::project::{Doc, SaveResult};
 
 fn home(name: &str) -> std::path::PathBuf {
     let home = std::env::temp_dir().join(format!("can-daily-{name}-{}", std::process::id()));

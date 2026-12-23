@@ -104,16 +104,16 @@ mod os {
             own.or_else(|| NSScreen::mainScreen(mtm)).map_or(Rect { x: 0.0, y: 0.0, w: 1200.0, h: 800.0 }, |s| flip(s.visibleFrame(), top(mtm)))
         })
     }
-    /// 正在用的程式
-    pub fn front(window: &WebviewWindow) -> tauri::Result<Option<i32>> {
+    /// 正在用的程式（給回到原本程式用）；macOS 是 pid，Windows 是 hwnd
+    pub fn front(window: &WebviewWindow) -> tauri::Result<Option<isize>> {
         on_main(window, |_, _| {
             let pid = NSWorkspace::sharedWorkspace().frontmostApplication().map(|a| a.processIdentifier());
-            pid.filter(|p| *p != std::process::id() as i32)
+            pid.filter(|p| *p != std::process::id() as i32).map(|p| p as isize)
         })
     }
-    pub fn give_back(window: &WebviewWindow, pid: i32) -> tauri::Result<()> {
+    pub fn give_back(window: &WebviewWindow, pid: isize) -> tauri::Result<()> {
         on_main(window, move |_, _| {
-            if let Some(a) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) {
+            if let Some(a) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid as i32) {
                 a.activateWithOptions(NSApplicationActivationOptions::empty());
             }
         })
@@ -170,10 +170,35 @@ mod os {
     pub fn here(window: &WebviewWindow) -> tauri::Result<Rect> {
         area(window)
     }
-    pub fn front(_: &WebviewWindow) -> tauri::Result<Option<i32>> {
+    #[cfg(windows)]
+    pub fn front(_: &WebviewWindow) -> tauri::Result<Option<isize>> {
+        use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+        let hwnd = unsafe { GetForegroundWindow() };
+        if hwnd.is_invalid() {
+            return Ok(None);
+        }
+        let mut pid: u32 = 0;
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+        if pid == std::process::id() {
+            return Ok(None);
+        }
+        Ok(Some(hwnd.0 as isize))
+    }
+    #[cfg(windows)]
+    pub fn give_back(_: &WebviewWindow, handle: isize) -> tauri::Result<()> {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
+        unsafe {
+            let _ = SetForegroundWindow(HWND(handle as *mut _));
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    pub fn front(_: &WebviewWindow) -> tauri::Result<Option<isize>> {
         Ok(None)
     }
-    pub fn give_back(_: &WebviewWindow, _: i32) -> tauri::Result<()> {
+    #[cfg(not(windows))]
+    pub fn give_back(_: &WebviewWindow, _: isize) -> tauri::Result<()> {
         Ok(())
     }
     pub fn bare(_: &WebviewWindow, _: bool) -> tauri::Result<()> {

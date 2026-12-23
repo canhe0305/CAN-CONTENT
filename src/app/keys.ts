@@ -18,6 +18,7 @@ type Needs = Desk & {
   browsing: boolean;
   settle: () => Promise<boolean>;
   choose: () => void;
+  openSettings: () => void;
   hop: RefObject<() => void>;
   setCurrent: (id: string | null) => void;
   setPresenting: (on: boolean) => void;
@@ -26,7 +27,7 @@ type Needs = Desk & {
 /** 整個視窗的快捷鍵 */
 export function useKeys(needs: Needs) {
   const { editor, store, project, side, setSide, beside, setBeside, importing, small, setting, presenting, menu, peek, browsing } = needs;
-  const { settle, choose, hop, setCurrent, setPresenting } = needs;
+  const { settle, choose, openSettings, hop, setCurrent, setPresenting } = needs;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (importing || small || setting) return;
@@ -38,7 +39,8 @@ export function useKeys(needs: Needs) {
       }
       if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
       const key = e.key.toLowerCase();
-      if (key === "s" && !e.shiftKey) void settle();
+      if (key === "," && !e.shiftKey) openSettings();
+      else if (key === "s" && !e.shiftKey) void settle();
       else if (key === "o" && !e.shiftKey) void choose();
       else if (key === "d" && !e.shiftKey) hop.current();
       else if (key === "z" && side === "slides" && !(e.target as Element).closest?.(".cm-editor"))
@@ -48,7 +50,7 @@ export function useKeys(needs: Needs) {
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
-  }, [choose, settle, side, importing, small, setting, beside, menu, peek, browsing]);
+  }, [choose, openSettings, settle, side, importing, small, setting, beside, menu, peek, browsing]);
 
   useGuards();
 

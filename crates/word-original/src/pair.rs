@@ -1,5 +1,5 @@
 //! 原檔讀出來的每一塊，對到現在正文的哪一塊。只認先後次序不變的；重複的段落靠位置分辨。
-use can_input_core::blocks::Block;
+use can_content_core::blocks::Block;
 use similar::{Algorithm, DiffOp};
 use std::collections::HashMap;
 

@@ -1,4 +1,4 @@
-use can_input_core::shelf::*;
+use can_content_core::shelf::*;
 use std::fs;
 
 /// 不屬於任何資料夾的文件，照最近用過的順序列在預設的資料夾

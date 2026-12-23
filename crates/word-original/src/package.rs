@@ -1,7 +1,7 @@
 //! 原檔這個套件：安全地打開，只換主文件這一個部件，其餘部件連壓縮後的位元組都照搬。
 use crate::why::Why;
-use can_input_core::language::say;
-use can_input_core::Result;
+use can_content_core::language::say;
+use can_content_core::Result;
 use roxmltree::{Document, Node};
 use std::io::{Cursor, Read, Write};
 use zip::{ZipArchive, ZipWriter};

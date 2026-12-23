@@ -387,13 +387,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "can-input"
+name = "can-content"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "block2",
- "can-input-core",
+ "can-content-core",
  "can-word-original",
+ "gtk",
  "objc2",
  "objc2-app-kit",
  "objc2-core-foundation",
@@ -413,11 +414,15 @@ dependencies = [
  "tauri-plugin-opener",
  "tempfile",
  "ureq",
+ "webkit2gtk",
+ "webview2-com",
+ "windows",
+ "windows-core",
  "zip",
 ]
 
 [[package]]
-name = "can-input-core"
+name = "can-content-core"
 version = "0.1.0"
 dependencies = [
  "chrono",
@@ -438,7 +443,7 @@ dependencies = [
 name = "can-word-original"
 version = "0.1.0"
 dependencies = [
- "can-input-core",
+ "can-content-core",
  "fastrand",
  "pulldown-cmark",
  "roxmltree",

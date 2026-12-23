@@ -3,7 +3,7 @@
 use crate::place::{self, Rect};
 #[cfg(target_os = "macos")]
 use crate::pour;
-use can_input_core::language::say;
+use can_content_core::language::say;
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::{Mutex, MutexGuard};
@@ -215,6 +215,7 @@ fn hatch(app: &AppHandle, at: Rect, web: Rect, there: bool) -> tauri::Result<()>
         .transparent(true)
         .shadow(false)
         .resizable(false)
+        .skip_taskbar(true)
         .always_on_top(true)
         .visible_on_all_workspaces(true)
         .accept_first_mouse(true)
@@ -358,7 +359,7 @@ pub fn ball_back(window: WebviewWindow) -> tauri::Result<()> {
 /// 在任何地方按 ⌥D 打開的那張紙。先備好藏著，按下去才不用等
 pub const NOTE: (f64, f64) = (420.0, 380.0);
 /// 打開之前在用的程式，收起來時還給它
-pub static BEFORE: Mutex<Option<i32>> = Mutex::new(None);
+pub static BEFORE: Mutex<Option<isize>> = Mutex::new(None);
 /// 前面是別的程式才記；是我們自己就留著上一次的
 fn remember_front(w: &WebviewWindow) -> tauri::Result<()> {
     if let Some(pid) = place::front(w)? {

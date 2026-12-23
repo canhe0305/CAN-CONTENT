@@ -1,6 +1,6 @@
 //! HTML → PDF：在看不見的視窗載入 HTML，由系統 WebView 分頁輸出，不出現列印面板。
-use can_input_core::language::say;
-use can_input_core::Result;
+use can_content_core::language::say;
+use can_content_core::Result;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Mutex;
@@ -41,7 +41,7 @@ pub fn to_pdf(app: &AppHandle, html: String, page: Page) -> Result<Vec<u8>> {
         })
         .build()
         .map_err(|e| e.to_string())?;
-    let tmp = std::env::temp_dir().join(format!("can-input-{}.pdf", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!("can-content-{}.pdf", std::process::id()));
     let result = loaded
         .recv_timeout(Duration::from_secs(30))
         .map_err(|_| say("PDF 內容載入逾時", "The PDF took too long to load").to_string())
@@ -70,7 +70,7 @@ fn print(window: &WebviewWindow, to: &Path, page: Page) -> Result<Receiver<bool>
 
     define_class!(
         #[unsafe(super(NSObject))]
-        #[name = "CanInputPrintDelegate"]
+        #[name = "CanContentPrintDelegate"]
         #[ivars = Sender<bool>]
         struct Delegate;
 
@@ -124,7 +124,88 @@ fn print(window: &WebviewWindow, to: &Path, page: Page) -> Result<Receiver<bool>
     Ok(rx)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+fn print(window: &WebviewWindow, to: &Path, page: Page) -> Result<Receiver<bool>> {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2Environment6, ICoreWebView2_7};
+    use webview2_com::PrintToPdfCompletedHandler;
+    use windows_core::{Interface, HSTRING};
+
+    let (tx, rx) = channel();
+    let to: PathBuf = to.into();
+    window
+        .with_webview(move |w| {
+            let run = || -> windows_core::Result<()> {
+                let webview: ICoreWebView2_7 = unsafe { w.controller().CoreWebView2()?.cast()? };
+                let env: ICoreWebView2Environment6 = w.environment().cast()?;
+                let settings = unsafe { env.CreatePrintSettings()? };
+                // WebView2 單位是英吋，1 pt = 1/72 in
+                unsafe {
+                    settings.SetPageWidth(page.width / 72.0)?;
+                    settings.SetPageHeight(page.height / 72.0)?;
+                    settings.SetMarginTop(page.margin / 72.0)?;
+                    settings.SetMarginBottom(page.margin / 72.0)?;
+                    settings.SetMarginLeft(page.margin / 72.0)?;
+                    settings.SetMarginRight(page.margin / 72.0)?;
+                    settings.SetShouldPrintBackgrounds(true)?;
+                    settings.SetShouldPrintHeaderAndFooter(false)?;
+                }
+                let path = HSTRING::from(to.as_os_str());
+                let done = tx.clone();
+                let handler = PrintToPdfCompletedHandler::create(Box::new(move |err, ok| {
+                    let _ = done.send(err.is_ok() && ok);
+                    Ok(())
+                }));
+                unsafe { webview.PrintToPdf(&path, &settings, &handler) }
+            };
+            if run().is_err() {
+                let _ = tx.send(false);
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(rx)
+}
+
+#[cfg(target_os = "linux")]
+fn print(window: &WebviewWindow, to: &Path, page: Page) -> Result<Receiver<bool>> {
+    use gtk::gio::prelude::FileExt;
+    use webkit2gtk::PrintOperationExt;
+
+    let (tx, rx) = channel();
+    let to: PathBuf = to.into();
+    window
+        .with_webview(move |w| {
+            let op = webkit2gtk::PrintOperation::new(&w.inner());
+            let settings = gtk::PrintSettings::new();
+            settings.set_printer("Print to File");
+            settings.set(gtk::PRINT_SETTINGS_OUTPUT_FILE_FORMAT.as_str(), Some("pdf"));
+            let uri = gtk::gio::File::for_path(&to).uri();
+            settings.set(gtk::PRINT_SETTINGS_OUTPUT_URI.as_str(), Some(uri.as_str()));
+            op.set_print_settings(&settings);
+
+            let setup = gtk::PageSetup::new();
+            let paper = gtk::PaperSize::new_custom("custom", "custom", page.width, page.height, gtk::Unit::Points);
+            setup.set_paper_size(&paper);
+            setup.set_top_margin(page.margin, gtk::Unit::Points);
+            setup.set_bottom_margin(page.margin, gtk::Unit::Points);
+            setup.set_left_margin(page.margin, gtk::Unit::Points);
+            setup.set_right_margin(page.margin, gtk::Unit::Points);
+            op.set_page_setup(&setup);
+
+            let ok_tx = tx.clone();
+            op.connect_finished(move |_| {
+                let _ = ok_tx.send(true);
+            });
+            let err_tx = tx;
+            op.connect_failed(move |_, _| {
+                let _ = err_tx.send(false);
+            });
+            op.print();
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(rx)
+}
+
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 fn print(_: &WebviewWindow, _: &Path, _: Page) -> Result<Receiver<bool>> {
     Err(say("這個平台的 PDF 匯出尚未完成；可先匯出 HTML，再用瀏覽器列印成 PDF", "PDF export isn’t ready on this platform. Export a web page and print it to PDF from a browser.").into())
 }

@@ -1,14 +1,14 @@
 //! 匯入（讀檔、預覽、套用）與匯出（PDF、Word、網頁、PowerPoint）。
 
-use can_input_core::language::say;
+use can_content_core::language::say;
 use crate::document::Current;
 use crate::print;
 use base64::Engine;
-use can_input_core::export::write_outside;
-use can_input_core::merge::{self, Draft, PdfItem, Plan, Source, Target};
-use can_input_core::noise::Noise;
-use can_input_core::project::Snapshot;
-use can_input_core::{docx, Result};
+use can_content_core::export::write_outside;
+use can_content_core::merge::{self, Draft, PdfItem, Plan, Source, Target};
+use can_content_core::noise::Noise;
+use can_content_core::project::Snapshot;
+use can_content_core::{docx, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -18,7 +18,7 @@ use tauri_plugin_opener::OpenerExt;
 
 /// 拖進視窗的檔案，介面只拿得到內容、拿不到路徑；先放在暫存資料夾，匯入結束就清掉
 pub fn stash_dir() -> PathBuf {
-    std::env::temp_dir().join(format!("can-input-{}", std::process::id()))
+    std::env::temp_dir().join(format!("can-content-{}", std::process::id()))
 }
 
 #[tauri::command(async)]

@@ -1,7 +1,7 @@
-use can_input_core::fsio::sha256;
-use can_input_core::history::{apply_patch, make_patch, FILE};
-use can_input_core::project::{Content, Doc, External, Project, SaveResult};
-use can_input_core::watch::watch;
+use can_content_core::fsio::sha256;
+use can_content_core::history::{apply_patch, make_patch, FILE};
+use can_content_core::project::{Content, Doc, External, Project, SaveResult};
+use can_content_core::watch::watch;
 use std::fs;
 use std::path::Path;
 use std::sync::mpsc::{channel, Receiver};
@@ -117,7 +117,7 @@ fn save_refuses_to_clobber_external_edit_and_keeps_crlf() {
     assert_eq!(read(d, "main.md"), "external\n");
 }
 
-fn watching(d: &Path) -> (Arc<Project>, Receiver<External>, can_input_core::watch::Watch) {
+fn watching(d: &Path) -> (Arc<Project>, Receiver<External>, can_content_core::watch::Watch) {
     let p = Arc::new(Project::open(d).unwrap());
     p.load().unwrap();
     let (tx, rx) = channel();
@@ -190,7 +190,7 @@ fn slides_save_is_canonical_and_never_touches_main() {
 
 #[test]
 fn assets_dedupe_and_stay_inside_project() {
-    use can_input_core::assets::{import, locate};
+    use can_content_core::assets::{import, locate};
     let dir = tempfile::tempdir().unwrap();
     let root = fs::canonicalize(dir.path()).unwrap();
     let d = root.join("p");

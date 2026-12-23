@@ -1,8 +1,8 @@
 //! 首頁：資料夾清單、瀏覽、建立與移除文件。
 
-use can_input_core::language::say;
-use can_input_core::shelf::{self, Libraries, Listing, Paper};
-use can_input_core::Result;
+use can_content_core::language::say;
+use can_content_core::shelf::{self, Libraries, Listing, Paper};
+use can_content_core::Result;
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::Mutex;

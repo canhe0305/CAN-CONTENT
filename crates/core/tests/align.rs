@@ -1,4 +1,4 @@
-use can_input_core::align::{align, Comparison};
+use can_content_core::align::{align, Comparison};
 
 /// 右邊每段：開頭四字 → 對應左邊的開頭四字
 fn show(c: &Comparison) -> Vec<String> {

@@ -1,5 +1,5 @@
 //! 為什麼這一段放不回原檔。
-use can_input_core::language::say;
+use can_content_core::language::say;
 use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

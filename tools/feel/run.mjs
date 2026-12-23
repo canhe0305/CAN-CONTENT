@@ -22,7 +22,7 @@ mkdirSync(out, { recursive: true });
 execFileSync("pnpm", ["exec", "vite", "build", "--outDir", dist, "--emptyOutDir", "--logLevel", "error"], { cwd: root, stdio: "inherit" });
 const env = { ...process.env, OUT: out };
 if (groups.flat().some((n) => n === "bond" || n === "perf")) {
-  execFileSync("cargo", ["build", "--release", "-q", "-p", "can-input-core", "--example", "bridge"], { cwd: root, stdio: "inherit", env: { ...process.env, CARGO_TARGET_DIR: join(root, "target") } });
+  execFileSync("cargo", ["build", "--release", "-q", "-p", "can-content-core", "--example", "bridge"], { cwd: root, stdio: "inherit", env: { ...process.env, CARGO_TARGET_DIR: join(root, "target") } });
   env.BRIDGE = join(root, "target/release/examples/bridge");
 }
 

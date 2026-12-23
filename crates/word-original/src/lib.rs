@@ -6,11 +6,11 @@ mod pair;
 mod sheet;
 mod why;
 
-use can_input_core::blocks::{analyze, Block};
-use can_input_core::fsio::{atomic_write, err, sha256};
-use can_input_core::language::say;
-use can_input_core::merge::Media;
-use can_input_core::{word, Result};
+use can_content_core::blocks::{analyze, Block};
+use can_content_core::fsio::{atomic_write, err, sha256};
+use can_content_core::language::say;
+use can_content_core::merge::Media;
+use can_content_core::{word, Result};
 use inline::{fold, Unit};
 use package::Package;
 use pair::{alike, grams, kind, pair, Pair};

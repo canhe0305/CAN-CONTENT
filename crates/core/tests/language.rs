@@ -1,7 +1,7 @@
-use can_input_core::daily::{append, begin, clear, open};
-use can_input_core::language::use_english;
-use can_input_core::project::Content;
-use can_input_core::shelf::create;
+use can_content_core::daily::{append, begin, clear, open};
+use can_content_core::language::use_english;
+use can_content_core::project::Content;
+use can_content_core::shelf::create;
 use std::fs::{read_to_string, write};
 
 /// 說哪種話是整個程式共用的，所以全部放在同一個測試裡

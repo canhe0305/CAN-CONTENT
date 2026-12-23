@@ -1,12 +1,12 @@
 //! Daily：讀寫、清空、收圖片與檔案。每次寫入都要先拿 `writing()`，再用 `wrote()` 告訴其他視窗。
 
-use can_input_core::language::say;
+use can_content_core::language::say;
 use crate::board;
 use crate::document::Current;
 use crate::home::{change_library, library, shelf_file};
 use crate::transfer::{draft_of, Incoming};
-use can_input_core::project::{Content, Doc, Project, SaveResult};
-use can_input_core::{assets, daily, shelf, Result};
+use can_content_core::project::{Content, Doc, Project, SaveResult};
+use can_content_core::{assets, daily, shelf, Result};
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};

@@ -17,7 +17,7 @@ mod print;
 mod transfer;
 mod windows;
 
-use can_input_core::{assets, merge};
+use can_content_core::{assets, merge};
 use daily::daily_dir;
 use document::Current;
 use std::path::Path;
@@ -56,17 +56,18 @@ fn serve_asset(app: &AppHandle, uri_path: &str) -> Response<Vec<u8>> {
 }
 
 /// 打開視窗要等它拍下自己，不能在主執行緒上等
-fn open(app: &AppHandle) {
+pub(crate) fn open(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || whole(&app));
 }
 
-fn chosen(app: &AppHandle, id: &str) {
+pub(crate) fn chosen(app: &AppHandle, id: &str) {
     let Some(main) = app.get_webview_window("main") else { return app.exit(0) };
     let _ = match id {
         "rest" | "minimize" => main.close(),
         "quit" => app.emit_to("main", "quit", ()),
         "whole" => Ok(open(app)),
+        "daily" => app.emit_to("main", "open-daily", ()).map(|()| open(app)),
         // 先打開設置，視窗流出來時就已經有它
         "settings" => app.emit_to("main", "settings", ()).map(|()| open(app)),
         _ => Ok(()),

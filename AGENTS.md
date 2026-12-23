@@ -117,6 +117,7 @@ shared、editor  ←  plugins  ←  settings
 - `place.rs` 視窗擺放的系統呼叫；`board.rs` 剪貼簿；`print.rs` HTML → PDF
 
 - `../icons/`：`source.png` 是圖示的原圖，`swift src-tauri/icons/make.swift` 由它重做所有尺寸
+- `../tauri.conf.json` 共用設定；`../tauri.macos.conf.json`、`../tauri.windows.conf.json`、`../tauri.linux.conf.json` 各平台視窗與打包設定；`../../.github/workflows/release.yml` Windows / Linux 建置與發版工作流程
 
 ### `crates/core/src/` 檔案邏輯，不依賴 Tauri
 
@@ -154,9 +155,9 @@ shared、editor  ←  plugins  ←  settings
 ```sh
 pnpm install
 pnpm exec tsc --noEmit && pnpm exec vitest run   # 前端
-cargo test -p can-input-core                     # 核心
-cargo check -p can-input                         # 桌面命令
-cargo test -p can-input                          # 流進圓裡的曲線、Word 原檔從匯入到存回
+cargo test -p can-content-core                     # 核心
+cargo check -p can-content                         # 桌面命令
+cargo test -p can-content                          # 流進圓裡的曲線、Word 原檔從匯入到存回
 cargo test -p can-word-original                  # Word 原檔的檔案邏輯
 pnpm feel                                        # 手感：在 WebKit 裡操作一遍，量每格與反應；pnpm feel trip 只跑一組
 pnpm tauri build                                 # 打包，產物在 target/release/bundle/macos

@@ -10,7 +10,7 @@ panic = "abort"
 opt-level = "s"
 
 # 會處理大量文字的部分以速度為先，其餘以體積為先
-[profile.release.package.can-input-core]
+[profile.release.package.can-content-core]
 opt-level = 3
 [profile.release.package.pulldown-cmark]
 opt-level = 3

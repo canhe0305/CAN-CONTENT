@@ -454,6 +454,7 @@ export function App() {
   hopRef.current = hop;
   useKeys({
     ...desk, side, setSide, beside, setBeside, small, setting, presenting, settle, choose, setCurrent, setPresenting,
+    openSettings: () => asking() || setSetting(true),
     importing: !!importing, menu: !!menu, peek: !!peek, browsing: !!browsing, hop: hopRef,
   });
   useEffect(() => {

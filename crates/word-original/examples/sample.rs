@@ -101,8 +101,8 @@ fn main() {
     let dir = std::path::PathBuf::from(std::env::args().nth(1).expect("要寫到哪個資料夾"));
     std::fs::create_dir_all(&dir).unwrap();
     let docx = docx();
-    let mut media = can_input_core::merge::Media::new(&dir);
-    let mut md = can_input_core::word::read(&docx, &mut media).unwrap().0;
+    let mut media = can_content_core::merge::Media::new(&dir);
+    let mut md = can_content_core::word::read(&docx, &mut media).unwrap().0;
     for (a, b) in EDITS {
         assert!(md.contains(a), "{a}\n{md}");
         md = md.replacen(a, b, 1);

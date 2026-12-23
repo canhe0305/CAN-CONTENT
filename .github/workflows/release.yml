@@ -1,0 +1,177 @@
+name: Build Windows & Linux Releases
+
+on:
+  workflow_dispatch:
+    inputs:
+      attach_release_tag:
+        description: "Optional existing GitHub Release tag (e.g. v0.1.0) to attach built assets to"
+        required: false
+        type: string
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Windows (x86_64 MSVC)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          shared-key: windows-x64
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Verify frontend and core tests
+        run: |
+          pnpm exec tsc --noEmit
+          pnpm exec vitest run
+          cargo test -p can-content-core
+
+      - name: Build Windows installers (NSIS & MSI)
+        run: pnpm tauri build --target x86_64-pc-windows-msvc
+
+      - name: Collect Windows artifacts and checksums
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-release | Out-Null
+          $base = "target/x86_64-pc-windows-msvc/release/bundle"
+          Get-ChildItem "$base/nsis/*.exe", "$base/msi/*.msi" -ErrorAction SilentlyContinue |
+            Copy-Item -Destination dist-release/
+          if (-not (Get-ChildItem dist-release/)) {
+            throw "No Windows installers produced"
+          }
+          Push-Location dist-release
+          Get-ChildItem -File | Sort-Object Name | ForEach-Object {
+            $hash = (Get-FileHash -Algorithm SHA256 $_.Name).Hash.ToLower()
+            "$hash  $($_.Name)"
+          } | Set-Content -Encoding ascii SHA256SUMS-windows-x64.txt
+          Pop-Location
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: can-content-windows-x64
+          path: dist-release/*
+          if-no-files-found: error
+
+  build-linux:
+    name: Linux (${{ matrix.label }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: x86_64
+            runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            sums: SHA256SUMS-linux-x64.txt
+            no_strip: "false"
+          - label: arm64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            sums: SHA256SUMS-linux-arm64.txt
+            no_strip: "true"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install Linux GTK / WebKitGTK / Tray / Secret dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libssl-dev \
+            libsecret-1-dev \
+            libsecret-tools \
+            libgtk-3-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            rpm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          shared-key: linux-${{ matrix.label }}
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Verify frontend and core tests
+        run: |
+          pnpm exec tsc --noEmit
+          pnpm exec vitest run
+          cargo test -p can-content-core
+
+      - name: Build Linux bundles (deb, AppImage, rpm)
+        env:
+          NO_STRIP: ${{ matrix.no_strip }}
+        run: pnpm tauri build --target ${{ matrix.target }}
+
+      - name: Collect Linux artifacts and checksums
+        run: |
+          mkdir -p dist-release
+          base="target/${{ matrix.target }}/release/bundle"
+          cp "$base"/deb/*.deb "$base"/appimage/*.AppImage "$base"/rpm/*.rpm dist-release/
+          (cd dist-release && sha256sum * > "${{ matrix.sums }}")
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: can-content-linux-${{ matrix.label }}
+          path: dist-release/*
+          if-no-files-found: error
+
+  attach-to-release:
+    name: Attach assets to GitHub Release
+    needs: [build-windows, build-linux]
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.attach_release_tag != '')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Upload Windows & Linux artifacts without removing existing assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.attach_release_tag || github.ref_name }}
+        run: |
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --title "CAN CONTENT ${TAG#v}" --notes "Automated Windows and Linux release assets for $TAG."
+          fi
+          gh release upload "$TAG" release-assets/* --repo "$GITHUB_REPOSITORY" --clobber

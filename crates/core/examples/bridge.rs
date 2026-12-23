@@ -1,5 +1,5 @@
 //! 手感測試用：讓瀏覽器裡的介面接上真的檔案邏輯。一行一個命令，讀 stdin、寫 stdout。
-use can_input_core::{align::align, blocks, drift::{resolve, Card}, project::{Doc, Project}};
+use can_content_core::{align::align, blocks, drift::{resolve, Card}, project::{Doc, Project}};
 use serde_json::{json, Value};
 use std::{io::BufRead, path::Path};
 fn run(p: &Project, v: &Value) -> Result<Value, String> {
