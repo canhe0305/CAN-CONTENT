@@ -10,7 +10,7 @@
 @import "./slides/slides.css";
 @import "./slides/present.css";
 @import "./shared/menus.css";
-@import "./app/settings.css";
+@import "./settings/settings.css";
 @import "./plugins/plugins.css";
 @import "./transfer/transfer.css";
 @import "./app/drop.css";

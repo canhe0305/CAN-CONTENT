@@ -27,7 +27,7 @@ pnpm tauri build    # 產物在 target/release/bundle
 
 ## 結構
 
-`src/` 是介面，按功能分成 `editor`、`slides`、`versions`、`daily`、`transfer`、`home`，共用的在 `shared`，組裝在 `app`；`src-tauri/` 是薄命令層；`crates/core/` 是全部檔案邏輯。每個檔案做什麼、誰可以用誰、怎麼分工，見 `AGENTS.md`。
+`src/` 是介面，按功能分成 `editor`、`slides`、`versions`、`daily`、`transfer`、`home`、`settings`、`plugins`，共用的在 `shared`，組裝在 `app`；`src-tauri/` 是薄命令層；`crates/core/` 是全部檔案邏輯。每個檔案做什麼、誰可以用誰、怎麼分工，見 `AGENTS.md`。
 
 ## 與白皮書不同之處
 

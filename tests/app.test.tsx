@@ -133,7 +133,7 @@ test("home is where it starts, and the way back", async () => {
   expect(host.querySelector<HTMLElement>(".editor")!.hidden).toBe(true);
   // 首頁也叫得出設置，只有整個軟件的偏好
   await act(async () => heard.get("settings")!());
-  expect(host.querySelector("dialog.settings .languages")).not.toBeNull();
+  expect(host.querySelector("dialog.settings .choices")).not.toBeNull();
   expect(host.querySelector("dialog.settings .upkeep")).toBeNull();
   await act(async () => host.querySelector<HTMLDialogElement>("dialog.settings")!.close());
   // 文件放在哪個資料夾看得到，也能在別處新建一個

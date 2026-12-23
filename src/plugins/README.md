@@ -1,0 +1,87 @@
+# 加一個插件
+
+插件是跟著 App 一起出的一段程式，可以在設置裡開關，預設關著。不會從外面載入別人的程式。
+
+## 要碰的地方
+
+| 檔案 | 做什麼 |
+|---|---|
+| `src/plugins/<id>/` | 新資料夾，插件的全部 |
+| `src/plugins/index.ts` | import 一行，`PLUGINS` 加一個名字 |
+| `AGENTS.md` | 地圖的「插件」加一行，檔名寫成 `<id>/index.ts` |
+| `tests/<id>.test.ts` | 它自己的測試 |
+
+設置的外框、`App.tsx`、`shared/language.ts`、樣式都不用動。開關、記住開著沒有、打開才執行，由 `Plugins.tsx`、`plugin.ts` 與 `index.ts` 負責。
+
+`<id>` 用小寫英文字母，和資料夾同名。它也是 localStorage 的名字，出過版就不能改。
+
+## 最小的例子
+
+匯入後把「• 」開頭的行改成清單。兩個檔案：
+
+`src/plugins/bullets/words.ts`
+
+```ts
+import { many, words } from "../../shared/language";
+
+export const say = words({
+  name: ["匯入時把圓點改成清單", "Turn bullets into lists on import"],
+  done: [(n: number) => `已改 ${n} 處`, (n: number) => `Changed ${many(n, "place")}`],
+});
+```
+
+`src/plugins/bullets/index.ts`
+
+```ts
+import type { Plugin } from "../plugin";
+import { say } from "./words";
+
+export const bullets: Plugin = {
+  id: "bullets",
+  name: () => say.name,
+  async afterImport({ editor, old, notify }) {
+    const before = new Set(old.split("\n"));
+    const tidy = editor.tidy();
+    for (const { 0: line, index } of editor.text().matchAll(/^• .*$/gm))
+      if (!before.has(line)) await tidy.apply({ at: index, before: line, after: `- ${line.slice(2)}` });
+    // 離開了這份文件，或已經按 ⌘Z 收回
+    if (!tidy.working) return false;
+    await tidy.finish();
+    if (tidy.count) notify(say.done(tidy.count), () => tidy.undo());
+    return tidy.count > 0;
+  },
+};
+```
+
+再到 `src/plugins/index.ts` 登記：
+
+```ts
+import { bullets } from "./bullets";
+export const PLUGINS: Plugin[] = [agent, bullets];
+```
+
+## 需要更多的時候
+
+- **自己的選項**：加 `Options` 元件，打開後才畫。直接回傳一排元素，不要再包一層；`.choices` 並排挑一個，`input`、`select`、`button`、`p` 已經有樣子。要記住的用 `remember(id, 預設)`。寫法看 `agent/Options.tsx`。
+- **新的時機**：`plugin.ts` 的 `Plugin` 加一個可有可無的函式，`index.ts` 仿照 `afterImport` 寫一個跑過全部的，再由 App 在那一刻叫它。有插件真的要用才加。
+- **桌面命令、連網、金鑰**：照 `AGENTS.md`「新增一個桌面命令」。金鑰只進系統的鑰匙圈，看 `src-tauri/src/agent.rs`。
+- **要說的話**：`notify` 等事情做完再叫。一開始就說的，會被「已匯入」蓋掉。
+
+## 絕對不能
+
+- 改使用者的字，或在 `main.md` 加記號。只透過 `editor.tidy()` 動排法，這樣使用者正在寫的地方不會被碰，⌘Z 也能一次收回。`tidy()` 不替你檢查字有沒有變；內容由模型決定時，要像 `crates/core/src/tidy.rs` 那樣逐字比對。
+- 動 `old` 裡本來就有的內容。
+- 沒打開就連網。會把文字送出去的，要在 `Options` 裡寫明送給誰。
+- 用 `shared`、`editor` 以外的區，或用另一個插件；外面也不能直接用插件裡面的檔案。
+- 只寫一種語言。畫面上的字都放 `words.ts`，函式的參數只用數字與字串。
+- 在視窗裡加按鈕、分割線或說明句，或帶自己的 `.css`。真的缺一種樣子，加在 `plugins.css` 給大家用。
+
+## 測試
+
+```sh
+pnpm exec tsc --noEmit
+pnpm exec vitest run --dir tests
+pnpm feel flow agent
+```
+
+有沒有登記、預設關著、開關、兩種語言、誰用了誰，現成的測試會自動檢查每一個插件。自己的測試只要管它做的事：開一個真的 `Editor`（寫法看 `tests/tidy.test.ts`），叫 `afterImport`，看正文，再看 `undo` 之後有沒有回到原樣。

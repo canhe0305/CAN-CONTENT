@@ -11,7 +11,7 @@ export const NAMES: Record<Language, string> = { zh: "中文", en: "English" };
 type Line = string | ((...args: never[]) => string);
 type Pair = readonly [zh: string, en: string] | readonly [zh: (...args: never[]) => string, en: (...args: never[]) => string];
 const lines = <T extends Record<string, Pair>>(all: T) => all;
-const many = (n: number, one: string, more = `${one}s`) => `${n.toLocaleString("en-US")} ${n === 1 ? one : more}`;
+export const many = (n: number, one: string, more = `${one}s`) => `${n.toLocaleString("en-US")} ${n === 1 ? one : more}`;
 
 export const LINES = lines({
   // 到處都用
@@ -64,17 +64,10 @@ export const LINES = lines({
   restored: ["已還原", "Restored"],
   imported: ["已匯入", "Imported"],
 
-  // 插件
+  // 插件（每個插件自己的字在它的資料夾裡）
   plugins: ["插件", "Plug-ins"],
-  agentName: ["Agent：匯入時整理段落", "Agent: tidy paragraphs on import"],
-  apiKey: ["API 金鑰", "API key"],
-  model: ["模型", "Model"],
-  forgetKey: ["移除金鑰", "Remove key"],
-  noModels: ["還沒有模型", "No models yet"],
-  goesTo: [(name: string) => `匯入的文字會傳給 ${name}`, (name: string) => `Imported text is sent to ${name}`],
-  staysHere: ["文字不離開這台電腦", "Text stays on this computer"],
-  tidied: [(n: number) => `已整理 ${n} 處`, (n: number) => `Tidied ${many(n, "place")}`],
-  tidyFailed: [(why: string) => `沒有整理完：${why}`, (why: string) => `Couldn’t finish tidying: ${why}`],
+
+  // 收不了的檔案、圖片與修改
   oldFormat: [(name: string) => `${name} 是舊格式，請先另存為 .docx 或 .pptx`, (name: string) => `${name} is in an old format. Save it as .docx or .pptx first.`],
   unreadable: [(name: string) => `無法解析 ${name}`, (name: string) => `Can’t read ${name}`],
   beforeEdit: ["修改前", "Before the change"],
@@ -305,7 +298,8 @@ function pagesEn(n: number[], inside = false) {
 }
 
 type Said<T extends Line> = T extends string ? string : T;
-export type Words = { readonly [K in keyof typeof LINES]: Said<(typeof LINES)[K][0]> };
+type Spoken<T extends Record<string, Pair>> = { readonly [K in keyof T]: Said<T[K][0]> };
+export type Words = Spoken<typeof LINES>;
 const pick = (n: 0 | 1) => Object.fromEntries(Object.entries(LINES).map(([k, pair]) => [k, pair[n]])) as unknown as Words;
 const WORDS = { zh: pick(0), en: pick(1) };
 
@@ -330,6 +324,13 @@ let now = chosen();
 /** 現在說的話；換語言時整組換掉，所以要用的時候才讀 */
 export let say: Words = WORDS[now];
 export const language = () => now;
+
+/** 一個插件自己的字：格式和 LINES 一樣，用法和 `say` 一樣，每次讀都是現在的語言 */
+export function words<T extends Record<string, Pair>>(all: T): Spoken<T> {
+  const own = {};
+  for (const [name, [zh, en]] of Object.entries(all)) Object.defineProperty(own, name, { enumerable: true, get: () => (now === "zh" ? zh : en) });
+  return own as Spoken<T>;
+}
 
 const listeners = new Set<() => void>();
 export function onLanguage(f: () => void) {

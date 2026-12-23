@@ -1,0 +1,24 @@
+import type { ReactNode } from "react";
+
+/** 開著的那份文件，讓設置裡的段落用得到 */
+export type OpenDocument = {
+  revision: number;
+  asset: (href: string) => string | null;
+  settle: () => Promise<boolean>;
+  startImport: () => void;
+  /** 有投影片但還沒有正文時才提供 */
+  draft: (() => void) | null;
+  changed: () => void;
+  notify: (message: string) => void;
+};
+
+export type SectionProps = {
+  /** 沒有開著文件時是 null */
+  tools: OpenDocument | null;
+  /** 關掉設置，游標先回到原處；要去別處的，叫完它再去 */
+  close: () => void;
+  fail: (e: unknown) => void;
+};
+
+/** 設置裡的一段：自己讀寫自己的偏好，不認識外框，也不認識別的段落 */
+export type Section = (props: SectionProps) => ReactNode;

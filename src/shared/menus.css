@@ -29,6 +29,7 @@
 .swatches [aria-checked="true"], .wheel[data-on] { box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--text); overflow: visible; }
 .wheel { background: conic-gradient(#d2503f, #d9a13a, #6fa35c, #3f8f9b, #4c6fb5, #8a5fa8, #d2503f); }
 .clip { display: grid; grid-template-columns: repeat(3, 1fr); }
-.differ { display: flex; align-items: center; justify-content: space-between; margin: 12px 0 0; }
-.differ label { display: flex; align-items: center; gap: 10px; }
-.differ input { width: 30px; height: 26px; padding: 0; border: 0; background: none; }
+/* 並排挑一個 */
+.choices { display: flex; gap: 4px; }
+.choices button { color: var(--muted); }
+.choices button:is([aria-checked="true"], [aria-pressed="true"]) { background: var(--tone-2); color: var(--text); }

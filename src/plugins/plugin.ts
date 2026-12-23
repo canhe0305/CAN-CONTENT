@@ -1,0 +1,47 @@
+import type { ReactNode } from "react";
+import type { Editor } from "../editor/editor";
+
+/** 剛匯入的這一次 */
+export type Imported = {
+  editor: Editor;
+  /** 匯入前就有的字，不動；新文件是空的 */
+  old: string;
+  /** 下方說一句話；給了 undo 就多一個「復原」 */
+  notify: (text: string, undo?: () => void) => void;
+};
+
+/** 一個插件。開關由設置畫、由這裡記，插件不用管自己開著沒有：關著時下面的都不會被叫到 */
+export type Plugin = {
+  /** 和資料夾同名；也是 localStorage 的名字，用了就不能改 */
+  id: string;
+  /** 開關旁的名字；寫成函式，換語言才會跟著換 */
+  name: () => string;
+  /** 打開後，開關下面多出來的東西 */
+  Options?: () => ReactNode;
+  /** 匯入完成、文字已經在畫面上之後。回傳有沒有動到正文 */
+  afterImport?: (now: Imported) => Promise<boolean>;
+};
+
+function stored(id: string): Record<string, unknown> {
+  try {
+    return { ...JSON.parse(localStorage.getItem(id) ?? "{}") };
+  } catch {
+    return {};
+  }
+}
+const store = (id: string, part: object) => localStorage.setItem(id, JSON.stringify({ ...stored(id), ...part }));
+
+/** 預設都關著 */
+export const isOn = (id: string) => stored(id).on === true;
+export const turn = (id: string, on: boolean) => store(id, { on });
+
+/** 插件自己要記的選擇，和開關放在同一格。讀到不合用的就當沒選過；密碼與金鑰不能放這裡 */
+export function remember<T extends object>(id: string, none: T, fits: (kept: T) => boolean = () => true) {
+  return {
+    read(): T {
+      const kept = { ...none, ...stored(id) };
+      return fits(kept) ? kept : none;
+    },
+    write: (part: Partial<T>) => store(id, part),
+  };
+}

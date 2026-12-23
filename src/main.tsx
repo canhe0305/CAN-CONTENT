@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "./app/App";
 import { Note } from "./daily/Pad";
 import { Ball } from "./daily/Ball";
-import { applyDiffer } from "./app/Settings";
+import { applyDiffer } from "./settings/Differ";
 import "./slides/slide.css";
 import "./style.css";
 import { listen } from "@tauri-apps/api/event";

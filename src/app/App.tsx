@@ -38,7 +38,7 @@ import { Present } from "../slides/Present";
 import { langOf, titleOf } from "../shared/render";
 import { Session } from "../shared/session";
 import { asking } from "../shared/ask";
-import { Settings } from "./Settings";
+import { Settings } from "../settings/Settings";
 import { Slides } from "../slides/Slides";
 import { say, useLanguage } from "../shared/language";
 

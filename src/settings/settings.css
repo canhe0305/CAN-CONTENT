@@ -11,6 +11,6 @@
 .assets img { width: 44px; height: 30px; flex: none; object-fit: contain; background: #fff; border-radius: 4px; }
 .assets span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .assets + button { margin-top: 10px; }
-.languages { display: flex; gap: 4px; }
-.languages button { color: var(--muted); }
-.languages button[aria-checked="true"] { background: var(--tone-2); color: var(--text); }
+.differ { display: flex; align-items: center; justify-content: space-between; margin: 12px 0 0; }
+.differ label { display: flex; align-items: center; gap: 10px; }
+.differ input { width: 30px; height: 26px; padding: 0; border: 0; background: none; }
