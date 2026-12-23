@@ -1,14 +1,15 @@
 import { useLayoutEffect, useRef, type RefObject } from "react";
 import type { Editor, Placed } from "./editor";
-import { cap, necks, ribbon } from "./ribbon";
+import { cap, necks, ribbon, tongue, within } from "./ribbon";
 
-/** 離開畫面多遠之內還連著 */
-const FAR = 60;
+/** 對應的那段離開畫面後，再捲多遠就完全收回來 */
+const FAR = 170;
 /** 上下差這麼多就太陡，會被拉成細絲，不如好好收住。連上後放寬一些，才不會在邊界反覆 */
 const STEEP = 150;
 const SLACK = 24;
-/** 連上與收回各花多久（毫秒）；靜止時一定是完整的，不停在半透明 */
-const FADE = 160;
+/** 不是因為捲動而連上或收回時，各花多久（毫秒） */
+const FADE = 220;
+const ease = (t: number) => ((t) => t * t * (3 - 2 * t))(Math.max(0, Math.min(1, t)));
 
 type Options = {
   editor: Editor;
@@ -53,7 +54,7 @@ export function useBonds({ editor, pane, targets, hot, deps, numbered, place }: 
       const caps = new Map<(typeof boxes)[number], string>();
       for (const box of boxes) {
         if (box.same && box.id !== hot) continue;
-        if (away(box, a) > FAR * 2) continue;
+        if (away(box, a) > FAR) continue;
         const mark = box.id === hot ? ' class="hot"' : "";
         caps.set(box, `<path d="${cap(box.right + 14, box)}"${mark}/>`);
         for (const e of targets(box)) if (e) seen.set(e, [...(seen.get(e) ?? []), box]);
@@ -67,29 +68,47 @@ export function useBonds({ editor, pane, targets, hot, deps, numbered, place }: 
       let edge = b.left;
       for (const [e, from] of seen) {
         const q = e.getBoundingClientRect();
-        if (q.height < 1 || away(q, b) > FAR * 2) continue;
+        const gone = away(q, b);
+        if (q.height < 1 || gone > FAR) continue;
         edge = Math.min(edge, q.left);
         const radius = parseFloat(getComputedStyle(e).borderTopLeftRadius) || 0;
+        const card = within(q, b);
+        const levels = held.get(e) ?? new Map<number, number>();
+        held.set(e, levels);
         const all = [...from].sort((x, y) => x.top - y.top);
-        necks(all, q).forEach((neck, i) => {
-          const box = all[i];
-          // 有一邊離開畫面時慢慢淡掉，留下收好的一端
-          const drop = Math.abs(neck.top + neck.bottom - box.top - box.bottom) / 2;
-          const levels = held.get(e) ?? new Map<number, number>();
-          held.set(e, levels);
+        const seen = all.filter((box) => !away(box, a));
+        const seats = necks(seen.map((box) => within(box, a)), card);
+        for (const box of all) {
+          const left = away(box, a);
+          const at = seen.indexOf(box);
+          // 只看得見原文的一點邊時，兩頭都只剩一點
+          const bank = within(box, a);
+          const neck = at >= 0 ? seats[at] : necks([bank], card)[0];
+          const drop = Math.abs(q.top + q.bottom - box.top - box.bottom) / 2 - (q.height + box.bottom - box.top) / 2;
           const key = box.key ?? box.id;
           const was = levels.get(key);
-          const slack = was ? SLACK : 0;
-          const on = away(q, b) < FAR + slack && away(box, a) < FAR + slack && (!numbered || box.id === hot || drop < STEEP + slack);
+          const on = !numbered || box.id === hot || drop < STEEP + (was ? SLACK : 0);
           // 第一次看到的直接就位，之後才有過程
           const shown = was === undefined || still ? +on : Math.max(0, Math.min(1, was + (on ? passed : -passed)));
           levels.set(key, shown);
           if (shown !== +on) moving = true;
-          if (shown <= 0) return;
-          // 完整連上了，就不需要收住的那一端
-          if (shown === 1) caps.delete(box);
-          out += `<path d="${ribbon(box.right + 14, box, q.left, neck, radius)}"${shown < 1 ? ` opacity="${shown.toFixed(2)}"` : ""}${box.id === hot ? ' class="hot"' : ""}/>`;
-        });
+          const mark = box.id === hot ? ' class="hot"' : "";
+          const x1 = box.right + 14;
+          if (left) {
+            // 原文走了：剩下的從卡片這邊慢慢吸回去
+            const t = Math.max(ease(left / FAR), ease(1 - shown));
+            if (gone || t >= 1) continue;
+            const mid = (neck.top + neck.bottom) / 2;
+            const y = bank.top + (mid - bank.top) * t;
+            out += `<path d="${ribbon(x1 + (q.left - x1) * t, { top: y, bottom: y }, q.left, neck, radius)}"${mark}/>`;
+            continue;
+          }
+          const t = Math.max(ease(gone / FAR), ease(1 - shown));
+          if (t >= 1) continue;
+          // 連出去了，就不需要收住的那一端
+          caps.delete(box);
+          out += `<path d="${t > 0 ? tongue(x1, bank, q.left, neck, t) : ribbon(x1, bank, q.left, neck, radius)}"${mark}/>`;
+        }
       }
       out = [...caps.values()].join("") + out;
       // 捲出去的部分順著流到畫面外，不擠在邊緣
