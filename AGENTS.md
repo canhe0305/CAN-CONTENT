@@ -83,7 +83,7 @@ shared  ←  home
 ### `src/app/` 組裝
 
 - `App.tsx` 只負責把各區接起來：開檔、離開、切換右欄。新功能不要寫在這裡
-- `Header.tsx` 頂欄；`Title.tsx` 文件名；`Notices.tsx` 下方的提示；`Peek.tsx` 偷看原文；`Settings.tsx` 設置
+- `Header.tsx` 頂欄；`Title.tsx` 文件名；`Notices.tsx` 下方的提示；`Peek.tsx` 偷看原文；`Settings.tsx` 設置（從選單列打開）
 - `small.ts` 縮成小紙與圓；`fileDrop.ts` 檔案扔進視窗；`guards.ts` 整個視窗共用的按鍵與焦點防護
 - `passage.ts` 首頁的紙走過去成為正文，回來時走回原位；`passage.css`
 - `app.css` `settings.css` `drop.css`

@@ -54,6 +54,7 @@ fn chosen(app: &AppHandle, id: &str) {
         "rest" => main.close(),
         "quit" => app.emit_to("main", "quit", ()),
         "whole" => whole(app),
+        "settings" => whole(app).and_then(|()| app.emit_to("main", "settings", ())),
         _ => Ok(()),
     };
 }

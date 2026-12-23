@@ -7,7 +7,7 @@ import { Title } from "./Title";
 import { say } from "../shared/language";
 
 /** 正文右邊放什麼；一次只有一樣 */
-export type Side = "slides" | "daily" | "history" | "settings" | null;
+export type Side = "slides" | "daily" | "history" | null;
 
 const STATE_TEXT = { saved: null, dirty: "saving", conflict: "unsaved", error: "saveError" } as const;
 
@@ -79,7 +79,7 @@ function Desk({ side, root, title, stats, state, onDaily, toggle, goHome, rename
   );
   return (
     <>
-      <div data-tauri-drag-region>{opener("settings", say.settings)}</div>
+      <div data-tauri-drag-region />
       {/* 名字永遠在視窗正中央；左右的東西掛在它兩邊，不佔位置 */}
       <div className="middle" data-tauri-drag-region>
         <button className="back" title={say.home} aria-label={say.home} onClick={goHome}>‹</button>

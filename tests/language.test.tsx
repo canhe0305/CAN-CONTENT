@@ -20,6 +20,7 @@ const { Settings } = await import("../src/app/Settings");
 const HAN = /[\u3001-\u303f\u3400-\u9fff\uff01-\uff0a\uff0c-\uff5e]/;
 const kept = new Map<string, string>();
 beforeAll(() => {
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
   Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   vi.stubGlobal("localStorage", { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => kept.set(k, v), removeItem: (k: string) => kept.delete(k) });
@@ -62,7 +63,7 @@ test("choosing a language is kept, changes the screen at once and tells the menu
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   const { useLanguage } = await import("../src/shared/language");
-  const All = () => (useLanguage(), (<Settings revision={0} asset={() => null} settle={async () => true} startImport={() => {}} draft={null} changed={() => {}} notify={() => {}} />));
+  const All = () => (useLanguage(), (<Settings close={() => {}} fail={() => {}} tools={{ revision: 0, asset: () => null, settle: async () => true, startImport: () => {}, draft: null, changed: () => {}, notify: () => {} }} />));
   await act(async () => root.render(<All />));
   expect(host.textContent).toContain("匯入文件");
   const radio = (name: string) => [...host.querySelectorAll<HTMLElement>("[role=radio]")].find((b) => b.textContent === name)!;

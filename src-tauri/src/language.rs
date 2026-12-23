@@ -51,8 +51,11 @@ fn install_menu(app: &AppHandle) -> tauri::Result<()> {
     use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
     let rest = MenuItemBuilder::with_id("rest", say("收成 Daily", "Minimize to Daily")).accelerator("Cmd+Q").build(app)?;
     let quit = MenuItemBuilder::with_id("quit", say("完全結束", "Quit CAN-INPUT")).accelerator("Alt+Cmd+Q").build(app)?;
+    let settings = MenuItemBuilder::with_id("settings", say("設置…", "Settings…")).accelerator("Cmd+,").build(app)?;
     let main = SubmenuBuilder::new(app, "CAN-INPUT")
         .about_with_text(say("關於 CAN-INPUT", "About CAN-INPUT"), None)
+        .separator()
+        .item(&settings)
         .separator()
         .hide_with_text(say("隱藏 CAN-INPUT", "Hide CAN-INPUT"))
         .hide_others_with_text(say("隱藏其他", "Hide Others"))

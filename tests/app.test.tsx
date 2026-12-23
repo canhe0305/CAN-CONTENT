@@ -7,8 +7,9 @@ let start: string | null = "/p";
 let at = 0;
 const entered: [string, boolean][] = [];
 const [made, parsed]: string[][] = [[], []];
+const heard = new Map<string, () => void>();
 const slides = JSON.stringify({ schema_version: 1, slides: [{ id: "s-001", title: "一" }, { id: "s-002", title: "二" }] });
-vi.mock("@tauri-apps/api/event", () => ({ listen: async () => () => {} }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: async (name: string, f: () => void) => (heard.set(name, f), () => {}) }));
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ onCloseRequested: async () => () => {} }) }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: async () => null, save: async () => "/work/課程" }));
 vi.mock("../src/shared/api", async (original) => ({
@@ -41,6 +42,8 @@ const { App } = await import("../src/app/App");
 beforeAll(() => {
   Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, ResizeObserver: class { observe() {} disconnect() {} } });
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new Event("close")); };
   Object.assign(document, { fonts: { ready: Promise.resolve() } });
 });
 
@@ -51,7 +54,7 @@ test("the text stays put; the right side holds one thing at a time", async () =>
   await act(async () => root.render(<App />));
   const click = (name: string) =>
     act(async () => [...host.querySelectorAll<HTMLElement>("header button")].find((b) => b.textContent === name)!.click());
-  const right = () => ["slides", "history:not(.settings)", "settings"].flatMap((c) => [...host.querySelectorAll(`main > .${c}`)].map(() => c.split(":")[0]));
+  const right = () => ["slides", "history"].flatMap((c) => [...host.querySelectorAll(`main > .${c}`)].map(() => c));
   const text = host.querySelector(".cm-content");
   for (let i = 0; i < 3; i++) {
     await click("版本");
@@ -59,9 +62,13 @@ test("the text stays put; the right side holds one thing at a time", async () =>
     await click("投影片");
     expect(right()).toEqual(["slides"]);
     await act(async () => host.querySelectorAll<HTMLElement>(".thumb")[i % 2].click());
-    await click("設置");
-    expect(right()).toEqual(["settings"]);
-    await click("設置");
+    // 設置從選單列叫出來，不佔右邊，也不動正文
+    await act(async () => heard.get("settings")!());
+    expect(host.querySelector("dialog.settings .upkeep")).not.toBeNull();
+    expect(right()).toEqual(["slides"]);
+    await act(async () => host.querySelector<HTMLDialogElement>("dialog.settings")!.close());
+    expect(host.querySelector("dialog.settings")).toBeNull();
+    await click("投影片");
     expect(right()).toEqual([]);
     // 始終是同一個可以編輯的正文
     expect(host.querySelector(".cm-content")).toBe(text);
@@ -78,6 +85,11 @@ test("home is where it starts, and the way back", async () => {
   await act(async () => root.render(<App />));
   expect(host.querySelector(".caption")!.textContent).toBe("甲文");
   expect(host.querySelector<HTMLElement>(".editor")!.hidden).toBe(true);
+  // 首頁也叫得出設置，只有整個軟件的偏好
+  await act(async () => heard.get("settings")!());
+  expect(host.querySelector("dialog.settings .languages")).not.toBeNull();
+  expect(host.querySelector("dialog.settings .upkeep")).toBeNull();
+  await act(async () => host.querySelector<HTMLDialogElement>("dialog.settings")!.close());
   // 文件放在哪個資料夾看得到，也能在別處新建一個
   expect(host.querySelector(".folder")!.textContent).toBe("文件⌄");
   await act(async () => host.querySelector<HTMLElement>(".folder")!.click());
@@ -96,7 +108,7 @@ test("home is where it starts, and the way back", async () => {
   await act(async () => host.querySelector<HTMLElement>(".paper")!.click());
   expect(host.querySelector(".home")).toBeNull();
   expect(host.querySelector<HTMLInputElement>(".project input")!.value).toBe("甲");
-  expect([...host.querySelectorAll("header button")].map((b) => b.textContent)).toEqual(["設置", "‹", "版本", "Daily", "投影片", "匯出"]);
+  expect([...host.querySelectorAll("header button")].map((b) => b.textContent)).toEqual(["‹", "版本", "Daily", "投影片", "匯出"]);
   await act(async () => host.querySelector<HTMLElement>(".back")!.click());
   expect(host.querySelector(".home")).not.toBeNull();
   await act(async () => root.unmount());

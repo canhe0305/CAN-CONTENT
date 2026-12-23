@@ -56,6 +56,7 @@ export function App() {
   const [folders, setFolders] = useState<Library[]>([]);
   const [slidesError, setSlidesError] = useState(false);
   const [side, setSide] = useState<Side>(null);
+  const [setting, setSetting] = useState(false);
   const [importing, setImporting] = useState<{ paths: string[]; fresh?: boolean; auto?: boolean } | null>(null);
   const [revision, bump] = useReducer(tick, 0);
   /** 每張圖各有版本：多一張圖時，其他的不重新載入 */
@@ -421,6 +422,8 @@ export function App() {
       }),
       // 圓裡的紙點了 Daily
       listen("open-daily", () => void api.whole().then(openDaily)),
+      // 選單列的「設置」
+      listen("settings", () => setSetting(true)),
       listen("quit", async () => {
         // 存不進去就打開視窗說明，不會丟掉
         if (!(await settle()) || !(await everyoneSaved())) return void (await api.whole());
@@ -605,10 +608,10 @@ export function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (importing || small) return;
+      if (importing || small || setting) return;
       // Esc 一層一層退：這一版 → 每一版 → 正文
-      if (e.key === "Escape" && !e.defaultPrevented && !e.isComposing && e.keyCode !== 229 && project.current && (side === "history" || side === "settings") && !menu && !peek && !browsing && !document.querySelector(".cm-search, .popover, .text-menu")) {
-        if (beside?.version && side === "history") setBeside(null);
+      if (e.key === "Escape" && !e.defaultPrevented && !e.isComposing && e.keyCode !== 229 && project.current && side === "history" && !menu && !peek && !browsing && !document.querySelector(".cm-search, .popover, .text-menu")) {
+        if (beside?.version) setBeside(null);
         else setSide(null);
         return editor.current!.focus();
       }
@@ -624,7 +627,7 @@ export function App() {
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
-  }, [choose, settle, side, importing, small, beside, menu, peek, browsing]);
+  }, [choose, settle, side, importing, small, setting, beside, menu, peek, browsing]);
 
   useGuards();
 
@@ -641,6 +644,9 @@ export function App() {
     return () => removeEventListener("keydown", show, true);
   }, [side, presenting, small, importing]);
 
+  /** 正在匯入、放映或選檔案時不打斷，也不留到之後才跳出來 */
+  const occupied = !!importing || presenting || !!browsing;
+  useEffect(() => { if (occupied) setSetting(false); }, [occupied, setting]);
   const item = beside?.items[beside.at];
   const labels = useMemo(
     () => beside?.items.map((x, i) => (beside.version ? x.name : telling([...beside.items.map((y) => y.text), editor.current!.text()], i) || x.name)),
@@ -795,24 +801,25 @@ export function App() {
         {p && side === "daily" && !small && (
           <Days key={`daily:${p.root}`} editor={editor.current!} pad={pad} open={() => void openDaily()} round={() => void round()} fail={fail} />
         )}
-        {p && side === "settings" && (
-          <Settings
-            key={`settings:${p.root}`}
-            revision={revision}
-            asset={asset}
-            settle={settle}
-            startImport={() => void startImport()}
-            draft={store.current!.slides.length && !editor.current!.text().trim() ? writeDraft : null}
-            changed={bump}
-            notify={setNotice}
-          />
-        )}
         {p && side === "history" && !beside?.version && <History key={`history:${p.root}`} revision={revision} save={save} select={(i) => void openVersion(i)} fail={fail} />}
       </main>
       {p && importing && (
         <Import key={p.root} {...importing} main={editor.current!.text()} close={() => void cancelImport()} done={(...a) => void imported(...a).catch(fail)} />
       )}
       {p && menu && <TextMenu at={menu} editor={editor.current!} picture={insertPicture} close={closeMenu} fail={fail} />}
+      {setting && ready && !small && !occupied && (
+        <Settings
+          close={() => setSetting(false)}
+          fail={fail}
+          tools={p && {
+            revision, asset, settle,
+            startImport: () => void startImport(),
+            draft: store.current!.slides.length && !editor.current!.text().trim() ? writeDraft : null,
+            changed: bump,
+            notify: setNotice,
+          }}
+        />
+      )}
       {browsing && (
         <Browse
           want={browsing}
