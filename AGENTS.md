@@ -176,3 +176,12 @@ App 會自動保存，試用前先把示範專案複製出去：`cp -R examples/
 - 動畫裡真的視窗要等替身上了螢幕才藏、替身要等真的視窗畫好才收。畫面只用網頁自己的快照，不擷取螢幕，不然系統會跳出錄製權限。
 - 手感的數字在 `README.md`「手感的標準」。
 - 沒有被要求就不要推送。
+
+## 本機依賴與快取位置
+
+- **工作區總索引**：見上層 [../AGENTS.md](../AGENTS.md)。
+- **Rust 快取**：`target/`（含 `.metadata_never_index`，勿刪或執行 `cargo clean`）。全域已透過 `~/.cargo/config.toml` 啟用 `sccache`（`~/Library/Caches/Mozilla.sccache`，上限 `20 GiB`）與 `[profile.dev]`（`debug = "line-tables-only"`、第三方依賴 `debug = false`）；在沙盒內若 `sccache` 報權限錯誤，改用 `RUSTC_WRAPPER="" cargo ...`。
+- **Cargo registry**：`~/.cargo/registry`。
+- **前端套件**：使用 `pnpm`，共用全域商店 `~/Library/pnpm/store`（本機為 `node_modules/`）。
+- **跨倉庫依賴**：無，本專案可獨立建置。
+- **安裝紀律**：安裝至 `/Applications/CAN CONTENT.app` 後移除 `target/release/bundle/macos/CAN CONTENT.app` 暫存副本，避免 Spotlight 顯示重複版本。
