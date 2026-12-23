@@ -103,6 +103,8 @@ shared  ←  home
 - `pour.rs` 視窗流進圓、從圓流出來的動畫（macOS）；`flow.rs` 它的曲線與時間（純計算）
 - `place.rs` 視窗擺放的系統呼叫；`board.rs` 剪貼簿；`print.rs` HTML → PDF
 
+- `../icons/`：`source.png` 是圖示的原圖，`swift src-tauri/icons/make.swift` 由它重做所有尺寸
+
 ### `crates/core/src/` 檔案邏輯，不依賴 Tauri
 
 - `lib.rs` 入口；`language.rs` 說中文還是英文；`project.rs` 讀寫與還原；`fsio.rs` 原子寫入；`watch.rs` 監看外部改動
