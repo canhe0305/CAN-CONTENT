@@ -67,7 +67,7 @@ shared  ←  home
 ### `src/daily/` Daily
 
 - `Pad.tsx` 那張紙，右欄、小紙與 ⌥D 都是它；`journal.ts` 每個視窗一份的讀寫佇列
-- `Days.tsx` 右欄；`Mini.tsx` 小紙；`Ball.tsx` 螢幕邊的圓與從它長出來的紙；`orb.ts` 圓的畫法
+- `Days.tsx` 右欄；`Mini.tsx` 小紙；`Ball.tsx` 螢幕邊的圓與從它長出來的紙；`orb.ts` 圓的畫法（今天的紙帶）
 - `grab.ts` 把拖來或貼上的東西變成 Markdown
 - `daily.css`
 

@@ -14,9 +14,9 @@
 .landing[data-busy] { animation: waiting 0.7s ease-in-out infinite alternate; }
 @keyframes waiting { to { scale: 0.86 1; } }
 .to-round { flex: none; padding: 3px !important; line-height: 0 !important; }
-.to-round svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1; }
-.to-round circle:first-child { fill: var(--bg); stroke: none; }
-.to-round circle:last-child { fill: currentColor; }
+.to-round svg { width: 22px; height: 22px; }
+.to-round circle { fill: var(--bg); }
+.to-round path { fill: currentColor; }
 .mini .to-round svg { width: 17px; height: 17px; }
 .landing { position: fixed; z-index: 5; height: 6px; margin-top: -3px; border-radius: 3px; background: var(--mine); pointer-events: none; }
 
@@ -27,6 +27,8 @@
 .ball canvas {
   position: absolute; width: 160px; height: 160px; pointer-events: none; top: calc(50% - 80px); left: calc(50% - 80px);
   color: var(--text); caret-color: light-dark(#fcfbf7, #3a3b35); outline-color: var(--del); column-rule-color: var(--accent);
+  /* 紙帶的顏色取自圖示：文字是米色，清單深一階，標題是炭黑；各有向光與背光兩面 */
+  border-color: light-dark(#dbc4a3, #b89f7b) light-dark(#c8ab84, #cdb692) light-dark(#99836a, #7d6b53) light-dark(#87725a, #8f7b60); text-decoration-color: light-dark(#3b3a36, #cfcdc3); -webkit-text-stroke-color: light-dark(#bd5a3b, #d67452);
 }
 /* 按得到的地方：圓，連同它和螢幕邊之間 */
 .knob { position: absolute; outline: none; border-radius: 32px; width: 80px; height: 64px; top: calc(50% - 32px); left: 50%; }

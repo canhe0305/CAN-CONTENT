@@ -2,11 +2,12 @@ import type { Token, Tokens } from "marked";
 import { plainText, tokenize } from "../shared/render";
 
 /**
- * Daily 的圓：今天的年輪。每收進一樣就多一圈，圈的粗細、起伏與顏色都來自那一樣東西。
+ * Daily 的圓：一條折過去的紙帶，和 App 圖示裡的是同一條。今天每收進一樣就接上一面，長短與顏色來自那一樣東西；
+ * 剛收的最寬，朝著螢幕裡面，先收的往另一頭擠。還沒收東西時就是一張白紙。
  * 這裡只管形狀與動作，不知道視窗與檔案；靜止時完全不重畫。
  */
 
-export type Ring = { kind: "text" | "head" | "list" | "link" | "image"; weight: number; seed: number; image?: string };
+export type Panel = { kind: "text" | "head" | "list" | "link" | "image"; weight: number; seed: number; image?: string };
 
 function hash(s: string) {
   let h = 2166136261;
@@ -14,11 +15,11 @@ function hash(s: string) {
   return h >>> 0;
 }
 
-/** 一天的內容 → 年輪，先收的在裡面 */
-export function ringsOf(md: string): Ring[] {
+/** 一天的內容 → 紙帶上的每一面，照收進來的順序 */
+export function panelsOf(md: string): Panel[] {
   return tokenize(md)
     .filter((t, i) => i || t.type !== "heading")
-    .map((t): Ring => {
+    .map((t): Panel => {
       const image = /!\[[^\]]*\]\(([^)\s]+)\)/.exec(t.raw)?.[1];
       const only = (t as Tokens.Paragraph).tokens as Token[] | undefined;
       const long = plainText(t.raw).length;
@@ -27,18 +28,31 @@ export function ringsOf(md: string): Ring[] {
     });
 }
 
-/** 每一圈的內緣與外緣，以半徑 1 計；多了就一起變細，永遠放得下 */
-export function layout(weights: number[], open = 0): [number, number][] {
-  const [inner, outer] = [0.13 + open * 0.52, 0.86 + open * 0.05];
+/** 紙帶有多長、舊的多快被擠窄（以圓的半徑、份量計） */
+const LONG = 2.25;
+const CROWD = 7;
+/** 每一面從哪裡到哪裡，從最先收的那一頭算起。總長有限、越舊越窄，所以永遠放得下；多一樣只是接著擠一點，不會跳 */
+export function layout(weights: number[]): [number, number][] {
   const total = weights.reduce((a, b) => a + b, 0);
-  const unit = Math.min(0.078, (outer - inner) / Math.max(total, 1e-6));
-  let at = inner;
+  const none = Math.exp(-total / CROWD);
+  const long = (LONG * -Math.expm1(-total * 1.4)) / Math.max(1e-9, 1 - none);
+  let left = total;
+  let at = 0;
   return weights.map((w) => {
+    left -= w;
     const from = at;
-    at += w * unit;
-    return [from, at - w * unit * 0.32];
+    return [from, (at = long * (Math.exp(-Math.max(0, left) / CROWD) - none))];
   });
 }
+
+const ease = (t: number) => ((t) => t * t * (3 - 2 * t))(Math.max(0, Math.min(1, t)));
+/** 紙帶的中線：平著進來、折上去、再平著出去。半徑 1，往下為正；有東西要進來時整條往下讓 */
+export const fold = (x: number, open = 0) => 0.42 + 0.16 * open - (0.84 - 0.36 * open) * ease((x + 0.58) / 1.06);
+/** 紙帶的半寬，與每一面斜切多少 */
+const HALF = 0.35;
+const CUT = 0.11;
+/** 紙帶從圓的邊外開始 */
+const START = -1.12;
 
 export type Meal = { kind: "image"; picture: HTMLImageElement } | { kind: "text"; words: string } | { kind: "page"; lines: number[] };
 type Eating = { meal: Meal | null; x: number; y: number; at: number; /** 停在中間等存好 */ held: boolean; since: number; done?: () => void };
@@ -57,7 +71,6 @@ class Spring {
 
 export const SIZE = 160;
 const TAU = Math.PI * 2;
-const ease = (t: number) => ((t) => t * t * (3 - 2 * t))(Math.max(0, Math.min(1, t)));
 const small = (r: number) => r / 24;
 
 export class Orb {
@@ -72,7 +85,9 @@ export class Orb {
   private jelly = new Spring(0, 0, 260, 9);
   private pull = new Spring(0, 0, 170, 17);
   private angle = 0;
-  private rings: { ring: Ring; grown: Spring }[] = [];
+  private panels: { panel: Panel; grown: Spring }[] = [];
+  /** 紙帶朝哪邊：新的一頭永遠朝螢幕裡面，換邊時整條翻過去 */
+  private lean: Spring;
   private eating: Eating[] = [];
   private bad = new Spring(0, 0, 60, 14);
   private tints = new Map<string, string>();
@@ -86,6 +101,7 @@ export class Orb {
     this.g = canvas.getContext("2d")!;
     this.g.scale(k, k);
     this.x = new Spring(there ? this.home : edge, edge, 420, 34);
+    this.lean = new Spring(this.inward, this.inward, 120, 17);
     if (there) this.r.x = this.base;
     this.wake();
   }
@@ -94,10 +110,14 @@ export class Orb {
   place(out: boolean, edge = this.edge) {
     this.edge = edge;
     this.x.to = out ? this.home : edge;
+    this.lean.to = this.inward;
     this.wake();
   }
   get out() {
     return this.x.to !== this.edge;
+  }
+  private get inward() {
+    return this.edge > SIZE / 2 ? -1 : 1;
   }
   /** 整顆出來時離螢幕邊 30：原本停在邊上的滑鼠仍然在它上面，不必追過去 */
   private get home() {
@@ -132,12 +152,12 @@ export class Orb {
     this.tints.set(image, color);
     this.wake();
   }
-  /** 換成這一天的年輪；多出來的從無到有長出來 */
-  show(rings: Ring[], grow: boolean) {
-    const old = this.rings;
-    this.rings = rings.map((ring, i) => {
-      const same = old[i]?.ring.seed === ring.seed ? old[i] : null;
-      return same ?? { ring, grown: new Spring(grow && !this.still ? 0 : 1, 1, 90, 12) };
+  /** 換成這一天的紙帶；多出來的從無到有接上去 */
+  show(panels: Panel[], grow: boolean) {
+    const old = this.panels;
+    this.panels = panels.map((panel, i) => {
+      const same = old[i]?.panel.seed === panel.seed ? old[i] : null;
+      return same ?? { panel, grown: new Spring(grow && !this.still ? 0 : 1, 1, 90, 12) };
     });
     this.wake();
   }
@@ -177,7 +197,7 @@ export class Orb {
     const dt = Math.min(0.034, this.last ? (now - this.last) / 1000 : 0.016);
     this.last = now;
     let moving = this.eating.length > 0;
-    const springs = [this.r, this.x, this.open, this.jelly, this.pull, this.bad, ...this.rings.map((r) => r.grown)];
+    const springs = [this.r, this.x, this.open, this.jelly, this.pull, this.bad, this.lean, ...this.panels.map((r) => r.grown)];
     // 分兩小步，快的彈簧才穩
     for (const s of springs) {
       if (this.still) (s.x = s.to), (s.v = 0);
@@ -213,64 +233,75 @@ export class Orb {
     const { g, canvas } = this;
     const css = getComputedStyle(canvas);
     const [ink, paper, wrong, link] = [css.color, css.caretColor, css.outlineColor, css.columnRuleColor];
+    // 同一類相鄰的兩面，一面向光、一面背光
+    const faces = { text: [css.borderTopColor, css.borderRightColor], list: [css.borderBottomColor, css.borderLeftColor], head: [ink, css.textDecorationColor], link: [link, css.webkitTextStrokeColor], image: [css.borderTopColor, css.borderRightColor] };
     const [x, y, r] = [this.x.x, SIZE / 2, Math.max(0, this.r.x)];
     g.clearRect(0, 0, SIZE, SIZE);
     if (r < 0.5) return;
-    const skin = (a: number) => this.skin(a, r, time);
+    const disc = () => {
+      g.beginPath();
+      this.loop((a) => this.skin(a, r, time), x, y);
+      g.fill();
+    };
+    g.fillStyle = paper;
+    disc();
+    if (this.bad.x > 0.01) {
+      g.globalAlpha = Math.min(1, this.bad.x);
+      g.fillStyle = wrong;
+      disc();
+      g.globalAlpha = 1;
+    }
+
+    const open = Math.max(0, Math.min(1, this.open.x));
+    const lean = this.lean.x;
+    const mid = (u: number) => fold(u, open) + this.jelly.x * 0.03 * Math.sin(3 * u + time * 4);
+    const bands = layout(this.panels.map((o) => o.panel.weight * Math.max(0.001, o.grown.x)));
+    g.save();
+    // 只畫在紙上，不用裁切，圓的邊才不會多一圈淺色
+    g.globalCompositeOperation = "source-atop";
+    g.translate(x, y);
+    g.scale(r * lean, r);
+    // 新的先畫、舊的蓋上去，兩面之間不會有縫
+    for (let i = bands.length - 1; i >= 0; i--) {
+      const [from, to] = bands[i];
+      if (to - from < 0.004) continue;
+      const { panel } = this.panels[i];
+      const end = START + to;
+      g.fillStyle = (panel.image && this.tints.get(panel.image)) || faces[panel.kind][i % 2];
+      g.beginPath();
+      g.moveTo(START - CUT, mid(START - CUT) - HALF);
+      for (let u = START; u < end - CUT; u += 0.05) g.lineTo(u, mid(u) - HALF);
+      g.lineTo(end - CUT, mid(end - CUT) - HALF);
+      g.lineTo(end + CUT, mid(end + CUT) + HALF);
+      for (let u = end; u > START; u -= 0.05) g.lineTo(u, mid(u) + HALF);
+      g.lineTo(START - CUT, mid(START - CUT) + HALF);
+      g.fill();
+    }
+    g.restore();
 
     g.save();
+    g.globalCompositeOperation = "destination-over";
     g.shadowColor = "rgba(0,0,0,0.26)";
     g.shadowBlur = 5 * small(r) * (Number(g.getTransform().a) || 1);
     g.shadowOffsetY = 1.5 * (Number(g.getTransform().a) || 1);
     g.fillStyle = paper;
-    g.beginPath();
-    this.loop(skin, x, y);
-    g.fill();
+    disc();
     g.restore();
-    if (this.bad.x > 0.01) {
-      g.globalAlpha = Math.min(1, this.bad.x);
-      g.fillStyle = wrong;
-      g.beginPath();
-      this.loop(skin, x, y);
-      g.fill();
-      g.globalAlpha = 1;
-    }
 
-    // 芯：一天還沒開始時就只有它
-    const open = Math.max(0, Math.min(1, this.open.x));
-    g.fillStyle = ink;
-    g.globalAlpha = 0.5 * (1 - open);
-    g.beginPath();
-    g.arc(x, y, r * 0.055, 0, TAU);
-    g.fill();
-
-    const bands = layout(this.rings.map((o) => o.ring.weight * Math.max(0.001, o.grown.x)), open);
-    this.rings.forEach(({ ring, grown }, i) => {
-      const [from, to] = bands[i];
-      const p = [0, 1, 2].map((k) => ((ring.seed >>> (k * 9)) % 628) / 100);
-      const wave = (a: number) => 1 + 0.03 * Math.cos(2 * a + p[0]) + 0.02 * Math.cos(3 * a + p[1]) + 0.011 * Math.cos(5 * a + p[2]);
-      const thick = (a: number) => (to - from) * (0.72 + 0.28 * Math.cos(a + p[1]) + 0.16 * Math.cos(4 * a + p[0]));
-      const by = (a: number, v: number) => v * wave(a) * skin(a);
-      g.beginPath();
-      this.loop((a) => by(a, from + thick(a)), x, y);
-      this.loop((a) => by(a, from), x, y, true);
-      const picture = ring.image && this.tints.get(ring.image);
-      g.fillStyle = picture || (ring.kind === "link" ? link : ink);
-      g.globalAlpha = Math.max(0, Math.min(1, grown.x)) * (picture ? 0.92 : { head: 0.82, text: 0.5, list: 0.62, link: 0.6, image: 0.3 }[ring.kind]);
-      g.fill();
-    });
-    g.globalAlpha = 1;
-    for (const e of this.eating) this.meal(e, x, y, r, ink);
+    // 吞進去的走到紙帶新的那一頭，在那裡成為下一面
+    const tip = Math.min(0.5, START + (bands.at(-1)?.[1] ?? 0.9));
+    for (const e of this.eating) this.meal(e, x, y, r, ink, faces.text[0], [x + tip * lean * r, y + mid(tip) * r]);
   }
 
-  private meal(e: Eating, x: number, y: number, r: number, ink: string) {
+  private meal(e: Eating, x: number, y: number, r: number, ink: string, sheet: string, [tx, ty]: [number, number]) {
     const { g } = this;
     const t = ease(e.at);
     const spin = t * 2.4 + (e.held ? e.since * 1.3 : 0);
     const [dx, dy] = [e.x - x, e.y - y];
     const far = Math.min(Math.hypot(dx, dy), r * 1.1) * (1 - t);
     const from = Math.atan2(dy, dx);
-    const [mx, my] = [x + Math.cos(from + spin) * far, y + Math.sin(from + spin) * far];
+    const [cx, cy] = [x + (tx - x) * t, y + (ty - y) * t];
+    const [mx, my] = [cx + Math.cos(from + spin) * far, cy + Math.sin(from + spin) * far];
     const size = 1 - ease((e.at - 0.45) / 0.55);
     g.save();
     if (e.meal?.kind === "image") {
@@ -297,7 +328,7 @@ export class Orb {
         const d = r * 0.62 * (1 - u) + 1;
         g.globalAlpha = 1 - ease((u - 0.75) / 0.25);
         g.font = `600 ${Math.max(1, 12 * (1 - u * 0.65))}px system-ui, "PingFang TC", sans-serif`;
-        g.fillText(c, x + Math.cos(a) * d, y + Math.sin(a) * d);
+        g.fillText(c, x + (tx - x) * u + Math.cos(a) * d, y + (ty - y) * u + Math.sin(a) * d);
       });
     } else if (e.meal?.kind === "page") {
       const lines = e.meal.lines;
@@ -305,16 +336,16 @@ export class Orb {
       g.lineCap = "round";
       g.globalAlpha = 0.7;
       lines.forEach((n, i) => {
-        // 直的一條，越靠近中心越彎，最後就是一圈
+        // 一行一行順著紙帶彎過去，貼上那一頭
         const u = ease(e.at * 1.3 - (i / lines.length) * 0.3);
-        const long = r * (0.5 + 0.6 * n) * (1 - u * 0.5);
-        const bend = Math.max(0.001, u * 5.2);
+        const long = r * (0.5 + 0.6 * n) * (1 - u * 0.75);
+        const bend = Math.max(0.001, u * 1.4);
         const rad = long / bend;
         const off = (i - (lines.length - 1) / 2) * 5.5 * (1 - u);
         g.lineWidth = 2.6 * (1 - u * 0.55);
         g.save();
-        g.translate(mx + (x - mx) * u, my + (y - my) * u + off);
-        g.rotate(u * 3 + (e.held ? e.since : 0) * u);
+        g.translate(mx + (tx - mx) * u, my + (ty - my) * u + off);
+        g.rotate(-this.lean.x * u * 0.8);
         g.beginPath();
         g.arc(0, rad * (1 - u), rad, -Math.PI / 2 - bend / 2, -Math.PI / 2 + bend / 2);
         g.globalAlpha = 0.7 * (1 - ease((u - 0.8) / 0.2));
@@ -322,11 +353,17 @@ export class Orb {
         g.restore();
       });
     } else {
-      // 還不知道是什麼：一滴墨
-      g.fillStyle = ink;
-      g.globalAlpha = 0.6;
+      // 還不知道是什麼：一張小紙片
+      const w = r * 0.3 * (1 + 0.1 * Math.sin(e.since * 6)) * Math.max(0.05, size);
+      g.fillStyle = sheet;
+      g.translate(mx, my);
+      g.rotate(spin * 0.6);
       g.beginPath();
-      g.arc(mx, my, r * 0.12 * (1 + 0.18 * Math.sin(e.since * 6)) * Math.max(0.05, size), 0, TAU);
+      g.moveTo(-w * 0.7, -w);
+      g.lineTo(w, -w);
+      g.lineTo(w * 0.7, w);
+      g.lineTo(-w, w);
+      g.closePath();
       g.fill();
     }
     g.restore();
