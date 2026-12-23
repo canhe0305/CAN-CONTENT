@@ -11,7 +11,7 @@
 
 ## 名字
 
-這個軟件叫 **CAN CONTENT**，取代以前同名的專案（已不用，不必去找）。看得到的地方都已改名；專案資料夾、程式套件與 `app.can.input` 仍是最早的代號 can-input，不要改：偏好、鑰匙圈與最近的文件都認它。文件在 `~/Documents/CAN CONTENT`。
+這個軟件叫 **CAN CONTENT**，取代以前同名的專案（已不用，不必去找）。看得到的地方與專案資料夾（`CAN-CONTENT`）都已改名；程式套件與 `app.can.input` 仍是最早的代號 can-input，不要改：偏好、鑰匙圈與最近的文件都認它。文件在 `~/Documents/CAN CONTENT`。
 
 ## 進度
 
@@ -58,6 +58,7 @@ pnpm move "/Volumes/新的磁碟/放專案的資料夾"
 - 外接磁碟要用 APFS。exFAT、FAT 沒有執行權限，套件與打包會壞。
 - 使用者平常打開的是 `/Applications/CAN CONTENT.app`，搬資料夾不影響它。換新版：打包、從選單「完全結束」、用新的蓋過去再打開。只有本機簽名，每次換版 macOS 都可能再問一次能不能讀「文件」，要請使用者按「允許」。
 - 開著 agent 的工作樹時不能搬，先合併或收掉。
+- 資料夾改名或搬走後，`crates/core/tests/language.rs` 會因為舊的編譯結果還記著舊路徑而失敗。先 `cargo clean -p can-input-core` 再跑測試。
 
 ## 已驗證
 
