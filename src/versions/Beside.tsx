@@ -7,6 +7,7 @@ import type { Editor } from "../editor/editor";
 import { glide } from "../shared/glide";
 import { plainText, renderMarkdown, tokenize, type Asset } from "../shared/render";
 import { SlideView } from "../slides/SlideView";
+import { say, useLanguage } from "../shared/language";
 
 /** 放在旁邊參考的一份內容：某個歷史版本，或匯入時和正文相近的舊稿 */
 export type Reference = {
@@ -62,6 +63,7 @@ const cleared = new Map<string, number[]>();
  * 只有兩條規則：連在一起的就是對應的；紅字就是不同的字。整段都是新的或幾乎重寫的，墨色保持深黑。看完的可以刪掉，也可以放著不管。
  */
 export function Beside({ item, view, editor, deck, asset, before, lead, fail }: Props) {
+  const speaking = useLanguage();
   const doc = view === "doc";
   const pane = useRef<HTMLDivElement>(null);
   const [live, setLive] = useState<{ text: string; data: Comparison } | null>(null);
@@ -292,12 +294,12 @@ export function Beside({ item, view, editor, deck, asset, before, lead, fail }: 
           onClick={(e) => !(e.target as Element).closest("button") && touch(e, mark(i), i)}
         >
           {doc && (
-            <button className="take" aria-label="拿掉新加的這段" title="拿掉新加的這段" onClick={() => editor.text() === live!.text && (editor.swap(data!.left[i].start, data!.left[i].end, ""), editor.focus())}>
+            <button className="take" aria-label={say.dropAdded} title={say.dropAdded} onClick={() => editor.text() === live!.text && (editor.swap(data!.left[i].start, data!.left[i].end, ""), editor.focus())}>
               ←
             </button>
           )}
           {doc ? <div className="text">＋ {plainText(data!.left[i].text)}</div> : <Page slide={now[i]} asset={asset} notes />}
-          <button className="clear" aria-label="刪除" title="刪除" onClick={() => keep([...gone, mark(i)])}>
+          <button className="clear" aria-label={say.delete} title={say.delete} onClick={() => keep([...gone, mark(i)])}>
             ✕
           </button>
         </div>
@@ -331,12 +333,12 @@ export function Beside({ item, view, editor, deck, asset, before, lead, fail }: 
             }}
           >
             {doc && !r.same && (
-              <button className="take" aria-label={before ? "換回這段" : "抄進正文"} title={before ? "換回這段" : "抄進正文"} onClick={() => void insert(j).catch(fail)}>
+              <button className="take" aria-label={before ? say.putBack : say.copyToText} title={before ? say.putBack : say.copyToText} onClick={() => void insert(j).catch(fail)}>
                 ←
               </button>
             )}
             {doc ? <Text text={r.text} asset={asset} /> : <Page slide={then[j]} asset={asset} notes={!r.same} />}
-            <button className="clear" aria-label="刪除" title="刪除" onClick={() => keep([...gone, j])}>
+            <button className="clear" aria-label={say.delete} title={say.delete} onClick={() => keep([...gone, j])}>
               ✕
             </button>
           </div>
@@ -344,7 +346,7 @@ export function Beside({ item, view, editor, deck, asset, before, lead, fail }: 
         ...extra(j),
       ]),
     ],
-    [live, data, gone, added, item, asset, before, doc, editor, now, then],
+    [live, data, gone, added, item, asset, before, doc, editor, now, then, speaking],
   );
 
   return (

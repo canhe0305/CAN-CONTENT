@@ -1,5 +1,6 @@
 //! 開著的這份文件：開啟、保存、分析、版本、圖片、資產體檢。
 
+use can_input_core::language::say;
 use crate::daily::{writing, wrote, DAILY_AT};
 use crate::home::{change_library, shelf_file};
 use can_input_core::align::{align, Comparison};
@@ -23,7 +24,7 @@ impl Current {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
     pub fn get(&self) -> Result<Arc<Project>> {
-        self.lock().as_ref().map(|(p, _)| p.clone()).ok_or_else(|| "尚未開啟專案".into())
+        self.lock().as_ref().map(|(p, _)| p.clone()).ok_or_else(|| say("尚未開啟專案", "No document is open").into())
     }
 }
 
@@ -56,7 +57,7 @@ pub fn after_open(app: &AppHandle, project: Arc<Project>) {
         let Some((_, slot)) = current.as_mut().filter(|(p, _)| Arc::ptr_eq(p, &project)) else { return };
         match started {
             Ok(w) => *slot = Some(w),
-            Err(e) => emit(External::MainUnreadable { error: format!("無法監看檔案的變動：{e}") }),
+            Err(e) => emit(External::MainUnreadable { error: say(format!("無法監看檔案的變動：{e}"), format!("Can’t watch this document for outside changes: {e}")) }),
         }
     }
     // 記不進清單不該妨礙開啟
@@ -78,7 +79,7 @@ pub fn after_open(app: &AppHandle, project: Arc<Project>) {
 pub fn save(window: WebviewWindow, current: State<Current>, root: String, doc: Doc, text: String, base: Option<String>) -> Result<SaveResult> {
     let project = current.get()?;
     if project.root() != Path::new(&root) {
-        return Err("專案已切換，未寫入".into());
+        return Err(say("專案已切換，未寫入", "Another document was opened, so nothing was saved").into());
     }
     let _one = writing();
     let done = project.save(doc, &text, base.as_deref())?;
@@ -110,14 +111,14 @@ pub fn compare(left: String, right: String) -> Comparison {
 
 #[tauri::command(async)]
 pub fn import_file(current: State<Current>, path: String) -> Result<String> {
-    let bytes = std::fs::read(&path).map_err(|e| format!("無法讀取圖片：{e}"))?;
+    let bytes = std::fs::read(&path).map_err(|e| say(format!("無法讀取圖片：{e}"), format!("Can’t read the image: {e}")))?;
     assets::import(current.get()?.root(), &bytes)
 }
 
 #[tauri::command(async)]
 pub fn import_bytes(current: State<Current>, request: tauri::ipc::Request) -> Result<String> {
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
-        return Err("圖片資料格式不符".into());
+        return Err(say("圖片資料格式不符", "The image data isn’t in the expected format").into());
     };
     assets::import(current.get()?.root(), bytes)
 }
@@ -127,7 +128,7 @@ pub fn import_bytes(current: State<Current>, request: tauri::ipc::Request) -> Re
 pub fn open_link(app: AppHandle, url: String) -> Result<()> {
     let lower = url.to_ascii_lowercase();
     if !["http://", "https://", "mailto:"].iter().any(|p| lower.starts_with(p)) {
-        return Err("只能開啟 http、https 與 mailto 連結".into());
+        return Err(say("只能開啟 http、https 與 mailto 連結", "Only http, https and mailto links can be opened").into());
     }
     app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
 }
@@ -146,7 +147,7 @@ pub fn rename_version(current: State<Current>, id: String, label: String) -> Res
 pub fn keep(current: State<Current>, root: String, main: Option<String>, slides: Option<String>, label: String) -> Result<String> {
     let project = current.get()?;
     if project.root() != Path::new(&root) {
-        return Err("專案已切換，未寫入".into());
+        return Err(say("專案已切換，未寫入", "Another document was opened, so nothing was saved").into());
     }
     project.keep(main, slides, &label)
 }
@@ -181,12 +182,12 @@ pub fn trash(path: &Path) -> Result<()> {
         let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
         NSFileManager::defaultManager()
             .trashItemAtURL_resultingItemURL_error(&url, None)
-            .map_err(|e| format!("無法移到垃圾桶：{}", e.localizedDescription()))
+            .map_err(|e| say(format!("無法移到垃圾桶：{}", e.localizedDescription()), format!("Couldn’t move it to the Trash: {}", e.localizedDescription())))
     }
     #[cfg(not(target_os = "macos"))]
     {
         let _ = path;
-        Err("目前只有 macOS 支援移到垃圾桶，請在檔案管理員中手動刪除".into())
+        Err(say("目前只有 macOS 支援移到垃圾桶，請在檔案管理員中手動刪除", "Moving to the Trash only works on macOS for now. Delete the files yourself in your file manager.").into())
     }
 }
 

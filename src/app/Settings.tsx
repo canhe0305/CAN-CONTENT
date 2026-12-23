@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import { api, type AssetInfo } from "../shared/api";
+import { choose, language, NAMES, say, type Language } from "../shared/language";
 
 const KEEP = 20;
 const GROUPS = [
-  { usage: "orphan", name: "沒有用到", hint: "" },
-  { usage: "history", name: "舊版本用到", hint: "移走後，還原舊版本會缺圖" },
-  { usage: "active", name: "使用中", hint: "" },
+  { usage: "orphan", name: "orphan", hint: null },
+  { usage: "history", name: "usedBefore", hint: "usedBeforeHint" },
+  { usage: "active", name: "inUse", hint: null },
 ] as const;
 const size = (n: number) => (n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : `${(n / 1e6).toFixed(1)} MB`);
 
@@ -53,7 +54,7 @@ export function Settings({ revision, asset, settle, startImport, draft, changed,
     if (!(await settle())) return;
     try {
       const n = await api.discardAssets([...picked]);
-      notify(`已移到垃圾桶　${n}`);
+      notify(say.trashed(n));
     } catch (e) {
       fail(e);
     }
@@ -61,7 +62,7 @@ export function Settings({ revision, asset, settle, startImport, draft, changed,
   };
   const compact = async () => {
     try {
-      notify(`已移除 ${await api.compactHistory(KEEP)} 個版本`);
+      notify(say.compacted(await api.compactHistory(KEEP)));
       changed();
     } catch (e) {
       fail(e);
@@ -82,22 +83,22 @@ export function Settings({ revision, asset, settle, startImport, draft, changed,
   const old = count - KEEP;
 
   return (
-    <aside className="history settings" aria-label="專案設置">
+    <aside className="history settings" aria-label={say.documentSettings}>
       <section>
-        <button className="outlined" onClick={startImport}>匯入文件</button>
-        {draft && <button className="outlined" onClick={draft}>由投影片產生正文</button>}
-        <button className="outlined" onClick={() => void scan()}>檢查圖片</button>
-        {assets && !assets.length && <p>沒有圖片</p>}
+        <button className="outlined" onClick={startImport}>{say.importFiles}</button>
+        {draft && <button className="outlined" onClick={draft}>{say.draftFromSlides}</button>}
+        <button className="outlined" onClick={() => void scan()}>{say.checkImages}</button>
+        {assets && !assets.length && <p>{say.noImages}</p>}
         {assets &&
           GROUPS.map((g) => {
             const list = assets.filter((a) => a.usage === g.usage);
             if (!list.length) return null;
             return (
-              <div key={g.usage} className="assets" role="group" aria-label={g.name}>
+              <div key={g.usage} className="assets" role="group" aria-label={say[g.name]}>
                 <h4>
-                  {g.name}　{list.length}　{size(list.reduce((s, a) => s + a.bytes, 0))}
+                  {say[g.name]}　{list.length}　{size(list.reduce((s, a) => s + a.bytes, 0))}
                 </h4>
-                {g.hint && <p>{g.hint}</p>}
+                {g.hint && <p>{say[g.hint]}</p>}
                 {g.usage !== "active" &&
                   list.map((a) => (
                     <label key={a.path} title={a.path}>
@@ -111,23 +112,30 @@ export function Settings({ revision, asset, settle, startImport, draft, changed,
           })}
         {assets?.some((a) => a.usage !== "active") && (
           <button className="outlined" disabled={!picked.size} onClick={() => void discard()}>
-            移到垃圾桶　{picked.size}
+            {say.toTrash}　{picked.size}
           </button>
         )}
         {confirming ? (
           <>
-            <button className="outlined" onClick={() => void compact()}>永久移除最舊的 {old} 個版本</button>{" "}
-            <button onClick={() => setConfirming(false)}>取消</button>
+            <button className="outlined" onClick={() => void compact()}>{say.compactNow(old)}</button>{" "}
+            <button onClick={() => setConfirming(false)}>{say.cancel}</button>
           </>
         ) : (
-          <button className="outlined" disabled={old <= 0} onClick={() => setConfirming(true)}>壓縮舊版本</button>
+          <button className="outlined" disabled={old <= 0} onClick={() => setConfirming(true)}>{say.compact}</button>
         )}
+        <div className="languages" role="radiogroup" aria-label={say.language}>
+          {(Object.keys(NAMES) as Language[]).map((l) => (
+            <button key={l} role="radio" aria-checked={language() === l} lang={l === "zh" ? "zh-Hant" : "en"} onClick={() => (choose(l), void api.language(l).catch(fail))}>
+              {NAMES[l]}
+            </button>
+          ))}
+        </div>
         <div className="differ">
           <label>
             <input type="color" value={differ ?? "#ab473c"} onChange={(e) => paintDiffer(e.target.value)} />
-            比對時不同的字
+            {say.differing}
           </label>
-          {differ && <button onClick={() => paintDiffer(null)}>原色</button>}
+          {differ && <button onClick={() => paintDiffer(null)}>{say.originalColor}</button>}
         </div>
       </section>
     </aside>

@@ -1,5 +1,6 @@
 //! 匯入（讀檔、預覽、套用）與匯出（PDF、Word、網頁、PowerPoint）。
 
+use can_input_core::language::say;
 use crate::document::Current;
 use crate::print;
 use base64::Engine;
@@ -23,20 +24,20 @@ pub fn stash_dir() -> PathBuf {
 #[tauri::command(async)]
 pub fn stash(request: tauri::ipc::Request) -> Result<String> {
     let header = |k: &str| {
-        let v = request.headers().get(k).and_then(|v| v.to_str().ok()).ok_or("缺少檔名")?;
+        let v = request.headers().get(k).and_then(|v| v.to_str().ok()).ok_or(say("缺少檔名", "The file name is missing"))?;
         Ok::<_, String>(percent_encoding::percent_decode_str(v).decode_utf8_lossy().into_owned())
     };
     let (name, slot) = (header("name")?, header("slot")?);
-    let name = Path::new(&name).file_name().ok_or("檔名不正確")?.to_owned();
-    let slot: u32 = slot.parse().map_err(|_| "檔名不正確")?;
+    let name = Path::new(&name).file_name().ok_or(say("檔名不正確", "That file name isn’t valid"))?.to_owned();
+    let slot: u32 = slot.parse().map_err(|_| say("檔名不正確", "That file name isn’t valid"))?;
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
-        return Err("檔案資料格式不符".into());
+        return Err(say("檔案資料格式不符", "The file data isn’t in the expected format").into());
     };
     // 不同資料夾可能有同名檔案，各放一格
     let dir = stash_dir().join(slot.to_string());
-    std::fs::create_dir_all(&dir).map_err(|e| format!("無法暫存檔案：{e}"))?;
+    std::fs::create_dir_all(&dir).map_err(|e| say(format!("無法暫存檔案：{e}"), format!("Couldn’t store the file temporarily: {e}")))?;
     let path = dir.join(name);
-    std::fs::write(&path, bytes).map_err(|e| format!("無法暫存檔案：{e}"))?;
+    std::fs::write(&path, bytes).map_err(|e| say(format!("無法暫存檔案：{e}"), format!("Couldn’t store the file temporarily: {e}")))?;
     Ok(path.to_string_lossy().into())
 }
 
@@ -53,9 +54,9 @@ pub fn import_scan(current: State<Current>) -> Result<Vec<PathBuf>> {
 #[tauri::command(async)]
 pub fn read_pdf(path: PathBuf) -> Result<tauri::ipc::Response> {
     if merge::kind_of(&path) != Some("pdf") {
-        return Err("不是 PDF 檔案".into());
+        return Err(say("不是 PDF 檔案", "This isn’t a PDF").into());
     }
-    std::fs::read(&path).map(tauri::ipc::Response::new).map_err(|e| format!("無法讀取：{e}"))
+    std::fs::read(&path).map(tauri::ipc::Response::new).map_err(|e| say(format!("無法讀取：{e}"), format!("Can’t read it: {e}")))
 }
 
 #[derive(Deserialize)]
@@ -137,14 +138,14 @@ pub fn import_parse(current: State<Current>, importing: State<Importing>, files:
 #[tauri::command(async)]
 pub fn import_image(importing: State<Importing>, path: String) -> Result<tauri::ipc::Response> {
     let guard = importing.0.lock().unwrap_or_else(|e| e.into_inner());
-    let bytes = guard.as_ref().and_then(|d| d.media.files.get(&path)).ok_or("找不到圖片")?;
+    let bytes = guard.as_ref().and_then(|d| d.media.files.get(&path)).ok_or(say("找不到圖片", "Can’t find the image"))?;
     Ok(tauri::ipc::Response::new(bytes.clone()))
 }
 
 #[tauri::command(async)]
 pub fn import_plan(current: State<Current>, importing: State<Importing>, targets: Vec<Target>, main: String) -> Result<Plan> {
     let guard = importing.0.lock().unwrap_or_else(|e| e.into_inner());
-    current.get()?.plan_import(guard.as_ref().ok_or("請重新選擇檔案")?, &targets, &main)
+    current.get()?.plan_import(guard.as_ref().ok_or(say("請重新選擇檔案", "Please choose the files again"))?, &targets, &main)
 }
 
 #[tauri::command(async)]
@@ -157,7 +158,7 @@ pub fn import_apply(
 ) -> Result<Snapshot> {
     let project = current.get()?;
     let mut guard = importing.0.lock().unwrap_or_else(|e| e.into_inner());
-    project.apply_import(guard.as_ref().ok_or("請重新選擇檔案")?, &targets, &base, &main)?;
+    project.apply_import(guard.as_ref().ok_or(say("請重新選擇檔案", "Please choose the files again"))?, &targets, &base, &main)?;
     *guard = None;
     project.load()
 }
@@ -176,10 +177,10 @@ pub fn export_text(current: State<Current>, dest: String, text: String) -> Resul
 /// 二進位內容走原始通道；目標路徑經百分號編碼放在標頭
 #[tauri::command(async)]
 pub fn export_bytes(current: State<Current>, request: tauri::ipc::Request) -> Result<()> {
-    let dest = request.headers().get("dest").and_then(|v| v.to_str().ok()).ok_or("缺少目標路徑")?;
+    let dest = request.headers().get("dest").and_then(|v| v.to_str().ok()).ok_or(say("缺少目標路徑", "The destination is missing"))?;
     let dest = percent_encoding::percent_decode_str(dest).decode_utf8_lossy();
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
-        return Err("匯出資料格式不符".into());
+        return Err(say("匯出資料格式不符", "The exported data isn’t in the expected format").into());
     };
     write_outside(current.get()?.root(), Path::new(dest.as_ref()), bytes)
 }

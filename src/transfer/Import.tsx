@@ -3,16 +3,15 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, DOCUMENTS, type Comparison, type Noise, type ImportPlan, type Incoming, type Parsed, type Snapshot, type Target } from "../shared/api";
 import { append, telling } from "../shared/arrange";
 import type { Reference } from "../versions/Beside";
+import { say } from "../shared/language";
 
 const isPdf = (path: string) => /\.pdf$/i.test(path);
 const nameOf = (path: string) => path.split(/[\\/]/).pop()!;
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 /** beside：不寫進正文，匯入後放在正文旁邊對照 */
 type Dest = Target | "beside";
-const TEXT: [Dest, string][] = [["main", "正文"], ["beside", "並排"], ["skip", "略過"]];
-const OPTIONS: Record<string, [Dest, string][]> = { docx: TEXT, pdf: TEXT, md: TEXT, pptx: [["slides", "投影片"], ...TEXT] };
-
-const APPLYING = "正在匯入";
+const TEXT: [Dest, "text" | "beside" | "skip" | "slides"][] = [["main", "text"], ["beside", "beside"], ["skip", "skip"]];
+const OPTIONS: Record<string, typeof TEXT> = { docx: TEXT, pdf: TEXT, md: TEXT, pptx: [["slides", "slides"], ...TEXT] };
 
 /** 一份文字檔案，與輪到它時的正文對照 */
 type Step = { dest: Dest; mix: number[] | null };
@@ -38,6 +37,8 @@ export function Import({ paths, main, auto, close, done }: Props) {
   const [result, setResult] = useState(main);
   const [plan, setPlan] = useState<ImportPlan | null>(null);
   const [busy, setBusy] = useState("");
+  /** 已經在寫入，不能取消 */
+  const [applying, setApplying] = useState(false);
   const [error, setError] = useState("");
   const cache = useRef(new Map<string, Incoming>());
   const compared = useRef(new Map<string, Promise<Comparison>>());
@@ -58,7 +59,7 @@ export function Import({ paths, main, auto, close, done }: Props) {
       for (const path of files) {
         let item = cache.current.get(path);
         if (!item) {
-          setBusy(`正在讀取 ${nameOf(path)}`);
+          setBusy(say.reading(nameOf(path)));
           item = { path };
           if (isPdf(path)) {
             try {
@@ -123,11 +124,12 @@ export function Import({ paths, main, auto, close, done }: Props) {
   }, [parsed, picked, busy]);
 
   const add = async () => {
-    const more = await pickFiles({ multiple: true, title: "選擇文件", filters: DOCUMENTS });
+    const more = await pickFiles({ multiple: true, title: say.chooseFiles, filters: DOCUMENTS });
     if (more) setFiles((f) => [...f, ...more.filter((m) => !f.includes(m))]);
   };
   const apply = async () => {
-    setBusy(APPLYING);
+    setApplying(true);
+    setBusy(say.importing);
     try {
       // 解析結果在匯入後就會釋放，並排的內容先把圖片帶走
       const beside: Reference[] = [];
@@ -146,6 +148,7 @@ export function Import({ paths, main, auto, close, done }: Props) {
       done(await api.importApply(targets(steps), base, result), wrote, beside, result, parsed.flatMap((p) => p.warnings), noises);
     } catch (e) {
       setError(message(e));
+      setApplying(false);
       setBusy("");
     }
   };
@@ -172,10 +175,10 @@ export function Import({ paths, main, auto, close, done }: Props) {
       aria-labelledby="import-title"
       onCancel={(e) => {
         e.preventDefault();
-        if (busy !== APPLYING) close();
+        if (!applying) close();
       }}
     >
-      <h2 id="import-title">匯入</h2>
+      <h2 id="import-title">{say.import}</h2>
       <div className="scroll">
         <ul className="files">
           {files.map((path, i) => {
@@ -189,21 +192,21 @@ export function Import({ paths, main, auto, close, done }: Props) {
                 </div>
                 {p && !p.error && (
                   <select
-                    aria-label={`${p.name} 的去處`}
+                    aria-label={say.destination(p.name)}
                     value={picked[i] ?? s?.dest ?? OPTIONS[p.kind][0][0]}
                     disabled={!!busy}
                     onChange={(e) => setPicked(picked.with(i, e.target.value as Dest))}
                   >
                     {OPTIONS[p.kind].map(([v, name]) => (
                       <option key={v} value={v}>
-                        {name}
+                        {say[name]}
                       </option>
                     ))}
                   </select>
                 )}
                 {p?.error && <small className="error">{p.error}</small>}
                 {s?.mix && (
-                  <div className="mix" aria-label={`相同 ${s.mix[0]}，改寫過 ${s.mix[1]}，新的 ${s.mix[2]}`}>
+                  <div className="mix" aria-label={say.mix(s.mix[0], s.mix[1], s.mix[2])}>
                     {s.mix.map((n, k) => (
                       <i key={k} style={{ flexGrow: n }} />
                     ))}
@@ -214,7 +217,7 @@ export function Import({ paths, main, auto, close, done }: Props) {
             );
           })}
         </ul>
-        <button className="add" aria-label="加入檔案" disabled={!!busy} onClick={() => void add()}>
+        <button className="add" aria-label={say.addFiles} disabled={!!busy} onClick={() => void add()}>
           ＋
         </button>
       </div>
@@ -225,21 +228,21 @@ export function Import({ paths, main, auto, close, done }: Props) {
               ? `${busy}…`
               : plan &&
                 (nothing
-                  ? (parsed.every((p) => p.error || !p.text) && !parsed.some((p) => p.slides) ? "沒有讀到文字" : "正文裡已經有了")
+                  ? (parsed.every((p) => p.error || !p.text) && !parsed.some((p) => p.slides) ? say.noTextFound : say.alreadyIn)
                   : [
-                      result !== base && "正文",
-                      beside && `並排 ${beside}`,
-                      plan.slides && `投影片 ${plan.slides} 頁`,
-                      plan.images && `圖片 ${plan.images}`,
+                      result !== base && say.text,
+                      beside && say.besideN(beside),
+                      plan.slides && say.slidesN(plan.slides),
+                      plan.images && say.imagesN(plan.images),
                     ]
                       .filter(Boolean)
                       .join("　")))}
         </span>
-        <button disabled={busy === APPLYING} onClick={close}>
-          取消
+        <button disabled={applying} onClick={close}>
+          {say.cancel}
         </button>
         <button className="primary" ref={ready} disabled={!!busy || nothing} onClick={() => void apply()}>
-          匯入
+          {say.import}
         </button>
       </footer>
     </dialog>

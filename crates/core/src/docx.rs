@@ -1,5 +1,6 @@
 //! main.md → 語義乾淨的 Word 文件：標題樣式、清單編號、表格、連結與圖片。
 //! 直接輸出最小的 OOXML，元素順序嚴格遵守規範。
+use crate::language::say;
 use crate::blocks::{analyze, options};
 use crate::Result;
 use pulldown_cmark::{Alignment, Event, Parser, Tag};
@@ -170,7 +171,7 @@ pub fn build(md: &str, images: &HashMap<String, Image>, looks: &Looks) -> Result
         }
         Ok(z.finish()?.into_inner())
     };
-    zipped().map_err(|e| format!("無法產生 DOCX：{e}"))
+    zipped().map_err(|e| say(format!("無法產生 DOCX：{e}"), format!("Couldn’t create the DOCX: {e}")))
 }
 
 fn styles(looks: &Looks) -> String {
@@ -442,7 +443,8 @@ impl<'a> Writer<'a> {
         let k = (MAX_W / w).min(MAX_H / h).min(1.0) * EMU_PER_PX;
         let (cx, cy) = ((w * k) as u64, (h * k) as u64);
         let n = self.body.len() + 1; // 只需在文件內唯一
-        format!(r#"<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="{cx}" cy="{cy}"/><wp:docPr id="{n}" name="圖片"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="{n}" name="圖片"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="r{id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"#)
+        let name = say("圖片", "Picture");
+        format!(r#"<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="{cx}" cy="{cy}"/><wp:docPr id="{n}" name="{name}"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="{n}" name="{name}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="r{id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"#)
     }
 
     fn table(&mut self, align: &[Alignment]) {

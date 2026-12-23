@@ -1,4 +1,5 @@
 //! .docx / .pptx 唯讀解析：只取語義結構，丟掉字體、字號與顏色。
+use crate::language::say;
 use crate::blocks::slugify;
 use crate::fsio::sha256;
 use crate::merge::{Media, SlideDraft};
@@ -15,9 +16,9 @@ struct Package(zip::ZipArchive<Cursor<Vec<u8>>>);
 impl Package {
     fn open(bytes: Vec<u8>) -> Result<Self> {
         if bytes.starts_with(&[0xD0, 0xCF, 0x11, 0xE0]) {
-            return Err("檔案有密碼保護，或是舊版 Office 格式，請先另存為新格式".into());
+            return Err(say("檔案有密碼保護，或是舊版 Office 格式，請先另存為新格式", "This file is password-protected or in an old Office format. Save it in the current format first.").into());
         }
-        zip::ZipArchive::new(Cursor::new(bytes)).map(Package).map_err(|_| "檔案損壞，無法解開".into())
+        zip::ZipArchive::new(Cursor::new(bytes)).map(Package).map_err(|_| say("檔案損壞，無法解開", "This file is damaged and can’t be opened").into())
     }
 
     fn bytes(&mut self, name: &str) -> Option<Vec<u8>> {
@@ -355,14 +356,40 @@ impl Out {
 
 /// 解析時發現的失真，只顯示在介面，不寫進正文
 #[derive(Default)]
-struct Lossy(BTreeMap<&'static str, usize>);
+struct Lossy(BTreeMap<Loss, usize>);
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Loss {
+    Slide,
+    Formula,
+    Chart,
+    Table,
+    Image,
+    Media,
+    Embedded,
+}
+
+impl Loss {
+    fn tell(&self, n: usize) -> String {
+        let many = |one: &str, more: &str| if n == 1 { format!("1 {one}") } else { format!("{n} {more}") };
+        match self {
+            Loss::Slide => say(format!("{n} 頁投影片無法解析"), many("slide couldn’t be read", "slides couldn’t be read")),
+            Loss::Formula => say(format!("{n} 個公式只保留了文字"), many("formula was kept as plain text", "formulas were kept as plain text")),
+            Loss::Chart => say(format!("{n} 個圖表無法轉換，已略過"), many("chart couldn’t be converted and was skipped", "charts couldn’t be converted and were skipped")),
+            Loss::Table => say(format!("{n} 個表格有合併儲存格，已攤平"), many("table had merged cells, now split up", "tables had merged cells, now split up")),
+            Loss::Image => say(format!("{n} 張圖片的格式不支援，已略過"), many("image in an unsupported format was skipped", "images in unsupported formats were skipped")),
+            Loss::Media => say(format!("{n} 段影音只保留了封面圖"), many("video or sound clip was kept as its cover image", "video or sound clips were kept as their cover images")),
+            Loss::Embedded => say(format!("{n} 段嵌入的外部內容無法讀取"), many("embedded item couldn’t be read", "embedded items couldn’t be read")),
+        }
+    }
+}
 
 impl Lossy {
-    fn add(&mut self, what: &'static str) {
+    fn add(&mut self, what: Loss) {
         *self.0.entry(what).or_default() += 1;
     }
     fn report(self) -> Vec<String> {
-        self.0.into_iter().map(|(what, n)| format!("{n} {what}")).collect()
+        self.0.into_iter().map(|(what, n)| what.tell(n)).collect()
     }
 }
 
@@ -379,7 +406,7 @@ fn picture(n: Node, pkg: &mut Package, rels: &Rels, media: &mut Media, lossy: &m
         }
     }
     if blip.is_some() {
-        lossy.add("張圖片的格式不支援，已略過");
+        lossy.add(Loss::Image);
     }
     None
 }
@@ -485,9 +512,9 @@ pub fn docx(bytes: Vec<u8>, media: &mut Media) -> Result<(String, Vec<String>)> 
     let tag = sha256(&bytes)[..4].to_string();
     let mut pkg = Package::open(bytes)?;
     let part = main_part(&mut pkg, "word/document.xml");
-    let xml = pkg.text(&part).ok_or("找不到 Word 正文")?;
-    let doc = Document::parse(&xml).map_err(|e| format!("Word 正文無法解析：{e}"))?;
-    let body = find(doc.root(), "body").ok_or("Word 正文是空的")?;
+    let xml = pkg.text(&part).ok_or(say("找不到 Word 正文", "This Word file has no text"))?;
+    let doc = Document::parse(&xml).map_err(|e| say(format!("Word 正文無法解析：{e}"), format!("Can’t read the text of this Word file: {e}")))?;
+    let body = find(doc.root(), "body").ok_or(say("Word 正文是空的", "This Word file is empty"))?;
     let mut d = Docx {
         rels: pkg.rels(&part),
         styles: styles(pkg.text("word/styles.xml")),
@@ -541,7 +568,7 @@ impl Docx<'_> {
                 "p" => self.paragraph(n, out),
                 "tbl" => self.table(n, out),
                 "sdt" | "sdtContent" | "ins" | "moveTo" | "customXml" => self.body(n, out),
-                "altChunk" => self.lossy.add("段嵌入的外部內容無法讀取"),
+                "altChunk" => self.lossy.add(Loss::Embedded),
                 _ => {}
             }
         }
@@ -632,7 +659,7 @@ impl Docx<'_> {
                 }
                 "del" | "moveFrom" | "pPr" => {}
                 "oMath" | "oMathPara" => {
-                    self.lossy.add("個公式只保留了文字");
+                    self.lossy.add(Loss::Formula);
                     let t: String = n.descendants().filter(|x| is(x, "t")).filter_map(|x| x.text()).collect();
                     out.push(Piece::Text(t, Look::default()));
                 }
@@ -669,7 +696,7 @@ impl Docx<'_> {
                     if let Some(path) = picture(n, &mut self.pkg, &self.rels, self.media, &mut self.lossy) {
                         out.push(Piece::Raw(format!("![{}]({path})", alt(n, "docPr"))));
                     } else if n.descendants().any(|d| is(&d, "chart") || is(&d, "relIds")) {
-                        self.lossy.add("個圖表無法轉換，已略過");
+                        self.lossy.add(Loss::Chart);
                     }
                     let texts = n.descendants().filter(|d| is(d, "txbxContent"));
                     boxes.extend(texts.filter(|t| !t.ancestors().skip(1).take_while(|a| *a != n).any(|a| is(&a, "txbxContent") || is(&a, "Fallback"))));
@@ -746,7 +773,7 @@ impl Docx<'_> {
             })
             .collect();
         if merged {
-            self.lossy.add("個表格有合併儲存格，已攤平");
+            self.lossy.add(Loss::Table);
         }
         if let Some(md) = table(grid) {
             out.block(md);
@@ -789,8 +816,8 @@ enum ShapeKind {
 pub fn pptx(bytes: Vec<u8>, media: &mut Media) -> Result<(Vec<SlideDraft>, Vec<String>)> {
     let mut pkg = Package::open(bytes)?;
     let part = main_part(&mut pkg, "ppt/presentation.xml");
-    let xml = pkg.text(&part).ok_or("找不到簡報內容")?;
-    let doc = Document::parse(&xml).map_err(|e| format!("簡報無法解析：{e}"))?;
+    let xml = pkg.text(&part).ok_or(say("找不到簡報內容", "This presentation has no content"))?;
+    let doc = Document::parse(&xml).map_err(|e| say(format!("簡報無法解析：{e}"), format!("Can’t read this presentation: {e}")))?;
     let rels = pkg.rels(&part);
     let order: Vec<String> = doc
         .descendants()
@@ -803,9 +830,9 @@ pub fn pptx(bytes: Vec<u8>, media: &mut Media) -> Result<(Vec<SlideDraft>, Vec<S
         match pkg.text(&part) {
             Some(xml) => match Document::parse(&xml) {
                 Ok(doc) => out.push(slide(&doc, &part, &mut pkg, media, &mut lossy)),
-                Err(_) => lossy.add("頁投影片無法解析"),
+                Err(_) => lossy.add(Loss::Slide),
             },
-            None => lossy.add("頁投影片無法解析"),
+            None => lossy.add(Loss::Slide),
         }
     }
     Ok((out, lossy.report()))
@@ -898,7 +925,7 @@ fn walk(tree: Node, pkg: &mut Package, rels: &Rels, media: &mut Media, lossy: &m
             }
             "pic" => {
                 if n.descendants().any(|d| is(&d, "videoFile") || is(&d, "audioFile")) {
-                    lossy.add("段影音只保留了封面圖");
+                    lossy.add(Loss::Media);
                 }
                 if let Some(p) = picture(n, pkg, rels, media, lossy) {
                     out.push(Shape { at, kind: ShapeKind::Image(p) });
@@ -919,7 +946,7 @@ fn walk(tree: Node, pkg: &mut Package, rels: &Rels, media: &mut Media, lossy: &m
                         out.push(Shape { at, kind: ShapeKind::Text { md, lines: 2 } });
                     }
                 } else {
-                    lossy.add("個圖表無法轉換，已略過");
+                    lossy.add(Loss::Chart);
                 }
             }
             "grpSp" => {

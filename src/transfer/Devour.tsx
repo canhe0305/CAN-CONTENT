@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Noise } from "../shared/api";
 import { langOf } from "../shared/render";
+import { say } from "../shared/language";
 
 const HOLD = 450;
 const EAT = 2100;
@@ -81,9 +82,9 @@ export function Devour({ noise, done }: { noise: Noise; done: () => void }) {
   }, [noise]);
 
   const gone = noise.total - noise.kept;
-  const counts = ([["字體", noise.fonts.length], ["字號", noise.sizes], ["顏色", noise.colors.length], ["樣式", noise.styles]] as const).filter(([, n]) => n);
+  const counts = ([[say.fontsN, noise.fonts.length], [say.sizesN, noise.sizes], [say.colorsN, noise.colors.length], [say.stylesN, noise.styles]] as const).filter(([, n]) => n);
   return (
-    <div className="devour" data-leaving={leaving || undefined} role="status" aria-label={`吞掉 ${bytes(gone)}，留下 ${bytes(noise.kept)}`}>
+    <div className="devour" data-leaving={leaving || undefined} role="status" aria-label={say.ate(bytes(gone)) + say.comma + say.kept(bytes(noise.kept))}>
       <div aria-hidden="true">
         <div className="sheet" ref={sheet} lang={langOf(noise.sample.map(([t, keep]) => (keep ? t : "")).join(""))}>
           {noise.sample.map(([t, keep], i) => (keep ? <span key={i}>{t}</span> : <i key={i} style={{ color: colors[i] }}>{t}</i>))}
@@ -94,10 +95,10 @@ export function Devour({ noise, done }: { noise: Noise; done: () => void }) {
           <u style={{ flexGrow: gone * part }} />
         </div>
         <p>
-          <span>吞掉 {bytes(gone * part)}</span>
-          <span>留下 {bytes(noise.kept)}{noise.images > 0 && `　圖片 ${noise.images}`}</span>
+          <span>{say.ate(bytes(gone * part))}</span>
+          <span>{say.kept(bytes(noise.kept))}{noise.images > 0 && `　${say.imagesN(noise.images)}`}</span>
         </p>
-        <small>{counts.map(([k, n]) => `${k} ${Math.round(n * part)}`).join("　")}</small>
+        <small>{counts.map(([said, n]) => said(Math.round(n * part))).join("　")}</small>
       </div>
     </div>
   );

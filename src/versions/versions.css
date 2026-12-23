@@ -68,7 +68,8 @@ main > .history > * { margin-inline: 4px 10px; }
 .mix i:nth-child(2) { background: var(--faint); }
 .mix i:nth-child(3) { background: var(--text); }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.fields .bar { margin: 0; }
+.fields .bar { margin: 0; flex-wrap: wrap; }
+.fields .bar span { flex: 1 0 auto; }
 .pair button { padding: 9px 14px; border-radius: 10px; background: var(--bg); color: var(--shared); text-align: left; white-space: pre-wrap; max-height: 7.6em; overflow-y: auto; align-content: start; }
 .pair button:hover:not(:disabled) { background: var(--bond-hot); color: var(--muted); }
 .pair button:first-child mark { color: var(--differ-mine) !important; }

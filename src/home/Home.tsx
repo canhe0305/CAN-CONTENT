@@ -2,14 +2,15 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useGrowing } from "../shared/grow";
 import { api, type Paper } from "../shared/api";
 import { langOf, renderMarkdown, titleOf } from "../shared/render";
+import { language, say, useLanguage } from "../shared/language";
 
 const DAY = 864e5;
 function when(ms: number) {
   const [d, now] = [new Date(ms), new Date()];
   const days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(ms).setHours(0, 0, 0, 0)) / DAY);
-  if (days <= 0) return d.toLocaleTimeString("zh-TW", { hour: "2-digit", minute: "2-digit", hour12: false });
-  if (days === 1) return "昨天";
-  return `${d.getFullYear() === now.getFullYear() ? "" : `${d.getFullYear()} 年 `}${d.getMonth() + 1} 月 ${d.getDate()} 日`;
+  if (days <= 0) return d.toLocaleTimeString(language() === "zh" ? "zh-TW" : "en-GB", { hour: "2-digit", minute: "2-digit", hour12: false });
+  if (days === 1) return say.yesterday;
+  return say.date(d, d.getFullYear() !== now.getFullYear());
 }
 
 type Props = {
@@ -59,7 +60,7 @@ export function Home({ open, dropping, notify }: Props) {
         notify("");
         void api.remember(p.path).then(load, (e) => notify(String(e)));
       };
-      notify(`已從首頁拿掉「${titleOf(p.text) || p.cover || p.name}」，檔案還在原處`, back.current);
+      notify(say.takenOff(titleOf(p.text) || p.cover || p.name), back.current);
     } catch (e) {
       notify(String(e));
     }
@@ -73,7 +74,7 @@ export function Home({ open, dropping, notify }: Props) {
         {papers.slice(0, shown).map((p) => (
           <li key={p.path}>
             <Sheet paper={p} open={open} />
-            <button className="off" aria-label="從首頁拿掉" title="從首頁拿掉" onClick={() => void forget(p)}>
+            <button className="off" aria-label={say.takeOff} title={say.takeOff} onClick={() => void forget(p)}>
               ✕
             </button>
           </li>
@@ -84,6 +85,7 @@ export function Home({ open, dropping, notify }: Props) {
 }
 
 const Sheet = memo(function Sheet({ paper: p, open }: { paper: Paper; open: (path: string) => void }) {
+  useLanguage();
   const title = titleOf(p.text) || p.cover || p.name;
   const html = useMemo(() => ({ __html: renderMarkdown(p.text.replace(/!\[[^\]]*\]\([^)]*\)/g, "").slice(0, 1500), () => null) }), [p.text]);
   return (

@@ -1,4 +1,5 @@
 //! .can-history.jsonl：單一追加寫入的雙檔複合快照（Schema v2）。
+use crate::language::say;
 use crate::fsio::{atomic_write, err, read_opt, sha256};
 use crate::Result;
 use serde::{Deserialize, Serialize};
@@ -258,7 +259,7 @@ pub fn rename(root: &Path, id: &str, label: &str) -> Result<()> {
         }
     }
     if !found {
-        return Err("找不到這個版本".into());
+        return Err(say("找不到這個版本", "Can’t find this version").into());
     }
     atomic_write(&path, &out)
 }
@@ -271,7 +272,7 @@ pub fn compact(root: &Path, keep: usize) -> Result<usize> {
     let named = old.iter().filter(|r| !r.record.label.is_empty() && r.state.is_some());
     let kept: Vec<&Replayed> = named.chain(new).collect();
     if kept.iter().any(|r| r.state.is_none()) {
-        return Err("較新的紀錄裡有校驗未通過的版本，為避免損失而未壓縮".into());
+        return Err(say("較新的紀錄裡有校驗未通過的版本，為避免損失而未壓縮", "A recent version is damaged, so nothing was removed").into());
     }
     let mut out = Vec::new();
     let mut prev: Option<&State> = None;

@@ -1,4 +1,5 @@
 //! HTML → PDF：在看不見的視窗載入 HTML，由系統 WebView 分頁輸出，不出現列印面板。
+use can_input_core::language::say;
 use can_input_core::Result;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
@@ -43,12 +44,12 @@ pub fn to_pdf(app: &AppHandle, html: String, page: Page) -> Result<Vec<u8>> {
     let tmp = std::env::temp_dir().join(format!("can-input-{}.pdf", std::process::id()));
     let result = loaded
         .recv_timeout(Duration::from_secs(30))
-        .map_err(|_| "PDF 內容載入逾時".to_string())
+        .map_err(|_| say("PDF 內容載入逾時", "The PDF took too long to load").to_string())
         .and_then(|_| print(&window, &tmp, page))
         .and_then(|done| match done.recv_timeout(Duration::from_secs(60)) {
-            Ok(true) => std::fs::read(&tmp).map_err(|e| format!("讀取 PDF 失敗：{e}")),
-            Ok(false) => Err("系統未能產生 PDF".into()),
-            Err(_) => Err("產生 PDF 逾時".into()),
+            Ok(true) => std::fs::read(&tmp).map_err(|e| say(format!("讀取 PDF 失敗：{e}"), format!("Couldn’t read the PDF: {e}"))),
+            Ok(false) => Err(say("系統未能產生 PDF", "The system couldn’t create the PDF").into()),
+            Err(_) => Err(say("產生 PDF 逾時", "The PDF took too long to create").into()),
         });
     let _ = std::fs::remove_file(&tmp);
     let _ = window.destroy();
@@ -125,5 +126,5 @@ fn print(window: &WebviewWindow, to: &Path, page: Page) -> Result<Receiver<bool>
 
 #[cfg(not(target_os = "macos"))]
 fn print(_: &WebviewWindow, _: &Path, _: Page) -> Result<Receiver<bool>> {
-    Err("這個平台的 PDF 匯出尚未完成；可先匯出 HTML，再用瀏覽器列印成 PDF".into())
+    Err(say("這個平台的 PDF 匯出尚未完成；可先匯出 HTML，再用瀏覽器列印成 PDF", "PDF export isn’t ready on this platform. Export a web page and print it to PDF from a browser.").into())
 }

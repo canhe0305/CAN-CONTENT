@@ -6,6 +6,7 @@ import { ink, kindsCss, paint, toSpans, type Look, type Style } from "../shared/
 import { escapeAll, langOf, renderMarkdown, type Asset } from "../shared/render";
 import { applyLooks, fitDensity, slideClass, slideColors, slideHtml } from "../slides/slide";
 import slideCss from "../slides/slide.css?inline";
+import { say } from "../shared/language";
 
 /** 內鏈找不到目標時降級為純文字，並計數以便告知用戶 */
 export type Report = { broken: number };
@@ -16,7 +17,7 @@ const loadImage = (src: string) =>
   new Promise<HTMLImageElement>((ok, no) => {
     const i = new Image();
     i.onload = () => ok(i);
-    i.onerror = () => no(new Error("圖片無法載入"));
+    i.onerror = () => no(new Error(say.imageLoadFailed));
     i.src = src;
   });
 

@@ -6,6 +6,7 @@ import { syntaxTree } from "@codemirror/language";
 import type { SyntaxNode } from "@lezer/common";
 import { inkedHtml, inks } from "./inks";
 import { renderInline, type Asset } from "../shared/render";
+import { say } from "../shared/language";
 
 /**
  * 表格永遠是表格：點哪一格就在哪一格寫。檔案裡只改動那一格的字，其他行一個字元都不動。
@@ -100,6 +101,12 @@ function draw(td: HTMLElement, cell: Cell) {
 }
 const valueOf = (td: HTMLElement) => (td.hasAttribute("data-editing-raw") ? plain(td.textContent ?? "") : serialize(td).trim());
 
+/** 加一行與加一欄的說明；換語言時再叫一次 */
+export function label(root: ParentNode) {
+  for (const [name, text] of [["more-row", say.addRow], ["more-col", say.addColumn]])
+    for (const b of root.querySelectorAll<HTMLElement>(`button.${name}`)) (b.title = text), b.setAttribute("aria-label", text);
+}
+
 class Grid extends WidgetType {
   constructor(private rows: Cell[][], private aligns: string[], private open: (href: string) => void) {
     super();
@@ -123,14 +130,13 @@ class Grid extends WidgetType {
         draw(td, cell);
       });
     });
-    for (const [name, label] of [["more-row", "加一行"], ["more-col", "加一欄"]]) {
+    for (const name of ["more-row", "more-col"]) {
       const b = root.firstElementChild!.appendChild(document.createElement("button"));
       b.className = name;
       b.textContent = "＋";
-      b.title = label;
       b.tabIndex = -1;
-      b.setAttribute("aria-label", label);
     }
+    label(root);
     root.addEventListener("load", () => view.requestMeasure(), true);
     listen(root, view, this.open);
     return root;
@@ -271,7 +277,7 @@ function menu(view: EditorView, root: HTMLElement, td: HTMLElement, x: number, y
   };
   const away = (e: Event) => !el.contains(e.target as Node) && close();
   const esc = (e: KeyboardEvent) => e.key === "Escape" && (e.stopPropagation(), close());
-  const items: [Act, string][] = [...(r ? [["above", "上面加一行"] as [Act, string]] : []), ["below", "下面加一行"], ["left", "左邊加一欄"], ["right", "右邊加一欄"], ["row", "刪除這一行"], ["col", "刪除這一欄"], ["all", "刪除表格"]];
+  const items: [Act, string][] = [...(r ? [["above", say.rowAbove] as [Act, string]] : []), ["below", say.rowBelow], ["left", say.columnLeft], ["right", say.columnRight], ["row", say.deleteRow], ["col", say.deleteColumn], ["all", say.deleteTable]];
   for (const [act, name] of items) {
     const b = el.appendChild(document.createElement("button"));
     b.textContent = name;

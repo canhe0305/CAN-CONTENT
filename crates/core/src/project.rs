@@ -1,3 +1,4 @@
+use crate::language::say;
 use crate::fsio::{atomic_write, read_opt, remove_opt, sha256, Staged};
 use crate::history::{self, State};
 use crate::merge::{merge, Draft, Plan, Target};
@@ -104,7 +105,7 @@ fn view(doc: Doc, raw: &str) -> Result<String> {
         Doc::Slides => {
             let v: serde_json::Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
             if v["schema_version"] != 1 || !v["slides"].is_array() {
-                return Err("不是 schema_version 1 的投影清單".into());
+                return Err(say("不是 schema_version 1 的投影清單", "This isn’t a schema_version 1 slide list").into());
             }
             Ok(history::canonical_json(&v))
         }
@@ -118,9 +119,9 @@ fn content(doc: Doc, raw: Option<&str>) -> Result<Content> {
 impl Project {
     pub fn open(root: &Path) -> Result<Self> {
         // 正規化路徑，否則 macOS 的 /var 與 /private/var 會讓監聽事件對不上
-        let root = std::fs::canonicalize(root).map_err(|e| format!("無法開啟資料夾：{e}"))?;
+        let root = std::fs::canonicalize(root).map_err(|e| say(format!("無法開啟資料夾：{e}"), format!("Couldn’t open the folder: {e}")))?;
         if !root.is_dir() {
-            return Err("請選擇資料夾".into());
+            return Err(say("請選擇資料夾", "Please choose a folder").into());
         }
         Ok(Project { root, known: Mutex::default() })
     }
@@ -167,7 +168,7 @@ impl Project {
         if let Some(raw) = read_opt(&path)? {
             let sha = sha_of(&raw);
             let disk = view(doc, &raw)
-                .map_err(|e| format!("磁碟上的檔案目前無法解析，為避免覆蓋而未寫入（{e}）"))?;
+                .map_err(|e| say(format!("磁碟上的檔案目前無法解析，為避免覆蓋而未寫入（{e}）"), format!("The file on disk can’t be read right now, so it wasn’t overwritten ({e})")))?;
             let same = disk == out;
             if same || base != Some(sha.as_str()) {
                 *known.of(doc) = Some(sha.clone());
@@ -289,8 +290,8 @@ impl Project {
     }
 
     fn state_of(past: &[history::Replayed], id: &str) -> Result<State> {
-        let r = past.iter().find(|r| r.record.id == id).ok_or("找不到這個版本")?;
-        r.state.clone().ok_or_else(|| "這個版本的哈希校驗未通過，已中止".into())
+        let r = past.iter().find(|r| r.record.id == id).ok_or(say("找不到這個版本", "Can’t find this version"))?;
+        r.state.clone().ok_or_else(|| say("這個版本的哈希校驗未通過，已中止", "This version is damaged, so nothing was changed").into())
     }
 
     pub fn history_compare(&self, id: &str) -> Result<VersionCompare> {
@@ -319,8 +320,8 @@ impl Project {
                     None => remove_opt(&self.path(Doc::Main)),
                 };
                 return Err(match undo {
-                    Ok(()) => format!("寫入失敗，main.md 已復原：{e}"),
-                    Err(u) => format!("寫入失敗：{e}；main.md 也未能復原：{u}"),
+                    Ok(()) => say(format!("寫入失敗，main.md 已復原：{e}"), format!("Couldn’t save. main.md was put back as it was: {e}")),
+                    Err(u) => say(format!("寫入失敗：{e}；main.md 也未能復原：{u}"), format!("Couldn’t save: {e}. main.md couldn’t be put back either: {u}")),
                 });
             }
         }
@@ -339,7 +340,7 @@ impl Project {
         let _guard = self.lock();
         let now = history::current(&self.root)?;
         if now.main.as_deref().unwrap_or("") != base {
-            return Err("正文剛剛被改動，請關閉後重新匯入".into());
+            return Err(say("正文剛剛被改動，請關閉後重新匯入", "The text was just changed. Close this and import again.").into());
         }
         let m = merge(draft, main, now.slides.as_deref(), targets)?;
         if main == base && m.slides.is_none() {
@@ -352,7 +353,7 @@ impl Project {
         }
         for path in &m.images {
             if assets::import(&self.root, &draft.media.files[path])? != *path {
-                return Err("_assets 在匯入期間被改動，請重新匯入".into());
+                return Err(say("_assets 在匯入期間被改動，請重新匯入", "_assets was changed during the import. Please import again.").into());
             }
         }
         let target = State { main: if main == base { now.main } else { Some(main.into()) }, slides: m.slides.or(now.slides.clone()) };

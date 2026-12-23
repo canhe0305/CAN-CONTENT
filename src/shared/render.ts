@@ -1,4 +1,5 @@
 import { Lexer, lexer, type Token, type Tokens } from "marked";
+import { say } from "./language";
 
 /** 圖片路徑 → 可顯示網址；null 代表不載入 */
 export type Asset = (href: string) => string | null;
@@ -31,7 +32,7 @@ function inline(tokens: Token[] | undefined, asset: Asset): string {
         case "image": {
           const src = asset(t.href);
           const alt = escapeAll(t.text);
-          return src ? `<img src="${escapeAll(src)}" alt="${alt}" decoding="async">` : `<span class="no-image">${alt || "圖片"}</span>`;
+          return src ? `<img src="${escapeAll(src)}" alt="${alt}" decoding="async">` : `<span class="no-image">${alt || say.image}</span>`;
         }
         default: {
           const inner = (t as Tokens.Text).tokens;

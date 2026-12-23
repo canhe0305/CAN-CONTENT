@@ -6,7 +6,7 @@ import { SlideView } from "./SlideView";
 
 type Props = {
   slides: Slide[];
-  lang: string;
+  lang: string | undefined;
   current: string | null;
   asset: Asset;
   select: (id: string) => void;

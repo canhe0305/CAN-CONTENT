@@ -8,6 +8,7 @@ pub mod drift;
 pub mod export;
 pub mod fsio;
 pub mod history;
+pub mod language;
 pub mod merge;
 pub mod noise;
 pub mod office;

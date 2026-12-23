@@ -4,6 +4,7 @@ import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, typ
 import type { SyntaxNode } from "@lezer/common";
 import { renderMarkdown, type Asset } from "../shared/render";
 import { tables } from "./table";
+import { say } from "../shared/language";
 
 /**
  * 即時預覽：只在畫面上隱藏 Markdown 標記，文件內容一個字元都不動。
@@ -120,7 +121,7 @@ class Level extends WidgetType {
     el.className = this.here ? "cm-level here" : "cm-level";
     el.tabIndex = -1;
     el.textContent = `H${this.level}`;
-    el.setAttribute("aria-label", `標題 ${this.level}`);
+    el.setAttribute("aria-label", say.heading(this.level));
     return el;
   }
   ignoreEvent() {

@@ -1,6 +1,7 @@
 import type { Dock } from "./dock";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import type { Look, Style } from "./ink";
+import { say, type Language } from "./language";
 
 export type DocKind = "main" | "slides";
 export type Content = { text: string | null; sha: string | null };
@@ -95,7 +96,7 @@ export type Wrote = { root: string; text: string; sha: string; from: string; /**
 export type Paper = { path: string; name: string; text: string; cover: string; modified: number };
 
 /** 能解析成正文或投影片的檔案 */
-export const DOCUMENTS = [{ name: "文件", extensions: ["docx", "pptx", "pdf", "md", "markdown", "txt"] }];
+export const DOCUMENTS = [{ get name() { return say.documents; }, extensions: ["docx", "pptx", "pdf", "md", "markdown", "txt"] }];
 export const isDocument = (path: string) => DOCUMENTS[0].extensions.includes(path.split(".").pop()!.toLowerCase());
 
 export const api = {
@@ -119,6 +120,8 @@ export const api = {
   dailyAdd: (day: string, text: string) => invoke<Wrote>("daily_add", { day, text }),
   dailySave: (text: string, base: string | null) => invoke<SaveResult>("daily_save", { text, base }),
   noteHide: () => invoke<void>("note_hide"),
+  /** 選單與系統視窗也換成這種話，並告訴其他視窗 */
+  language: (to: Language) => invoke<void>("language", { to }),
   hotkey: () => invoke<boolean>("hotkey"),
   /** 清空前的樣子留在版本裡 */
   dailyClear: () => invoke<Wrote>("daily_clear"),

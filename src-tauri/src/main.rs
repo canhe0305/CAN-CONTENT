@@ -4,6 +4,7 @@ mod board;
 mod daily;
 mod document;
 mod home;
+mod language;
 mod place;
 mod print;
 mod transfer;
@@ -47,28 +48,6 @@ fn serve_asset(app: &AppHandle, uri_path: &str) -> Response<Vec<u8>> {
     .unwrap()
 }
 
-/// 關掉視窗（紅色按鈕、⌘W、⌘Q）是收成 Daily，程式還在。真的要結束時先請介面存好，見 `App.tsx` 的 `quit`。
-#[cfg(target_os = "macos")]
-fn install_menu(app: &tauri::App) -> tauri::Result<()> {
-    use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
-    let rest = MenuItemBuilder::with_id("rest", "收成 Daily").accelerator("Cmd+Q").build(app)?;
-    let quit = MenuItemBuilder::with_id("quit", "完全結束").accelerator("Alt+Cmd+Q").build(app)?;
-    let main = SubmenuBuilder::new(app, "CAN-INPUT")
-        .about(None)
-        .separator()
-        .hide()
-        .hide_others()
-        .show_all()
-        .separator()
-        .items(&[&rest, &quit])
-        .build()?;
-    let edit =
-        SubmenuBuilder::new(app, "編輯").undo().redo().separator().cut().copy().paste().select_all().build()?;
-    let window = SubmenuBuilder::new(app, "視窗").minimize().fullscreen().close_window().build()?;
-    app.set_menu(MenuBuilder::new(app).items(&[&main, &edit, &window]).build()?)?;
-    Ok(())
-}
-
 fn chosen(app: &AppHandle, id: &str) {
     let Some(main) = app.get_webview_window("main") else { return app.exit(0) };
     let _ = match id {
@@ -96,8 +75,7 @@ fn main() {
             Response::builder().header(header::CONTENT_TYPE, "text/html; charset=utf-8").body(html).unwrap()
         })
         .setup(|_app| {
-            #[cfg(target_os = "macos")]
-            install_menu(_app)?;
+            language::start(_app.handle())?;
             // 併不了就先照舊，用到 Daily 時會說明原因。
             // 系統可能先問能不能取用「文件」，回答之前會一直等，所以不能擋住視窗
             let app = _app.handle().clone();
@@ -129,7 +107,7 @@ fn main() {
             daily::daily_file,
             windows::grow, windows::ball, windows::ball_size, windows::ball_drag, windows::note_hide,
             windows::open_whole, windows::quit, windows::ball_menu, windows::ball_gone, windows::ball_back,
-            windows::hotkey, windows::float,
+            language::language, windows::hotkey, windows::float,
             document::open_project, document::save, document::analyze, document::compare, document::import_file,
             document::import_bytes, document::open_link, document::snapshot, document::rename_version,
             document::keep, document::history, document::history_compare, document::rollback,

@@ -1,5 +1,6 @@
 //! Daily：讀寫、清空、收圖片與檔案。每次寫入都要先拿 `writing()`，再用 `wrote()` 告訴其他視窗。
 
+use can_input_core::language::say;
 use crate::board;
 use crate::document::Current;
 use crate::home::{change_library, library, shelf_file};
@@ -124,7 +125,7 @@ pub fn daily_save(app: AppHandle, window: WebviewWindow, text: String, base: Opt
 #[tauri::command(async)]
 pub fn daily_image(app: AppHandle, request: tauri::ipc::Request) -> Result<String> {
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
-        return Err("圖片資料格式不符".into());
+        return Err(say("圖片資料格式不符", "The image data isn’t in the expected format").into());
     };
     assets::import(the_daily(&app)?.root(), bytes)
 }
@@ -151,14 +152,14 @@ pub fn daily_source(app: AppHandle, drag: bool) -> Result<Option<String>> {
 pub fn daily_file(app: AppHandle, file: Incoming) -> Result<String> {
     let p = the_daily(&app)?;
     let (draft, _) = draft_of(p.root(), vec![file]);
-    let source = draft.sources.first().ok_or("沒有內容")?;
+    let source = draft.sources.first().ok_or(say("沒有內容", "There’s nothing in it"))?;
     if let Some(e) = &source.error {
         return Err(e.clone());
     }
     let text = source.text();
     for (path, bytes) in draft.media.files.iter().filter(|(path, _)| text.contains(path.as_str())) {
         if assets::import(p.root(), bytes)? != *path {
-            return Err("_assets 同時被改動，請再試一次".into());
+            return Err(say("_assets 同時被改動，請再試一次", "_assets was changed at the same moment. Please try again.").into());
         }
     }
     Ok(text)

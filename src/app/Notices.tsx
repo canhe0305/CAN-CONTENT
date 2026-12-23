@@ -1,5 +1,6 @@
 import { api } from "../shared/api";
 import type { Session } from "../shared/session";
+import { say } from "../shared/language";
 
 export const FILE = { main: "main.md", slides: "slides.json" };
 
@@ -22,40 +23,36 @@ export function Notices({ sessions, slidesError, notice, undo, dismiss, exported
       {sessions.map((s) =>
         s.state === "conflict" ? (
           <div key={s.doc} className="bar warn" role="alert">
-            <span>{FILE[s.doc]} 在別處被修改，而這裡也有未儲存的內容。</span>
-            <button onClick={() => s.takeTheirs()}>載入外部版本</button>
-            <button onClick={() => s.keepMine()}>保留這裡的內容</button>
+            <span>{say.conflict(FILE[s.doc])}</span>
+            <button onClick={() => s.takeTheirs()}>{say.takeTheirs}</button>
+            <button onClick={() => s.keepMine()}>{say.keepMine}</button>
           </div>
         ) : s.state === "error" ? (
           <div key={s.doc} className="bar warn" role="alert">
-            <span>
-              {FILE[s.doc]} 儲存失敗：{s.error}
-            </span>
-            <button onClick={() => void s.flush()}>重試</button>
+            <span>{say.fileSaveFailed(FILE[s.doc], s.error)}</span>
+            <button onClick={() => void s.flush()}>{say.retry}</button>
           </div>
         ) : null,
       )}
       {slidesError && (
         <div className="bar" role="status">
-          <span>slides.json 目前無法解析，可能正在被其他工具寫入。檔案未被改動，修復後會自動載入。</span>
+          <span>{say.slidesUnreadable}</span>
         </div>
       )}
       {notice && (
         <div className="bar" role="status">
           <span>{notice}</span>
-          {undo && <button onClick={undo}>復原</button>}
-          <button aria-label="關閉" onClick={dismiss}>
+          {undo && <button onClick={undo}>{say.undo}</button>}
+          <button aria-label={say.close} onClick={dismiss}>
             ✕
           </button>
         </div>
       )}
       {exported && (
         <div className="bar" role="status">
-          <span>
-            已匯出 {exported.path.split(/[\\/]/).pop()}。{exported.note}
-          </span>
-          <button onClick={() => void api.reveal(exported.path).catch(fail)}>顯示檔案</button>
-          <button aria-label="關閉" onClick={shut}>✕</button>
+          <span>{say.exported(exported.path.split(/[\\/]/).pop()!, exported.note)}</span>
+          <button onClick={() => void api.reveal(exported.path).catch(fail)}>{say.showFile}</button>
+          <button aria-label={say.close} onClick={shut}>✕</button>
         </div>
       )}
       </div>

@@ -33,6 +33,22 @@ header > div > :not(.project) { flex: none; }
   header button { padding-inline: 7px; }
   .new-page { width: 26px; padding-inline: 0 !important; font-size: 0 !important; } .new-page::before { content: "＋"; font-size: 12px; }
 }
+/* 英文比較長：早一點把「新增」與「放映」縮成記號，名字才一直在正中央又不被蓋住 */
+header:lang(en) { --beside: 320px; }
+header[data-side="slides"]:lang(en) { --beside: 470px; }
+header:lang(en) .tally:has([data-state="conflict"], [data-state="error"]) .stats { display: none; }
+@media (max-width: 1160px) {
+  header[data-side="slides"]:lang(en) { --beside: 345px; }
+  header[data-side="slides"]:lang(en) :is(.stats, .state[data-state="dirty"]) { display: none; }
+  header:lang(en) .new-page { width: 26px; padding-inline: 0 !important; font-size: 0 !important; } header:lang(en) .new-page::before { content: "＋"; font-size: 12px; }
+}
+@media (max-width: 860px) {
+  header:lang(en) { --beside: 240px; } header[data-side="slides"]:lang(en) { --beside: 284px; }
+  header:lang(en) button { padding-inline: 6px; }
+  /* 存不進去時下方另外會說 */
+  header[data-side="slides"]:lang(en) .state { display: none; }
+  header:lang(en) .present-now { width: 28px; padding-inline: 0 !important; font-size: 0 !important; } header:lang(en) .present-now::before { content: "▶"; font-size: 10px; }
+}
 .state[data-state="conflict"], .state[data-state="error"] { color: var(--accent); }
 
 /* 說話時浮在下面，不推動正在寫的東西 */

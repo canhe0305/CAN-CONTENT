@@ -5,6 +5,7 @@ import { takeProblem } from "../shared/dock";
 import { Editor, type Piece } from "../editor/editor";
 import { read, take, type Grabbed } from "./grab";
 import { answerSave, journal } from "./journal";
+import { say, useLanguage } from "../shared/language";
 
 export type PadHandle = { focus: () => void; /** 接在最後寫 */ end: () => void };
 type Props = {
@@ -20,6 +21,7 @@ type Props = {
 export function Pad({ ref, hover, give, escape }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const landing = useRef<HTMLDivElement>(null);
+  const speaking = useLanguage();
   const [problem, setProblem] = useState("");
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   const pad = useRef<Editor>(null!);
@@ -63,6 +65,13 @@ export function Pad({ ref, hover, give, escape }: Props) {
       editor.destroy();
     };
   }, []);
+  // 換了語言，還沒寫東西的那個日期也跟著換
+  const spoken = useRef(speaking);
+  useEffect(() => {
+    if (spoken.current === speaking) return;
+    spoken.current = speaking;
+    void journal.refresh().catch((e) => setProblem(String(e)));
+  }, [speaking]);
   // 說完就收起來；存不進去的會一直說到存好
   useEffect(() => {
     if (!problem) return;
@@ -148,7 +157,7 @@ export function Pad({ ref, hover, give, escape }: Props) {
       onScrollCapture={() => hover?.(null)}
     >
       <div className="sheet-host" ref={host} />
-      {(journal.error || problem) && <p role="status">{journal.error ? `儲存失敗：${journal.error}` : problem}</p>}
+      {(journal.error || problem) && <p role="status">{journal.error ? say.saveFailed(journal.error) : problem}</p>}
       <div className="landing" ref={landing} hidden />
     </div>
   );

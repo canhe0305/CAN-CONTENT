@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { say } from "../shared/language";
 
 /** 頂欄中間的文檔名字：點下去直接改 */
 export function Title({ name, path, rename, done }: { name: string; path: string; rename: (name: string) => void; /** 按 Enter 或 Esc 之後接著寫 */ done: () => void }) {
@@ -7,7 +8,7 @@ export function Title({ name, path, rename, done }: { name: string; path: string
   return (
     <span className="project" data-value={shown || "　"} title={path}>
       <input
-        aria-label="文檔的名字"
+        aria-label={say.documentName}
         value={shown}
         spellCheck={false}
         onMouseDown={(e) => {
