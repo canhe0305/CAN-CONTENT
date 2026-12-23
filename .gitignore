@@ -1,5 +1,37 @@
+# 裝出來、編出來的，隨時能重做
 node_modules/
+.pnpm-store/
 dist/
 target/
 src-tauri/gen/
+*.tsbuildinfo
+*.app
+*.dmg
+*.zip
+
+# 金鑰與簽章，絕不上傳
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p8
+*.p12
+*.cer
+*.mobileprovision
+
+# 只屬於這台電腦
 .DS_Store
+._*
+.claude/
+.idea/
+.vscode/
+*.log
+*.swp
+
+# App 替文件留的版本與暫存；使用者自己的 Daily 不屬於這裡
+.can-history.jsonl*
+/Daily/
+.days/
+*.tmp
+*.part
