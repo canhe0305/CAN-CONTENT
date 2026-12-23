@@ -69,7 +69,7 @@ shared、editor  ←  plugins  ←  settings
 ### `src/daily/` Daily
 
 - `Pad.tsx` 那張紙，右欄、小紙與 ⌥D 都是它；`journal.ts` 每個視窗一份的讀寫佇列
-- `Days.tsx` 右欄；`Mini.tsx` 小紙；`Ball.tsx` 螢幕邊的圓與從它長出來的紙；`orb.ts` 圓的畫法
+- `Days.tsx` 右欄；`Mini.tsx` 小紙；`Ball.tsx` 螢幕邊的圓與從它長出來的紙；`orb.ts` 圓的畫法（今天的紙帶）
 - `grab.ts` 把拖來或貼上的東西變成 Markdown
 - `daily.css`
 
@@ -112,6 +112,8 @@ shared、editor  ←  plugins  ←  settings
 - `language.rs` 選單與換語言；`agent.rs` Agent 插件連各家模型與鑰匙圈；`document.rs` 開著的文件；`daily.rs` Daily；`windows.rs` 圓、小紙、⌥D 與結束；`home.rs` 首頁；`transfer.rs` 匯入匯出
 - `pour.rs` 視窗流進圓、從圓流出來的動畫（macOS）；`flow.rs` 它的曲線與時間（純計算）
 - `place.rs` 視窗擺放的系統呼叫；`board.rs` 剪貼簿；`print.rs` HTML → PDF
+
+- `../icons/`：`source.png` 是圖示的原圖，`swift src-tauri/icons/make.swift` 由它重做所有尺寸
 
 ### `crates/core/src/` 檔案邏輯，不依賴 Tauri
 

@@ -4,7 +4,7 @@ import { api, assetUrl, type Shape, type Wrote } from "../shared/api";
 import { docked, keepDock, keepProblem } from "../shared/dock";
 import { read, take, type Grabbed } from "./grab";
 import { answerSave, journal } from "./journal";
-import { Orb, ringsOf, SIZE, toneOf, type Meal } from "./orb";
+import { Orb, panelsOf, SIZE, toneOf, type Meal } from "./orb";
 import { Pad, type PadHandle } from "./Pad";
 import { plainText, tokenize } from "../shared/render";
 import { today, todayOf } from "../shared/today";
@@ -39,7 +39,7 @@ const FOLD = matchMedia?.("(prefers-reduced-motion: reduce)").matches ? 0 : 200;
 const PIN = "daily-pin";
 
 /**
- * Daily 收起來的樣子：一顆靠在螢幕邊上的圓，是今天的年輪。東西丟進來就吞下。
+ * Daily 收起來的樣子：一顆靠在螢幕邊上的圓，上面是今天的紙帶。東西丟進來就吞下。
  * 點一下，紙從它長出來，它成了紙的一角；在原地再點一下，紙縮回圓裡。圓和紙是同一個視窗，不互換。
  */
 export function Ball() {
@@ -109,9 +109,9 @@ export function Ball() {
       }, () => {});
     };
     const show = (text: string, grow: boolean) => {
-      const rings = ringsOf(`# Daily\n\n${todayOf(text, day)}`);
-      for (const r of rings.slice(-40)) if (r.image) paint(r.image);
-      orb.show(rings, grow);
+      const panels = panelsOf(`# Daily\n\n${todayOf(text, day)}`);
+      for (const r of panels.slice(-40)) if (r.image) paint(r.image);
+      orb.show(panels, grow);
     };
     const load = () => {
       const now = today();
@@ -120,7 +120,7 @@ export function Ball() {
       void api.daily().then((d) => day === now && show(d.text, true), () => {});
     };
     load();
-    // 別的視窗寫了，也多一圈
+    // 別的視窗寫了，也多一面
     const off = listen<Wrote>("daily", ({ payload: d }) => !(d.from === "ball" && busy) && show(d.text, true));
     const midnight = setInterval(load, 30_000);
     // 先整顆出現，讓人看見它去了哪裡
