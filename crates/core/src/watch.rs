@@ -17,19 +17,18 @@ enum Target {
     Assets,
 }
 
-fn classify(root: &Path, path: &Path) -> Option<(Target, String)> {
-    let rel = path.strip_prefix(root).ok()?;
-    let name = rel.file_name()?.to_str()?;
-    if rel == Path::new("main.md") {
+fn classify(main_path: &Path, slides_path: &Path, assets_dir: &Path, path: &Path) -> Option<(Target, String)> {
+    let name = path.file_name()?.to_str()?;
+    if path == main_path {
         return Some((Target::Main, name.into()));
     }
-    if rel == Path::new("slides.json") {
+    if path == slides_path {
         return Some((Target::Slides, name.into()));
     }
     let noise = name.starts_with('.')
         || name.ends_with('~')
         || [".tmp", ".swp", ".part"].iter().any(|e| name.ends_with(e));
-    (rel.parent() == Some(Path::new("_assets")) && !noise).then(|| (Target::Assets, name.into()))
+    (path.parent() == Some(assets_dir) && !noise).then(|| (Target::Assets, name.into()))
 }
 
 /// 丟棄回傳值即停止監聽。
@@ -37,19 +36,36 @@ pub struct Watch(#[allow(dead_code)] RecommendedWatcher);
 
 pub fn watch(project: Arc<Project>, emit: impl Fn(External) + Send + 'static) -> Result<Watch> {
     let (tx, rx) = channel();
-    let root = project.root().to_path_buf();
-    let filter_root = root.clone();
+    let main_path = project.main_path().to_path_buf();
+    let slides_path = project.slides_path();
+    let assets_dir = project.assets_dir().join("_assets");
+    let watch_root = if project.is_note() {
+        project.main_path().parent().unwrap_or(project.root()).to_path_buf()
+    } else {
+        project.root().to_path_buf()
+    };
+    let meta_dir = project.is_note().then(|| project.meta_dir().to_path_buf());
     let mut watcher = notify::recommended_watcher(move |ev: notify::Result<notify::Event>| {
         let Ok(ev) = ev else { return };
         if matches!(ev.kind, notify::EventKind::Access(_)) {
             return;
         }
-        for hit in ev.paths.iter().filter_map(|p| classify(&filter_root, p)) {
+        for hit in ev.paths.iter().filter_map(|p| classify(&main_path, &slides_path, &assets_dir, p)) {
             let _ = tx.send(hit);
         }
     })
     .map_err(|e| e.to_string())?;
-    watcher.watch(&root, RecursiveMode::Recursive).map_err(|e| e.to_string())?;
+    let mode = if project.is_note() { RecursiveMode::NonRecursive } else { RecursiveMode::Recursive };
+    watcher.watch(&watch_root, mode).map_err(|e| e.to_string())?;
+    if project.is_note() {
+        if let Some(meta) = meta_dir.filter(|m| m.is_dir()) {
+            let _ = watcher.watch(&meta, RecursiveMode::NonRecursive);
+        }
+        let assets = project.assets_dir().join("_assets");
+        if assets.is_dir() {
+            let _ = watcher.watch(&assets, RecursiveMode::NonRecursive);
+        }
+    }
 
     std::thread::spawn(move || {
         let mut due: HashMap<Target, Instant> = HashMap::new();

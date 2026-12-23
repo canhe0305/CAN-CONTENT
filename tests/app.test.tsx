@@ -3,8 +3,9 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { beforeAll, expect, test, vi } from "vitest";
 
-let start: string | null = "/p";
+let start: string | null = "/p.md";
 let at = 0;
+let treeData = [{ name: "notes", path: "/docs/CAN CONTENT/notes", kind: "folder", children: [{ name: "p.md", path: "/p.md", kind: "note", children: [] }] }];
 const entered: [string, boolean][] = [];
 const [made, parsed]: string[][] = [[], []];
 const heard = new Map<string, () => void>();
@@ -24,14 +25,19 @@ vi.mock("../src/shared/api", async (original) => ({
     browse: async (path: string) => ({ path, trail: [{ name: "work", path, document: false }], folders: [{ name: "丙", path: "/work/丙", document: true }], files: [] }),
     newLibrary: async (parent: string, name: string) => void (entered.push([`${parent}/${name}`, true]), (at = 1)),
     enterLibrary: async (path: string, create: boolean) => void (entered.push([path, !!create]), (at = 1)),
+    tree: async () => treeData,
+    createNote: async (name: string) => (made.push(name), "/new.md"),
+    createFolder: async () => "/new-dir",
+    renameEntry: async (_path: string, name: string) => `/${name}.md`,
+    trashEntry: async () => {},
     create: async (name: string) => (made.push(name), "/new"),
     stash: async (f: File, i: number) => `/tmp/${i}/${f.name}`,
     importBytes: async () => "_assets/img-00000000.png",
     importParse: async (files: { path: string }[]) => (parsed.push(...files.map((f) => f.path)), []),
     importCancel: async () => {},
     save: async () => ({ status: "saved", sha: "c" }),
-    papers: async () => [{ path: "/p", name: "x", text: "![](a.png)\n\n# **甲**文\n\n內容", cover: "", modified: 1 }],
-    open: async () => ({ root: "/p", name: "p", main: { text: "# 甲\n", sha: "a" }, slides: { text: slides, sha: "b" }, slides_error: null }),
+    papers: async () => [{ path: "/p.md", name: "p.md", text: "# 甲\n\n內容", cover: "", modified: 1 }],
+    open: async (path: string) => ({ root: path, name: path.split("/").pop()!, is_note: true, main_path: path, main: { text: "# 甲\n", sha: "a" }, slides: { text: slides, sha: "b" }, slides_error: null }),
     analyze: async () => ({ blocks: [], stats: { words: 0, minutes: 0 }, links: [] }),
     history: async () => [],
     daily: async () => ({ root: "/docs/CAN CONTENT/Daily", text: "", sha: null }),
@@ -128,19 +134,24 @@ test("settings hands the caret back, keeps the keyboard to itself and stays away
   await act(async () => root.unmount());
 });
 
-test("home is where it starts, and the way back", async () => {
+test("direct workspace opens straight into the real folder tree and toggles with Cmd+\\", async () => {
   start = null;
+  localStorage.clear();
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   await act(async () => root.render(<App />));
-  expect(host.querySelector(".caption")!.textContent).toBe("甲文");
-  expect(host.querySelector<HTMLElement>(".editor")!.hidden).toBe(true);
-  // 首頁也叫得出設置，只有整個軟件的偏好
-  await act(async () => heard.get("settings")!());
-  expect([...host.querySelectorAll("dialog.settings [role=tab]")].map((x) => x.textContent)).toEqual(["一般", "插件"]);
-  expect(host.querySelector("dialog.settings .upkeep")).toBeNull();
-  await act(async () => host.querySelector<HTMLDialogElement>("dialog.settings")!.close());
-  // 文件放在哪個資料夾看得到，也能在別處新建一個
+  // 左側直接看得到真實資料夾與自動展開的 .md 檔案，中間直接打開正文
+  expect(host.querySelector(".tree")).not.toBeNull();
+  expect(host.querySelector(".tree-folder")!.textContent).toContain("notes");
+  expect(host.querySelector(".tree-note")!.textContent).toContain("p.md");
+  expect(host.querySelector<HTMLElement>(".editor")!.hidden).toBe(false);
+  expect(host.querySelector<HTMLInputElement>(".project input")!.value).toBe("甲");
+  // Cmd+\ 收合再打開
+  await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "\\", metaKey: true, bubbles: true })));
+  expect(host.querySelector(".tree")).toBeNull();
+  await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "\\", metaKey: true, bubbles: true })));
+  expect(host.querySelector(".tree")).not.toBeNull();
+  // 資料夾切換與新建都在左側樹頂端
   expect(host.querySelector(".folder")!.textContent).toBe("文件⌄");
   await act(async () => host.querySelector<HTMLElement>(".folder")!.click());
   HTMLDialogElement.prototype.showModal = () => {};
@@ -155,12 +166,6 @@ test("home is where it starts, and the way back", async () => {
   expect(host.querySelector(".browse")).toBeNull();
   expect(entered).toEqual([["/work/課程", true]]);
   expect(host.querySelector(".folder")!.textContent).toBe("課程⌄");
-  await act(async () => host.querySelector<HTMLElement>(".paper")!.click());
-  expect(host.querySelector(".home")).toBeNull();
-  expect(host.querySelector<HTMLInputElement>(".project input")!.value).toBe("甲");
-  expect([...host.querySelectorAll("header button")].map((b) => b.textContent)).toEqual(["‹", "版本", "Daily", "投影片", "匯出"]);
-  await act(async () => host.querySelector<HTMLElement>(".back")!.click());
-  expect(host.querySelector(".home")).not.toBeNull();
   await act(async () => root.unmount());
 });
 
@@ -187,6 +192,8 @@ test("what an import leaves behind is shown, then gets out of the way", async ()
 
 test("files can be thrown anywhere in the window", async () => {
   start = null;
+  treeData = [];
+  localStorage.clear();
   HTMLDialogElement.prototype.showModal = () => {};
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
@@ -197,20 +204,16 @@ test("files can be thrown anywhere in the window", async () => {
     await act(async () => new Promise((r) => setTimeout(r, 30)));
     return e;
   };
-  await send("dragover", host.querySelector(".home")!, []);
-  expect(host.querySelector(".blank")).not.toBeNull();
   // 舊格式與不認識的檔案說明原因，也不會讓整個視窗跳去開檔案
-  expect((await send("drop", host.querySelector(".home")!, [new File(["x"], "a.doc")])).defaultPrevented).toBe(true);
+  expect((await send("drop", host.querySelector("header")!, [new File(["x"], "a.doc")])).defaultPrevented).toBe(true);
   expect(host.textContent).toContain("舊格式");
-  expect(host.querySelector(".blank")).toBeNull();
   expect(made).toEqual([]);
-  await send("drop", host.querySelector(".home")!, [new File(["x"], "報告.v2.docx"), new File(["x"], "b.PDF")]);
+  await send("drop", host.querySelector("header")!, [new File(["x"], "報告.v2.docx"), new File(["x"], "b.PDF")]);
   expect(made).toEqual(["報告.v2"]);
-  expect(host.querySelector(".home")).toBeNull();
   expect(host.querySelector("dialog.import")).not.toBeNull();
   await act(async () => root.unmount());
   // 圖片扔在標題列也算數，放到正文
-  start = "/p";
+  start = "/p.md";
   const again = createRoot(host);
   await act(async () => again.render(<App />));
   await send("drop", host.querySelector("header")!, [new File(["x"], "a.png", { type: "image/png" })]);

@@ -68,7 +68,7 @@ pub fn daily(app: AppHandle) -> Result<Daily> {
 #[tauri::command(async)]
 pub fn daily_use(app: AppHandle, path: String) -> Result<String> {
     let bytes = daily::picture(&daily_dir(&app)?, &path)?;
-    assets::import(app.state::<Current>().get()?.root(), &bytes)
+    assets::import(app.state::<Current>().get()?.assets_dir(), &bytes)
 }
 
 #[tauri::command(async)]

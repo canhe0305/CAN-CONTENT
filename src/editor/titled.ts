@@ -6,9 +6,20 @@ import { Decoration, EditorView } from "@codemirror/view";
  * 檔案裡一個字都沒少：只是不畫出來，游標與刪除鍵也碰不到。
  */
 
+/** 跳過開頭的 YAML frontmatter（Obsidian 筆記常見），不把它藏掉也不誤當大標題 */
+function afterFrontmatter(doc: Text): number {
+  if (doc.line(1).text.trim() !== "---") return 1;
+  for (let n = 2; n <= doc.lines; n++) {
+    const t = doc.line(n).text.trim();
+    if (t === "---" || t === "...") return n + 1;
+  }
+  return 1;
+}
+
 /** 內容從哪裡開始；沒有大標題，或後面還沒有地方可以寫時是 0 */
 function start(doc: Text): number {
-  if (!/^#[ \t]+\S/.test(doc.line(1).text) || doc.lines < 2) return 0;
+  const first = afterFrontmatter(doc);
+  if (first !== 1 || !/^#[ \t]+\S/.test(doc.line(1).text) || doc.lines < 2) return 0;
   let n = 2;
   while (n < doc.lines && !doc.line(n).text.trim()) n++;
   return doc.line(n).from;

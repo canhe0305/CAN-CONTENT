@@ -30,19 +30,24 @@ use windows::{note, summon, whole, KEY};
 
 #[tauri::command(async)]
 fn initial_path() -> Option<String> {
-    std::env::args().nth(1).filter(|p| Path::new(p).is_dir() || merge::kind_of(Path::new(p)).is_some())
+    std::env::args().nth(1).filter(|p| {
+        let path = Path::new(p);
+        path.is_dir()
+            || path.extension().is_some_and(|e| e.eq_ignore_ascii_case("md"))
+            || merge::kind_of(path).is_some()
+    })
 }
 
-/// canasset://localhost/<相對路徑>：只供應目前專案資料夾內的圖片
+/// canasset://localhost/<相對路徑>：只供應目前專案資料夾（或單檔所在庫）內的圖片
 fn serve_asset(app: &AppHandle, uri_path: &str) -> Response<Vec<u8>> {
     let relative = percent_encoding::percent_decode_str(uri_path.trim_start_matches('/')).decode_utf8_lossy();
     // 小紙顯示的是 Daily，不一定是開著的文件
-    let root = match relative.strip_prefix("~daily/") {
-        Some(_) => daily_dir(app).ok(),
-        None => app.state::<Current>().get().ok().map(|p| p.root().to_path_buf()),
+    let loc = match relative.strip_prefix("~daily/") {
+        Some(rel) => daily_dir(app).ok().map(|root| (root.clone(), root, rel.to_string())),
+        None => app.state::<Current>().get().ok().map(|p| (p.assets_dir().to_path_buf(), p.assets_base().to_path_buf(), relative.into_owned())),
     };
-    let found = root.and_then(|root| {
-        let path = assets::locate(&root, relative.strip_prefix("~daily/").unwrap_or(&relative))?;
+    let found = loc.and_then(|(dir, base, rel)| {
+        let path = assets::locate_in(&dir, &base, &rel)?;
         Some((assets::mime(&path)?, std::fs::read(&path).ok()?))
     });
     let response = Response::builder().header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
@@ -122,7 +127,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             initial_path,
             home::libraries, home::is_library, home::browse, home::places, home::new_library, home::enter_library,
-            home::leave_library, home::papers, home::remember, home::forget, home::create_project, home::drop_empty,
+            home::leave_library, home::papers, home::tree, home::create_note, home::create_folder, home::rename_entry,
+            home::trash_entry, home::remember, home::forget, home::create_project, home::drop_empty,
             daily::daily, daily::daily_use, daily::daily_open, daily::daily_add, daily::daily_clear,
             daily::daily_save, daily::daily_image, daily::daily_fetch, daily::daily_board, daily::daily_source,
             daily::daily_file,

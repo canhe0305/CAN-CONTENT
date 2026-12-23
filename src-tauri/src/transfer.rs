@@ -198,7 +198,7 @@ pub fn import_cancel(importing: State<Importing>) {
 
 #[tauri::command(async)]
 pub fn export_text(current: State<Current>, dest: String, text: String) -> Result<()> {
-    write_outside(current.get()?.root(), Path::new(&dest), text.as_bytes())
+    write_outside(current.get()?.assets_dir(), Path::new(&dest), text.as_bytes())
 }
 
 /// 二進位內容走原始通道；目標路徑經百分號編碼放在標頭
@@ -209,7 +209,7 @@ pub fn export_bytes(current: State<Current>, request: tauri::ipc::Request) -> Re
     let Some(bytes) = crate::bytes::of(&request) else {
         return Err(say("匯出資料格式不符", "The exported data isn’t in the expected format").into());
     };
-    write_outside(current.get()?.root(), Path::new(dest.as_ref()), &bytes)
+    write_outside(current.get()?.assets_dir(), Path::new(dest.as_ref()), &bytes)
 }
 
 #[tauri::command(async)]
@@ -220,7 +220,7 @@ pub fn export_pdf(app: AppHandle, current: State<Current>, dest: String, html: S
         print::Page { width: 595.0, height: 842.0, margin: 64.0 }
     };
     let project = current.get()?;
-    write_outside(project.root(), Path::new(&dest), &print::to_pdf(&app, html, page)?)
+    write_outside(project.assets_dir(), Path::new(&dest), &print::to_pdf(&app, html, page)?)
 }
 
 #[derive(Deserialize)]
@@ -239,7 +239,7 @@ pub fn export_docx(current: State<Current>, dest: String, text: String, images: 
             Ok((k, docx::Image { png, width: i.width, height: i.height }))
         })
         .collect::<Result<_>>()?;
-    write_outside(current.get()?.root(), Path::new(&dest), &docx::build(&text, &images, &looks)?)
+    write_outside(current.get()?.assets_dir(), Path::new(&dest), &docx::build(&text, &images, &looks)?)
 }
 
 #[tauri::command(async)]

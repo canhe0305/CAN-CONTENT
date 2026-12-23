@@ -12,6 +12,8 @@ export type Snapshot = {
   main: Content;
   slides: Content;
   slides_error: string | null;
+  is_note?: boolean;
+  main_path?: string;
 };
 export type SaveResult =
   | { status: "saved"; sha: string }
@@ -93,6 +95,9 @@ export type Listing = { path: string; trail: Entry[]; folders: Entry[]; files: E
 /** 哪個視窗把 Daily 寫成什麼樣子 */
 export type Wrote = { root: string; text: string; sha: string; from: string; /** 剛清掉的內容 */ was?: string | null };
 
+export type TreeKind = "folder" | "note" | "bundle";
+export type TreeNode = { name: string; path: string; kind: TreeKind; children: TreeNode[] };
+
 /** 首頁上的一份文件；cover 是第一頁投影片的標題 */
 export type Paper = { path: string; name: string; text: string; cover: string; modified: number };
 
@@ -119,6 +124,11 @@ export const api = {
   enterLibrary: (path: string, create = false) => invoke<void>("enter_library", { path, create }),
   leaveLibrary: (path: string) => invoke<void>("leave_library", { path }),
   papers: () => invoke<Paper[]>("papers"),
+  tree: () => invoke<TreeNode[]>("tree"),
+  createNote: (name: string, dir?: string) => invoke<string>("create_note", { name, dir: dir ?? null }),
+  createFolder: (name: string, parent?: string) => invoke<string>("create_folder", { name, parent: parent ?? null }),
+  renameEntry: (path: string, name: string) => invoke<string>("rename_entry", { path, name }),
+  trashEntry: (path: string) => invoke<void>("trash_entry", { path }),
   remember: (path: string) => invoke<void>("remember", { path }),
   forget: (path: string) => invoke<void>("forget", { path }),
   create: (name: string) => invoke<string>("create_project", { name }),

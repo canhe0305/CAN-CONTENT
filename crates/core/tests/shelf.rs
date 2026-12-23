@@ -83,3 +83,47 @@ fn documents_live_in_folders_anywhere() {
     guide(&work);
     assert_eq!(fs::read_to_string(work.join("AGENTS.md")).unwrap(), "我的");
 }
+
+#[test]
+fn obsidian_style_vault_tree_and_single_note_sidecar() {
+    use can_content_core::project::{Doc, Project};
+
+    let dir = tempfile::tempdir().unwrap();
+    let vault = fs::canonicalize(dir.path()).unwrap().join("Vault");
+    fs::create_dir_all(vault.join(".obsidian")).unwrap();
+    fs::create_dir_all(vault.join(".git")).unwrap();
+    fs::create_dir_all(vault.join("Essays")).unwrap();
+    fs::create_dir_all(vault.join("OldBundle")).unwrap();
+    fs::write(vault.join("OldBundle/main.md"), "# Old\n\nbody\n").unwrap();
+    fs::write(vault.join("root.md"), "---\ntags: [a]\n---\n\n# Root\n").unwrap();
+
+    let created = create_note(&vault.join("Essays"), "draft").unwrap();
+    let created2 = create_note(&vault.join("Essays"), "draft.md").unwrap();
+    assert!(created.ends_with("draft.md") && created2.ends_with("draft 2.md"));
+    fs::write(&created, "# Draft\n\nv1\n").unwrap();
+
+    let nodes = tree(&vault).unwrap();
+    let summary: Vec<(&str, TreeKind)> = nodes.iter().map(|n| (n.name.as_str(), n.kind)).collect();
+    assert_eq!(summary, [("Essays", TreeKind::Folder), ("OldBundle", TreeKind::Bundle), ("root.md", TreeKind::Note)]);
+    assert_eq!(nodes[0].children.iter().map(|n| n.name.as_str()).collect::<Vec<_>>(), ["draft 2.md", "draft.md"]);
+
+    // 唯讀開啟單檔 .md，不該在硬碟上建立 .can-content/
+    let proj = Project::open_in(&created, Some(&vault)).unwrap();
+    assert!(proj.is_note());
+    let snap = proj.load().unwrap();
+    assert!(snap.is_note && snap.name == "draft.md");
+    assert!(!vault.join(".can-content").exists());
+
+    // 存檔與建立版本時才 lazily 寫入 .can-content/<id>/
+    proj.snapshot("v1", "manual").unwrap();
+    assert!(vault.join(".can-content").is_dir());
+    proj.save(Doc::Main, "# Draft\n\nv2\n", snap.main.sha.as_deref()).unwrap();
+    assert_eq!(proj.history().unwrap().len(), 1);
+
+    // 重新命名單檔 .md，原本的版本紀錄必須跟著搬過去
+    let renamed = rename_entry(&created, "final", Some(&vault)).unwrap();
+    assert!(renamed.ends_with("final.md") && !created.exists());
+    let reopened = Project::open_in(&renamed, Some(&vault)).unwrap();
+    assert_eq!(reopened.history().unwrap().len(), 1);
+    assert_eq!(reopened.history().unwrap()[0].label, "v1");
+}

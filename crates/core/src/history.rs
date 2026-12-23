@@ -181,7 +181,11 @@ fn decode(prev: Option<&Option<String>>, a: &Artifact) -> Option<Option<String>>
 
 /// 從頭重放整份日誌。損壞的行（例如崩潰造成的殘缺尾行）會被略過。
 pub fn replay(root: &Path) -> Result<Vec<Replayed>> {
-    let path = root.join(FILE);
+    replay_at(root)
+}
+
+pub fn replay_at(meta_dir: &Path) -> Result<Vec<Replayed>> {
+    let path = meta_dir.join(FILE);
     let bytes = match std::fs::read(&path) {
         Ok(b) => b,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
@@ -210,6 +214,16 @@ pub fn append(
     label: &str,
     trigger: &str,
 ) -> Result<Record> {
+    append_at(root, past, state, label, trigger)
+}
+
+pub fn append_at(
+    meta_dir: &Path,
+    past: &[Replayed],
+    state: &State,
+    label: &str,
+    trigger: &str,
+) -> Result<Record> {
     let prev = past.last().and_then(|r| r.state.as_ref());
     let now = chrono::Utc::now();
     let mut ms = now.timestamp_millis();
@@ -228,7 +242,8 @@ pub fn append(
             slides_json: encode(prev.map(|s| &s.slides), &state.slides),
         },
     };
-    let path = root.join(FILE);
+    std::fs::create_dir_all(meta_dir).map_err(|e| err(meta_dir, e))?;
+    let path = meta_dir.join(FILE);
     let mut line = Vec::new();
     // 上次崩潰若留下沒有換行的殘尾，先另起一行，避免新紀錄被它一起毀掉
     if std::fs::read(&path).is_ok_and(|b| b.last().is_some_and(|c| *c != b'\n')) {
@@ -244,7 +259,11 @@ pub fn append(
 
 /// 改一個版本的名字。內容與其他各行一個位元組都不動。
 pub fn rename(root: &Path, id: &str, label: &str) -> Result<()> {
-    let path = root.join(FILE);
+    rename_at(root, id, label)
+}
+
+pub fn rename_at(meta_dir: &Path, id: &str, label: &str) -> Result<()> {
+    let path = meta_dir.join(FILE);
     let bytes = std::fs::read(&path).map_err(|e| err(&path, e))?;
     let mut found = false;
     let mut out = Vec::with_capacity(bytes.len() + label.len());
@@ -266,7 +285,11 @@ pub fn rename(root: &Path, id: &str, label: &str) -> Result<()> {
 
 /// 只留最新的 keep 筆與取過名字的，其中最舊的一筆改存全文作為新基線。回傳移除的筆數。
 pub fn compact(root: &Path, keep: usize) -> Result<usize> {
-    let past = replay(root)?;
+    compact_at(root, keep)
+}
+
+pub fn compact_at(meta_dir: &Path, keep: usize) -> Result<usize> {
+    let past = replay_at(meta_dir)?;
     let Some(cut) = past.len().checked_sub(keep.max(1)).filter(|c| *c > 0) else { return Ok(0) };
     let (old, new) = past.split_at(cut);
     let named = old.iter().filter(|r| !r.record.label.is_empty() && r.state.is_some());
@@ -289,20 +312,23 @@ pub fn compact(root: &Path, keep: usize) -> Result<usize> {
         out.push(b'\n');
         prev = Some(state);
     }
-    atomic_write(&root.join(FILE), &out)?;
+    atomic_write(&meta_dir.join(FILE), &out)?;
     Ok(past.len() - kept.len())
 }
 
 /// 讀取磁碟現況；slides.json 一律先轉為規範格式再入歷史。
 pub fn current(root: &Path) -> Result<State> {
-    let slides_path = root.join("slides.json");
-    let slides = match read_opt(&slides_path)? {
+    current_at(&root.join("main.md"), &root.join("slides.json"))
+}
+
+pub fn current_at(main_path: &Path, slides_path: &Path) -> Result<State> {
+    let slides = match read_opt(slides_path)? {
         Some(t) => Some(canonical_json(
-            &serde_json::from_str(&t).map_err(|e| err(&slides_path, e))?,
+            &serde_json::from_str(&t).map_err(|e| err(slides_path, e))?,
         )),
         None => None,
     };
-    Ok(State { main: read_opt(&root.join("main.md"))?, slides })
+    Ok(State { main: read_opt(main_path)?, slides })
 }
 
 /// 排序鍵、2 空格縮排、結尾換行。

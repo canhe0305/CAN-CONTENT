@@ -81,10 +81,10 @@ shared、editor  ←  plugins  ←  settings
 - `ExportMenu.tsx` 匯出選單；`export.ts` 六種匯出；`export.css` 網頁與 PDF 的樣式
 - `transfer.css`
 
-### `src/home/` 首頁
+### `src/home/` 資料夾樹與位置選擇
 
-- `Home.tsx` 文件清單；`Folders.tsx` 切換資料夾；`Browse.tsx` 選位置
-- `home.css` `folders.css`
+- `Tree.tsx` 左側可折疊的真實檔案樹（資料夾、舊式 `main.md` 文件與純 `.md` 單檔）；`Folders.tsx` 切換資料夾；`Browse.tsx` 選位置
+- `tree.css` `folders.css`
 
 ### `src/settings/` 設置，從選單列打開
 
@@ -105,8 +105,7 @@ shared、editor  ←  plugins  ←  settings
 - `desk.ts` 桌上攤開的東西（編輯器、投影片、哪一份），下面每一個都拿同一份
 - `intake.ts` 放進來的檔案與圖片；`folders.ts` 選位置；`revisions.ts` 版本的存、還原與對調；`outside.ts` 別的程式改了檔案；`keys.ts` 整個視窗的快捷鍵；`assets.ts` 圖片網址；`notice.ts` 那一句提示
 - `Header.tsx` 頂欄；`Title.tsx` 文件名；`Notices.tsx` 下方的提示；`Peek.tsx` 偷看原文
-- `small.ts` 縮成小紙與圓；`fileDrop.ts` 檔案扔進視窗；`guards.ts` 整個視窗共用的按鍵與焦點防護
-- `passage.ts` 首頁的紙走過去成為正文，回來時走回原位；`passage.css`
+- `small.ts` 縮成小紙與圓；`fileDrop.ts` 檔案扔進視窗；`guards.ts` 整個視窗共用的按鍵與焦點防護；`tree.ts` 左側檔案樹狀態與操作
 - `app.css` `drop.css`
 
 ### `src-tauri/src/` 桌面命令，只轉接，不放檔案邏輯

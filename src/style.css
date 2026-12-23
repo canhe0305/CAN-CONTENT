@@ -3,8 +3,8 @@
 @import "./app/app.css";
 @import "./editor/editor.css";
 @import "./home/folders.css";
+@import "./home/tree.css";
 @import "./daily/daily.css";
-@import "./home/home.css";
 @import "./versions/versions.css";
 @import "./editor/live.css";
 @import "./slides/slides.css";
@@ -14,4 +14,3 @@
 @import "./plugins/plugins.css";
 @import "./transfer/transfer.css";
 @import "./app/drop.css";
-@import "./app/passage.css";

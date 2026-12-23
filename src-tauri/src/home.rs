@@ -1,7 +1,7 @@
 //! 首頁：資料夾清單、瀏覽、建立與移除文件。
 
 use can_content_core::language::say;
-use can_content_core::shelf::{self, Libraries, Listing, Paper};
+use can_content_core::shelf::{self, Libraries, Listing, Paper, TreeNode};
 use can_content_core::Result;
 use serde::Serialize;
 use std::path::PathBuf;
@@ -143,10 +143,66 @@ pub fn create_project(app: AppHandle, name: String) -> Result<String> {
     Ok(path.to_string_lossy().into())
 }
 
-/// 取消匯入時收回剛建立的資料夾；remove_dir 只在裡面是空的時候才會成功
+/// 讀取目前資料夾的完整遞迴檔案樹
+#[tauri::command(async)]
+pub fn tree(app: AppHandle) -> Result<Vec<TreeNode>> {
+    let l = library(&app)?;
+    shelf::tree(&l.current)
+}
+
+/// 在指定資料夾（預設目前資料夾）建立純單檔 .md
+#[tauri::command(async)]
+pub fn create_note(app: AppHandle, dir: Option<PathBuf>, name: String) -> Result<String> {
+    let l = library(&app)?;
+    let target = dir.unwrap_or_else(|| l.current.clone());
+    if l.current != l.all[0] && !target.is_dir() && !l.current.is_dir() {
+        return Err(say(format!("找不到資料夾 {}", l.current.display()), format!("Can’t find the folder {}", l.current.display())));
+    }
+    let path = shelf::create_note(&target, &name)?;
+    Ok(path.to_string_lossy().into())
+}
+
+/// 在指定資料夾（預設目前資料夾）建立子資料夾
+#[tauri::command(async)]
+pub fn create_folder(app: AppHandle, parent: Option<PathBuf>, name: String) -> Result<String> {
+    let l = library(&app)?;
+    let target = parent.unwrap_or_else(|| l.current.clone());
+    let path = shelf::create(&target, &name)?;
+    Ok(path.to_string_lossy().into())
+}
+
+/// 重新命名 .md 單檔或資料夾（若為庫內單檔，同步移動 .can-content 側邊紀錄）
+#[tauri::command(async)]
+pub fn rename_entry(app: AppHandle, path: PathBuf, name: String) -> Result<String> {
+    let l = library(&app)?;
+    let vault = (path.starts_with(&l.current)).then_some(l.current.as_path());
+    let next = shelf::rename_entry(&path, &name, vault)?;
+    let _ = shelf_file(&app).and_then(|f| {
+        let _ = shelf::forget(&f, &path);
+        shelf::remember(&f, &next)
+    });
+    Ok(next.to_string_lossy().into())
+}
+
+/// 把檔案或資料夾移到系統垃圾桶／資源回收桶
+#[tauri::command(async)]
+pub fn trash_entry(app: AppHandle, path: PathBuf) -> Result<()> {
+    crate::document::trash(&path)?;
+    let _ = shelf_file(&app).and_then(|f| shelf::forget(&f, &path));
+    Ok(())
+}
+
+/// 取消匯入時收回剛建立的空資料夾或空單檔
 #[tauri::command(async)]
 pub fn drop_empty(app: AppHandle, path: PathBuf) -> Result<()> {
-    if std::fs::remove_dir(&path).is_ok() {
+    let removed = if path.is_dir() {
+        std::fs::remove_dir(&path).is_ok()
+    } else if path.is_file() && std::fs::metadata(&path).is_ok_and(|m| m.len() == 0) {
+        std::fs::remove_file(&path).is_ok()
+    } else {
+        false
+    };
+    if removed {
         shelf::forget(&shelf_file(&app)?, &path)?;
     }
     Ok(())

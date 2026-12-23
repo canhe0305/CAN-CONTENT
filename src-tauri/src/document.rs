@@ -37,7 +37,8 @@ pub struct Payload {
 
 #[tauri::command(async)]
 pub fn open_project(app: AppHandle, current: State<Current>, path: String) -> Result<Snapshot> {
-    let project = Arc::new(Project::open(Path::new(&path))?);
+    let hint = crate::home::library(&app).ok().map(|l| l.current);
+    let project = Arc::new(Project::open_in(Path::new(&path), hint.as_deref())?);
     let snapshot = project.load()?;
     *current.lock() = Some((project.clone(), None));
     std::thread::spawn(move || after_open(&app, project));
@@ -65,8 +66,7 @@ pub fn after_open(app: &AppHandle, project: Arc<Project>) {
     // 回首頁時就在這份文件所在的資料夾
     let _ = change_library(app, |l| {
         l.hidden.retain(|p| *p != root);
-        if let (true, Some(parent)) = (l.owns(&root), root.parent()) {
-            shelf::guide(parent);
+        if let (false, true, Some(parent)) = (project.is_note(), l.owns(&root), root.parent()) {
             l.current = parent.into();
         }
     });
@@ -112,7 +112,7 @@ pub fn compare(left: String, right: String) -> Comparison {
 #[tauri::command(async)]
 pub fn import_file(current: State<Current>, path: String) -> Result<String> {
     let bytes = std::fs::read(&path).map_err(|e| say(format!("無法讀取圖片：{e}"), format!("Can’t read the image: {e}")))?;
-    assets::import(current.get()?.root(), &bytes)
+    assets::import(current.get()?.assets_dir(), &bytes)
 }
 
 #[tauri::command(async)]
@@ -120,7 +120,7 @@ pub fn import_bytes(current: State<Current>, request: tauri::ipc::Request) -> Re
     let Some(bytes) = crate::bytes::of(&request) else {
         return Err(say("圖片資料格式不符", "The image data isn’t in the expected format").into());
     };
-    assets::import(current.get()?.root(), &bytes)
+    assets::import(current.get()?.assets_dir(), &bytes)
 }
 
 /// 唯一的外部連結出口，只放行三種協議。
@@ -171,7 +171,7 @@ pub fn rollback(current: State<Current>, id: String, main_only: bool) -> Result<
 
 #[tauri::command(async)]
 pub fn audit_assets(current: State<Current>) -> Result<Vec<Asset>> {
-    audit::audit(current.get()?.root())
+    audit::audit(current.get()?.assets_dir())
 }
 
 /// 移到系統垃圾桶而不是直接刪除，誤刪仍可救回
@@ -233,7 +233,7 @@ pub fn trash(path: &Path) -> Result<()> {
 
 #[tauri::command(async)]
 pub fn discard_assets(current: State<Current>, paths: Vec<String>) -> Result<usize> {
-    audit::discard(current.get()?.root(), &paths, trash)
+    audit::discard(current.get()?.assets_dir(), &paths, trash)
 }
 
 #[tauri::command(async)]

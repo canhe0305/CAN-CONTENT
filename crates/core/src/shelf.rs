@@ -229,17 +229,156 @@ pub fn guide(parent: &Path) {
     }
 }
 
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TreeKind {
+    Folder,
+    Note,
+    Bundle,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TreeNode {
+    pub name: String,
+    pub path: String,
+    pub kind: TreeKind,
+    pub children: Vec<TreeNode>,
+}
+
+const SKIP_DIRS: [&str; 6] = ["_assets", "_word", "node_modules", "target", "dist", "build"];
+const MAX_DEPTH: usize = 12;
+
+fn build_tree(dir: &Path, depth: usize) -> Vec<TreeNode> {
+    if depth >= MAX_DEPTH {
+        return vec![];
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else { return vec![] };
+    let mut nodes = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let file_name = entry.file_name();
+        let name = file_name.to_string_lossy().into_owned();
+        if name.starts_with(['.', '~']) {
+            continue;
+        }
+        let is_dir = entry.file_type().is_ok_and(|t| t.is_dir() || (t.is_symlink() && path.is_dir()));
+        if is_dir {
+            if SKIP_DIRS.contains(&name.as_str()) || [".app", ".photoslibrary", ".bundle", ".framework"].iter().any(|x| name.ends_with(x)) {
+                continue;
+            }
+            if is_document(&path) {
+                nodes.push(TreeNode {
+                    name,
+                    path: path.to_string_lossy().into_owned(),
+                    kind: TreeKind::Bundle,
+                    children: vec![],
+                });
+            } else {
+                nodes.push(TreeNode {
+                    name,
+                    path: path.to_string_lossy().into_owned(),
+                    kind: TreeKind::Folder,
+                    children: build_tree(&path, depth + 1),
+                });
+            }
+        } else if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("md")) {
+            nodes.push(TreeNode {
+                name,
+                path: path.to_string_lossy().into_owned(),
+                kind: TreeKind::Note,
+                children: vec![],
+            });
+        }
+    }
+    nodes.sort_by(|a, b| {
+        let rank = |k: TreeKind| match k {
+            TreeKind::Folder => 0,
+            TreeKind::Bundle => 1,
+            TreeKind::Note => 2,
+        };
+        rank(a.kind).cmp(&rank(b.kind)).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    nodes
+}
+
+/// 遞迴讀取資料夾的真實結構：一般資料夾、舊式 main.md 文件資料夾與純 .md 單檔
+pub fn tree(root: &Path) -> Result<Vec<TreeNode>> {
+    if !root.is_dir() {
+        return Ok(vec![]);
+    }
+    Ok(build_tree(root, 0))
+}
+
+fn clean_name(name: &str) -> String {
+    let clean: String = name.chars().map(|c| if c.is_control() || r#"\/:*?"<>|"#.contains(c) { ' ' } else { c }).collect();
+    let clean: String = clean.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect();
+    match clean.trim_matches(['.', ' ']) {
+        "" => say("未命名", "Untitled").into(),
+        s => s.into(),
+    }
+}
+
+/// 在 dir 建立純單檔 `<name>.md`；同名時自動加上編號，絕不覆蓋既有的
+pub fn create_note(dir: &Path, name: &str) -> Result<PathBuf> {
+    std::fs::create_dir_all(dir).map_err(|e| say(format!("無法建立 {}：{e}", dir.display()), format!("Couldn’t create {}: {e}", dir.display())))?;
+    let base = clean_name(name);
+    let stem = base.strip_suffix(".md").or_else(|| base.strip_suffix(".MD")).unwrap_or(&base).trim();
+    let stem = if stem.is_empty() { say("未命名", "Untitled") } else { stem };
+    for n in 1..10_000 {
+        let fname = if n == 1 { format!("{stem}.md") } else { format!("{stem} {n}.md") };
+        let path = dir.join(&fname);
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(_) => return Ok(path),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(say(format!("無法建立檔案：{e}"), format!("Couldn’t create the file: {e}"))),
+        }
+    }
+    Err(say("同名的檔案太多了", "Too many files have this name").into())
+}
+
+/// 重新命名單檔 .md 或資料夾；單檔位於 vault_root 下時一併搬移 .can-content/<id>/ 側邊紀錄
+pub fn rename_entry(path: &Path, new_name: &str, vault_root: Option<&Path>) -> Result<PathBuf> {
+    let parent = path.parent().ok_or(say("無法判斷上層資料夾", "Can’t find the parent folder"))?;
+    let is_note = path.is_file() && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("md"));
+    let clean = clean_name(new_name);
+    let target_name = if is_note {
+        let stem = clean.strip_suffix(".md").or_else(|| clean.strip_suffix(".MD")).unwrap_or(&clean).trim();
+        let stem = if stem.is_empty() { say("未命名", "Untitled") } else { stem };
+        format!("{stem}.md")
+    } else {
+        clean
+    };
+    let target = parent.join(&target_name);
+    if target == path {
+        return Ok(path.to_path_buf());
+    }
+    if target.exists() {
+        return Err(say("已經有同名的檔案或資料夾了", "A file or folder with that name already exists").into());
+    }
+    let old_meta = if is_note {
+        vault_root.map(|v| crate::project::note_meta_dir(v, path)).filter(|m| m.is_dir())
+    } else {
+        None
+    };
+    std::fs::rename(path, &target).map_err(|e| say(format!("重新命名失敗：{e}"), format!("Couldn’t rename it: {e}")))?;
+    if let (Some(old_dir), Some(vault)) = (old_meta, vault_root) {
+        let new_dir = crate::project::note_meta_dir(vault, &target);
+        if old_dir != new_dir && !new_dir.exists() {
+            let _ = std::fs::rename(&old_dir, &new_dir);
+            let rel = target.strip_prefix(vault).unwrap_or(&target).to_string_lossy().replace('\\', "/");
+            let meta = serde_json::json!({ "rel_path": rel });
+            let _ = crate::fsio::atomic_write(&new_dir.join("meta.json"), serde_json::to_string_pretty(&meta).unwrap_or_default().as_bytes());
+        }
+    }
+    Ok(target)
+}
+
 /// 在 parent 裡開一個新資料夾；同名時加上編號，不碰既有的
 pub fn create(parent: &Path, name: &str) -> Result<PathBuf> {
     std::fs::create_dir_all(parent).map_err(|e| say(format!("無法建立 {}：{e}", parent.display()), format!("Couldn’t create {}: {e}", parent.display())))?;
-    let clean: String = name.chars().map(|c| if c.is_control() || r#"\/:*?"<>|"#.contains(c) { ' ' } else { c }).collect();
-    let clean: String = clean.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect();
-    let clean = match clean.trim_matches(['.', ' ']) {
-        "" => say("未命名", "Untitled"),
-        s => s,
-    };
+    let clean = clean_name(name);
     for n in 1..10_000 {
-        let path = parent.join(if n == 1 { clean.into() } else { format!("{clean} {n}") });
+        let path = parent.join(if n == 1 { clean.clone() } else { format!("{clean} {n}") });
         match std::fs::create_dir(&path) {
             Ok(()) => return Ok(path),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,

@@ -56,6 +56,10 @@ pub fn import(root: &Path, bytes: &[u8]) -> Result<String> {
 
 /// 只允許讀取專案資料夾內的圖片；`..` 與指向外部的符號連結都會被擋下。
 pub fn locate(root: &Path, relative: &str) -> Option<PathBuf> {
-    let path = std::fs::canonicalize(root.join(relative)).ok()?;
-    (path.starts_with(root) && mime(&path).is_some()).then_some(path)
+    locate_in(root, root, relative)
+}
+
+pub fn locate_in(dir: &Path, base: &Path, relative: &str) -> Option<PathBuf> {
+    let path = std::fs::canonicalize(dir.join(relative)).ok()?;
+    (path.starts_with(base) && mime(&path).is_some()).then_some(path)
 }
