@@ -15,6 +15,7 @@ pub mod office;
 pub mod project;
 pub mod daily;
 pub mod shelf;
+pub mod tidy;
 pub mod watch;
 
 pub type Result<T> = std::result::Result<T, String>;
