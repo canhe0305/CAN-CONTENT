@@ -57,7 +57,7 @@ test("no words reach the screen without going through the dictionary", () => {
   const data: Record<string, number> = { "shared/language.ts": Infinity, "shared/today.ts": 4, "shared/render.ts": 2, "transfer/pdf.ts": 3 };
   for (const id of plugins) data[`plugins/${id}/words.ts`] = Infinity;
   // 兩種語言都這樣寫的
-  const names = ["Daily", "CAN-INPUT"];
+  const names = ["Daily", "CAN CONTENT"];
   const wrong: string[] = [];
   for (const file of (readdirSync("src", { recursive: true }) as string[]).filter((f) => f.includes("/") && /\.tsx?$/.test(f))) {
     const code = readFileSync(`src/${file}`, "utf8");
