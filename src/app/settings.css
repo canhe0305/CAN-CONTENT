@@ -1,5 +1,5 @@
 /* 深色時紙是暗的，浮在上面的要更亮，影子也更重 */
-.settings { width: 320px; padding: 0; border: 0; border-radius: 14px; outline: none; background: light-dark(var(--bg), #353631); color: var(--text); box-shadow: 0 18px 60px light-dark(rgb(0 0 0 / 0.28), rgb(0 0 0 / 0.6)); overflow: visible; }
+.settings { width: 320px; padding: 0; border: 0; border-radius: 14px; outline: none; background: light-dark(var(--bg), color-mix(in srgb, var(--panel) 94%, var(--text))); color: var(--text); box-shadow: 0 18px 60px light-dark(rgb(0 0 0 / 0.28), rgb(0 0 0 / 0.6)); overflow: visible; }
 .settings::backdrop { background: light-dark(rgb(0 0 0 / 0.12), rgb(0 0 0 / 0.3)); }
 .settings > section { max-height: calc(100vh - 120px); padding: 16px; border-radius: inherit; overflow-y: auto; overscroll-behavior: contain; }
 .upkeep { margin-top: 22px; }

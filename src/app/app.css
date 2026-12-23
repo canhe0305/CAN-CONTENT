@@ -12,7 +12,7 @@ header button:is(:hover, [aria-pressed="true"]):not(.primary) { color: var(--tex
 .brand { padding: 4px 9px; font-size: 12px; letter-spacing: 0.04em; }
 /* 兩邊各留一樣寬，名字才會在視窗正中央 */
 header { --beside: 260px; }
-header[data-side="slides"] { --beside: 420px; }
+header[data-side="slides"] { --beside: 425px; }
 .middle { position: relative; }
 .middle .back { position: absolute; right: 100%; padding: 2px 9px 4px; font-size: 16px; line-height: 1; }
 .tally { position: absolute; left: 100%; display: flex; align-items: baseline; font-size: 10.5px; }
@@ -26,27 +26,30 @@ header[data-side="slides"] { --beside: 420px; }
 .stats { margin-left: 2px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .state { margin-left: 6px; color: var(--muted); white-space: nowrap; }
 header > div > :not(.project) { flex: none; }
-@media (max-width: 1000px) { header[data-side="slides"] { --beside: 340px; } header[data-side="slides"] :is(.stats, .state[data-state="dirty"]) { display: none; } }
+@media (max-width: 1000px) { header[data-side="slides"] { --beside: 340px; } header[data-side="slides"] :is(.stats, .state) { display: none; } }
+@media (max-width: 900px) { .state[data-state="dirty"] { display: none; } }
 @media (max-width: 860px) {
-  header { --beside: 220px; } header[data-side="slides"] { --beside: 255px; }
-  .stats, .state[data-state="dirty"] { display: none; }
+  header { --beside: 220px; } header[data-side="slides"] { --beside: 272px; }
+  /* 存不進去時下方另外會說 */
+  .stats, .state { display: none; }
   header button { padding-inline: 7px; }
   .new-page { width: 26px; padding-inline: 0 !important; font-size: 0 !important; } .new-page::before { content: "＋"; font-size: 12px; }
 }
 /* 英文比較長：早一點把「新增」與「放映」縮成記號，名字才一直在正中央又不被蓋住 */
-header:lang(en) { --beside: 320px; }
-header[data-side="slides"]:lang(en) { --beside: 470px; }
-header:lang(en) .tally:has([data-state="conflict"], [data-state="error"]) .stats { display: none; }
+header:lang(en) { --beside: 328px; }
+header[data-side="slides"]:lang(en) { --beside: 474px; }
+.tally:has([data-state="conflict"], [data-state="error"]) .stats { display: none; }
+@media (max-width: 1320px) { header[data-side="slides"]:lang(en) .state[data-state="dirty"] { display: none; } }
+@media (max-width: 1040px) { header:lang(en) .state[data-state="dirty"] { display: none; } }
 @media (max-width: 1160px) {
-  header[data-side="slides"]:lang(en) { --beside: 345px; }
-  header[data-side="slides"]:lang(en) :is(.stats, .state[data-state="dirty"]) { display: none; }
+  header[data-side="slides"]:lang(en) { --beside: 350px; }
+  header[data-side="slides"]:lang(en) :is(.stats, .state) { display: none; }
   header:lang(en) .new-page { width: 26px; padding-inline: 0 !important; font-size: 0 !important; } header:lang(en) .new-page::before { content: "＋"; font-size: 12px; }
 }
 @media (max-width: 860px) {
-  header:lang(en) { --beside: 240px; } header[data-side="slides"]:lang(en) { --beside: 284px; }
+  header:lang(en) { --beside: 240px; } header[data-side="slides"]:lang(en) { --beside: 290px; }
   header:lang(en) button { padding-inline: 6px; }
-  /* 存不進去時下方另外會說 */
-  header[data-side="slides"]:lang(en) .state { display: none; }
+  header:lang(en) .brand { visibility: hidden; }
   header:lang(en) .present-now { width: 28px; padding-inline: 0 !important; font-size: 0 !important; } header:lang(en) .present-now::before { content: "▶"; font-size: 10px; }
 }
 .state[data-state="conflict"], .state[data-state="error"] { color: var(--accent); }
