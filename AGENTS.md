@@ -176,7 +176,7 @@ App 會自動保存，試用前先把示範專案複製出去：`cp -R examples/
 - 打進去的字絕不能不見。Daily 的每次寫入先拿 `writing()`，再用 `wrote()` 告訴其他視窗。
 - `_word/` 是使用者匯入的 Word 原檔，只有「Word 原檔」插件會放進去，任何地方都不改、不刪。
 - `main.md` 是純 Markdown，不注入任何標記，也不從投影片反寫。不自動刪 `_assets/`。
-- 沒有資料庫。除了使用者自己打開的 Agent 插件，App 完全離線；匯入後的整理只給段落的排法，字一個都不能變（`tidy.rs` 逐字比對）。只有使用者開口要改、看過改了哪裡、按了「換進去」，才會改字，而且只改選取的那一段：先留底、寫完整才換、⌘Z 一次收回。問問題一律不動正文；分不清是問還是改，就當成問。金鑰只進系統的鑰匙圈，不進檔案、不回到介面。
+- 沒有資料庫。除了使用者自己打開的 Agent 與網頁插件，還有 Daily 取拖進來的網路圖片，App 完全離線；匯入後的整理只給段落的排法，字一個都不能變（`tidy.rs` 逐字比對）。只有使用者開口要改、看過改了哪裡、按了「換進去」，才會改字，而且只改選取的那一段：先留底、寫完整才換、⌘Z 一次收回。問問題一律不動正文；分不清是問還是改，就當成問。金鑰只進系統的鑰匙圈，不進檔案、不回到介面。
 - 正文永遠在左、永遠可編輯；開關右欄時，正在寫的那一行不動。
 - 介面不用分割線、圖例、說明句，連接永遠是實色。文字有繁體中文與英文兩種，直接寫在畫面裡的字測試會擋下來。
 - 關掉或縮小視窗是收成 Daily，不是結束，也不進 Dock。畫面出錯時也一樣：主視窗的關閉一律由 `main.rs` 擋下。
@@ -198,8 +198,10 @@ App 會自動保存，試用前先把示範專案複製出去：`cp -R examples/
 
 - **保留歷代迭代**：發新版本時只新增 Release 並更新 `Latest`，不刪除先前世代的 Release 與產物。
 - **既有遠端譜系**（`canhe0305/CAN-CONTENT`）：
-  - `v0.1.1`（`CAN CONTENT 0.1.1`，`Latest`，`b78f9b2`）：首個四平台同源出版，含 macOS arm64（`.dmg`、`.zip`，ad-hoc 簽名）、Windows x64 MSVC（NSIS `.exe`、`.msi`）、Linux x64 / arm64（`.deb`、`.AppImage`、`.rpm`）與四份 `SHA256SUMS-*.txt`；識別碼統一為 `app.can.content`。
+  - `v0.2.0`（`CAN CONTENT 0.2.0`，`Latest`）：修好選著好幾段刪除會閃退、換文件時丟字；加上看得見的版本、正文裡的 AI、內置瀏覽器。四平台，產物種類同 `v0.1.1`。
+  - `v0.1.1`（`CAN CONTENT 0.1.1`，`b78f9b2`）：首個四平台同源出版，含 macOS arm64（`.dmg`、`.zip`，ad-hoc 簽名）、Windows x64 MSVC（NSIS `.exe`、`.msi`）、Linux x64 / arm64（`.deb`、`.AppImage`、`.rpm`）與四份 `SHA256SUMS-*.txt`；識別碼統一為 `app.can.content`。
   - `v0.1.0`（`CAN CONTENT 0.1.0`，`d10d5e2`）：macOS arm64 `.dmg`、`.zip` 與 `SHA256SUMS.txt`（ad-hoc 簽名，舊識別碼世代）。
   - `v0.0.2`（`CAN CONTENT 0.0.2`，`6a09fa5`，原 `0.3.60` 歷史建置）：macOS App、macOS CLI、Linux x64 / arm64 CLI 與 `SHA256SUMS.txt`。
   - `v0.0.1`（`CAN WORD 0.0.1`，`0c0c737`）：舊版 `CAN WORD` macOS `.dmg`、`.zip` 與 `SHA256SUMS.txt`。
+- **先試再公開**：Windows 與 Linux 在本機編不了。先把分支推上去，用 `gh workflow run release.yml --ref <分支>` 試編，三個都過了才合併、打 `v*` 標籤；標籤會自動編好並放進草稿，補上 macOS 的檔案與說明再公開。
 - **發版清理**：用 `pnpm tauri build` 產出安裝包並上傳後，同樣移除 `target/release/bundle/macos/CAN CONTENT.app` 暫存副本；沒有被要求就不要推送本機提交。
