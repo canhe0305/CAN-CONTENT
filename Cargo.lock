@@ -388,7 +388,7 @@ dependencies = [
 
 [[package]]
 name = "can-content"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "block2",
@@ -424,7 +424,7 @@ dependencies = [
 
 [[package]]
 name = "can-content-core"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "notify",
@@ -442,7 +442,7 @@ dependencies = [
 
 [[package]]
 name = "can-word-original"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "can-content-core",
  "fastrand",
