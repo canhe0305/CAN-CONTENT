@@ -8,6 +8,11 @@ import { say } from "./words";
 /** 剛問的這一次。was 是問的時候的原文 */
 type Said = Reply & { how: string; was: string; done: boolean; why: string };
 
+/** 放得下幾行字、輸入框和按鈕的高度；空的地方比這還少，才會蓋到字 */
+const ROOM = 240;
+/** 超過這麼多字就排寬一點 */
+const LONG = 160;
+
 /** 貼著那一段下面的一格。問它就回答；請它改，先看改了哪裡，按了「換進去」正文才動 */
 export function Ask({ editor, quiet, hold, replacing, notify, close }: Summoned) {
   const root = useRef<HTMLDivElement>(null);
@@ -30,16 +35,28 @@ export function Ask({ editor, quiet, hold, replacing, notify, close }: Summoned)
 
   // 跟著字走；理它之後就算那一段捲走了，它也留在畫面裡
   const up = useRef<boolean | null>(null);
+  const wide = useRef(false);
+  const long = (said?.text.length ?? 0) > LONG;
   const lay = () => {
     const el = root.current;
     if (!el) return;
     const area = editor.scroller.getBoundingClientRect();
     const box = editor.boxOf(spot() ?? { from: 0, to: 0 });
-    const { offsetWidth: w, offsetHeight: h } = el;
     const floor = Math.min(innerHeight, area.bottom || innerHeight) - 10;
     if (box.top === null && box.bottom === null) return void (el.style.visibility = mine ? "" : "hidden");
     const [top, bottom] = [box.top ?? area.top, box.bottom ?? floor];
-    up.current ??= floor - bottom < 220 && top - area.top > floor - bottom;
+    up.current ??= floor - bottom < ROOM && top - area.top > floor - bottom;
+    // 再長也只用字旁邊空著的地方，裡面自己捲：不蓋住那一段，按鈕也一定看得到
+    const [above, below] = [top - 16 - area.top, floor - bottom - 8];
+    // 內容長而這一邊不夠，就換到空的那一邊；只在變長的那一刻換一次
+    if (long && !wide.current) {
+      wide.current = true;
+      if ((up.current ? above : below) < 360) up.current = above > below;
+    }
+    const room = up.current ? above : below;
+    el.style.maxHeight = `${Math.max(ROOM, Math.min(room, 520))}px`;
+    el.style.maxWidth = `${(area.width || innerWidth) - 16}px`;
+    const { offsetWidth: w, offsetHeight: h } = el;
     const y = up.current ? top - h - 8 : bottom + 8;
     el.style.left = `${Math.max(area.left + 8, Math.min(box.left - 14, (area.right || innerWidth) - w - 8))}px`;
     el.style.top = `${mine ? Math.max(area.top + 8, Math.min(y, floor - h)) : y}px`;
@@ -154,16 +171,16 @@ export function Ask({ editor, quiet, hold, replacing, notify, close }: Summoned)
   const press = (name: string, act: () => void, main = false) => <button key={name} data-main={main || undefined} onMouseDown={(e) => e.preventDefault()} onClick={act}>{name}</button>;
   const hint = said ? say.more : blank ? say.writeIt : say.changeIt;
   return (
-    <div ref={root} className="text-menu" data-kind="ask" role="dialog" aria-label={say.name} onKeyDown={(e) => e.stopPropagation()} onContextMenu={(e) => e.preventDefault()}>
+    <div ref={root} className="text-menu" data-kind="ask" data-long={long || undefined} role="dialog" aria-label={say.name} onKeyDown={(e) => e.stopPropagation()} onContextMenu={(e) => e.preventDefault()}>
       {said && (
         <div className="ask-said" aria-live="polite" aria-busy={busy}>
           <small>{said.how}</small>
           {change ? (
             <p lang={langOf(said.text)}>{shown?.some((p) => p.kind !== "same") ? shown.map((p, i) => (p.kind === "gone" ? <del key={i}>{p.text}</del> : p.kind === "new" ? <ins key={i}>{p.text}</ins> : p.text)) : plain(said.text)}</p>
           ) : said.text ? <p lang={langOf(said.text)}>{plain(said.text)}</p> : busy && <p className="ask-wait">{say.thinking}</p>}
-          {(said.why || notes) && <small>{said.why || notes}</small>}
         </div>
       )}
+      {said && (said.why || notes) && <small className="ask-note">{said.why || notes}</small>}
       {change && <div className="ask-row">{press(say.take, () => void take(), true)}{press(say.leave, close)}</div>}
       <input
         ref={input}
