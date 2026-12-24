@@ -180,10 +180,6 @@ fn decode(prev: Option<&Option<String>>, a: &Artifact) -> Option<Option<String>>
 }
 
 /// 從頭重放整份日誌。損壞的行（例如崩潰造成的殘缺尾行）會被略過。
-pub fn replay(root: &Path) -> Result<Vec<Replayed>> {
-    replay_at(root)
-}
-
 pub fn replay_at(meta_dir: &Path) -> Result<Vec<Replayed>> {
     let path = meta_dir.join(FILE);
     let bytes = match std::fs::read(&path) {
@@ -207,16 +203,6 @@ pub fn replay_at(meta_dir: &Path) -> Result<Vec<Replayed>> {
     Ok(out)
 }
 
-pub fn append(
-    root: &Path,
-    past: &[Replayed],
-    state: &State,
-    label: &str,
-    trigger: &str,
-) -> Result<Record> {
-    append_at(root, past, state, label, trigger)
-}
-
 pub fn append_at(
     meta_dir: &Path,
     past: &[Replayed],
@@ -224,8 +210,22 @@ pub fn append_at(
     label: &str,
     trigger: &str,
 ) -> Result<Record> {
+    append_as(meta_dir, past, state, label, trigger, chrono::Utc::now())
+}
+
+/// at 是這份內容寫下的時候，可以比現在早，但不早於上一筆
+pub fn append_as(
+    meta_dir: &Path,
+    past: &[Replayed],
+    state: &State,
+    label: &str,
+    trigger: &str,
+    at: chrono::DateTime<chrono::Utc>,
+) -> Result<Record> {
     let prev = past.last().and_then(|r| r.state.as_ref());
     let now = chrono::Utc::now();
+    let floor = past.last().and_then(|r| chrono::DateTime::parse_from_rfc3339(&r.record.timestamp).ok()).map(|t| t.with_timezone(&chrono::Utc));
+    let at = floor.map_or(at, |f| at.max(f)).min(now);
     let mut ms = now.timestamp_millis();
     while past.iter().any(|r| r.record.id == format!("{ms:x}")) {
         ms += 1;
@@ -233,7 +233,7 @@ pub fn append_at(
     let record = Record {
         schema_version: 2,
         id: format!("{ms:x}"),
-        timestamp: now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        timestamp: at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
         label: label.into(),
         trigger: trigger.into(),
         composite_sha256: state.composite(),
@@ -257,11 +257,7 @@ pub fn append_at(
     Ok(record)
 }
 
-/// 改一個版本的名字。內容與其他各行一個位元組都不動。
-pub fn rename(root: &Path, id: &str, label: &str) -> Result<()> {
-    rename_at(root, id, label)
-}
-
+/// 改一筆的名字。內容與其他各行一個位元組都不動。
 pub fn rename_at(meta_dir: &Path, id: &str, label: &str) -> Result<()> {
     let path = meta_dir.join(FILE);
     let bytes = std::fs::read(&path).map_err(|e| err(&path, e))?;
@@ -283,44 +279,38 @@ pub fn rename_at(meta_dir: &Path, id: &str, label: &str) -> Result<()> {
     atomic_write(&path, &out)
 }
 
-/// 只留最新的 keep 筆與取過名字的，其中最舊的一筆改存全文作為新基線。回傳移除的筆數。
-pub fn compact(root: &Path, keep: usize) -> Result<usize> {
-    compact_at(root, keep)
-}
-
-pub fn compact_at(meta_dir: &Path, keep: usize) -> Result<usize> {
-    let past = replay_at(meta_dir)?;
-    let Some(cut) = past.len().checked_sub(keep.max(1)).filter(|c| *c > 0) else { return Ok(0) };
-    let (old, new) = past.split_at(cut);
-    let named = old.iter().filter(|r| !r.record.label.is_empty() && r.state.is_some());
-    let kept: Vec<&Replayed> = named.chain(new).collect();
-    if kept.iter().any(|r| r.state.is_none()) {
-        return Err(say("較新的紀錄裡有校驗未通過的版本，為避免損失而未壓縮", "A recent version is damaged, so nothing was removed").into());
+/// 只留 keep 是 true 的，回傳拿掉幾筆。前一筆被拿掉的才需要重算差異；檔案的時間不變，留底的間隔照舊
+pub fn retain(meta_dir: &Path, past: &[Replayed], keep: &[bool]) -> Result<usize> {
+    let gone = keep.iter().filter(|k| !**k).count();
+    if gone == 0 {
+        return Ok(0);
     }
+    let path = meta_dir.join(FILE);
+    let modified = std::fs::metadata(&path).and_then(|m| m.modified());
     let mut out = Vec::new();
-    let mut prev: Option<&State> = None;
-    for r in &kept {
-        let state = r.state.as_ref().unwrap();
-        let record = Record {
-            artifacts: Artifacts {
-                main_md: encode(prev.map(|s| &s.main), &state.main),
-                slides_json: encode(prev.map(|s| &s.slides), &state.slides),
-            },
-            ..r.record.clone()
-        };
+    let (mut prev, mut cut): (Option<&State>, bool) = (None, false);
+    for (r, stay) in past.iter().zip(keep) {
+        let Some(state) = r.state.as_ref() else { return Ok(0) };
+        if !stay {
+            cut = true;
+            continue;
+        }
+        let mut record = r.record.clone();
+        if std::mem::take(&mut cut) {
+            record.artifacts = Artifacts { main_md: encode(prev.map(|s| &s.main), &state.main), slides_json: encode(prev.map(|s| &s.slides), &state.slides) };
+        }
         serde_json::to_writer(&mut out, &record).map_err(|e| e.to_string())?;
         out.push(b'\n');
         prev = Some(state);
     }
-    atomic_write(&meta_dir.join(FILE), &out)?;
-    Ok(past.len() - kept.len())
+    atomic_write(&path, &out)?;
+    if let Ok(at) = modified {
+        let _ = OpenOptions::new().write(true).open(&path).and_then(|f| f.set_modified(at));
+    }
+    Ok(gone)
 }
 
 /// 讀取磁碟現況；slides.json 一律先轉為規範格式再入歷史。
-pub fn current(root: &Path) -> Result<State> {
-    current_at(&root.join("main.md"), &root.join("slides.json"))
-}
-
 pub fn current_at(main_path: &Path, slides_path: &Path) -> Result<State> {
     let slides = match read_opt(slides_path)? {
         Some(t) => Some(canonical_json(

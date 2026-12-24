@@ -151,7 +151,9 @@ export function langOf(text: string): "zh-Hant" | "zh-Hans" {
 
 /** 一份文件叫什麼：正文裡第一行有字的內容。檔名不可信，只在沒有內容時才用 */
 export function titleOf(md: string): string {
-  for (const block of md.slice(0, 6000).split(/\n\s*\n/)) {
+  // Obsidian 的屬性不是內容，「date: …」不能當成名字
+  const body = md.slice(0, 6000).replace(/^---[ \t]*\r?\n(?:[\s\S]*?\r?\n)?(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/, "");
+  for (const block of body.split(/\n\s*\n/)) {
     const line = plainText(block.replace(/!\[[^\]]*\]\([^)]*\)/g, "")).split("\n").map((l) => l.trim()).find(Boolean);
     if (line) return line.replace(/\s+/g, " ").slice(0, 80);
   }

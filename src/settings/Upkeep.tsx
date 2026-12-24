@@ -1,9 +1,8 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { api, type AssetInfo } from "../shared/api";
 import { say } from "../shared/language";
 import type { OpenDocument, SectionProps } from "./section";
 
-const KEEP = 20;
 const GROUPS = [
   { usage: "orphan", name: "orphan", hint: null },
   { usage: "history", name: "usedBefore", hint: "usedBeforeHint" },
@@ -14,16 +13,9 @@ const size = (n: number) => (n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` 
 /** 這份文件的整理；沒有開著文件就沒有這一段 */
 export const Upkeep = ({ tools, ...rest }: SectionProps) => tools && <Tidying {...tools} {...rest} />;
 
-function Tidying({ revision, asset, settle, startImport, draft, changed, notify, close, fail }: OpenDocument & Omit<SectionProps, "tools">) {
+function Tidying({ asset, settle, startImport, draft, notify, close, fail }: OpenDocument & Omit<SectionProps, "tools" | "moveDaily">) {
   const [assets, setAssets] = useState<AssetInfo[] | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
-  const [count, setCount] = useState(0);
-  const [confirming, setConfirming] = useState(false);
-
-  useEffect(() => {
-    api.history().then((h) => setCount(h.filter((i, n) => n < KEEP || !i.label).length), fail);
-    setConfirming(false);
-  }, [revision]);
 
   const scan = async () => {
     if (!(await settle())) return;
@@ -45,20 +37,11 @@ function Tidying({ revision, asset, settle, startImport, draft, changed, notify,
     }
     await scan();
   };
-  const compact = async () => {
-    try {
-      notify(say.compacted(await api.compactHistory(KEEP)));
-      changed();
-    } catch (e) {
-      fail(e);
-    }
-  };
   const toggle = (path: string) => {
     const next = new Set(picked);
     if (!next.delete(path)) next.add(path);
     setPicked(next);
   };
-  const old = count - KEEP;
 
   return (
     <div className="upkeep" role="group" aria-label={say.documentSettings}>
@@ -91,14 +74,6 @@ function Tidying({ revision, asset, settle, startImport, draft, changed, notify,
           <button className="outlined" disabled={!picked.size} onClick={() => void discard()}>
             {say.toTrash}　{picked.size}
           </button>
-        )}
-        {confirming ? (
-          <>
-            <button className="outlined" onClick={() => void compact()}>{say.compactNow(old)}</button>{" "}
-            <button autoFocus onClick={() => setConfirming(false)}>{say.cancel}</button>
-          </>
-        ) : (
-          <button className="outlined" disabled={old <= 0} onClick={() => setConfirming(true)}>{say.compact}</button>
         )}
     </div>
   );

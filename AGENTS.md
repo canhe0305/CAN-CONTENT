@@ -10,12 +10,12 @@
 |---|---|---|---|---|
 | 正文 | `src/editor/` | `document.rs` | `blocks.rs` `project.rs` `assets.rs` | `editor` `titled` `ribbon` `ink` |
 | 投影片 | `src/slides/` | — | `drift.rs` | `deck` `caret` `ink` `ui` |
-| 版本與對照 | `src/versions/` | `document.rs` | `history.rs` `align.rs` | `ui` `arrange` |
+| 版本、回到之前與對照 | `src/versions/` | `document.rs` | `keeping.rs` `versions.rs` `history.rs` `align.rs` | `before` `ui` `arrange`，Rust 的 `keeping` |
 | Daily | `src/daily/` | `daily.rs` `windows.rs` `pour.rs` `flow.rs` | `daily.rs` | `orb` `grab` `weave` `session` |
 | 匯入與匯出 | `src/transfer/` | `transfer.rs` `print.rs` | `merge.rs` `office.rs` `word.rs` `powerpoint.rs` `docx.rs` `export.rs` | `pdf` `pptx` |
 | 首頁 | `src/home/` | `home.rs` | `shelf.rs` | `app` |
 | 設置 | `src/settings/` | — | — | `app` `language` |
-| 插件 | `src/plugins/`，每個插件一個資料夾 | `agent.rs` `original.rs` | `tidy.rs`、`crates/word-original/` | `plugins` `tidy` `original` |
+| 插件 | `src/plugins/`，每個插件一個資料夾 | `agent.rs` `browser.rs` `original.rs` | `tidy.rs`、`crates/word-original/` | `plugins` `tidy` `original` `browser` |
 | 組裝 | `src/app/` | `main.rs` | — | `app` |
 
 **大家共用、一次只能一個人改的**：`src/shared/`、`src/app/App.tsx`、`src/editor/editor.ts`、`src/settings/sections.ts`、`src/plugins/` 最上層的檔案、`src-tauri/src/main.rs` 的 `generate_handler`、`src/style.css` 的順序。要動它們就先單獨提交，再讓別人接著做。
@@ -41,7 +41,10 @@ shared、editor  ←  plugins  ←  settings
 - `language.ts` 介面的每一句話，中文與英文並排寫；畫面用 `say.…`，不直接寫字
 - `Setting.tsx` 設置裡的一列與選單框；`languages/index.ts` 別人翻譯的語言，怎麼加見 `languages/README.md`
 - `session.ts` 一份檔案的保存、重試與衝突
+- `width.ts` 正文、左欄與右邊的插件多寬
+- `writing.ts` 多久自動保存一次、可以撤回幾次
 - `weave.ts` 三方合併，兩邊的字都留；`edits.ts` 只找出真正不同的地方
+- `paste.ts` 複製來的網頁、Word、試算表變成 Markdown
 - `ink.ts` 顏色與字號；`today.ts` 日期小標題；`arrange.ts` 兩份文字的比對與標色
 - `ask.ts` 系統的選檔視窗，知道它是不是開著；`drag.ts` 拖放；`glide.ts` 滑動；`grow.ts` 清單分批畫；`dock.ts` 圓靠在哪裡
 - `Popup.tsx` 選單與字號顏色；`Pair.tsx` 兩段並排挑一段
@@ -50,6 +53,9 @@ shared、editor  ←  plugins  ←  settings
 ### `src/editor/` 正文
 
 - `editor.ts` 編輯器本體：開檔、游標與捲動位置、插入、標記段落
+- `format.ts` 分段、換行、粗體、斜體與連結
+- `field.ts` 投影片上改一塊字的小編輯器：符號永遠不現出來，表格直接改格子
+- `aim.ts` 請 AI 改的是哪一段，以及那一段的樣子
 - `live.ts` 隱藏 Markdown 標記；`table.ts` 表格直接改格子；`titled.ts` 大標題放到頂欄；`inks.ts` 上色
 - `bonds.ts` 正文和右欄連成一塊；`ribbon.ts` 連接的曲線（純計算）
 - `TextMenu.tsx` 右鍵選單
@@ -60,12 +66,12 @@ shared、editor  ←  plugins  ←  settings
 
 - `deck.ts` 資料與所有改動，純函式加上 `DeckStore`（撤銷在這裡）
 - `slide.ts` 一頁的 HTML，畫面、放映、匯出共用；`slide.css` 固定畫布 1280×720
-- `SlideView.tsx` 顯示一頁；`Slides.tsx` 整欄；`Tools.tsx` 目前這頁的版面、顏色、備註與原文改動；`Pieces.tsx` 直接在頁上改字、拖動、換順序；`Present.tsx` 放映
+- `SlideView.tsx` 顯示一頁；`Slides.tsx` 整欄；`Tools.tsx` 目前這頁的版面、顏色、備註與原文改動；`Pieces.tsx` 直接在頁上改字、拖動、換順序，改字用 `editor/field.ts`，看不到 Markdown 符號；`Present.tsx` 放映
 - `slides.css` `present.css`
 
-### `src/versions/` 版本與對照
+### `src/versions/` 回到之前與對照
 
-- `History.tsx` 每一版的清單；`Reading.tsx` 右欄外框與動作；`Beside.tsx` 逐段對照
+- `History.tsx` 以前的每一刻，依日子排；看得見的版本列在左側清單（`home/Tree.tsx`）；`Reading.tsx` 右欄外框與動作；`Beside.tsx` 逐段對照
 - `versions.css`
 
 ### `src/daily/` Daily
@@ -90,28 +96,29 @@ shared、editor  ←  plugins  ←  settings
 
 - `Settings.tsx` 只有外框：左邊的頁、開關、焦點與 Tab，提示這時也畫在它裡面；`caret.ts` 關掉時把游標還回去
 - `sections.ts` 有哪幾頁、每頁有哪些段落；`section.ts` 一頁與一段長什麼樣
-- `Language.tsx` 語言；`Differ.tsx` 比對的顏色；`Upkeep.tsx` 開著的那份文件的整理
+- `Language.tsx` 語言；`Appearance.tsx` 黑白模式；`Width.tsx` 頁面寬度；`Writing.tsx` 自動保存與撤回次數；`Daily.tsx` Daily 放在哪個資料夾；`Differ.tsx` 比對的顏色；`Upkeep.tsx` 開著的那份文件的整理
 - `settings.css`
 
 ### `src/plugins/` 可開可關的插件，怎麼加見 `src/plugins/README.md`
 
 - `index.ts` 有哪些插件，和在匯入寫好、匯入後、打開匯出選單時輪流叫它們；`plugin.ts` 一個插件長什麼樣、開關與選擇記在哪裡；`Plugins.tsx` 設置裡的開關；`plugins.css`；`README.md`
-- Agent，匯入後請模型整理段落：`agent/index.ts` 登記用的說明；`agent/tidyImport.ts` 做完一段換一段；`agent/Options.tsx` 服務、網址、金鑰、模型與測試連線；`agent/words.ts` 它的字
+- 內置瀏覽器：`browser/index.ts` 登記用的說明；`browser/Web.tsx` 右欄上面那一條；`browser/seat.ts` 網頁疊在哪裡、什麼時候讓開；`browser/address.ts` 打進去的字是網址還是搜尋；`browser/Options.tsx` 搜尋用哪一家、全部登出；`browser/words.ts` 它的字。
+- Agent，請模型在正文裡改一段或寫一段，匯入後整理段落：`agent/index.ts` 登記用的說明；`agent/Ask.tsx` 貼著選取的那一格：回答、看改了哪裡、答應；`agent/write.ts` 帶著前後文去問，分辨是回答還是改法，答應了才換上去，並核對數字、連結與圖片；`agent/tidyImport.ts` 做完一段換一段；`agent/Options.tsx` 服務、網址、金鑰、模型與測試連線；`agent/words.ts` 它的字
 - Word 原檔，匯入時留著 .docx，改完把字存回去：`original/index.ts` 登記用的說明；`original/back.ts` 留下、檢查、存回；`original/words.ts` 它的字
 
 ### `src/app/` 組裝
 
 - `App.tsx` 只負責把各區接起來：開檔、離開、切換右欄。新功能不要寫在這裡，寫成下面這樣的一個 `use…`；測試會擋下太長的 `App.tsx`
 - `desk.ts` 桌上攤開的東西（編輯器、投影片、哪一份），下面每一個都拿同一份
-- `intake.ts` 放進來的檔案與圖片；`folders.ts` 選位置；`revisions.ts` 版本的存、還原與對調；`outside.ts` 別的程式改了檔案；`keys.ts` 整個視窗的快捷鍵；`assets.ts` 圖片網址；`notice.ts` 那一句提示
-- `Header.tsx` 頂欄；`Title.tsx` 文件名；`Notices.tsx` 下方的提示；`Peek.tsx` 偷看原文
+- `intake.ts` 放進來的檔案與圖片；`folders.ts` 選位置；`revisions.ts` 留一版、看以前的、還原與對調；`daily.ts` 整份打開 Daily、回到剛才那一份、換地方放；`outside.ts` 別的程式改了檔案；`Edge.tsx` 可以拖的邊；`summon.tsx` 把 Agent 叫出來：選完字自己出現、⌘J 與右鍵；`keys.ts` 整個視窗的快捷鍵；`assets.ts` 圖片網址；`notice.ts` 那一句提示
+- `Header.tsx` 頂欄；`Title.tsx` 文件名；`Notices.tsx` 下方的提示；`Peek.tsx` 偷看原文；`Recover.tsx` 畫面出錯時存好再重新打開
 - `small.ts` 縮成小紙與圓；`fileDrop.ts` 檔案扔進視窗；`guards.ts` 整個視窗共用的按鍵與焦點防護；`tree.ts` 左側檔案樹狀態與操作
 - `app.css` `drop.css`
 
 ### `src-tauri/src/` 桌面命令，只轉接，不放檔案邏輯
 
 - `main.rs` 啟動、選單、登記命令
-- `language.rs` 選單與換語言；`agent.rs` Agent 插件連各家模型與鑰匙圈；`original.rs` Word 原檔插件的留下、檢查、存回；`bytes.rs` 收介面交來的整個檔案；`document.rs` 開著的文件；`daily.rs` Daily；`windows.rs` 圓、小紙、⌥D 與結束；`home.rs` 首頁；`transfer.rs` 匯入匯出
+- `browser.rs` 右欄的網頁，用系統的引擎；`language.rs` 選單與換語言；`agent.rs` Agent 插件連各家模型與鑰匙圈；`original.rs` Word 原檔插件的留下、檢查、存回；`bytes.rs` 收介面交來的整個檔案；`document.rs` 開著的文件；`daily.rs` Daily；`windows.rs` 圓、小紙、⌥D 與結束；`home.rs` 首頁；`transfer.rs` 匯入匯出
 - `pour.rs` 視窗流進圓、從圓流出來的動畫（macOS）；`flow.rs` 它的曲線與時間（純計算）
 - `place.rs` 視窗擺放的系統呼叫；`board.rs` 剪貼簿；`print.rs` HTML → PDF
 
@@ -121,8 +128,8 @@ shared、editor  ←  plugins  ←  settings
 ### `crates/core/src/` 檔案邏輯，不依賴 Tauri
 
 - `lib.rs` 入口；`language.rs` 說中文還是英文；`project.rs` 讀寫與還原；`fsio.rs` 原子寫入；`watch.rs` 監看外部改動
-- `blocks.rs` 段落索引；`align.rs` 兩版對齊；`drift.rs` 投影片的來源有沒有變；`history.rs` 版本；`assets.rs` 圖片；`audit.rs` 資產體檢
-- `merge.rs` 匯入；`word.rs` 讀 Word；`powerpoint.rs` 讀 PowerPoint；`office.rs` 兩者共用的；`noise.rs` 匯入時丟掉的格式；`tidy.rs` 匯入後的整理，模型只說怎麼動，由這裡動手並逐字比對；`docx.rs` 產生 Word；`export.rs` 只能寫到專案外
+- `blocks.rs` 段落索引；`align.rs` 兩版對齊；`drift.rs` 投影片的來源有沒有變；`history.rs` 留底的檔案格式；`keeping.rs` 什麼時候自動留底、什麼時候算一版、舊的怎麼變稀；`versions.rs` 看得見的「版本 N.md」與原版的檔名和位置；`assets.rs` 圖片；`audit.rs` 資產體檢
+- `pen.rs` 問模型或請它改寫時對它說的話；`merge.rs` 匯入；`word.rs` 讀 Word；`powerpoint.rs` 讀 PowerPoint；`office.rs` 兩者共用的；`noise.rs` 匯入時丟掉的格式；`tidy.rs` 匯入後的整理，模型只說怎麼動，由這裡動手並逐字比對；`docx.rs` 產生 Word；`export.rs` 只能寫到專案外
 - `shelf.rs` 首頁清單；`daily.rs` Daily 的檔案
 - `AGENTS.md` 不是給你看的：它是 App 放進使用者資料夾、給其他 AI 工具看的檔案說明
 
@@ -169,10 +176,11 @@ App 會自動保存，試用前先把示範專案複製出去：`cp -R examples/
 - 打進去的字絕不能不見。Daily 的每次寫入先拿 `writing()`，再用 `wrote()` 告訴其他視窗。
 - `_word/` 是使用者匯入的 Word 原檔，只有「Word 原檔」插件會放進去，任何地方都不改、不刪。
 - `main.md` 是純 Markdown，不注入任何標記，也不從投影片反寫。不自動刪 `_assets/`。
-- 沒有資料庫。除了使用者自己打開的 Agent 插件，App 完全離線；插件也只給段落的排法，字一個都不能變（`tidy.rs` 逐字比對）。金鑰只進系統的鑰匙圈，不進檔案、不回到介面。
+- 沒有資料庫。除了使用者自己打開的 Agent 插件，App 完全離線；匯入後的整理只給段落的排法，字一個都不能變（`tidy.rs` 逐字比對）。只有使用者開口要改、看過改了哪裡、按了「換進去」，才會改字，而且只改選取的那一段：先留底、寫完整才換、⌘Z 一次收回。問問題一律不動正文；分不清是問還是改，就當成問。金鑰只進系統的鑰匙圈，不進檔案、不回到介面。
 - 正文永遠在左、永遠可編輯；開關右欄時，正在寫的那一行不動。
 - 介面不用分割線、圖例、說明句，連接永遠是實色。文字有繁體中文與英文兩種，直接寫在畫面裡的字測試會擋下來。
-- 關掉或縮小視窗是收成 Daily，不是結束，也不進 Dock。
+- 關掉或縮小視窗是收成 Daily，不是結束，也不進 Dock。畫面出錯時也一樣：主視窗的關閉一律由 `main.rs` 擋下。
+- 段落的編號（`blocks` 的序號）只在同一次分析裡有效。存在 state 裡的，用之前先確認還在範圍內。
 - 動畫裡真的視窗要等替身上了螢幕才藏、替身要等真的視窗畫好才收。畫面只用網頁自己的快照，不擷取螢幕，不然系統會跳出錄製權限。
 - 手感的數字在 `README.md`「手感的標準」。
 - 沒有被要求就不要推送。

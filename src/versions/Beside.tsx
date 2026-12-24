@@ -31,6 +31,8 @@ type Props = {
   before?: boolean;
   /** 一打開就到第一個不同的地方 */
   lead?: boolean;
+  /** 改之前的和現在又一樣了，沒有東西可看 */
+  same?: () => void;
   fail: (e: unknown) => void;
 };
 
@@ -62,7 +64,7 @@ const cleared = new Map<string, number[]>();
  * 正文旁邊的參考欄。左邊始終是正在寫的內容，這裡隨著它的改動即時變化。
  * 只有兩條規則：連在一起的就是對應的；紅字就是不同的字。整段都是新的或幾乎重寫的，墨色保持深黑。看完的可以刪掉，也可以放著不管。
  */
-export function Beside({ item, view, editor, deck, asset, before, lead, fail }: Props) {
+export function Beside({ item, view, editor, deck, asset, before, lead, same, fail }: Props) {
   const speaking = useLanguage();
   const doc = view === "doc";
   const pane = useRef<HTMLDivElement>(null);
@@ -80,6 +82,10 @@ export function Beside({ item, view, editor, deck, asset, before, lead, fail }: 
     data.left.forEach((_, i) => (linked.has(i) ? (after = linked.get(i)!) : out.set(after, [...(out.get(after) ?? []), i])));
     return out;
   }, [before, data]);
+  const settled = before && item.slides === undefined && !!live && !added.size && live.data.right.every((r) => r.same);
+  useEffect(() => {
+    if (settled && editor.text() === live!.text) same?.();
+  }, [settled]);
   const now = useMemo(() => (doc || !before ? [] : slidesIn(deck)), [doc, before, deck]);
 
   /** 還在比對時先給看開頭幾段，不留白 */

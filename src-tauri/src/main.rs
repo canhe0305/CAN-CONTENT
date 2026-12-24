@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod board;
+mod browser;
 mod bytes;
 mod daily;
 mod document;
@@ -74,6 +75,7 @@ pub(crate) fn chosen(app: &AppHandle, id: &str) {
         "whole" => Ok(open(app)),
         "daily" => app.emit_to("main", "open-daily", ()).map(|()| open(app)),
         // 先打開設置，視窗流出來時就已經有它
+        "before" => app.emit_to("main", "go-back", ()).map(|()| open(app)),
         "settings" => app.emit_to("main", "settings", ()).map(|()| open(app)),
         _ => Ok(()),
     };
@@ -128,23 +130,26 @@ fn main() {
             initial_path,
             home::libraries, home::is_library, home::browse, home::places, home::new_library, home::enter_library,
             home::leave_library, home::papers, home::tree, home::list_dir, home::read_note, home::create_note, home::create_folder, home::rename_entry,
-            home::trash_entry, home::remember, home::forget, home::create_project, home::drop_empty,
-            daily::daily, daily::daily_use, daily::daily_open, daily::daily_add, daily::daily_clear,
+            home::trash_entry, home::duplicate, home::remember, home::forget, home::create_project, home::drop_empty,
+            daily::daily, daily::daily_places, daily::daily_move, daily::daily_use, daily::daily_open, daily::daily_add, daily::daily_clear,
             daily::daily_save, daily::daily_image, daily::daily_fetch, daily::daily_board, daily::daily_source,
             daily::daily_file,
             windows::grow, windows::ball, windows::ball_size, windows::ball_drag, windows::note_hide,
             windows::open_whole, windows::quit, windows::ball_menu, windows::ball_gone, windows::ball_back,
             windows::ball_here,
-            language::language, windows::hotkey, windows::float,
+            language::language,
+            windows::appearance, windows::hotkey, windows::float,
             document::open_project, document::save, document::analyze, document::compare, document::import_file,
-            document::import_bytes, document::open_link, document::snapshot, document::rename_version,
+            document::import_bytes, document::open_link, document::snapshot, document::keep_version,
+            document::version_at, document::open_original,
             document::keep, document::history, document::history_compare, document::rollback,
-            document::audit_assets, document::discard_assets, document::compact_history,
+            document::audit_assets, document::discard_assets,
             transfer::stash, transfer::import_scan, transfer::read_pdf, transfer::import_parse,
             transfer::import_image, transfer::import_plan, transfer::import_apply, transfer::import_cancel,
             transfer::export_text, transfer::export_bytes, transfer::export_pdf, transfer::export_docx,
             transfer::reveal,
-            agent::agent_ready, agent::agent_key, agent::agent_models, agent::agent_test, agent::agent_tidy, agent::agent_stop,
+            agent::agent_ready, agent::agent_key, agent::agent_models, agent::agent_test, agent::agent_tidy, agent::agent_write, agent::agent_stop,
+            browser::web_open, browser::web_now, browser::web_place, browser::web_go, browser::web_warm, browser::web_close, browser::web_leave, browser::web_forget,
             original::original_keep, original::originals, original::original_check, original::original_save,
         ])
         .on_menu_event(|app, e| chosen(app, e.id().as_ref()))
@@ -162,6 +167,8 @@ fn main() {
                 api.prevent_close();
                 let _ = w.hide();
             }
+            // 收成圓由介面做。介面還沒載入或出了錯時沒有人接，系統會直接關掉視窗、整個 App 跟著結束
+            ("main", WindowEvent::CloseRequested { api, .. }) => api.prevent_close(),
             ("main", WindowEvent::Destroyed) => w.app_handle().exit(0),
             _ => {}
         })

@@ -54,3 +54,34 @@ export function edits(now: string, next: string): Edit[] {
   add(sa[x], na.length, sb[y], nb.length);
   return out;
 }
+
+export type Piece = { kind: "same" | "gone" | "new"; text: string };
+/** 給人看的：哪些字去掉、哪些字是新的。中文一個字、英文一個詞；兩處改動之間只剩一兩個字相同就併在一起，不然碎得看不懂。太長就是 null */
+export function pieces(was: string, now: string): Piece[] | null {
+  const split = (s: string) => s.match(/[\p{Script=Latin}\p{N}][\p{Script=Latin}\p{N}\p{M}.,'’%-]*(?<![.,])|\s+|./gsu) ?? [];
+  const [a, b] = [split(was), split(now)];
+  let [h, t] = [0, 0];
+  while (h < Math.min(a.length, b.length) && a[h] === b[h]) h++;
+  while (t < Math.min(a.length, b.length) - h && a[a.length - 1 - t] === b[b.length - 1 - t]) t++;
+  const [x, y] = [a.slice(h, a.length - t), b.slice(h, b.length - t)];
+  if (x.length * y.length > 4_000_000) return null;
+  const wide = y.length + 1;
+  const long = new Uint16Array((x.length + 1) * wide);
+  for (let i = x.length - 1; i >= 0; i--) for (let j = y.length - 1; j >= 0; j--) long[i * wide + j] = x[i] === y[j] ? long[(i + 1) * wide + j + 1] + 1 : Math.max(long[(i + 1) * wide + j], long[i * wide + j + 1]);
+  // 一段一段：相同的字，後面跟著去掉的與新的
+  const runs: { same: string; gone: string; fresh: string }[] = [{ same: a.slice(0, h).join(""), gone: "", fresh: "" }];
+  for (let [i, j] = [0, 0]; i < x.length || j < y.length; ) {
+    const last = runs.at(-1)!;
+    if (i < x.length && j < y.length && x[i] === y[j]) (last.gone || last.fresh ? runs.push({ same: x[i], gone: "", fresh: "" }) : (last.same += x[i])), i++, j++;
+    else if (j >= y.length || (i < x.length && long[(i + 1) * wide + j] >= long[i * wide + j + 1])) last.gone += x[i++];
+    else last.fresh += y[j++];
+  }
+  const joined: typeof runs = [];
+  for (const r of runs) {
+    const last = joined.at(-1);
+    if (last && (last.gone || last.fresh) && (r.gone || r.fresh) && r.same.trim().length < 3 && !r.same.includes("\n")) (last.gone += r.same + r.gone), (last.fresh += r.same + r.fresh);
+    else joined.push({ ...r });
+  }
+  const end = a.slice(a.length - t).join("");
+  return [...joined.flatMap((r): Piece[] => [{ kind: "same", text: r.same }, { kind: "gone", text: r.gone }, { kind: "new", text: r.fresh }]), { kind: "same" as const, text: end }].filter((p) => p.text);
+}

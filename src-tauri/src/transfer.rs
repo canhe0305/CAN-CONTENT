@@ -8,7 +8,7 @@ use can_content_core::export::write_outside;
 use can_content_core::merge::{self, Draft, PdfItem, Plan, Source, Target};
 use can_content_core::noise::Noise;
 use can_content_core::project::Snapshot;
-use can_content_core::{docx, Result};
+use can_content_core::{docx, versions, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -185,8 +185,23 @@ pub fn import_apply(
     let mut guard = importing.draft();
     project.apply_import(guard.as_ref().ok_or(say("請重新選擇檔案", "Please choose the files again"))?, &targets, &base, &main)?;
     let sources = guard.take().map(|d| d.sources).unwrap_or_default();
+    if !project.is_note() {
+        originals(project.root(), &sources, &targets);
+    }
     *importing.written() = written(sources, &targets);
     project.load()
+}
+
+/// 匯入的檔案原封不動放在文件旁邊。放不進去不影響匯入：字已經在正文裡，原來的檔案也還在原處
+pub fn originals(root: &Path, sources: &[Source], targets: &[Target]) {
+    let used = sources.iter().zip(targets).filter(|(s, t)| **t != Target::Skip && s.error.is_none());
+    for (s, _) in used.filter(|(s, _)| merge::kind_of(&s.path) != Some("md") && s.path.parent() != Some(root)) {
+        // Word 用讀到的那一份，外面的檔案之後可能已經改了
+        let bytes = if s.original.is_empty() { std::fs::read(&s.path).ok() } else { Some(s.original.clone()) };
+        if let (Some(bytes), Some(name)) = (bytes, s.path.file_name()) {
+            let _ = versions::keep_original(root, &name.to_string_lossy(), &bytes);
+        }
+    }
 }
 
 #[tauri::command(async)]

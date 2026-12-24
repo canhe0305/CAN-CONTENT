@@ -4,9 +4,10 @@ import type { Analysis } from "../shared/api";
 import { ExportMenu } from "../transfer/ExportMenu";
 import { Title } from "./Title";
 import { say } from "../shared/language";
+import { saveEvery } from "../shared/writing";
 
 /** 正文右邊放什麼；一次只有一樣 */
-export type Side = "slides" | "daily" | "history" | null;
+export type Side = "slides" | "daily" | "history" | "plugin" | null;
 
 const STATE_TEXT = { saved: null, dirty: "saving", conflict: "unsaved", error: "saveError" } as const;
 
@@ -25,10 +26,12 @@ type AtDocument = {
   /** 沒有投影片時為 null */
   present: (() => void) | null;
   newPage: () => void;
+  /** 插件在右邊的那一欄叫什麼；沒有就沒有按鈕 */
+  plugin?: string;
   exporting: ComponentProps<typeof ExportMenu>;
 };
 
-/** 頂欄：左側只留檔案樹開關，中間是文件名與字數，右側是版本／Daily／投影片／匯出 */
+/** 頂欄：左側只留檔案樹開關，中間是文件名與字數，右側是 Daily／投影片／匯出 */
 export function Header({
   side,
   treeOpen,
@@ -70,7 +73,7 @@ export function Header({
                 {say.words(doc.stats.words)}
               </span>
               <span className="state" data-tauri-drag-region data-state={doc.state} role="status">
-                {((k) => k && say[k])(STATE_TEXT[doc.state])}
+                {((k) => k && say[k])(doc.state === "dirty" && saveEvery() ? "unsaved" : STATE_TEXT[doc.state])}
               </span>
             </span>
           </>
@@ -89,8 +92,8 @@ export function Header({
             {say.newSlide}
           </button>
         )}
-        {doc && opener("history", say.versions)}
         {doc && (doc.onDaily ? <Round round={doc.round} /> : opener("daily", "Daily"))}
+        {doc?.plugin && opener("plugin", doc.plugin)}
         {doc && opener("slides", say.slides)}
         {doc && <ExportMenu {...doc.exporting} />}
       </div>

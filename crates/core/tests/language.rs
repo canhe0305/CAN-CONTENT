@@ -42,7 +42,7 @@ fn english_writes_english_and_still_knows_the_chinese_dates() {
 fn no_chinese_outside_say() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     // 寫進檔案或辨認檔案用的，不是介面
-    const KEPT: [&str; 4] = ["\"年\"", "年 {m} 月", "ends_with([", ".expect("];
+    const KEPT: [&str; 5] = ["\"年\"", "年 {m} 月", "ends_with([", ".expect(", ": [&str; 2] = ["];
     let han = |s: &str| s.chars().any(|c| ('\u{3400}'..='\u{9fff}').contains(&c));
     let mut bad = vec![];
     for dir in [root.join("src"), root.join("../../src-tauri/src")] {

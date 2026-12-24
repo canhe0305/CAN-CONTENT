@@ -1,3 +1,5 @@
+/* 正文與左欄的寬度可以拖；這裡是沒拖過的時候 */
+:root { --page: 960px; --tree: 228px; --aside: 640px; }
 :root {
   color-scheme: light dark;
   /* 不用線分割：環境是中間調，紙面最亮，輸入處略沉；區分靠明度、冷暖與間距 */
@@ -12,6 +14,7 @@
   --tone-2: color-mix(in srgb, var(--text) 13%, transparent);
   --warn: light-dark(#f3dfae, #453a1e);
   --del: light-dark(#f0cdc2, #4a2a21);
+  --ins: light-dark(#d3e4cb, #2d432f);
   /* 選中 */
   --mine: light-dark(#f3cb80, #74551d);
   /* 對應：中性的紙色。左右兩段與中間的連接用同一個不透明的顏色，差一點點接縫就看得見 */
@@ -27,6 +30,9 @@
   color: var(--text);
   background: var(--ground);
 }
+/* 設置裡選了白或黑，就不看系統 */
+:root[data-look="light"] { color-scheme: light; }
+:root[data-look="dark"] { color-scheme: dark; }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; overflow: hidden; }

@@ -5,10 +5,14 @@ import { bring } from "../versions/Beside";
 import { nameOf } from "../versions/History";
 import type { Showing } from "../versions/Reading";
 import type { Desk, Fail, Notify } from "./desk";
+import type { Side } from "./Header";
 
 type Needs = Desk & {
   beside: Showing | null;
   setBeside: (b: Showing | null | ((b: Showing | null) => Showing | null)) => void;
+  setSide: (side: Side) => void;
+  openPath: (path: string) => Promise<boolean>;
+  refreshTree: () => Promise<unknown>;
   settle: () => Promise<boolean>;
   forget: () => void;
   bump: () => void;
@@ -16,20 +20,19 @@ type Needs = Desk & {
   fail: Fail;
 };
 
-/** 版本：存一版、還原、改名、放到旁邊看，和正文對調 */
-export function useRevisions({ editor, project, beside, setBeside, settle, forget, bump, setNotice, fail }: Needs) {
-  const save = useCallback(
-    async (label: string) => {
-      if (!(await settle())) return;
-      try {
-        setNotice((await api.snapshot(label)) ? "" : say.nothingNew);
-        bump();
-      } catch (e) {
-        fail(e);
-      }
-    },
-    [fail, settle],
-  );
+/** 以前的樣子：留一版、放到旁邊看、還原，和正文對調 */
+export function useRevisions({ editor, project, beside, setBeside, setSide, openPath, refreshTree, settle, forget, bump, setNotice, fail }: Needs) {
+  /** 現在就留成看得見的一版 */
+  const keepVersion = useCallback(async () => {
+    if (!(await settle())) return;
+    try {
+      setNotice((await api.keepVersion()) ? "" : say.nothingNew);
+      await refreshTree();
+      bump();
+    } catch (e) {
+      fail(e);
+    }
+  }, [fail, refreshTree, setNotice, settle]);
 
   const restore = useCallback(
     async (id: string, mainOnly = false) => {
@@ -53,18 +56,7 @@ export function useRevisions({ editor, project, beside, setBeside, settle, forge
   const restoreRef = useRef(restore);
   restoreRef.current = restore;
 
-  const rename = async (id: string, label: string) => {
-    try {
-      await api.renameVersion(id, label);
-      const item = (await api.history()).find((i) => i.id === id);
-      if (item) setBeside((b) => (b?.version === id && !b.before ? { ...b, items: b.items.map((x) => ({ ...x, name: nameOf(item) })) } : b));
-      bump();
-    } catch (e) {
-      fail(e);
-    }
-  };
-
-  const openVersion = async (item: HistoryItem) => {
+  const openVersion = useCallback(async (item: HistoryItem) => {
     if (!(await settle())) return;
     try {
       const v = await api.historyCompare(item.id);
@@ -72,7 +64,31 @@ export function useRevisions({ editor, project, beside, setBeside, settle, forge
     } catch (e) {
       fail(e);
     }
-  };
+  }, [fail, settle]);
+
+  /** 左邊文件底下的一版。內容沒被改過的連投影片一起看，也能還原；改過的就是一份參考 */
+  const openKept = useCallback(async (doc: string, path: string) => {
+    if (project.current?.root !== doc && !(await openPath(doc))) return;
+    forget();
+    try {
+      const { id, text } = await api.versionAt(path);
+      const item = id && (await api.history()).find((i) => i.id === id);
+      if (item) return setSide("history"), await openVersion(item);
+      setBeside({ items: [{ id: path, name: path.split(/[\\/]/).pop()!.replace(/\.md$/i, ""), text }], at: 0 });
+      setSide(null);
+    } catch (e) {
+      fail(e);
+    }
+  }, [fail, forget, openPath, openVersion]);
+
+  /** 「回到之前」：這份文件以前的每一刻 */
+  const goBack = useCallback(async (doc?: string) => {
+    if (doc && project.current?.root !== doc && !(await openPath(doc))) return;
+    if (!project.current) return;
+    forget();
+    setBeside(null);
+    setSide("history");
+  }, [forget, openPath]);
 
   /** 選錯主稿時對調：旁邊這份成為正文，原本的正文放到旁邊 */
   const swap = async () => {
@@ -81,7 +97,7 @@ export function useRevisions({ editor, project, beside, setBeside, settle, forge
       const item = beside.items[beside.at];
       const mine = editor.current!.text();
       const text = await bring(item.text, item.images);
-      await api.snapshot("");
+      await api.snapshot();
       editor.current!.replace(text, true);
       const items = beside.items.with(beside.at, { ...item, id: `${item.id}*`, text: mine });
       setBeside({ ...beside, items });
@@ -92,5 +108,5 @@ export function useRevisions({ editor, project, beside, setBeside, settle, forge
     }
   };
 
-  return { save, restore, rename, openVersion, swap };
+  return { keepVersion, restore, openVersion, openKept, goBack, swap };
 }

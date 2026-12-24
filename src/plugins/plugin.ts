@@ -11,6 +11,31 @@ export type Imported = {
   notify: (text: string, undo?: () => void) => void;
 };
 
+/** 使用者在正文裡把插件叫出來 */
+export type Summoned = {
+  editor: Editor;
+  /** 選完字自己出現的：先不搶鍵盤，使用者點了它或按 ⌘J 才算叫它 */
+  quiet: boolean;
+  /** 正在等它，或有改法還沒決定：這時選別的字不會把這一格換掉 */
+  hold: (on: boolean) => void;
+  /** 要換掉原文之前叫：先留底。沒留成就不能動 */
+  replacing: () => Promise<void>;
+  /** 下方說一句話；lasting 會一直留著，直到下一句 */
+  notify: (text: string, undo?: () => void, lasting?: boolean) => void;
+  /** 收起來，游標回到正文 */
+  close: () => void;
+};
+
+/** 放在正文右邊的那一欄 */
+export type Beside = {
+  /** 文件裡點了的連結；每點一次 turn 就大一點 */
+  go: { url: string; turn: number } | null;
+  notify: (text: string) => void;
+  fail: (e: unknown) => void;
+  /** 收起這一欄 */
+  close: () => void;
+};
+
 /** 剛寫好的一次匯入：哪一份文件，和字進了正文的檔案 */
 export type Filed = { root: string; files: string[] };
 /** 開著的文件 */
@@ -32,6 +57,10 @@ export type Plugin = {
   filed?: (now: Filed) => Promise<void>;
   /** 每次打開匯出選單時問：這份文件要多哪幾項 */
   exports?: (now: Opened) => Promise<Extra[]>;
+  /** 按 ⌘J、右鍵或選取旁的圓點叫出來的那一格。只有一個插件能有 */
+  Summon?: (now: Summoned) => ReactNode;
+  /** 正文右邊的一欄，頂欄多一個同名的按鈕。links：文件裡的網址也交給它。只有一個插件能有 */
+  beside?: { name: () => string; links?: boolean; View: (now: Beside) => ReactNode };
   /** 匯入完成、文字已經在畫面上之後。回傳有沒有動到正文 */
   afterImport?: (now: Imported) => Promise<boolean>;
 };

@@ -1,4 +1,4 @@
-/* 插件不帶自己的樣式。輸入格與選單的樣子在 settings.css，這裡只有開關 */
+/* 插件不帶自己的樣式檔。輸入格與選單的樣子在 settings.css，這裡是開關與右欄的網頁 */
 .plugins { display: grid; gap: 18px; margin: -4px -12px 0; }
 .plugin { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 8px 12px; text-align: left; }
 .plugin { gap: 24px; white-space: normal; align-items: flex-start; }
@@ -12,3 +12,25 @@
 .plugin[aria-checked="true"] i::after { translate: 12px; background: var(--bg); }
 .plugin-options { padding: 14px 12px 2px; }
 @media (prefers-reduced-motion: reduce) { .plugin i, .plugin i::after { transition: none; } }
+
+/* 右欄的網頁：上面一條，下面那一格由桌面疊上真的網頁 */
+.web { flex: 0 1 var(--aside); min-width: 300px; margin-right: 12px; display: flex; flex-direction: column; }
+.web-bar { flex: none; display: flex; align-items: center; gap: 2px; padding: 0 0 6px; }
+.web-bar button { flex: none; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; color: var(--muted); }
+.web-bar button:disabled { opacity: 0.35; }
+.web-bar svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.web-bar input { flex: 1; min-width: 0; height: 28px; margin: 0 4px; padding: 0 10px; border: 0; border-radius: 7px; font: inherit; font-size: 12px; color: var(--muted); background: var(--tone); text-overflow: ellipsis; }
+.web-bar input:focus { outline: none; color: var(--text); background: var(--tone-2); }
+.web[data-loading] .web-bar input { animation: web-loading 1.2s ease-in-out infinite alternate; }
+@keyframes web-loading { to { background: var(--tone-2); } }
+.web-page { flex: 1; min-height: 0; margin-bottom: 12px; border-radius: 10px; background: var(--tone); display: grid; place-items: center; }
+.web-page p { max-width: 36ch; text-align: center; }
+.web-page small { display: block; margin-top: 6px; color: var(--muted); }
+/* 正文一定留得下；真的太窄就先收左欄 */
+.app:has(.web) .editor { min-width: 260px; }
+.app:has(.web) .editor .cm-content { padding-inline: 28px; }
+.app:has(.web) .tree { flex: 0 1 auto; min-width: 120px; }
+@media (max-width: 740px) { .app:has(.web) :is(.tree, .edge[data-which="tree"]) { display: none; } }
+/* 網頁蓋得住 App 畫的東西，下方的話就說在正文那一邊 */
+.app:has(.web) .notices { right: calc(min(var(--aside), 65%) + 12px); }
+@media (prefers-reduced-motion: reduce) { .web[data-loading] .web-bar input { animation: none; } }

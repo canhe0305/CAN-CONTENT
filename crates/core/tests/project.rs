@@ -226,7 +226,7 @@ fn ignores_noise() {
 }
 
 #[test]
-fn versions_can_be_named_and_kept_from_before_an_outside_edit() {
+fn an_outside_edit_keeps_what_was_there_before() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
     let p = Project::open(d).unwrap();
@@ -234,14 +234,7 @@ fn versions_can_be_named_and_kept_from_before_an_outside_edit() {
         fs::write(d.join("main.md"), t).unwrap();
         p.snapshot("", "manual").unwrap();
     }
-    let labels = || p.history().unwrap().into_iter().map(|h| (h.label, h.restorable)).collect::<Vec<_>>();
     let ids: Vec<_> = p.history().unwrap().into_iter().map(|h| h.id).collect();
-    p.rename_version(&ids[1], "AI driven 3D").unwrap();
-    assert!(p.snapshot("Unity", "manual").unwrap(), "內容沒變時替最新一版命名");
-    assert_eq!(labels(), [("Unity".into(), true), ("AI driven 3D".into(), true), (String::new(), true)]);
-    p.rename_version(&ids[1], "").unwrap();
-    assert_eq!(labels()[1].0, "");
-    assert!(p.rename_version("nope", "x").is_err());
 
     // 別的程式已經寫入「四」，把之前的「三」留住；同樣的內容不重複留
     fs::write(d.join("main.md"), "四\n").unwrap();

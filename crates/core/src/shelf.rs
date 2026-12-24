@@ -1,7 +1,7 @@
 //! 首頁：最近用過的文件。只記路徑，內容永遠現讀，文件本身不受影響。
 use crate::language::say;
 use crate::fsio::{quick_write, read_opt};
-use crate::Result;
+use crate::{project, versions, Result};
 use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -62,6 +62,8 @@ pub struct Libraries {
     pub all: Vec<PathBuf>,
     /// 從首頁拿掉的文件
     pub hidden: Vec<PathBuf>,
+    /// Daily 放在哪個資料夾裡；沒有選過就是預設的那個
+    pub daily: Option<PathBuf>,
 }
 
 impl Libraries {
@@ -102,6 +104,10 @@ impl Libraries {
                 self.current = self.all[0].clone();
             }
         }
+    }
+
+    pub fn daily_home(&self) -> &Path {
+        self.daily.as_deref().unwrap_or(&self.all[0])
     }
 
     pub fn owns(&self, doc: &Path) -> bool {
@@ -146,7 +152,7 @@ fn is_bundle_only(dir: &Path) -> bool {
             if !SKIP_DIRS.contains(&lower.as_str()) {
                 return false;
             }
-        } else if lower != "main.md" && lower != "agents.md" && lower != "gemini.md" && lower.ends_with(".md") {
+        } else if lower != "main.md" && lower != "agents.md" && lower != "gemini.md" && lower.ends_with(".md") && !versions::is_version(&name) {
             return false;
         }
     }
@@ -266,6 +272,10 @@ pub enum TreeKind {
     Folder,
     Note,
     Bundle,
+    /// 文件底下看得見的一版
+    Version,
+    /// 匯入時的原版
+    Original,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -273,7 +283,22 @@ pub struct TreeNode {
     pub name: String,
     pub path: String,
     pub kind: TreeKind,
+    /// 文件底下是它的版本與原版
     pub children: Vec<TreeNode>,
+    /// 版本是什麼時候寫下的，毫秒
+    pub time: Option<u64>,
+}
+
+fn kept(dir: &Path) -> Vec<TreeNode> {
+    let leaf = |path: PathBuf, kind| TreeNode {
+        name: if kind == TreeKind::Version { path.file_stem() } else { path.file_name() }.unwrap_or_default().to_string_lossy().into(),
+        time: versions::millis(&path),
+        path: path.to_string_lossy().into(),
+        kind,
+        children: vec![],
+    };
+    let made = versions::list(dir).into_iter().map(|(_, p)| leaf(p, TreeKind::Version));
+    made.chain(versions::originals(dir).into_iter().map(|p| leaf(p, TreeKind::Original))).collect()
 }
 
 const SKIP_DIRS: [&str; 7] = ["_assets", "_word", "node_modules", "target", "dist", "build", "library"];
@@ -281,46 +306,67 @@ const MAX_DEPTH: usize = 12;
 
 /// 只讀一層，大庫（上萬個檔案）也瞬間回傳
 pub fn list_dir(dir: &Path) -> Result<Vec<TreeNode>> {
+    list_in(dir, None)
+}
+
+/// vault 是目前的資料夾：單檔筆記的隱藏紀錄放在它底下，要和 `Project::open_in` 找的是同一個
+pub fn list_in(dir: &Path, vault: Option<&Path>) -> Result<Vec<TreeNode>> {
     if !dir.is_dir() {
         return Ok(vec![]);
     }
-    let entries = std::fs::read_dir(dir).map_err(|e| say(format!("無法讀取資料夾：{e}"), format!("Can’t read the folder: {e}")))?;
+    let read = |d: &Path| std::fs::read_dir(d).map(|all| all.flatten().collect::<Vec<_>>());
+    let entries = read(dir).map_err(|e| say(format!("無法讀取資料夾：{e}"), format!("Can’t read the folder: {e}")))?;
+    let vault = vault.filter(|v| dir.starts_with(v)).map(Path::to_path_buf).unwrap_or_else(|| project::detect_vault(&dir.join("x.md")));
+    // 有紀錄的筆記才要多看一眼
+    let noted: std::collections::HashSet<_> = read(&vault.join(".can-content")).unwrap_or_default().into_iter().map(|e| e.file_name()).collect();
+    let beside_main = dir.join("main.md").is_file();
     let mut nodes = Vec::new();
-    for entry in entries.flatten() {
+    let mut taken = Vec::new();
+    for entry in entries {
         let path = entry.path();
-        let file_name = entry.file_name();
-        let name = file_name.to_string_lossy().into_owned();
+        let name = entry.file_name().to_string_lossy().into_owned();
         if name.starts_with(['.', '~']) {
             continue;
         }
         let Ok(ft) = entry.file_type() else { continue };
         let is_dir = ft.is_dir() || (ft.is_symlink() && path.is_dir());
-        if is_dir {
+        let (kind, children) = if is_dir {
             let lower = name.to_ascii_lowercase();
             if SKIP_DIRS.contains(&lower.as_str()) || [".app", ".photoslibrary", ".bundle", ".framework"].iter().any(|x| lower.ends_with(x)) {
                 continue;
             }
-            let kind = if is_bundle_only(&path) { TreeKind::Bundle } else { TreeKind::Folder };
-            nodes.push(TreeNode {
-                name,
-                path: path.to_string_lossy().into_owned(),
-                kind,
-                children: vec![],
-            });
+            if is_bundle_only(&path) { (TreeKind::Bundle, kept(&path)) } else { (TreeKind::Folder, vec![]) }
         } else if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("md")) {
-            nodes.push(TreeNode {
-                name,
-                path: path.to_string_lossy().into_owned(),
-                kind: TreeKind::Note,
-                children: vec![],
-            });
-        }
+            if beside_main && versions::is_version(&name) {
+                continue;
+            }
+            let children = if beside_main && name.eq_ignore_ascii_case("main.md") {
+                kept(dir)
+            } else {
+                let own = versions::folder_of(&path);
+                let mut all = kept(&own);
+                if !all.is_empty() {
+                    taken.push(own);
+                }
+                let id = project::note_id(&vault, &path);
+                if !noted.is_empty() && noted.contains(std::ffi::OsStr::new(&id)) {
+                    all.extend(kept(&vault.join(".can-content").join(id)));
+                }
+                all
+            };
+            (TreeKind::Note, children)
+        } else {
+            continue;
+        };
+        nodes.push(TreeNode { name, path: path.to_string_lossy().into_owned(), kind, children, time: None });
     }
+    // 已經接在文件底下的，不再另外列成一個資料夾
+    nodes.retain(|n| n.kind != TreeKind::Folder || !taken.iter().any(|t| t == Path::new(&n.path)));
     nodes.sort_by(|a, b| {
         let rank = |k: TreeKind| match k {
             TreeKind::Folder => 0,
             TreeKind::Bundle => 1,
-            TreeKind::Note => 2,
+            _ => 2,
         };
         rank(a.kind).cmp(&rank(b.kind)).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
@@ -399,7 +445,14 @@ pub fn rename_entry(path: &Path, new_name: &str, vault_root: Option<&Path>) -> R
     } else {
         None
     };
+    let old_versions = is_note.then(|| versions::folder_of(path)).filter(|d| !versions::list(d).is_empty());
     std::fs::rename(path, &target).map_err(|e| say(format!("重新命名失敗：{e}"), format!("Couldn’t rename it: {e}")))?;
+    if let Some(old) = old_versions {
+        let new = versions::folder_of(&target);
+        if !new.exists() {
+            let _ = std::fs::rename(&old, &new);
+        }
+    }
     if let (Some(old_dir), Some(vault)) = (old_meta, vault_root) {
         let new_dir = crate::project::note_meta_dir(vault, &target);
         if old_dir != new_dir && !new_dir.exists() {
@@ -425,4 +478,32 @@ pub fn create(parent: &Path, name: &str) -> Result<PathBuf> {
         }
     }
     Err(say("同名的文件太多了", "Too many documents have this name").into())
+}
+
+/// 複製成另一份文件：正文、投影片與圖片一起，版本與原版不帶
+pub fn duplicate(path: &Path, vault: Option<&Path>) -> Result<PathBuf> {
+    let parent = path.parent().ok_or(say("無法判斷上層資料夾", "Can’t find the parent folder"))?;
+    let from = project::Project::open_in(path, vault)?;
+    let failed = |e: std::io::Error| say(format!("無法複製：{e}"), format!("Couldn’t duplicate it: {e}"));
+    let text = read_opt(from.main_path())?;
+    let slides = read_opt(&from.slides_path())?;
+    let stem = if from.is_note() { path.file_stem() } else { path.file_name() }.unwrap_or_default().to_string_lossy().into_owned();
+    let to = if from.is_note() { create_note(parent, &stem)? } else { create(parent, &stem)? };
+    let copy = project::Project::open_in(&to, vault)?;
+    if let Some(t) = text {
+        crate::fsio::atomic_write(copy.main_path(), t.as_bytes())?;
+    }
+    if let Some(t) = slides {
+        copy.save(project::Doc::Slides, &t, None)?;
+    }
+    // 單檔筆記和原來的共用同一個 _assets
+    let images = from.assets_dir().join("_assets");
+    if !from.is_note() && images.is_dir() {
+        let into = to.join("_assets");
+        std::fs::create_dir_all(&into).map_err(failed)?;
+        for e in std::fs::read_dir(&images).map_err(failed)?.flatten().filter(|e| e.path().is_file()) {
+            std::fs::copy(e.path(), into.join(e.file_name())).map_err(failed)?;
+        }
+    }
+    Ok(to)
 }

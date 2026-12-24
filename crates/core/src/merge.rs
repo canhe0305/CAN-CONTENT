@@ -85,13 +85,13 @@ pub fn kind_of(path: &Path) -> Option<&'static str> {
     }
 }
 
-/// 專案根目錄裡可匯入的檔案，按檔名排序；略過 Office 的鎖定檔與隱藏檔
+/// 專案根目錄裡可匯入的檔案，按檔名排序；略過 Office 的鎖定檔、隱藏檔與已經匯入過的原版
 pub fn scan(root: &Path) -> Result<Vec<PathBuf>> {
     let dir = std::fs::read_dir(root).map_err(|e| say(format!("無法讀取資料夾：{e}"), format!("Can’t read the folder: {e}")))?;
     let mut out: Vec<PathBuf> = dir
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.is_file() && kind_of(p).is_some_and(|k| k != "md") && !name_of(p).starts_with(['~', '.']))
+        .filter(|p| p.is_file() && kind_of(p).is_some_and(|k| k != "md") && !name_of(p).starts_with(['~', '.']) && !crate::versions::is_original(&name_of(p)))
         .collect();
     // 檔名不可信（可能是亂碼或隨手取的），最近改過的排最前面，成為正文
     out.sort();

@@ -1,5 +1,7 @@
+// @vitest-environment jsdom
 import { expect, test } from "vitest";
 import type { Block } from "../src/shared/api";
+import { setUndoSteps } from "../src/shared/writing";
 import { adoptSource, compareDecks, contentOf, DeckStore, detach, distillCard, gather, halve, inject, movePiece, pickCard, placesOf, repinSource, type Slide } from "../src/slides/deck";
 import { langOf, plainText, renderMarkdown } from "../src/shared/render";
 import { slideHtml } from "../src/slides/slide";
@@ -44,7 +46,7 @@ test("adopting new source never touches handwritten body or edited notes", () =>
   expect(detach(p)).toMatchObject({ mode: "standalone", body: "old", source: undefined });
 });
 
-test("store: lazy file, stable ids, 50-step undo, coalesced typing, canonical text", () => {
+test("store: lazy file, stable ids, undo, coalesced typing, canonical text", () => {
   const s = new DeckStore(() => "p", () => {});
   expect(s.text()).toBe("");
   const a = s.insert([{ title: "a" }]);
@@ -58,8 +60,10 @@ test("store: lazy file, stable ids, 50-step undo, coalesced typing, canonical te
   expect(s.slides[0].title).toBe("axy");
   s.move(b, 0);
   expect(s.slides.map((x) => x.id)).toEqual([b, a]);
-  for (let i = 0; i < 80; i++) s.update(a, { notes: String(i) });
-  for (let i = 0; i < 100; i++) s.step("undo");
+  setUndoSteps("100");
+  for (let i = 0; i < 130; i++) s.update(a, { notes: String(i) });
+  for (let i = 0; i < 150; i++) s.step("undo");
+  localStorage.clear();
   expect(s.slides.find((x) => x.id === a)!.notes).toBe("29");
   const keys = Object.keys(JSON.parse(s.text()));
   expect(keys).toEqual([...keys].sort());

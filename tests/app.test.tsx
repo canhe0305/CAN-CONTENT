@@ -42,6 +42,7 @@ vi.mock("../src/shared/api", async (original) => ({
     analyze: async () => ({ blocks: [], stats: { words: 0, minutes: 0 }, links: [] }),
     history: async () => [],
     daily: async () => ({ root: "/docs/CAN CONTENT/Daily", text: "", sha: null }),
+    dailyPlaces: async () => ({ current: "/docs/CAN CONTENT", all: ["/docs/CAN CONTENT", "/work/課程"] }),
     hotkey: async () => true,
     language: async () => {},
   },
@@ -66,7 +67,7 @@ test("the text stays put; the right side holds one thing at a time", async () =>
   const right = () => ["slides", "history"].flatMap((c) => [...host.querySelectorAll(`main > .${c}`)].map(() => c));
   const text = host.querySelector(".cm-content");
   for (let i = 0; i < 3; i++) {
-    await click("版本");
+    await act(async () => heard.get("go-back")!());
     expect(right()).toEqual(["history"]);
     await click("投影片");
     expect(right()).toEqual(["slides"]);
@@ -119,6 +120,10 @@ test("settings hands the caret back, keeps the keyboard to itself and stays away
   while (document.activeElement!.textContent !== "一般") await press("ArrowDown");
   await press("Tab");
   expect(document.activeElement!.tagName).toBe("SELECT");
+  for (const name of ["黑白模式", "頁面寬度", "自動保存", "撤回次數", "Daily 放在"]) {
+    await press("Tab");
+    expect(document.activeElement!.getAttribute("aria-label")).toBe(name);
+  }
   await press("Tab");
   expect(document.activeElement!.getAttribute("type")).toBe("color");
   await press("Escape");

@@ -21,8 +21,10 @@ fn run(p: &Project, v: &Value) -> Result<Value, String> {
         "compare" => j(serde_json::to_value(align(&s("left"), &s("right")))),
         "history" => j(serde_json::to_value(p.history()?)),
         "history_compare" => j(serde_json::to_value(p.history_compare(&s("id"))?)),
-        "snapshot" => Ok(json!(p.snapshot(&s("label"), "manual")?)),
-        "rename_version" => { p.rename_version(&s("id"), &s("label"))?; Ok(json!(null)) }
+        "snapshot" => Ok(json!(p.snapshot("", "auto")?)),
+        "keep_version" => Ok(json!(p.keep_version()?)),
+        "version_at" => { let (id, text) = p.version_at(Path::new(&s("path")))?; Ok(json!({ "id": id, "text": text })) }
+        "tree" | "list_dir" => j(serde_json::to_value(can_content_core::shelf::list_dir(&if a["path"].is_string() { s("path").into() } else { p.root().parent().unwrap().to_path_buf() })?)),
         "keep" => Ok(json!(p.keep(a["main"].as_str().map(String::from), a["slides"].as_str().map(String::from), "")?)),
         "rollback" => { p.rollback(&s("id"), a["mainOnly"] == true)?; j(serde_json::to_value(p.load()?)) }
         c => Err(format!("no {c}")),

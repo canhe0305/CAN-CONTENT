@@ -13,4 +13,4 @@ export type Desk = {
 };
 
 export type Fail = (e: unknown) => void;
-export type Notify = (text: string, undo?: () => void) => void;
+export type Notify = (text: string, undo?: () => void, lasting?: boolean) => void;

@@ -7,7 +7,7 @@ import { Decoration, EditorView } from "@codemirror/view";
  */
 
 /** 跳過開頭的 YAML frontmatter（Obsidian 筆記常見），不把它藏掉也不誤當大標題 */
-function afterFrontmatter(doc: Text): number {
+export function afterFrontmatter(doc: Text): number {
   if (doc.line(1).text.trim() !== "---") return 1;
   for (let n = 2; n <= doc.lines; n++) {
     const t = doc.line(n).text.trim();

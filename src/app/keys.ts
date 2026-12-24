@@ -21,6 +21,8 @@ type Needs = Desk & {
   openSettings: () => void;
   toggleTree: () => void;
   hop: RefObject<() => void>;
+  /** 把 Agent 叫出來 */
+  summon: () => void;
   setCurrent: (id: string | null) => void;
   setPresenting: (on: boolean) => void;
 };
@@ -28,7 +30,7 @@ type Needs = Desk & {
 /** 整個視窗的快捷鍵 */
 export function useKeys(needs: Needs) {
   const { editor, store, project, side, setSide, beside, setBeside, importing, small, setting, presenting, menu, peek, browsing } = needs;
-  const { settle, choose, openSettings, toggleTree, hop, setCurrent, setPresenting } = needs;
+  const { settle, choose, openSettings, toggleTree, hop, summon, setCurrent, setPresenting } = needs;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (importing || small || setting) return;
@@ -45,6 +47,7 @@ export function useKeys(needs: Needs) {
       else if (key === "s" && !e.shiftKey) void settle();
       else if (key === "o" && !e.shiftKey) void choose();
       else if (key === "d" && !e.shiftKey) hop.current();
+      else if (key === "j" && !e.shiftKey) menu || peek || browsing || presenting || summon();
       else if (key === "z" && side === "slides" && !(e.target as Element).closest?.(".cm-editor"))
         ((id) => id && setCurrent(id))(store.current!.step(e.shiftKey ? "redo" : "undo"));
       else return;

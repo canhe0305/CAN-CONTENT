@@ -294,28 +294,6 @@ fn audit_never_loses_referenced_images() {
 }
 
 #[test]
-fn compact_keeps_recent_versions_restorable() {
-    let dir = tempfile::tempdir().unwrap();
-    let d = &fs::canonicalize(dir.path()).unwrap();
-    let project = Project::open(d).unwrap();
-    for i in 0..30 {
-        write(d, "main.md", format!("{}rev {i}\n", "same line\n".repeat(50)));
-        project.snapshot(if i == 3 { "Unity" } else { "" }, "manual").unwrap();
-    }
-    let ids: Vec<_> = project.history().unwrap().into_iter().filter(|h| h.label == "Unity").map(|h| h.id).collect();
-    let ids: Vec<_> = project.history().unwrap().into_iter().take(20).map(|h| h.id).chain(ids).collect();
-    assert_eq!(project.compact_history(20).unwrap(), 9, "取過名字的不移除");
-    assert_eq!(project.compact_history(20).unwrap(), 0);
-    let items = project.history().unwrap();
-    assert!(items.iter().all(|h| h.restorable));
-    assert_eq!(items.iter().map(|h| h.id.clone()).collect::<Vec<_>>(), ids);
-    project.rollback(&ids[19], false).unwrap();
-    assert!(fs::read_to_string(d.join("main.md")).unwrap().ends_with("rev 10\n"));
-    project.rollback(&ids[20], false).unwrap();
-    assert!(fs::read_to_string(d.join("main.md")).unwrap().ends_with("rev 3\n"));
-}
-
-#[test]
 fn documents_without_styles() {
     let dir = tempfile::tempdir().unwrap();
     let b = |size: u32, s: &str| format!(r#"<w:p><w:r><w:rPr><w:b/><w:sz w:val="{size}"/></w:rPr><w:t>{s}</w:t></w:r></w:p>"#);

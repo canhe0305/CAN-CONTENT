@@ -13,6 +13,24 @@
   user-select: none; -webkit-user-select: none;
 }
 .text-menu[data-narrow] { width: auto; min-width: 150px; }
+/* 問 AI 的一格，貼著選取的字下面 */
+.text-menu[data-kind="ask"] { left: -999px; width: min(440px, calc(100vw - 16px)); max-height: min(56vh, 520px); padding: 8px; gap: 6px; outline: none; grid-template-rows: minmax(0, auto); animation: ask 0.14s ease-out; }
+.text-menu[data-kind="ask"] input { width: 100%; height: 34px; padding: 0 12px; border: 0; border-radius: 8px; outline: none; background: var(--tone); font-size: 14px; user-select: text; -webkit-user-select: text; }
+.text-menu[data-kind="ask"] input::placeholder { color: var(--faint); }
+.ask-row { display: flex; flex-wrap: wrap; gap: 2px; }
+.ask-row button { color: var(--muted); padding: 4px 10px; }
+.ask-row button:hover { color: var(--text); }
+.ask-row button[data-main] { color: var(--accent); font-weight: 600; }
+.ask-said { overflow: auto; padding: 6px 12px; line-height: 1.65; user-select: text; -webkit-user-select: text; }
+.ask-said small { display: block; color: var(--muted); }
+.ask-said p { margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ask-said del { color: var(--muted); background: var(--del); }
+.ask-said ins { text-decoration: none; background: var(--ins); }
+.ask-wait { color: var(--faint); }
+@keyframes ask { from { opacity: 0; translate: 0 -4px; } }
+@media (prefers-reduced-motion: reduce) { .text-menu[data-kind="ask"] { animation: none; } }
+.text-menu > .keyed { display: flex; justify-content: space-between; }
+.text-menu > .keyed small { font-size: 12px; color: var(--faint); align-self: center; }
 .menu-host { pointer-events: auto; }
 .text-menu > button { text-align: left; }
 .levels { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; align-items: center; }

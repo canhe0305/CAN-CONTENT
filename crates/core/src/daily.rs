@@ -1,10 +1,12 @@
 //! 日常：預設資料夾裡的 Daily。整個就是一份文件，一直往下接；日期只是內文裡的小標題。
 use crate::language::say;
 use crate::project::{Content, Doc, Project, SaveResult};
-use crate::{assets, fsio, Result};
+use crate::{assets, fsio, history, Result};
 use std::path::{Path, PathBuf};
 
 const EMPTY: &str = "# Daily\n";
+/// 資料夾裡屬於 Daily 的東西
+const OWN: [&str; 8] = ["main.md", "slides.json", history::FILE, "_assets", "_word", ".days", "AGENTS.md", "GEMINI.md"];
 
 pub fn dir(home: &Path) -> PathBuf {
     home.join("Daily")
@@ -56,7 +58,7 @@ fn on(text: &str, day: &str) -> Result<String> {
 /// 打開這份文件，沒有就建立資料夾
 pub fn open(dir: &Path) -> Result<Project> {
     std::fs::create_dir_all(dir).map_err(|e| say(format!("無法建立 {}：{e}", dir.display()), format!("Couldn’t create {}: {e}", dir.display())))?;
-    Project::open(dir)
+    Project::open(dir).map(Project::quiet)
 }
 
 /// 還沒開始就是空的，不建立任何東西
@@ -133,4 +135,73 @@ pub fn merge(dir: &Path) -> Result<Vec<PathBuf>> {
         done.push(from);
     }
     Ok(done)
+}
+
+/// 換地方放。那裡已經有一份就用那一份，兩邊都不動；沒有才整份搬過去，連同圖片與留底。
+/// 目的地的其他檔案（例如 Obsidian 自己的日記）一個都不碰。回傳有沒有搬
+pub fn relocate(from: &Path, to: &Path) -> Result<bool> {
+    let failed = |e: std::io::Error| say(format!("無法搬動 Daily：{e}"), format!("Couldn’t move Daily: {e}"));
+    if from == to || !from.join("main.md").is_file() || to.join("main.md").exists() {
+        return Ok(false);
+    }
+    let names: Vec<String> = std::fs::read_dir(from).map_err(failed)?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    // 資料夾裡還有別的東西（例如 Obsidian 自己的日記）：只帶走 Daily 的，圖片是共用的，所以用抄的
+    let shared = names.iter().any(|n| !OWN.contains(&n.as_str()) && n != ".DS_Store");
+    if !shared && !to.exists() && std::fs::rename(from, to).is_ok() {
+        return Ok(true);
+    }
+    let mut files = vec![];
+    walk(from, Path::new(""), &mut files).map_err(failed)?;
+    files.retain(|f| f.iter().next().is_some_and(|top| OWN.iter().any(|o| top == *o)));
+    if shared {
+        let words: String = ["main.md", "slides.json", history::FILE].iter().filter_map(|f| std::fs::read(from.join(f)).ok()).map(|b| String::from_utf8_lossy(&b).into_owned()).collect();
+        files.retain(|f| !f.starts_with("_assets") || f.file_name().is_some_and(|n| words.contains(&*n.to_string_lossy())));
+    }
+    // 先看清楚會不會撞到，再動手
+    for f in &files {
+        let there = to.join(f);
+        if there.exists() && std::fs::read(&there).map_err(failed)? != std::fs::read(from.join(f)).map_err(failed)? {
+            return Err(say(format!("{} 已經有另一個 {}", to.display(), f.display()), format!("{} already has a different {}", to.display(), f.display())));
+        }
+    }
+    // 正文最後才放：中途失敗，那裡就還不算有一份 Daily，原來的也完整
+    files.sort_by_key(|f| f == Path::new("main.md"));
+    for f in &files {
+        let there = to.join(f);
+        if there.exists() {
+            continue;
+        }
+        std::fs::create_dir_all(there.parent().unwrap_or(to)).map_err(failed)?;
+        fsio::atomic_write(&there, &std::fs::read(from.join(f)).map_err(failed)?)?;
+    }
+    // 每一個都對過才拿掉原來的
+    for f in &files {
+        if std::fs::read(to.join(f)).map_err(failed)? != std::fs::read(from.join(f)).map_err(failed)? {
+            return Err(say("搬過去的內容對不上，原來的沒有動", "The copy didn’t match, so the original was left alone").into());
+        }
+    }
+    files.iter().filter(|f| !shared || !f.starts_with("_assets")).for_each(|f| drop(std::fs::remove_file(from.join(f))));
+    prune(&if shared { from.join(".days") } else { from.into() });
+    Ok(true)
+}
+
+fn walk(root: &Path, at: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    for e in std::fs::read_dir(root.join(at))? {
+        let e = e?;
+        let path = at.join(e.file_name());
+        if e.file_type()?.is_dir() {
+            walk(root, &path, out)?;
+        } else if e.file_name() != ".DS_Store" {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+
+/// 只收走空的資料夾
+fn prune(dir: &Path) {
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())) {
+        prune(&e.path());
+    }
+    let _ = std::fs::remove_dir(dir);
 }

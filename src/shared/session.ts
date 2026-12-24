@@ -1,5 +1,6 @@
 import { weave } from "./weave";
 import { api, type Content, type DocKind } from "./api";
+import { onWriting, saveEvery } from "./writing";
 
 export type SaveState = "saved" | "dirty" | "conflict" | "error";
 const AUTOSAVE_MS = 300;
@@ -24,6 +25,7 @@ export class Session {
   private timer = 0;
   private since = 0;
   private running: Promise<void> | null = null;
+  private off: () => void;
   /** 正在清掉的那一份；這時別處的改動屬於它，不屬於已經空了的畫面 */
   private wiping: { text: string } | null = null;
 
@@ -40,6 +42,7 @@ export class Session {
   ) {
     this.base = disk.sha;
     this.baseText = disk.text ?? "";
+    this.off = onWriting(() => this.since && this.state === "dirty" && this.later());
   }
 
   /** 一次一件，照先後排。沒有別的事就馬上開始 */
@@ -98,8 +101,15 @@ export class Session {
     if (this.state === "conflict") return this.changed(); // 不自動保存，但畫面要跟上輸入
     this.since ||= Date.now();
     this.set("dirty");
+    this.later();
+  }
+
+  /** 排好下一次存檔。Daily 有好幾個地方在寫，一律一停筆就存 */
+  private later() {
     clearTimeout(this.timer);
-    this.timer = window.setTimeout(() => void this.flush(), Math.max(0, Math.min(AUTOSAVE_MS, this.since + AT_MOST_MS - Date.now())));
+    const every = this.how.merge ? 0 : saveEvery() * 1000;
+    const left = this.since + (every || AT_MOST_MS) - Date.now();
+    this.timer = window.setTimeout(() => void this.flush(), Math.max(0, every ? left : Math.min(AUTOSAVE_MS, left)));
   }
 
   /** 把未落盤的內容寫入；回傳 true 代表磁碟已與編輯器一致。 */
@@ -193,6 +203,7 @@ export class Session {
   }
 
   dispose() {
+    this.off();
     clearTimeout(this.timer);
   }
 }

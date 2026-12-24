@@ -95,8 +95,10 @@ export type Listing = { path: string; trail: Entry[]; folders: Entry[]; files: E
 /** 哪個視窗把 Daily 寫成什麼樣子 */
 export type Wrote = { root: string; text: string; sha: string; from: string; /** 剛清掉的內容 */ was?: string | null };
 
-export type TreeKind = "folder" | "note" | "bundle";
-export type TreeNode = { name: string; path: string; kind: TreeKind; children: TreeNode[] };
+/** version 是文件底下看得見的一版，original 是匯入時的原版 */
+export type TreeKind = "folder" | "note" | "bundle" | "version" | "original";
+/** time 是版本寫下的時候，毫秒 */
+export type TreeNode = { name: string; path: string; kind: TreeKind; children: TreeNode[]; time?: number | null };
 
 /** 首頁上的一份文件；cover 是第一頁投影片的標題 */
 export type Paper = { path: string; name: string; text: string; cover: string; modified: number };
@@ -115,6 +117,10 @@ export type ModelLink = { maker: Maker; url: string; model: string };
 type Sent = ArrayBuffer | number[];
 const whole = (b: Sent) => (Array.isArray(b) ? new Uint8Array(b).buffer : b);
 
+/** 視窗裡的一格 */
+export type Seat = { x: number; y: number; w: number; h: number };
+export type WebPage = { url: string; title: string; loading: boolean; back: boolean; forward: boolean };
+
 export const api = {
   libraries: () => invoke<Library[]>("libraries"),
   isLibrary: (path: string) => invoke<boolean>("is_library", { path }),
@@ -131,12 +137,16 @@ export const api = {
   createFolder: (name: string, parent?: string) => invoke<string>("create_folder", { name, parent: parent ?? null }),
   renameEntry: (path: string, name: string) => invoke<string>("rename_entry", { path, name }),
   trashEntry: (path: string) => invoke<void>("trash_entry", { path }),
+  duplicate: (path: string) => invoke<string>("duplicate", { path }),
   remember: (path: string) => invoke<void>("remember", { path }),
   forget: (path: string) => invoke<void>("forget", { path }),
   create: (name: string) => invoke<string>("create_project", { name }),
   dropEmpty: (path: string) => invoke<void>("drop_empty", { path }),
   /** 整個 Daily 是一份文件 */
   daily: () => invoke<{ root: string; text: string; sha: string | null }>("daily"),
+  /** 可以放在哪些資料夾，現在是哪一個 */
+  dailyPlaces: () => invoke<{ current: string; all: string[] }>("daily_places"),
+  dailyMove: (to: string) => invoke<Wrote>("daily_move", { to }),
   /** 把 Daily 裡的圖片抄一份到開著的文件，回傳新的路徑 */
   dailyUse: (path: string) => invoke<string>("daily_use", { path }),
   dailyOpen: (day: string) => invoke<string>("daily_open", { day }),
@@ -144,6 +154,7 @@ export const api = {
   dailySave: (text: string, base: string | null) => invoke<SaveResult>("daily_save", { text, base }),
   noteHide: () => invoke<void>("note_hide"),
   /** 選單與系統視窗也換成這種話，並告訴其他視窗 */
+  appearance: (to: string) => invoke<void>("appearance", { to }),
   language: (to: Language) => invoke<void>("language", { to }),
   hotkey: () => invoke<boolean>("hotkey"),
   /** 清空前的樣子留在版本裡 */
@@ -184,6 +195,17 @@ export const api = {
   importBytes: (bytes: Uint8Array) => invoke<string>("import_bytes", bytes),
   stash: async (file: File, slot: number) =>
     invoke<string>("stash", new Uint8Array(await file.arrayBuffer()), { headers: { name: encodeURIComponent(file.name), slot: String(slot) } }),
+  /** 右欄的網頁：打開、跟著那一格走（null 是藏起來）、關掉、全部登出 */
+  webOpen: (url: string, at: Seat) => invoke<void>("web_open", { url, at }),
+  webNow: () => invoke<WebPage | null>("web_now"),
+  webPlace: (at: Seat | null) => invoke<void>("web_place", { at }),
+  webGo: (way: "back" | "forward" | "reload") => invoke<void>("web_go", { way }),
+  /** 先和這幾個網站連好 */
+  webWarm: (origins: string[]) => invoke<void>("web_warm", { origins }),
+  /** 使用者按了關閉；網頁可能先問。真的關了會有 `web-closed` */
+  webLeave: () => invoke<void>("web_leave"),
+  webClose: () => invoke<void>("web_close"),
+  webForget: () => invoke<void>("web_forget"),
   openLink: (url: string) => invoke<void>("open_link", { url }),
   exportText: (dest: string, text: string) => invoke<void>("export_text", { dest, text }),
   exportBytes: (dest: string, bytes: Uint8Array) =>
@@ -201,9 +223,14 @@ export const api = {
   importCancel: () => invoke<void>("import_cancel"),
   auditAssets: () => invoke<AssetInfo[]>("audit_assets"),
   discardAssets: (paths: string[]) => invoke<number>("discard_assets", { paths }),
-  compactHistory: (keep: number) => invoke<number>("compact_history", { keep }),
-  snapshot: (label: string) => invoke<boolean>("snapshot", { label }),
-  renameVersion: (id: string, label: string) => invoke<void>("rename_version", { id, label }),
+  /** 在背後留底 */
+  snapshot: () => invoke<boolean>("snapshot"),
+  /** 留成看得見的一版；和已有的一樣就是 false */
+  keepVersion: () => invoke<boolean>("keep_version"),
+  /** 看得見的一版。id 是當時的紀錄；自己改過的那一版沒有 */
+  versionAt: (path: string) => invoke<{ id: string | null; text: string }>("version_at", { path }),
+  /** 用 Word 之類打開匯入時的原版 */
+  openOriginal: (path: string) => invoke<void>("open_original", { path }),
   keep: (root: string, main: string | null, slides: string | null, label: string) => invoke<string>("keep", { root, main, slides, label }),
   history: () => invoke<HistoryItem[]>("history"),
   historyCompare: (id: string) => invoke<VersionCompare>("history_compare", { id }),
@@ -221,6 +248,12 @@ export const api = {
   /** 回傳花了幾毫秒 */
   agentTest: (link: ModelLink) => invoke<number>("agent_test", { link }),
   agentStop: () => invoke<void>("agent_stop"),
+  /** open：由它先說是回答還是改法（第一行 ANSWER 或 CHANGE）。改一段或寫一段；字來了就給，寫完回傳全文，以它為準。text 是空的就是寫新的。沒寫完會丟出錯 */
+  agentWrite: (link: ModelLink, ask: { open: boolean; earlier: { how: string; reply: string }[]; text: string; how: string; title: string; outline: string; above: string; below: string }, words: (s: string) => void) => {
+    const each = new Channel<string>();
+    each.onmessage = words;
+    return invoke<string>("agent_write", { link, ask, each });
+  },
   agentTidy: (link: ModelLink, text: string, old: string, piece: (p: { at: number; before: string; after: string }) => void) => {
     const each = new Channel<{ at: number; before: string; after: string }>();
     each.onmessage = piece;

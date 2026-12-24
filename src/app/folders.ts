@@ -8,13 +8,12 @@ import type { Desk, Fail } from "./desk";
 type Needs = Pick<Desk, "project"> & {
   openPath: (path: string) => Promise<boolean>;
   importAs: (paths: string[]) => Promise<void>;
-  loadFolders: () => Promise<void>;
-  refreshTree: () => Promise<void>;
+  refreshTree: () => Promise<unknown>;
   fail: Fail;
 };
 
 /** 選位置：打開或新建資料夾、挑要匯入的檔案 */
-export function useFolders({ openPath, importAs, loadFolders, refreshTree, fail }: Needs) {
+export function useFolders({ openPath, importAs, refreshTree, fail }: Needs) {
   /** 正在選位置 */
   const [browsing, setBrowsing] = useState<Wanted | null>(null);
   const choose = useCallback(() => setBrowsing("folder"), []);
@@ -24,16 +23,14 @@ export function useFolders({ openPath, importAs, loadFolders, refreshTree, fail 
     try {
       if (!(await api.isLibrary(path))) return void (await openPath(path));
       await api.enterLibrary(path);
-      await loadFolders();
       await refreshTree();
     } catch (e) {
       fail(e);
     }
-  }, [fail, loadFolders, openPath, refreshTree]);
+  }, [fail, openPath, refreshTree]);
   const newFolder = async (parent: string, name: string) => {
     await api.newLibrary(parent, name);
     setBrowsing(null);
-    await loadFolders();
     await refreshTree();
   };
   const importFiles = async (paths: string[]) => {

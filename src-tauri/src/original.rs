@@ -136,6 +136,33 @@ mod tests {
         xml.split("<w:t").map(|p| p.split_once("</w:t>").map_or(p.to_string(), |(_, rest)| rest.to_string())).collect::<Vec<_>>().join("<w:t")
     }
 
+    /// 拖進一份 Word：資料夾裡是原版、正文和第一版，左邊看起來仍是一份文件
+    #[test]
+    fn a_dropped_word_file_becomes_a_folder_with_the_original_and_version_one() {
+        let home = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(home.path()).unwrap();
+        let docx = sample::docx();
+        let from = home.join("述職.docx");
+        std::fs::write(&from, &docx).unwrap();
+        let lib = home.join("文件");
+        let root = shelf::create(&lib, "述職").unwrap();
+        let project = Project::open(&root).unwrap();
+        let mut draft = Draft::new(&root);
+        draft.office(&from);
+        let main = draft.sources[0].text();
+        project.apply_import(&draft, &[Target::Main], "", &main).unwrap();
+        crate::transfer::originals(&root, &draft.sources, &[Target::Main]);
+        assert_eq!(std::fs::read(root.join("述職（原版）.docx")).unwrap(), docx);
+        assert_eq!(std::fs::read_to_string(root.join("版本 1.md")).unwrap(), main);
+        assert_eq!(std::fs::read_to_string(root.join("main.md")).unwrap(), main);
+        let all = shelf::list_dir(&lib).unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].kind, shelf::TreeKind::Bundle);
+        assert_eq!(all[0].children.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["版本 1", "述職（原版）.docx"]);
+        assert!(merge::scan(&root).unwrap().is_empty());
+        assert!(from.is_file(), "外面的那一份不動");
+    }
+
     /// 匯入 → 留著 → 改字 → 存回去，走的就是各個命令做的事
     #[test]
     fn an_import_keeps_the_original_and_only_the_edited_words_change() {

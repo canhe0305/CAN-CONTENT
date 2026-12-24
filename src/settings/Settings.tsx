@@ -8,7 +8,7 @@ import { PAGES } from "./sections";
 let last = PAGES[0].id;
 
 /** 從選單列打開，在哪裡叫出來都一樣。這裡只有外框：開關、焦點與 Tab；左邊有哪幾頁、裡面有什麼在 `sections.ts` */
-export function Settings({ tools, close, fail, notices }: SectionProps & { notices?: ReactNode }) {
+export function Settings({ tools, close, moveDaily, fail, notices }: SectionProps & { notices?: ReactNode }) {
   useLanguage();
   const box = useRef<HTMLDialogElement>(null);
   const pages = PAGES.filter((p) => tools || !p.needsDocument);
@@ -72,7 +72,7 @@ export function Settings({ tools, close, fail, notices }: SectionProps & { notic
       </nav>
       <section role="tabpanel" aria-label={page.name()} key={page.id}>
         {page.parts.map((Part, i) => (
-          <Part key={i} tools={tools} close={() => shut.current()} fail={fail} />
+          <Part key={i} tools={tools} close={() => shut.current()} moveDaily={moveDaily} fail={fail} />
         ))}
       </section>
       {notices}

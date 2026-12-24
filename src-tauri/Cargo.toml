@@ -19,6 +19,8 @@ tauri-plugin-dialog = "2.9.0"
 tauri-plugin-global-shortcut = "2.4.1"
 tauri-plugin-opener = "2.7.3"
 ureq = { version = "3", features = ["json"] }
+# 右欄的網頁。Tauri 自己也用它，版本要一樣
+wry = { version = "0.58.2", default-features = false, features = ["os-webview"] }
 
 [dev-dependencies]
 tauri = { version = "2.13.1", features = ["test"] }
@@ -33,8 +35,8 @@ objc2-core-foundation = "0.3"
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGBitmapContext", "CGColor", "CGColorSpace", "CGContext", "CGImage", "CGPath"] }
 objc2-io-surface = { version = "0.3", default-features = false, features = ["std", "IOSurfaceRef", "IOSurfaceTypes", "bitflags", "libc", "objc2", "objc2-core-foundation"] }
 objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CAAnimation", "CABase", "CALayer", "CAMediaTiming", "CATransaction", "CATransform3D", "objc2-core-foundation", "objc2-core-graphics"] }
-objc2-app-kit = { version = "0.3", features = ["NSPasteboard", "NSBitmapImageRep", "NSImageRep", "NSPrintInfo", "NSPrintOperation", "NSResponder", "NSView", "NSWindow", "NSGraphics", "NSScreen", "NSEvent", "NSControl", "NSButton", "NSWorkspace", "NSRunningApplication"] }
-objc2-web-kit = { version = "0.3", features = ["WKWebView", "objc2-app-kit"] }
+objc2-app-kit = { version = "0.3", features = ["NSPasteboard", "NSBitmapImageRep", "NSImageRep", "NSPrintInfo", "NSPrintOperation", "NSResponder", "NSView", "NSWindow", "NSGraphics", "NSScreen", "NSEvent", "NSControl", "NSButton", "NSWorkspace", "NSRunningApplication", "NSAlert", "NSOpenPanel", "NSSavePanel", "NSPanel", "NSTextField", "block2", "objc2-quartz-core"] }
+objc2-web-kit = { version = "0.3", features = ["WKWebView", "WKWebViewConfiguration", "WKPreferences", "WKUIDelegate", "WKNavigationResponse", "WKDownload", "WKBackForwardList", "WKBackForwardListItem", "WKWebsiteDataStore", "WKNavigationDelegate", "WKNavigation", "WKNavigationAction", "WKFrameInfo", "WKSecurityOrigin", "WKWindowFeatures", "WKOpenPanelParameters", "block2", "objc2-app-kit"] }
 security-framework = "3.7.0"
 
 [target.'cfg(windows)'.dependencies]

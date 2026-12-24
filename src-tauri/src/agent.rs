@@ -1,9 +1,9 @@
-//! Agent 插件：把匯入的正文分段問模型，照它說的整理。
-//! 只在三個時候連出去：使用者按了「取得清單」或「測試連線」，以及打開插件後匯入。不會自己去探任何位址。
+//! Agent 插件：把匯入的正文分段問模型，照它說的整理；也照使用者說的改一段或寫一段。
+//! 只在四個時候連出去：按了「取得清單」或「測試連線」、打開插件後匯入，以及使用者請它寫。不會自己去探任何位址。
 //! 金鑰只放在系統的鑰匙圈；介面只知道有沒有，拿不回來。
 
 use can_content_core::language::say;
-use can_content_core::{tidy, Result};
+use can_content_core::{pen, tidy, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -330,10 +330,125 @@ fn send(link: &Link, key: Option<&str>, path: &str, body: Option<&Value>, wait: 
         // 網址填錯時常常拿到一整頁網頁
         return if value.is_object() { Ok(value) } else { Err((code, String::new())) };
     }
-    // Gemini 會包成陣列
-    let v = value.get(0).unwrap_or(&value);
-    let said = v["error"]["message"].as_str().or(v["error"].as_str()).or(v["message"].as_str()).unwrap_or("").lines().next().unwrap_or("").chars().take(160).collect();
-    Err((code, said))
+    Err((code, said(&value)))
+}
+
+/// 一次回答是怎麼結束的
+#[derive(Debug, PartialEq)]
+enum End {
+    Done,
+    /// 到了那個模型一次能寫的長度
+    Cut,
+    /// 沒說完就斷了
+    Broken,
+    /// 使用者不要了
+    Stopped,
+}
+
+/// 一邊寫一邊拿。each 回傳 false 就停下；還沒拿到字就連不上時，才改成不走代理
+fn pour(link: &Link, key: Option<&str>, path: &str, body: &Value, each: &mut dyn FnMut(&str) -> bool) -> std::result::Result<End, Trouble> {
+    match proxy().filter(|_| !near(&link.url)) {
+        Some(p) => match pour_by(link, key, path, body, Some(p), each) {
+            Err((0, why)) if !why.contains("timeout") => pour_by(link, key, path, body, None, each),
+            r => r,
+        },
+        None => pour_by(link, key, path, body, None, each),
+    }
+}
+
+fn pour_by(link: &Link, key: Option<&str>, path: &str, body: &Value, proxy: Option<ureq::Proxy>, each: &mut dyn FnMut(&str) -> bool) -> std::result::Result<End, Trouble> {
+    use std::io::BufRead;
+    let agent: ureq::Agent = ureq::Agent::config_builder().proxy(proxy).timeout_connect(Some(Duration::from_secs(20))).timeout_global(Some(Duration::from_secs(300))).http_status_as_error(false).build().into();
+    let mut req = agent.post(format!("{}{path}", link.url));
+    if let Some(k) = key {
+        req = req.header("Authorization", format!("Bearer {k}"));
+    }
+    let res = req.send_json(body).map_err(|e| (0, e.to_string()))?;
+    let code = res.status().as_u16();
+    let mut lines = std::io::BufReader::new(res.into_body().into_reader()).lines();
+    if code >= 300 {
+        let text: String = lines.map_while(|l| l.ok()).take(200).collect::<Vec<_>>().join("\n");
+        let value: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+        return Err((code, said(&value)));
+    }
+    let (mut whole, mut any) = (String::new(), false);
+    let mut think = Thoughts::default();
+    let mut end = End::Broken;
+    for line in &mut lines {
+        // 說到一半斷線
+        let Ok(line) = line else { return Ok(End::Broken) };
+        let data = line.trim().strip_prefix("data:").map_or(line.trim(), str::trim);
+        if data == "[DONE]" {
+            return Ok(if end == End::Broken { End::Done } else { end });
+        }
+        let Ok(v) = serde_json::from_str::<Value>(data) else {
+            // 不照規矩一塊一塊給的，整份收下再看
+            if !any && whole.len() < 4_000_000 {
+                whole.push_str(&line);
+            }
+            continue;
+        };
+        if !v["error"].is_null() {
+            return Err((code, said(&v)));
+        }
+        let (now, why) = if v["choices"].is_array() {
+            let c = &v["choices"][0];
+            (c["delta"]["content"].as_str().or(c["message"]["content"].as_str()), c["finish_reason"].as_str())
+        } else {
+            (v["message"]["content"].as_str(), v["done"].as_bool().unwrap_or(false).then(|| v["done_reason"].as_str().unwrap_or("stop")))
+        };
+        if let Some(now) = now.filter(|s| !s.is_empty()) {
+            any = true;
+            let now = think.without(now);
+            if !now.is_empty() && !each(&now) {
+                return Ok(End::Stopped);
+            }
+        }
+        if let Some(why) = why {
+            end = if why == "length" { End::Cut } else { End::Done };
+        }
+    }
+    if !any && end == End::Broken {
+        // 縮排過的一整份 JSON
+        let v: Value = serde_json::from_str(&whole).unwrap_or(Value::Null);
+        let Some(all) = v["choices"][0]["message"]["content"].as_str().or(v["message"]["content"].as_str()) else { return Err((code, String::new())) };
+        each(&think.without(all));
+        end = if v["choices"][0]["finish_reason"] == "length" { End::Cut } else { End::Done };
+    }
+    Ok(end)
+}
+
+/// 有的模型把想的過程也寫在回答開頭的 <think> 裡，那不是要放進文件的
+#[derive(Default)]
+struct Thoughts {
+    held: String,
+    past: bool,
+}
+impl Thoughts {
+    fn without(&mut self, now: &str) -> String {
+        const OPEN: &str = "<think>";
+        if self.past {
+            return now.into();
+        }
+        self.held.push_str(now);
+        let at = self.held.trim_start();
+        if at.starts_with(OPEN) {
+            let Some((_, rest)) = at.split_once("</think>") else { return String::new() };
+            self.past = true;
+            return rest.trim_start().into();
+        }
+        if OPEN.starts_with(at) {
+            return String::new();
+        }
+        self.past = true;
+        std::mem::take(&mut self.held)
+    }
+}
+
+/// 對方說的那一句。Gemini 會包成陣列
+fn said(value: &Value) -> String {
+    let v = value.get(0).unwrap_or(value);
+    v["error"]["message"].as_str().or(v["error"].as_str()).or(v["message"].as_str()).unwrap_or("").lines().next().unwrap_or("").chars().take(160).collect()
 }
 
 /// 說清楚是哪一種，並留著對方的原話：同樣是「不行」，金鑰、網址、地區與餘額要改的地方不一樣
@@ -504,9 +619,92 @@ pub fn agent_tidy(link: Link, text: String, old: String, each: Channel<Change>) 
     failed.into_inner().unwrap().map_or(Ok(()), Err)
 }
 
+/// 改一段或寫一段，字來了就送。寫完再回傳全文：一塊一塊送的可能比這個晚到，要以這份為準。
+/// 沒寫完就是錯：介面不會拿半段去換掉原文
+#[tauri::command(async)]
+pub fn agent_write(link: Link, ask: pen::Ask, each: Channel<String>) -> Result<String> {
+    let round = ROUND.fetch_add(1, Ordering::SeqCst) + 1;
+    let link = link.new()?;
+    let key = key_of(link.maker)?;
+    let mut all = String::new();
+    let end = write(&link, key.as_deref(), &ask, &mut |s| {
+        all.push_str(s);
+        ROUND.load(Ordering::SeqCst) == round && each.send(s.into()).is_ok()
+    }).map_err(|e| explain(&link, e))?;
+    match end {
+        End::Done | End::Stopped => Ok(all),
+        End::Cut => Err(say("太長了，它一次寫不完。少選幾段再試", "Too long for it to finish in one go. Select less and try again").into()),
+        End::Broken => Err(say("寫到一半斷線了", "The connection dropped halfway").into()),
+    }
+}
+
+fn write(link: &Link, key: Option<&str>, ask: &pen::Ask, each: &mut dyn FnMut(&str) -> bool) -> std::result::Result<End, Trouble> {
+    let plain = json!({ "model": link.model, "stream": true, "messages": [{ "role": "system", "content": pen::rules(ask) }, { "role": "user", "content": pen::ask(ask) }] });
+    let mut quick = plain.clone();
+    let path = match link.maker {
+        Maker::Ollama => {
+            quick["think"] = json!(false);
+            quick["options"] = json!({ "num_ctx": 16384 });
+            "/api/chat"
+        }
+        Maker::Custom => "/chat/completions",
+        Maker::Deepseek => {
+            quick["thinking"] = json!({ "type": "disabled" });
+            // 不說的話只給一半，整篇一起改就會寫不完
+            quick["max_tokens"] = json!(8192);
+            "/chat/completions"
+        }
+        _ => {
+            quick["reasoning_effort"] = json!("none");
+            "/chat/completions"
+        }
+    };
+    match pour(link, key, path, &quick, each) {
+        Err((400 | 422, _)) if quick != plain => pour(link, key, path, &plain, each),
+        r => r,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn written(maker: Maker, answers: Vec<(&'static str, &'static str)>) -> (std::result::Result<End, Trouble>, String, Vec<String>) {
+        let (url, seen) = fake(answers);
+        let mut got = String::new();
+        let ask = pen::Ask { text: "原文".into(), how: "改順".into(), ..Default::default() };
+        let end = write(&link(maker, &url), Some("k"), &ask, &mut |s| (got.push_str(s), true).1);
+        (end, got, seen.join().unwrap())
+    }
+
+    #[test]
+    fn words_arrive_as_they_are_written() {
+        let sse = "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":\"\"}}]}\n\n: keep-alive\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"改\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"好\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+        let (end, got, seen) = written(Maker::Deepseek, vec![("200 OK", sse)]);
+        assert_eq!((end, got.as_str()), (Ok(End::Done), "改好"));
+        assert!(seen[0].contains("\"stream\": true") && seen[0].contains("原文") && seen[0].contains("改順"), "{}", seen[0]);
+        // 不認得多出來的選項，就照平常的再問一次
+        let (end, got, seen) = written(Maker::Gemini, vec![("400 Bad Request", r#"[{"error":{"message":"reasoning_effort"}}]"#), ("200 OK", sse)]);
+        assert_eq!((end, got.as_str(), seen[1].contains("reasoning_effort")), (Ok(End::Done), "改好", false));
+        let own = "{\"message\":{\"content\":\"<thi\"},\"done\":false}\n{\"message\":{\"content\":\"nk>想</think>\\n\"},\"done\":false}\n{\"message\":{\"content\":\"字\"},\"done\":false}\n{\"message\":{\"content\":\"\"},\"done\":true,\"done_reason\":\"stop\"}\n";
+        let (end, got, _) = written(Maker::Ollama, vec![("200 OK", own)]);
+        assert_eq!((end, got.as_str()), (Ok(End::Done), "字"));
+        // 不會一邊寫一邊給的
+        let (end, got, _) = written(Maker::Custom, vec![("200 OK", "{\n \"choices\": [\n {\"message\": {\"content\": \"整份\"}}]\n}")]);
+        assert_eq!((end, got.as_str()), (Ok(End::Done), "整份"));
+    }
+
+    #[test]
+    fn half_an_answer_is_never_called_finished() {
+        let half = "data: {\"choices\":[{\"delta\":{\"content\":\"一半\"}}]}\n\n";
+        assert_eq!(written(Maker::Custom, vec![("200 OK", half)]).0, Ok(End::Broken));
+        let cut = "data: {\"choices\":[{\"delta\":{\"content\":\"一半\"},\"finish_reason\":\"length\"}]}\n\ndata: [DONE]\n\n";
+        assert_eq!(written(Maker::Custom, vec![("200 OK", cut)]).0, Ok(End::Cut));
+        let wrong = "data: {\"error\":{\"message\":\"overloaded\"}}\n\n";
+        assert_eq!(written(Maker::Custom, vec![("200 OK", wrong)]).0, Err((200, "overloaded".into())));
+        assert_eq!(written(Maker::Custom, vec![("402 Payment Required", r#"{"error":{"message":"no balance"}}"#)]).0, Err((402, "no balance".into())));
+        assert!(written(Maker::Custom, vec![("200 OK", "<html>hi</html>")]).0.is_err());
+    }
     #[test]
     fn cheap_ones_come_first() {
         let pick = |m: Maker, names: &[&'static str]| names.iter().copied().min_by_key(|n| m.rank(n)).unwrap();

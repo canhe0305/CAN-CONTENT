@@ -2,7 +2,7 @@
 
 use can_content_core::language::say;
 use crate::daily::{writing, wrote, DAILY_AT};
-use crate::home::{change_library, shelf_file};
+use crate::home::{change_library, library, shelf_file};
 use can_content_core::align::{align, Comparison};
 use can_content_core::audit::{self, Asset};
 use can_content_core::blocks::{self, Analysis};
@@ -38,11 +38,24 @@ pub struct Payload {
 #[tauri::command(async)]
 pub fn open_project(app: AppHandle, current: State<Current>, path: String) -> Result<Snapshot> {
     let hint = crate::home::library(&app).ok().map(|l| l.current);
-    let project = Arc::new(Project::open_in(Path::new(&path), hint.as_deref())?);
+    let mut project = Project::open_in(Path::new(&path), hint.as_deref())?;
+    if is_daily(project.root()) {
+        project = project.quiet();
+    }
+    let project = Arc::new(project);
     let snapshot = project.load()?;
-    *current.lock() = Some((project.clone(), None));
-    std::thread::spawn(move || after_open(&app, project));
+    let left = current.lock().replace((project.clone(), None));
+    std::thread::spawn(move || {
+        if let Some((p, _)) = left {
+            let _ = p.rest();
+        }
+        after_open(&app, project)
+    });
     Ok(snapshot)
+}
+
+fn is_daily(root: &Path) -> bool {
+    DAILY_AT.lock().unwrap_or_else(|e| e.into_inner()).as_deref() == Some(root)
 }
 
 /// 內容已經交給畫面，其餘的事在背後做：啟動檔案監看就要二十多毫秒，寫入清單要等磁碟確實落盤
@@ -63,13 +76,18 @@ pub fn after_open(app: &AppHandle, project: Arc<Project>) {
     }
     // 記不進清單不該妨礙開啟
     let _ = shelf_file(app).and_then(|f| shelf::remember(&f, &root));
-    // 回首頁時就在這份文件所在的資料夾
+    // 左邊的資料夾換到這份文件所在的那一個
+    let was = library(app).ok().map(|l| l.current);
     let _ = change_library(app, |l| {
         l.hidden.retain(|p| *p != root);
-        if let (false, true, Some(parent)) = (project.is_note(), l.owns(&root), root.parent()) {
+        if let (false, true, Some(parent)) = (project.is_note() || is_daily(&root), l.owns(&root), root.parent()) {
             l.current = parent.into();
         }
     });
+    if library(app).ok().map(|l| l.current) != was {
+        let _ = app.emit("library", ());
+    }
+    let _ = project.thin();
     // 監看啟動之前的改動也不漏掉
     std::thread::sleep(std::time::Duration::from_millis(200));
     [Doc::Main, Doc::Slides].into_iter().filter_map(|d| project.poll(d)).for_each(emit);
@@ -83,8 +101,11 @@ pub fn save(window: WebviewWindow, current: State<Current>, root: String, doc: D
     }
     let _one = writing();
     let done = project.save(doc, &text, base.as_deref())?;
-    let daily = DAILY_AT.lock().unwrap_or_else(|e| e.into_inner()).as_deref() == Some(project.root());
-    if let (true, Doc::Main, SaveResult::Saved { sha }) = (daily, doc, &done) {
+    if project.grew() {
+        // 多了一版，左邊的清單要看得到
+        let _ = window.emit("library", ());
+    }
+    if let (true, Doc::Main, SaveResult::Saved { sha }) = (is_daily(project.root()), doc, &done) {
         wrote(&window, &project, Content { text: Some(text), sha: Some(sha.clone()) });
     }
     Ok(done)
@@ -133,14 +154,38 @@ pub fn open_link(app: AppHandle, url: String) -> Result<()> {
     app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
 }
 
+/// 現在就留成看得見的一版
 #[tauri::command(async)]
-pub fn snapshot(current: State<Current>, label: String) -> Result<bool> {
-    current.get()?.snapshot(label.trim(), "manual")
+pub fn keep_version(current: State<Current>) -> Result<bool> {
+    current.get()?.keep_version()
+}
+
+/// 對調之前先留底
+#[tauri::command(async)]
+pub fn snapshot(current: State<Current>) -> Result<bool> {
+    current.get()?.snapshot("", "auto")
+}
+
+#[derive(Serialize)]
+pub struct Opened {
+    /// 還找得到當時的紀錄；自己改過的那一版沒有
+    id: Option<String>,
+    text: String,
 }
 
 #[tauri::command(async)]
-pub fn rename_version(current: State<Current>, id: String, label: String) -> Result<()> {
-    current.get()?.rename_version(&id, label.trim())
+pub fn version_at(current: State<Current>, path: String) -> Result<Opened> {
+    current.get()?.version_at(Path::new(&path)).map(|(id, text)| Opened { id, text })
+}
+
+/// 用電腦上的 Word 之類打開匯入時的原版。只開得了檔名寫明是原版的
+#[tauri::command(async)]
+pub fn open_original(app: AppHandle, path: String) -> Result<()> {
+    let file = Path::new(&path);
+    if !file.is_file() || !file.file_name().is_some_and(|n| can_content_core::versions::is_original(&n.to_string_lossy())) {
+        return Err(say("找不到這個檔案", "Can’t find this file").into());
+    }
+    app.opener().open_path(path, None::<&str>).map_err(|e| e.to_string())
 }
 
 #[tauri::command(async)]
@@ -234,9 +279,4 @@ pub fn trash(path: &Path) -> Result<()> {
 #[tauri::command(async)]
 pub fn discard_assets(current: State<Current>, paths: Vec<String>) -> Result<usize> {
     audit::discard(current.get()?.assets_dir(), &paths, trash)
-}
-
-#[tauri::command(async)]
-pub fn compact_history(current: State<Current>, keep: usize) -> Result<usize> {
-    current.get()?.compact_history(keep)
 }

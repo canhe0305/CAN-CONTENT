@@ -16,9 +16,17 @@ use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 pub fn daily_dir(app: &AppHandle) -> Result<PathBuf> {
     static LOCK: Mutex<()> = Mutex::new(());
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let dir = daily::dir(&library(app)?.all[0]);
+    let l = library(app)?;
+    let home = l.daily_home();
+    let chosen = *home != l.all[0];
+    // 外接磁碟拔掉時不要在原處造出一個空的
+    if chosen && !home.is_dir() {
+        return Err(say(format!("找不到資料夾 {}", home.display()), format!("Can’t find the folder {}", home.display())));
+    }
+    let dir = daily::dir(home);
     let dir = std::fs::canonicalize(&dir).unwrap_or(dir);
-    let old = daily::merge(&dir)?;
+    // 別的資料夾裡以日期命名的是使用者自己的，不能併
+    let old = if chosen { vec![] } else { daily::merge(&dir)? };
     if !old.is_empty() {
         for path in &old {
             shelf::forget(&shelf_file(app)?, path)?;
@@ -40,10 +48,64 @@ pub fn writing() -> std::sync::MutexGuard<'static, ()> {
 }
 pub static DAILY_AT: Mutex<Option<PathBuf>> = Mutex::new(None);
 
-/// 正好開著時用同一個，自己寫的才不會被當成外部修改
+/// 正好開著時用同一個，自己寫的才不會被當成外部修改。沒開著時也一直用同一個，留底才知道隔了多久
 pub fn the_daily(app: &AppHandle) -> Result<Arc<Project>> {
+    static LAST: Mutex<Option<Arc<Project>>> = Mutex::new(None);
     let p = daily::open(&daily_dir(app)?)?;
-    Ok(app.state::<Current>().get().ok().filter(|c| c.root() == p.root()).unwrap_or_else(|| Arc::new(p)))
+    if let Some(c) = app.state::<Current>().get().ok().filter(|c| c.root() == p.root()) {
+        return Ok(c);
+    }
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if last.as_ref().is_none_or(|l| l.root() != p.root()) {
+        *last = Some(Arc::new(p));
+    }
+    Ok(last.clone().unwrap())
+}
+
+/// 可以放在哪些資料夾，和現在的是哪一個
+#[derive(Serialize)]
+pub struct Places {
+    current: PathBuf,
+    all: Vec<PathBuf>,
+}
+
+#[tauri::command(async)]
+pub fn daily_places(app: AppHandle) -> Result<Places> {
+    let l = library(&app)?;
+    let current = l.daily_home().to_path_buf();
+    let mut all: Vec<_> = l.all.iter().enumerate().filter(|(i, p)| *i == 0 || p.is_dir()).map(|(_, p)| p.clone()).collect();
+    if !all.contains(&current) {
+        all.push(current.clone());
+    }
+    Ok(Places { current, all })
+}
+
+/// 換到另一個資料夾。介面要先把每個視窗的 Daily 都存好
+#[tauri::command(async)]
+pub fn daily_move(app: AppHandle, window: WebviewWindow, to: PathBuf) -> Result<Wrote> {
+    let _one = writing();
+    // 原來的位置不見了（磁碟拔掉）也換得了，只是沒有東西可以搬
+    let from = daily_dir(&app).ok();
+    let l = library(&app)?;
+    if !l.all.contains(&to) {
+        return Err(say("找不到這個資料夾", "Can’t find this folder").into());
+    }
+    let was = l.daily_home().to_path_buf();
+    let place = |to: PathBuf| change_library(&app, |l| l.daily = (to != l.all[0]).then_some(to));
+    let dir = daily::dir(&to);
+    let dir = std::fs::canonicalize(&dir).unwrap_or(dir);
+    std::fs::create_dir_all(&to).map_err(|e| e.to_string())?;
+    let moved = from.as_ref().map_or(Ok(false), |from| daily::relocate(from, &dir))?;
+    if let Err(e) = place(to) {
+        if let (true, Some(from)) = (moved, &from) {
+            let _ = daily::relocate(&dir, from);
+        }
+        let _ = place(was);
+        return Err(e);
+    }
+    let p = the_daily(&app)?;
+    let now = p.load()?.main;
+    Ok(wrote(&window, &p, now))
 }
 
 #[derive(Serialize)]

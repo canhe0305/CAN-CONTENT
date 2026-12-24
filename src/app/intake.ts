@@ -14,7 +14,9 @@ export type Importing = { paths: string[]; fresh?: boolean; auto?: boolean } | n
 type Needs = Desk & {
   importing: Importing;
   setImporting: (i: Importing) => void;
-  create: (name?: string) => Promise<boolean>;
+  /** folder：自己一個資料夾，原版和各個版本都放在裡面 */
+  create: (name: string, dir?: string, folder?: boolean) => Promise<boolean>;
+  refreshTree: () => Promise<unknown>;
   goHome: () => Promise<void>;
   settle: () => Promise<boolean>;
   restore: (id: string) => Promise<void>;
@@ -32,7 +34,7 @@ type Needs = Desk & {
 
 /** 放進來的東西：檔案成為文件或併進來，圖片存進 _assets */
 export function useIntake(needs: Needs) {
-  const { editor, store, project, importing, setImporting, create, goHome, settle, restore, reveal, tidied } = needs;
+  const { editor, store, project, importing, setImporting, create, refreshTree, goHome, settle, restore, reveal, tidied } = needs;
   const { setBeside, setSide, setCurrent, bumpAssets, bump, setNotice, fail } = needs;
   /** 剛匯入的檔案裡被丟掉的格式 */
   const [eaten, setEaten] = useState<Noise | null>(null);
@@ -41,7 +43,7 @@ export function useIntake(needs: Needs) {
   const importAs = useCallback(
     async (paths: string[]) => {
       const name = paths[0].split(/[\\/]/).pop()!.replace(/\.[^.]+$/, "");
-      if (await create(name)) setImporting({ paths, fresh: true, auto: true });
+      if (await create(name, undefined, true)) setImporting({ paths, fresh: true, auto: true });
     },
     [create],
   );
@@ -80,17 +82,17 @@ export function useIntake(needs: Needs) {
       fail(e);
     }
   };
-  /** 扔進視窗的檔案：首頁上成為新文件，打開的文件則併進去。圖片在這裡只處理沒有落在正文或投影片上的 */
+  /** 扔進視窗的檔案一律成為新的一份，不動正在寫的；要併進來用「匯入文件」。圖片在這裡只處理沒有落在正文或投影片上的 */
   const takeFiles = async (files: File[]) => {
     const [docs, images] = [files.filter((f) => isDocument(f.name)), files.filter((f) => f.type.startsWith("image/"))];
     const other = files.find((f) => !docs.includes(f) && !images.includes(f));
     if (other) setNotice(/\.(doc|ppt)$/i.test(other.name) ? say.oldFormat(other.name) : say.unreadable(other.name));
     if (!docs.length && !images.length) return;
     try {
-      const fresh = !project.current;
+      const fresh = !!docs.length || !project.current;
       const paths: string[] = [];
       for (const [i, f] of docs.entries()) paths.push(await api.stash(f, i));
-      if (fresh && !(await create(docs[0]?.name.replace(/\.[^.]+$/, "") ?? ""))) return;
+      if (fresh && !(await create(docs[0]?.name.replace(/\.[^.]+$/, "") ?? "", undefined, !!docs.length))) return;
       if (images.length) editor.current!.addPictures(await saveImages(images));
       if (paths.length && (await settle())) setImporting({ paths, fresh: fresh && !images.length, auto: true });
     } catch (e) {
@@ -115,6 +117,7 @@ export function useIntake(needs: Needs) {
     setCurrent(store.current!.slides[pages]?.id ?? null);
     bumpAssets();
     bump();
+    void refreshTree();
     if (!wrote) return;
     // 帶到剛匯入的地方，不必自己去找
     const now = text.split("\n");

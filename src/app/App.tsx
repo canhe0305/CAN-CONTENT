@@ -1,7 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
-import { api, isDocument, type Analysis, type Block, type External, type Library, type TreeNode, type Wrote } from "../shared/api";
+import { api, isDocument, type Analysis, type Block, type External, type Library, type Wrote } from "../shared/api";
 import { telling } from "../shared/arrange";
 import { Browse } from "../home/Browse";
 import { Tree } from "../home/Tree";
@@ -15,9 +15,12 @@ import { Editor, type Place } from "../editor/editor";
 import { Header, type Side } from "./Header";
 import { Notices, FILE } from "./Notices";
 import { Peek } from "./Peek";
+import { leaving } from "./Recover";
 import { useFileDrop } from "./fileDrop";
 import type { Project } from "./desk";
 import { useAssets } from "./assets";
+import { useDaily } from "./daily";
+import { Edge, useWidths } from "./Edge";
 import { useFolders } from "./folders";
 import { useIntake, type Importing } from "./intake";
 import { useKeys } from "./keys";
@@ -25,30 +28,31 @@ import { useNotice } from "./notice";
 import { useOutside } from "./outside";
 import { useRevisions } from "./revisions";
 import { useSmall } from "./small";
+import { useSummon } from "./summon";
 import { firstFile, useTree } from "./tree";
 import { Reading, type Showing } from "../versions/Reading";
 import { History } from "../versions/History";
 import { Import } from "../transfer/Import";
-import { moreExports } from "../plugins";
+import { besides, moreExports } from "../plugins";
 import { Mini } from "../daily/Mini";
 import { everyoneSaved, journal } from "../daily/journal";
 import type { PadHandle } from "../daily/Pad";
 import { weave } from "../shared/weave";
-import { today } from "../shared/today";
 import { Present } from "../slides/Present";
 import { langOf, titleOf } from "../shared/render";
 import { Session } from "../shared/session";
 import { asking } from "../shared/ask";
 import { Settings } from "../settings/Settings";
 import { Slides } from "../slides/Slides";
-import { say, useLanguage } from "../shared/language";
+import { isVersion, say, useLanguage } from "../shared/language";
 
 const LAST = "last-project";
 const ASKED = "import-asked:";
 const NOTHING: Analysis & { text: string } = { text: "", blocks: [], stats: { words: 0, minutes: 0 }, links: [] };
 const tick = (n: number) => n + 1;
 
-export function App() {
+/** again：上一個畫面出錯，這是重新打開的 */
+export function App({ again = false }: { again?: boolean }) {
   const speaking = useLanguage();
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<Editor>(null);
@@ -70,6 +74,7 @@ export function App() {
   /** 放在旁邊參考的內容；version 有值代表是以前的版本 */
   const [beside, setBeside] = useState<Showing | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  useWidths(editor);
   const closeMenu = useCallback(() => setMenu(null), []);
   const [ready, setReady] = useState(false);
   const [current, setCurrent] = useState<string | null>(null);
@@ -147,11 +152,17 @@ export function App() {
   const places = useRef(new Map<string, Place>());
   const leavePlace = () => void (project.current && places.current.set(project.current.root, editor.current!.place()));
 
-  const openPath = useCallback(
+  const load = useCallback(
     async (path: string) => {
-      if (!(await settle())) return false;
       try {
-        const snap = await api.open(path);
+        if (!(await settle())) return false;
+        let snap = await api.open(path);
+        // 打開的這段時間裡又寫了字：後台已經換過去，先換回來存好，一個字都不能少
+        for (let p = project.current; p && [p.main, p.slides].some((s) => s.state !== "saved"); ) {
+          await api.open(p.root);
+          if (!(await settle())) return false;
+          snap = await api.open(path);
+        }
         forget();
         leavePlace();
         project.current?.main.dispose();
@@ -200,30 +211,24 @@ export function App() {
     },
     [changed, fail, forget, outside, settle],
   );
+  /** 一份一份照順序打開。連點兩份時，畫面和後台才會停在同一份，也就是最後點的那份 */
+  const opening = useRef<Promise<unknown>>(Promise.resolve());
+  const openPath = useCallback((path: string) => {
+    const mine = opening.current.then(() => load(path));
+    opening.current = mine;
+    return mine;
+  }, [load]);
 
-  /** Daily 是一份文件；知道是哪一份，才不會在它旁邊再放一次 */
-  const [dailyRoot, putDailyRoot] = useState("");
-  const setDailyRoot = (root: string) => putDailyRoot((dailyAt.current = root));
-  useEffect(() => void api.daily().then((d) => setDailyRoot(d.root), () => {}), []);
-  const openDaily = useCallback(async () => {
-    try {
-      if (!(await settle())) return;
-      const root = await api.dailyOpen(today());
-      setDailyRoot(root);
-      await openPath(root);
-      if (project.current?.root === root) editor.current?.toEnd();
-    } catch (e) {
-      fail(e);
-    }
-  }, [fail, openPath, settle]);
-
-  const loadFolders = useCallback(() => api.libraries().then(setFolders, fail), [fail]);
   const closeDocRef = useRef<() => Promise<void>>(async () => {});
-  const { treeNodes, setTreeNodes, treeRev, treeOpen, toggleTree, refreshTree, createSubfolder, renameInTree, trashInTree, comparePaths, mergeIntoCurrent, mergeIntoNew } = useTree({
-    currentRoot: () => project.current?.root ?? null,
+  // 不變的，左欄才不必每打一個字就整個重畫
+  const closeNow = useCallback(() => closeDocRef.current(), []);
+  const currentRoot = useCallback(() => project.current?.root ?? null, []);
+  const { treeNodes, treeRev, treeOpen, toggleTree, refreshTree, glanceTree, createSubfolder, renameInTree, trashInTree, duplicateInTree, comparePaths, mergeIntoCurrent, mergeIntoNew } = useTree({
+    currentRoot,
     settle,
     openPath,
-    closeDoc: () => closeDocRef.current(),
+    closeDoc: closeNow,
+    setFolders,
     setBeside,
     setSide,
     setImporting,
@@ -245,12 +250,13 @@ export function App() {
     setSide(null);
     setExported(null);
     setNotice("");
-    await Promise.all([loadFolders(), refreshTree()]);
+    await refreshTree();
     redraw();
-  }, [fail, forget, loadFolders, refreshTree, settle, setNotice]);
+  }, [fail, forget, refreshTree, settle, setNotice]);
   closeDocRef.current = closeDoc;
+  const { dailyRoot, openDaily, leaveDaily, moveDaily } = useDaily({ ...desk, dailyAt, settle, openPath, closeDoc, refreshTree, setNotice, fail });
 
-  const { small, size, round, grow } = useSmall({ settle, fail, open: () => !!project.current, back: loadFolders });
+  const { small, size, round, grow } = useSmall({ settle, fail, open: () => !!project.current, back: refreshTree });
   const roundRef = useRef(round);
   roundRef.current = round;
   useEffect(() => {
@@ -262,15 +268,17 @@ export function App() {
     void api.hotkey().then((ok) => ok || setNotice(say.hotkeyTaken), () => {});
     return () => void off.then((f) => f());
   }, []);
-  const { save, restore, rename, openVersion, swap } = useRevisions({ ...desk, beside, setBeside, settle, forget, bump, setNotice, fail });
+  const { keepVersion, restore, openVersion, openKept, goBack, swap } = useRevisions({ ...desk, beside, setBeside, setSide, openPath, refreshTree, settle, forget, bump, setNotice, fail });
+  const goBackRef = useRef(goBack);
+  goBackRef.current = goBack;
   const reveal = useCallback((line: number) => {
     requestAnimationFrame(() => editor.current!.goToLine(line));
   }, []);
 
   const create = useCallback(
-    async (name = "", dir?: string) => {
+    async (name = "", dir?: string, folder = false) => {
       try {
-        const path = await api.createNote(name, dir);
+        const path = await (folder ? api.create(name) : api.createNote(name, dir));
         await refreshTree();
         if (!(await openPath(path))) return false;
         made.current = project.current!.root;
@@ -285,21 +293,25 @@ export function App() {
   const createDoc = useCallback(async (dir?: string) => {
     if (await create("", dir)) editor.current!.goToLine(1);
   }, [create]);
-  const openInTree = useCallback((path: string) => void openPath(path), [openPath]);
-  const changedFolder = useCallback(async () => {
-    await loadFolders();
-    await refreshTree();
-  }, [loadFolders, refreshTree]);
+  // Daily 的檔案從哪裡點都是打開 Daily
+  const openInTree = useCallback((path: string) => void (path === dailyAt.current || path === `${dailyAt.current}/main.md` ? openDaily() : openPath(path)), [openDaily, openPath]);
   const openCreateFolder = useCallback(() => setBrowsing("create"), []);
   const { eaten, setEaten, importAs, cancelImport, pickImages, saveImages, insertPicture, startImport, takeFiles, imported } = useIntake({
-    ...desk, importing, setImporting, create, goHome: closeDoc, settle, restore, reveal, setBeside, setSide, setCurrent, bumpAssets, bump, setNotice, fail,
+    ...desk, importing, setImporting, create, refreshTree, goHome: closeDoc, settle, restore, reveal, setBeside, setSide, setCurrent, bumpAssets, bump, setNotice, fail,
     tidied: (did) => (repin.current = did) && reanalyze(),
   });
-  const { browsing, setBrowsing, choose, openFolder, newFolder, importFiles, bySystem } = useFolders({ project, openPath, importAs, loadFolders, refreshTree, fail });
+  const { browsing, setBrowsing, choose, openFolder, newFolder, importFiles, bySystem } = useFolders({ project, openPath, importAs, refreshTree, fail });
 
-  /** 全應用唯一的連結規則：#slug 先找投影頁，找不到再看正文；其餘交給系統瀏覽器 */
+  /** 插件在正文右邊的那一欄 */
+  const plugin = besides();
+  const [link, setLink] = useState<{ url: string; turn: number } | null>(null);
+  /** 全應用唯一的連結規則：#slug 先找投影頁，找不到再看正文；網址交給右邊的瀏覽器，沒開就是系統的 */
   const follow = (href: string, from: "text" | "slides" = "slides") => {
-    if (!href.startsWith("#")) return void api.openLink(href).catch(fail);
+    if (!href.startsWith("#")) {
+      if (!plugin?.links || presenting || !/^https?:/i.test(href)) return void api.openLink(href).catch(fail);
+      setLink((l) => ({ url: href, turn: (l?.turn ?? 0) + 1 }));
+      return side === "plugin" ? undefined : toggle("plugin");
+    }
     const slug = slugOf(href);
     const at = analysis.blocks.findIndex((b) => b.heading?.slug === slug);
     if (from === "text") {
@@ -328,6 +340,7 @@ export function App() {
         project.current?.main.edited();
       },
       inked: () => keepStyleRef.current(),
+      lost: () => setNotice(say.imageLost),
       menu: (x, y) => setMenu({ x, y }),
       asset: (href) => assetRef.current(href),
       open: (href) => followRef.current(href, "text"),
@@ -364,6 +377,9 @@ export function App() {
       }),
       // 圓裡的紙點了 Daily：先打開它，視窗從圓裡流出來時就是它
       listen("open-daily", () => void openDaily().then(api.whole)),
+      // 打開的文件在別的資料夾裡，左邊跟著換過去
+      listen("library", () => void refreshTree()),
+      listen("go-back", () => asking() || void goBackRef.current()),
       // 選單列的「設置」
       listen("settings", () => asking() || setSetting(true)),
       listen("quit", async () => {
@@ -378,33 +394,39 @@ export function App() {
       void project.current?.main.flush();
       void project.current?.slides.flush();
     };
-    const focus = () => void refreshTree(true);
     addEventListener("blur", blur);
-    addEventListener("focus", focus);
+    addEventListener("focus", glanceTree);
     void (async () => {
-      const path = await api.initialPath();
-      await loadFolders();
-      const nodes = await api.tree().catch(() => [] as TreeNode[]);
-      setTreeNodes(nodes);
+      await leaving.saved;
+      // 重新打開時回到剛才那一份，不是啟動時指定的那一份
+      const path = again ? null : await api.initialPath();
+      // 資料夾再大也不擋著文件打開
+      const listed = refreshTree();
       if (path) {
         await (isDocument(path) && !/\.md$/i.test(path) ? importAs([path]) : openPath(path));
       } else {
         const last = localStorage.getItem(LAST);
         const opened = last ? await openPath(last) : false;
         if (!opened) {
-          const fallback = firstFile(nodes);
+          const fallback = firstFile(await listed);
           if (fallback) await openPath(fallback);
         }
       }
       setReady(true);
+      if (again) setNotice(say.reopened);
     })();
     return () => {
       removeEventListener("blur", blur);
-      removeEventListener("focus", focus);
+      removeEventListener("focus", glanceTree);
       offs.forEach((p) => void p.then((off) => off()));
+      // 畫面出錯被拿掉時也走這裡：寫到一半的先存；和磁碟衝突存不進去的，留成一個版本
+      const p = project.current;
+      const [main, deck] = [editor.current!.text(), store.current!.text()];
+      leaving.saved = settle().then(async (ok) => void (ok || !p || (await api.keep(p.root, main, deck || null, "")))).catch(() => {});
+      clearTimeout(analyzeTimer.current);
       editor.current?.destroy();
     };
-  }, [closeDoc, fail, importAs, loadFolders, openDaily, openPath, refreshTree, settle]);
+  }, [closeDoc, fail, glanceTree, importAs, openDaily, openPath, refreshTree, settle]);
 
   const newPage = (after: string | null, page?: Partial<Slide>) =>
     setCurrent(store.current!.insert([page ?? (store.current!.slides.length ? {} : { layout: "cover", valign: "middle" })], after ?? undefined));
@@ -418,16 +440,17 @@ export function App() {
   const occupied = busy || !!browsing;
   useEffect(() => { if (occupied) setSetting(false); }, [occupied, setting]);
   useEffect(() => { if (small) setSetting(false); }, [small]);
+  const { summon, able, box } = useSummon({ ...desk, busy: occupied || small || setting, setNotice });
   const showing = setting && ready && !small && !occupied;
   const item = beside?.items[beside.at];
   const labels = useMemo(
-    () => beside?.items.map((x, i) => (beside.version ? x.name : telling([...beside.items.map((y) => y.text), editor.current!.text()], i) || x.name)),
+    () => beside?.items.map((x, i) => (beside.version || isVersion(x.name) ? x.name : telling([...beside.items.map((y) => y.text), editor.current!.text()], i) || x.name)),
     [beside, speaking],
   );
   const sideAsset = useImages(item?.images, asset);
 
   const toggle = (k: Side) => {
-    // 以前的版本只在「版本」裡看；匯入時留在旁邊的稿子則一直在
+    // 以前的樣子只在「回到之前」裡看；匯入時留在旁邊的稿子則一直在
     if (beside?.before) forget();
     if (beside?.version) setBeside(null);
     setSide(side === k ? null : k);
@@ -469,7 +492,7 @@ export function App() {
   const hop = () => {
     if (small || setting) return;
     if (!p) return void openDaily();
-    if (onDaily) return void closeDoc();
+    if (onDaily) return void leaveDaily();
     if (side !== "daily") return toggle("daily");
     if (!document.activeElement?.closest(".days")) return pad.current?.focus();
     toggle("daily");
@@ -480,7 +503,7 @@ export function App() {
   useKeys({
     ...desk, side, setSide, beside, setBeside, small, setting, presenting, settle, choose, setCurrent, setPresenting, toggleTree,
     openSettings: () => asking() || setSetting(true),
-    importing: !!importing, menu: !!menu, peek: !!peek, browsing: !!browsing, hop: hopRef,
+    importing: !!importing, menu: !!menu, peek: !!peek, browsing: !!browsing, hop: hopRef, summon,
   });
   useEffect(() => {
     const off = listen("daily-key", () => hopRef.current());
@@ -512,6 +535,7 @@ export function App() {
           done: () => editor.current!.focus(),
           round: () => void round(),
           present: store.current!.slides.length ? () => setPresenting(true) : null,
+          plugin: plugin?.name(),
           newPage: () => newPage(current ?? store.current!.slides[0]?.id ?? null),
           exporting: {
             name: title.replace(/[\\/:*?"<>|]/g, " ").slice(0, 60).trim() || p.name,
@@ -527,11 +551,16 @@ export function App() {
       <main lang={lang}>
         {treeOpen && (
           <Tree folders={folders} nodes={treeNodes} active={p?.root ?? null} revision={treeRev} open={openInTree}
-            changed={changedFolder} refresh={refreshTree} newNote={createDoc} newFolder={createSubfolder}
+            refresh={refreshTree} newNote={createDoc} newFolder={createSubfolder}
+            daily={dailyRoot} openDaily={openDaily} openKept={openKept} goBack={goBack} keepVersion={keepVersion} duplicate={duplicateInTree}
             rename={renameInTree} trash={trashInTree} compare={comparePaths} mergeInto={mergeIntoCurrent} mergeNew={mergeIntoNew}
             openFolder={choose} createFolder={openCreateFolder} fail={fail} />
         )}
-        <div className="editor" ref={host} hidden={!p} />
+        {treeOpen && <Edge which="tree" side="right" />}
+        <div className="editor" ref={host} hidden={!p}>
+          <Edge which="page" side="left" />
+          <Edge which="page" side="right" />
+        </div>
         {!p && ready && (
           <div className="workspace-empty">
             <p>{say.emptyFolder}</p>
@@ -549,21 +578,23 @@ export function App() {
         {p && item && (side === null || (side === "history" && beside!.version)) && (
           <Reading beside={beside!} item={item} labels={labels!} version={side === "history" ? beside!.version : undefined}
             closable={side !== "history"} revision={revision} editor={editor.current!} deck={store.current!.text()}
-            asset={sideAsset} show={setBeside} shut={() => (forget(), setBeside(null))} rename={rename}
+            asset={sideAsset} show={setBeside} shut={() => (forget(), setBeside(null))}
             select={(i) => void openVersion(i)} restore={(id, mainOnly) => void restore(id, mainOnly)} swap={() => void swap()} fail={fail} />
         )}
+        {p && side === "plugin" && plugin && <><Edge which="aside" side="left" /><plugin.View go={link} notify={setNotice} fail={fail} close={() => setSide(null)} /></>}
         {p && side === "daily" && !small && (
           <Days key={`daily:${p.root}`} editor={editor.current!} pad={pad} open={() => void openDaily()} round={() => void round()} fail={fail} />
         )}
-        {p && side === "history" && !beside?.version && <History key={`history:${p.root}`} revision={revision} save={save} select={(i) => void openVersion(i)} fail={fail} />}
+        {p && side === "history" && !beside?.version && <History key={`history:${p.root}`} revision={revision} select={(i) => void openVersion(i)} shut={() => (setSide(null), editor.current!.focus())} fail={fail} />}
       </main>
       {p && importing && (
         <Import key={p.root} {...importing} main={editor.current!.text()} close={() => void cancelImport()} done={(...a) => void imported(...a).catch(fail)} />
       )}
-      {p && menu && <TextMenu at={menu} editor={editor.current!} picture={insertPicture} close={closeMenu} fail={fail} />}
+      {p && menu && <TextMenu at={menu} editor={editor.current!} picture={insertPicture} goBack={() => void goBack()} ask={able ? summon : undefined} close={closeMenu} fail={fail} />}
+      {box}
       {showing && (
-        <Settings close={() => setSetting(false)} notices={notices} fail={fail}
-          tools={p && { revision, asset, settle, startImport: () => void startImport(), draft: store.current!.slides.length && !editor.current!.text().trim() ? writeDraft : null, changed: bump, notify: setNotice }} />
+        <Settings close={() => setSetting(false)} moveDaily={moveDaily} notices={notices} fail={fail}
+          tools={p && { asset, settle, startImport: () => void startImport(), draft: store.current!.slides.length && !editor.current!.text().trim() ? writeDraft : null, notify: setNotice }} />
       )}
       {browsing && (
         <Browse want={browsing} from={(folders.find((f) => f.current && !f.missing) ?? folders[0])?.path.replace(/[\\/][^\\/]+$/, "") || "/"}

@@ -9,7 +9,7 @@ import { beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { parseAst } from "vite";
 
 const told: string[] = [];
-vi.mock("../src/shared/api", () => ({ api: { history: async () => [], language: async (l: string) => void told.push(l) } }));
+vi.mock("../src/shared/api", () => ({ api: { history: async () => [], dailyPlaces: async () => ({ current: "/a", all: ["/a", "/b"] }), language: async (l: string) => void told.push(l) } }));
 const words = await import("../src/shared/language");
 const { choose, language, LINES, speak } = await import("../src/shared/language");
 const { dated, dayOf, MARK, markOf, todayOf } = await import("../src/shared/today");
@@ -188,7 +188,7 @@ test("two windows writing under dates in different languages end up under one", 
 
 test("numbers read naturally", () => {
   speak("en");
-  expect([words.say.words(1), words.say.words(1234), words.say.compactNow(1), words.say.exported("a.pdf", "")]).toEqual(["1 word", "1,234 words", "Permanently remove the oldest version", "Exported a.pdf"]);
+  expect([words.say.words(1), words.say.words(1234), words.say.exported("a.pdf", "")]).toEqual(["1 word", "1,234 words", "Exported a.pdf"]);
   expect([words.say.pdfScanned([3]), words.say.pdfMath([1, 2, 3])]).toEqual(["Page 3 is scanned; some text may be missing", "Check the formulas on pages 1, 2 and 3; symbols may be wrong"]);
   choose("zh");
   expect(words.say.words(1234)).toBe("1,234 字");

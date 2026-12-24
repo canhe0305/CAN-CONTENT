@@ -21,7 +21,7 @@ export function walk(root: HTMLElement | null, key: string) {
 }
 
 /** 浮在某一點旁邊的選單：不超出視窗，點別處或按 Esc 就收起 */
-export function Popup({ at, label, close, narrow, children }: { at: Point; label: string; close: () => void; narrow?: boolean; children: ReactNode }) {
+export function Popup({ at, label, close, narrow, kind, children }: { at: Point; label: string; close: () => void; narrow?: boolean; kind?: string; children: ReactNode }) {
   const root = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState(at);
   useLayoutEffect(() => {
@@ -53,7 +53,7 @@ export function Popup({ at, label, close, narrow, children }: { at: Point; label
     };
   }, [close]);
   return (
-    <div ref={root} tabIndex={-1} onClick={() => root.current?.contains(document.activeElement) || root.current?.focus({ preventScroll: true })} onKeyDown={(e) => (e.stopPropagation(), (walk(root.current, e.key) || (e.key === "Backspace" && !(e.target as Element).matches("input"))) && e.preventDefault())} className="text-menu" data-narrow={narrow || undefined} role="menu" aria-label={label} style={{ left: place.x, top: place.y }} onContextMenu={(e) => e.preventDefault()}>
+    <div ref={root} tabIndex={-1} onClick={() => root.current?.contains(document.activeElement) || root.current?.focus({ preventScroll: true })} onKeyDown={(e) => (e.stopPropagation(), (walk(root.current, e.key) || (e.key === "Backspace" && !(e.target as Element).matches("input"))) && e.preventDefault())} className="text-menu" data-narrow={narrow || undefined} data-kind={kind} role={kind ? "dialog" : "menu"} aria-label={label} style={{ left: place.x, top: place.y }} onContextMenu={(e) => e.preventDefault()}>
       {children}
     </div>
   );

@@ -3,17 +3,21 @@ import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { closeSearchPanel, getSearchQuery, openSearchPanel, search, searchKeymap, searchPanelOpen, setSearchQuery } from "@codemirror/search";
 import { syntaxTree } from "@codemirror/language";
-import { Compartment, EditorState, Prec, StateEffect, StateField, Transaction, type Range } from "@codemirror/state";
+import { Compartment, EditorState, Prec, StateEffect, StateField, Transaction, type Range, type TransactionSpec } from "@codemirror/state";
 import { Decoration, drawSelection, dropCursor, EditorView, keymap, placeholder, ViewPlugin, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import { tags as t } from "@lezer/highlight";
 import { SIZE, type Kind, type Look, type Style } from "../shared/ink";
 import { fromDisk, inks, setInks, spread, styleOf, textRanges, toSpans } from "./inks";
+import { asked, setAsked, whole, type Aim } from "./aim";
 import { assetsChanged, livePreview } from "./live";
 import type { Asset } from "../shared/render";
 import { edits } from "../shared/edits";
+import { join, link, newLine, newParagraph, place, toggle } from "./format";
+import { pasted } from "../shared/paste";
 import { bodyStart, rename, titled } from "./titled";
 import { MARK } from "../shared/today";
 import { onLanguage, say } from "../shared/language";
+import { onWriting, undoSteps } from "../shared/writing";
 import { label } from "./table";
 import { Tidy } from "./tidy";
 
@@ -26,6 +30,8 @@ export type EditorHooks = {
   open: (href: string) => void;
   /** 圖片存進 _assets 後回傳相對路徑 */
   paste: (image: File) => Promise<string | null>;
+  /** 貼上的內容裡有圖片拿不到 */
+  lost?: () => void;
   /** 顏色或字號改了 */
   inked?: () => void;
   /** 在游標處打開文字選單 */
@@ -127,6 +133,7 @@ const imagesIn = (data: DataTransfer | null) => [...(data?.files ?? [])].filter(
 
 /** 編輯器裡會說的話，換語言時只換這一塊，游標、撤銷與捲動都不動 */
 const words = new Compartment();
+const past = new Compartment();
 const spoken = () => [
   EditorState.phrases.of({ Find: say.find, Replace: say.replace, next: "↓", previous: "↑", all: say.selectAll, replace: say.replace, "replace all": say.replaceAll, close: say.close }),
   EditorView.contentAttributes.of({ "aria-label": say.text }),
@@ -157,7 +164,11 @@ export class Editor {
     private hooks: EditorHooks,
   ) {
     this.view = new EditorView({ parent, state: this.state("") });
-    this.unhear = onLanguage(() => this.respeak());
+    const unspoken = onLanguage(() => this.respeak());
+    // 換了次數，已經寫的步驟都還在
+    const unkept = onWriting(() => this.view.dispatch({ effects: past.reconfigure(history({ minDepth: undoSteps() })) }));
+    addEventListener("resize", this.still);
+    this.unhear = () => (unspoken(), unkept(), removeEventListener("resize", this.still));
   }
 
   /** 換一種話說。尋找欄的字是打開時寫下的，所以重開一次 */
@@ -185,19 +196,20 @@ export class Editor {
     return EditorState.create({
       doc,
       extensions: [
-        history(),
+        past.of(history({ minDepth: undoSteps() })),
         drawSelection(),
         search({ top: true }),
         words.of(spoken()),
         // ⌘D 是到 Daily
         keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap.filter((k) => k.key !== "Mod-d"), indentWithTab]),
-        markdown({ base: markdownLanguage }),
+        markdown({ base: markdownLanguage, pasteURLAsLink: false }),
         syntaxHighlighting(highlight),
         EditorView.lineWrapping,
         inks,
         related,
         titled,
         dates,
+        asked,
         // 游標不停在看不見的 # 前面
         EditorState.transactionFilter.of((tr) => {
           if (!tr.selection || tr.docChanged || !tr.newSelection.main.empty) return tr;
@@ -210,6 +222,13 @@ export class Editor {
             { key: "ArrowLeft", run: () => this.atHeading((at) => at > 0 && { selection: { anchor: at - 1 } }) },
             { key: "Enter", run: () => this.atHeading((at) => ({ changes: { from: at, insert: "\n" } })) },
             { key: "Backspace", run: () => this.atHeading((at, start) => ({ changes: { from: at, to: start } })) },
+            { key: "Enter", run: newParagraph },
+            { key: "Shift-Enter", run: newLine },
+            { key: "Backspace", run: join(-1) },
+            { key: "Delete", run: join(1) },
+            { key: "Mod-b", run: () => this.mark("**") },
+            { key: "Mod-i", run: () => this.mark("*") },
+            { key: "Mod-k", run: () => this.act(link(this.view.state)) },
             // 整理到一半就按 ⌘Z：停下來，連同已經整理的一起收回
             { key: "Mod-z", run: () => (this.tidying?.working && this.tidying.end(), false) },
             ...[0, 1, 2, 3].map((n) => ({ key: `Mod-${n}`, run: () => (this.setLevel(n), true) })),
@@ -301,10 +320,54 @@ export class Editor {
   }
 
   private paste(e: ClipboardEvent, view: EditorView) {
-    const files = imagesIn(e.clipboardData);
-    if (!files.length || e.clipboardData?.types.includes("text/plain")) return false;
+    const data = e.clipboardData;
+    if (!data || (e.target as Element).closest?.(".cm-table, .cm-search")) return false;
+    const files = imagesIn(data);
+    const [html, plain] = [data.getData("text/html"), data.getData("text/plain")];
+    if (!plain && !html && !files.length) return false;
     e.preventDefault();
-    void this.addImages(files, view.state.doc.lineAt(view.state.selection.main.head).number);
+    if (files.length && !plain) void this.addImages(files, view.state.doc.lineAt(view.state.selection.main.head).number);
+    else void this.take(html, plain);
+    return true;
+  }
+
+  /** 收下複製來的內容。圖片要先存好，等的時候又寫了字就放在原來那一行後面，不蓋掉新寫的 */
+  async take(html: string, plain: string) {
+    const { state } = this.view;
+    const { main } = state.selection;
+    const chosen = state.sliceDoc(main.from, main.to);
+    if (this.target().level === null) return this.type(plain);
+    // 選著字貼網址：那些字變成連結
+    if (/^https?:\/\/\S+$/i.test(plain.trim()) && chosen.trim() && !/[\n[\]]/.test(chosen)) return this.type(`[${chosen}](${plain.trim().replace(/\(/g, "%28").replace(/\)/g, "%29")})`);
+    const images: string[] = [];
+    let lost = false;
+    const image = (src: string, alt: string) => {
+      if (/^data:image\//i.test(src)) return `\u0001${images.push(src) - 1}\u0001`;
+      lost = true;
+      return /^https?:/i.test(src) ? `[${alt.replace(/[[\]]/g, "").trim() || say.image}](${src.replace(/[ ()]/g, encodeURIComponent).replace(/\(/g, "%28").replace(/\)/g, "%29")})` : "";
+    };
+    let text = pasted(html, plain, image, state.doc.toString().trim() ? 2 : 1);
+    const pin = this.pin(state.doc.lineAt(main.head).number);
+    for (const [i, src] of images.entries()) {
+      const path = await fetch(src).then((r) => r.blob()).then((b) => this.hooks.paste(new File([b], "image", { type: b.type }))).catch(() => null);
+      lost ||= !path;
+      text = text.replace(`\u0001${i}\u0001`, () => (path ? `![](${path})` : ""));
+    }
+    const line = pin.line();
+    pin.free();
+    if (lost) this.hooks.lost?.();
+    if (!text.trim()) return void (plain && this.type(plain));
+    if (this.view.state.doc !== state.doc) return void this.insert(line, text.trim());
+    if (!/\n/.test(text) && !/^\s*(#{1,6}\s|>|[-*+]\s|\d+[.)]\s|\||!\[)/.test(text)) return this.type(text);
+    this.act(place(this.view.state, text.trim()), "input.paste");
+  }
+
+  /** 粗體或斜體 */
+  mark(mark: "**" | "*") {
+    return this.act(toggle(this.view.state, mark), "input.format");
+  }
+  private act(spec: TransactionSpec | null, userEvent = "input") {
+    if (spec) this.view.dispatch(spec, { scrollIntoView: true, userEvent });
     return true;
   }
 
@@ -701,23 +764,38 @@ export class Editor {
     return { text: this.text(), selection: this.view.state.selection, scroll: this.view.scrollSnapshot() };
   }
 
+  private stilling = 0;
+  /** 整片在動的時候游標跟著字走，不要自己慢慢滑過去 */
+  private still = () => {
+    const { dom } = this.view;
+    dom.dataset.still = "";
+    clearTimeout(this.stilling);
+    this.stilling = window.setTimeout(() => delete dom.dataset.still, 200);
+  };
+
   /** 寬度剛變：文字重新換行，但看著的那一行留在原來的高度。畫面更新前就要叫 */
   hold() {
+    this.still();
     const { state, scrollDOM } = this.view;
     const [top, height] = [scrollDOM.scrollTop, scrollDOM.clientHeight];
     if (!height) return;
-    // 這時編輯器記得的還是換行前的位置
+    // 這時編輯器記得的還是換行前的位置。直接問 `viewState`：問 `view` 會先把沒做完的量測做掉，舊的位置就對到新的排版上
+    const { view } = this as unknown as { view: { measure(): void; viewState: { lineBlockAtHeight(height: number): { from: number } } } };
     const caret = this.view.lineBlockAt(state.selection.main.head);
     const row = caret.top + this.row - top;
     const seen = row > -20 && row < height;
-    const at = seen ? caret.from : this.view.lineBlockAtHeight(top).from;
+    const at = seen ? caret.from : view.viewState.lineBlockAtHeight(top).from;
     const was = seen ? row : this.view.lineBlockAt(at).top - top;
-    const { view } = this as unknown as { view: { measure(): void } };
     view.measure();
     if (top < 1 && !seen) return;
-    const now = seen ? this.view.coordsAtPos(state.selection.main.head) : null;
-    scrollDOM.scrollTop = Math.max(0, (now ? now.top - this.view.documentTop : this.view.lineBlockAt(at).top) - was);
-    view.measure();
+    // 剛畫出來的段落才知道真正多高，和原先估的不同就再對一次，直到不動
+    for (let i = 0; i < 5; i++) {
+      const now = seen ? this.view.coordsAtPos(state.selection.main.head) : null;
+      const to = Math.max(0, (now ? now.top - this.view.documentTop : this.view.lineBlockAt(at).top) - was);
+      if (Math.abs(scrollDOM.scrollTop - to) < 1) break;
+      scrollDOM.scrollTop = to;
+      view.measure();
+    }
   }
 
   /** 正看著的那一行：游標在畫面裡就是游標，否則是畫面中間；還在開頭時是 null */
@@ -741,6 +819,56 @@ export class Editor {
     });
   }
 
+  /**
+   * 現在說的是哪裡：選取的字，或游標所在的那一段，並且選起來讓人看得見。
+   * 停在空行就是要在那裡寫；after 是寫在這一段後面。只有名字時沒有地方可以改
+   */
+  aim(after = false): Aim | null {
+    const { state } = this.view;
+    const { from, to, head, empty } = state.selection.main;
+    const b = this.blockAt(head);
+    if (!empty && !after) {
+      const w = whole(state, from, to);
+      if (w) return w;
+    }
+    const start = bodyStart(state);
+    if (b.empty || b.to <= start) {
+      const line = state.doc.lineAt(Math.max(head, start));
+      return line.text.trim() ? { from: state.doc.length, to: state.doc.length } : { from: line.from, to: line.from };
+    }
+    if (after) return { from: b.to, to: b.to };
+    const w = whole(state, b.from, b.to);
+    if (w) this.view.dispatch({ selection: { anchor: w.from, head: w.to } });
+    return w;
+  }
+  /** 一段字在視窗裡的位置 */
+  boxOf({ from, to }: Aim) {
+    const [a, b] = [this.view.coordsAtPos(from, 1), this.view.coordsAtPos(to, -1)];
+    const box = this.view.contentDOM.getBoundingClientRect();
+    const pad = parseFloat(getComputedStyle(this.view.contentDOM).paddingLeft) || 0;
+    return { left: box.left + pad, width: box.width - pad * 2, top: a?.top ?? null, bottom: b?.bottom ?? null, end: b?.right ?? null };
+  }
+  /** 正在請人改的那一段；沒有就是 null */
+  asked(at: Aim | null, busy = false) {
+    this.view.dispatch({ effects: setAsked.of(at && { ...at, busy }) });
+  }
+  /** 它現在在哪裡：前後加了字也跟著走。整段刪掉或換了文件就是 null */
+  askedAt(): Aim | null {
+    const it = this.view.state.field(asked).iter();
+    return it.value ? { from: it.from, to: it.to } : null;
+  }
+  slice({ from, to }: Aim) {
+    return this.view.state.sliceDoc(from, to);
+  }
+  /** 游標在哪裡；選取著的時候是 null */
+  caret() {
+    const { main } = this.view.state.selection;
+    return main.empty ? main.head : null;
+  }
+  putCaret(at: number) {
+    this.view.dispatch({ selection: { anchor: Math.min(at, this.view.state.doc.length) } });
+  }
+
   /** 開始整理；同時只有一個 */
   tidy(): Tidy {
     this.untidy();
@@ -753,6 +881,7 @@ export class Editor {
 
   destroy() {
     this.unhear();
+    clearTimeout(this.stilling);
     this.view.destroy();
   }
 }

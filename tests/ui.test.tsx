@@ -125,6 +125,15 @@ test("slides: passages join the page they are on, loose ones get a plug, and the
   expect(host.querySelector("[data-span]")).toBeNull();
   await act(async () => store.step("undo"));
   expect(store.text()).toBe(was);
+  // 選著文末幾段時把它們刪掉：正文變短，舊的選取指不到東西，整個畫面曾經因此消失
+  await again();
+  await act(async () => view2.dispatch({ selection: { anchor: 1, head: text.length - 1 } }));
+  expect(host.querySelector("[data-span]")).not.toBeNull();
+  await act(async () => view2.dispatch({ changes: { from: 3, to: text.length }, selection: { anchor: 3 } }));
+  analysis = { ...analysis, text: editor.text(), blocks: [block("第一段", 0)], links: [] };
+  await again();
+  expect(host.querySelector(".slides")).not.toBeNull();
+  expect(host.querySelector("[data-span]")).toBeNull();
 });
 
 test("after an outside edit only what changed is listed, and each piece goes back on its own", async () => {

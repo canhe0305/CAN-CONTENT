@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { forceParsing } from "@codemirror/language";
 import { EditorView, runScopeHandlers } from "@codemirror/view";
 import { expect, test } from "vitest";
 import { Editor } from "../src/editor/editor";
@@ -13,6 +14,8 @@ function open() {
   const editor = new Editor(host, { edited() {}, asset: (p) => `x:${p}`, open() {}, paste: async () => null });
   editor.reset(DOC);
   const view = EditorView.findFromDOM(host)!;
+  // 電腦忙的時候，打開的那一刻還沒解析完；App 裡稍後會自己補畫，這裡直接等它
+  forceParsing(view, DOC.length, 5000);
   view.focus();
   const pictures = () => [...host.querySelectorAll<HTMLElement>(".cm-image")];
   const click = (el: HTMLElement) => el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));

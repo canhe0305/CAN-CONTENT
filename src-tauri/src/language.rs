@@ -128,9 +128,11 @@ fn install_menu(app: &AppHandle) -> tauri::Result<()> {
         .separator()
         .items(&[&rest, &quit])
         .build()?;
+    let before = MenuItemBuilder::with_id("before", say("回到之前…", "Go Back to Earlier…")).build(app)?;
     let edit = SubmenuBuilder::new(app, say("編輯", "Edit"))
         .undo_with_text(say("還原", "Undo"))
         .redo_with_text(say("重做", "Redo"))
+        .item(&before)
         .separator()
         .cut_with_text(say("剪下", "Cut"))
         .copy_with_text(say("拷貝", "Copy"))

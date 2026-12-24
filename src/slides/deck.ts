@@ -3,6 +3,7 @@ import type { Analysis, Block, Comparison, Link, Passage } from "../shared/api";
 import { isColor, readLook, readStyle, type Look, type Style } from "../shared/ink";
 import { plainText, tokenize } from "../shared/render";
 import type { Buffer } from "../shared/session";
+import { undoSteps } from "../shared/writing";
 
 export const LAYOUTS = ["cover", "text", "split", "grid", "quote"] as const;
 export type Layout = (typeof LAYOUTS)[number];
@@ -190,10 +191,9 @@ function nextId(used: Iterable<string>) {
   return `s-${String(max + 1).padStart(3, "0")}`;
 }
 
-const UNDO_LIMIT = 50;
 const COALESCE_MS = 800;
 
-/** slides.json 的記憶體狀態與 50 步撤銷。沒有投影片時 deck 為 null，也就不會產生檔案。 */
+/** slides.json 的記憶體狀態與撤銷。沒有投影片時 deck 為 null，也就不會產生檔案。 */
 /** 順序變了：是哪一頁被移動 */
 function moved(was: Slide[], now: Slide[]) {
   const i = now.findIndex((s, i) => was[i] !== s);
@@ -255,7 +255,7 @@ export class DeckStore implements Buffer {
   private commit(slides: Slide[], key = "") {
     const now = Date.now();
     if (!key || key !== this.lastKey || now - this.lastAt > COALESCE_MS) {
-      this.past = [...this.past, this.deck].slice(-UNDO_LIMIT);
+      this.past = [...this.past, this.deck].slice(-undoSteps());
     }
     this.lastKey = key;
     this.lastAt = now;

@@ -3,14 +3,14 @@ main { flex: 1; min-height: 0; display: flex; }
 .cm-editor { height: 100%; }
 .cm-editor.cm-focused { outline: none; }
 .cm-editor .cm-scroller { --pt: calc(15px / 11); font: calc(var(--pt) * var(--s-p, 11))/1.8 system-ui, "PingFang TC", "Microsoft JhengHei", sans-serif; }
-.cm-editor .cm-content { max-width: 728px; margin: 0 auto; padding: 44px 44px 40vh; color: var(--c-p, var(--text)); caret-color: var(--accent); }
+.cm-editor .cm-content { min-width: 0; max-width: var(--page); margin: 0 auto; padding: 44px 44px 40vh; color: var(--c-p, var(--text)); caret-color: var(--accent); }
 .cm-editor .cm-cursor { border-left: 2px solid var(--accent); }
 /* 右邊有東西時，連接會跨過捲軸的位置 */
 main:has(> :is(.slides, .beside)) .cm-scroller { scrollbar-width: none; }
 main:has(> :is(.slides, .beside)) .cm-scroller::-webkit-scrollbar { display: none; }
 /* 游標滑過去，不是跳過去 */
 @media (prefers-reduced-motion: no-preference) {
-  .cm-editor .cm-cursor-primary { transition: left 70ms ease-out, top 70ms ease-out; }
+  .cm-editor:not([data-still]) .cm-cursor-primary { transition: left 70ms ease-out, top 70ms ease-out; }
 }
 /* 標題層級掛在留白裡，點它就能改 */
 .cm-editor .cm-level { position: absolute; top: 0; bottom: 0; transform: translateX(calc(-100% - 3px)); padding: 0 5px; border-radius: 6px; color: var(--muted); font: 600 11px/1 system-ui; opacity: 0; }
@@ -31,3 +31,9 @@ main:has(> :is(.slides, .beside)) .cm-scroller::-webkit-scrollbar { display: non
 .cm-editor .cm-search button { margin: 0; padding: 4px 9px; border: 0; border-radius: 6px; background: none; color: var(--muted); font: inherit; }
 .cm-editor .cm-search button:hover { color: var(--text); background: var(--tone); }
 .cm-editor .cm-search [name="close"] { top: 8px; right: 10px; font-size: 16px; }
+
+/* 正在請 Agent 改的那一段 */
+.cm-editor .cm-asked { background: var(--tone-2); border-radius: 3px; }
+.cm-editor .cm-asked[data-busy] { animation: asked 1.6s ease-in-out infinite alternate; }
+@keyframes asked { from { opacity: 1; } to { opacity: 0.38; } }
+@media (prefers-reduced-motion: reduce) { .cm-editor .cm-asked[data-busy] { animation: none; opacity: 0.55; } }

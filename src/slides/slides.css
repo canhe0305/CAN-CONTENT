@@ -50,6 +50,29 @@ li[data-status="missing"] .number { background: var(--del); }
 .piece:hover, .piece[data-editing] { background: rgb(214 160 60 / 0.16); box-shadow: 0 0 0 5px rgb(214 160 60 / 0.16); }
 .piece textarea { position: absolute; inset: 0 auto auto 0; width: 100%; min-height: max(100%, 1.5em); padding: 0; border: 0; border-radius: 4px; outline: none; resize: none; overflow: hidden; color: #1d1e1a; background: #fdf6e6; }
 .piece textarea::placeholder { color: #a9a08a; }
+/* 改字的小編輯器：和投影片上同一個樣子，不跟著 App 的深色 */
+.piece[data-editing] { z-index: 1; }
+.piece .text { position: absolute; inset: 0 auto auto 0; width: 100%; min-height: max(100%, 1.5em); border-radius: 4px; color-scheme: light; background: #fdf6e6; --text: #1d1e1a; --c-p: #1d1e1a; --c-a: #a83f1f; --muted: #66675f; --faint: #a9a08a; --panel: #f6ecd2; --tone: #f6ecd2; --tone-2: #f0dcae; user-select: text; -webkit-user-select: text; }
+.piece .text .cm-editor { height: auto; }
+.piece .text .cm-scroller { font: inherit; overflow: visible; }
+.piece .text .cm-content { max-width: none; margin: 0; padding: 0; }
+.piece .text .cm-line { padding: 0; }
+.piece .text .cm-line.cm-quote { padding-left: calc(40px * var(--k)); color: var(--muted); }
+.piece .text .cm-line.cm-codeblock { padding-inline: calc(24px * var(--k)); }
+.piece .text :is(.cm-level, .cm-table button) { display: none; }
+.piece .text .cm-table { padding: 0; }
+.piece .text .cm-table > div { width: 100%; padding: 0; }
+.piece .text .cm-table table { width: 100%; }
+/* 欄寬照投影片上的；字小時會差不到一個像素，右邊少留一點才不會多換一行 */
+.piece .text .cm-table :is(td, th) { min-width: 0; height: auto; box-sizing: border-box; padding: calc(8px * var(--k)) calc(14px * var(--k) - 2px) calc(8px * var(--k)) calc(14px * var(--k)); }
+.piece .text .cm-table th:nth-child(1) { width: var(--w1); }
+.piece .text .cm-table th:nth-child(2) { width: var(--w2); }
+.piece .text .cm-table th:nth-child(3) { width: var(--w3); }
+.piece .text .cm-table th:nth-child(4) { width: var(--w4); }
+.piece .text .cm-table th:nth-child(5) { width: var(--w5); }
+.piece .text .cm-table th:nth-child(6) { width: var(--w6); }
+.piece .text .cm-table th:nth-child(7) { width: var(--w7); }
+.piece .text .cm-table th:nth-child(8) { width: var(--w8); }
 .piece > button, .toss { position: absolute; width: 22px; height: 22px; padding: 0; border-radius: 11px; font-size: 11px; line-height: 22px; background: var(--text); color: var(--bg); opacity: 0; }
 .piece[data-held] { background: rgb(214 160 60 / 0.16); }
 .settle { position: absolute; z-index: 2; border-radius: 2px; background: #d6a03c; }

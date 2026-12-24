@@ -19,7 +19,7 @@ const make = (n, pages) => { const t = Array.from({ length: n }, (_, k) => k % 2
     await step("換頁", () => page.locator(".thumb").nth(2).click({ position: { x: 5, y: 5 } }));
     await step("捲正文", async () => { for (let i = 0; i < 20; i++) { await page.evaluate(() => (document.querySelector(".cm-scroller").scrollTop += 300)); await page.waitForTimeout(16); } }, 300);
     await step("捲投影片", async () => { for (let i = 0; i < 20; i++) { await page.evaluate(() => (document.querySelector(".deck").scrollTop += 300)); await page.waitForTimeout(16); } }, 300);
-    await step("開歷史", () => page.click("header >> text=版本"));
+    await step("開歷史", () => page.evaluate(() => window.fire("go-back")));
     if (errors.length) r.errors = errors.slice(0, 2); await close();
   }
   console.log(JSON.stringify(out, null, 1)); process.exit(0);

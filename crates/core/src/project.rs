@@ -1,18 +1,21 @@
 use crate::language::say;
 use crate::fsio::{atomic_write, read_opt, remove_opt, sha256, Staged};
 use crate::history::{self, State};
+use crate::keeping::{blank, gate, Writing};
 use crate::merge::{merge, Draft, Plan, Target};
 use crate::{assets, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Mutex, MutexGuard};
 
 /// 介面目前已知的磁碟版本。監聽回調只在磁碟哈希與此不同時才通知，
 /// 因此自己的寫入天然不會回環，也不需要計時過期的登記表。
 #[derive(Default)]
-struct Known {
+pub(crate) struct Known {
     main: Option<String>,
     slides: Option<String>,
+    pub(crate) writing: Writing,
 }
 
 impl Known {
@@ -37,6 +40,9 @@ pub struct Project {
     is_note: bool,
     /// 同時充當磁碟鎖：寫入與監聽讀取互斥，監聽不會讀到「已登記、未落盤」的中間態。
     known: Mutex<Known>,
+    /// 不編號，見 `keeping.rs`
+    pub(crate) quiet: bool,
+    pub(crate) grew: AtomicBool,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq)]
@@ -165,6 +171,8 @@ impl Project {
                 root,
                 is_note: false,
                 known: Mutex::default(),
+                quiet: false,
+                grew: AtomicBool::default(),
             });
         }
         if root.is_file() && root.extension().is_some_and(|e| e.eq_ignore_ascii_case("md")) {
@@ -185,6 +193,8 @@ impl Project {
                 root,
                 is_note: true,
                 known: Mutex::default(),
+                quiet: false,
+                grew: AtomicBool::default(),
             });
         }
         Err(say("請選擇資料夾或 Markdown 檔案", "Please choose a folder or a Markdown file").into())
@@ -217,7 +227,7 @@ impl Project {
             Doc::Slides => self.slides_path(),
         }
     }
-    fn write_note_meta(&self) {
+    pub(crate) fn write_note_meta(&self) {
         if !self.is_note {
             return;
         }
@@ -227,7 +237,7 @@ impl Project {
             let _ = atomic_write(&self.meta_dir.join("meta.json"), serde_json::to_string_pretty(&meta).unwrap_or_default().as_bytes());
         }
     }
-    fn lock(&self) -> MutexGuard<'_, Known> {
+    pub(crate) fn lock(&self) -> MutexGuard<'_, Known> {
         self.known.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -264,6 +274,7 @@ impl Project {
         let mut known = self.lock();
         let path = self.path(doc);
         let mut out = view(doc, text)?;
+        let mut old = None;
         if let Some(raw) = read_opt(&path)? {
             let sha = sha_of(&raw);
             let disk = view(doc, &raw)
@@ -277,9 +288,12 @@ impl Project {
                     SaveResult::Conflict { text: disk, sha }
                 });
             }
-            if doc == Doc::Main && raw.contains("\r\n") {
-                out = out.replace('\n', "\r\n"); // 尊重檔案原有行尾
-            }
+            let crlf = doc == Doc::Main && raw.contains("\r\n");
+            old = Some((disk, crlf));
+        }
+        self.before_write(&mut known.writing, doc, old.as_ref().map(|(disk, _)| (disk.as_str(), out.as_str())));
+        if old.is_some_and(|(_, crlf)| crlf) {
+            out = out.replace('\n', "\r\n"); // 尊重檔案原有行尾
         }
         if doc == Doc::Slides {
             std::fs::create_dir_all(&self.meta_dir).map_err(|e| say(format!("無法建立資料夾：{e}"), format!("Couldn’t create the folder: {e}")))?;
@@ -321,25 +335,16 @@ impl Project {
     /// 內容與上一筆快照相同時不寫入，回傳 false。
     pub fn snapshot(&self, label: &str, trigger: &str) -> Result<bool> {
         let _guard = self.lock();
+        let _gate = gate();
         let past = history::replay_at(&self.meta_dir)?;
         let now = history::current_at(&self.main_path, &self.slides_path())?;
-        let added = self.append_if_changed(&past, &now, label, trigger)?;
-        // 內容沒變但取了名字，就是替最新的這一版命名
-        if let (false, false, Some(last)) = (added, label.is_empty(), past.last()) {
-            history::rename_at(&self.meta_dir, &last.record.id, label)?;
-            return Ok(true);
-        }
-        Ok(added)
-    }
-
-    pub fn rename_version(&self, id: &str, label: &str) -> Result<()> {
-        let _guard = self.lock();
-        history::rename_at(&self.meta_dir, id, label)
+        self.append_if_changed(&past, &now, label, trigger)
     }
 
     /// 檔案已經被別的程式改掉，把改動前的內容留成一版；已經有同樣的一版就用那一版。回傳版本的 id。
     pub fn keep(&self, main: Option<String>, slides: Option<String>, label: &str) -> Result<String> {
         let _guard = self.lock();
+        let _gate = gate();
         let slides = match slides {
             Some(t) => Some(history::canonical_json(&serde_json::from_str(&t).map_err(|e| e.to_string())?)),
             None => None,
@@ -447,6 +452,7 @@ impl Project {
     /// base 是用戶對照時看到的正文，main 是確認後的結果。
     pub fn apply_import(&self, draft: &Draft, targets: &[Target], base: &str, main: &str) -> Result<Plan> {
         let _guard = self.lock();
+        let _gate = gate();
         let now = history::current_at(&self.main_path, &self.slides_path())?;
         if now.main.as_deref().unwrap_or("") != base {
             return Err(say("正文剛剛被改動，請關閉後重新匯入", "The text was just changed. Close this and import again.").into());
@@ -466,20 +472,21 @@ impl Project {
                 return Err(say("_assets 在匯入期間被改動，請重新匯入", "_assets was changed during the import. Please import again.").into());
             }
         }
+        let first = blank(&now);
         let target = State { main: if main == base { now.main } else { Some(main.into()) }, slides: m.slides.or(now.slides.clone()) };
         self.write_both(&target, target.slides == now.slides)?;
         let past = history::replay_at(&self.meta_dir)?;
         history::append_at(&self.meta_dir, &past, &target, "", "import_merge")?;
+        if first {
+            // 剛匯入的樣子就是第一版
+            self.number(&history::replay_at(&self.meta_dir)?, &target, std::time::SystemTime::now(), true)?;
+        }
         Ok(m.plan)
-    }
-
-    pub fn compact_history(&self, keep: usize) -> Result<usize> {
-        let _guard = self.lock();
-        history::compact_at(&self.meta_dir, keep)
     }
 
     pub fn rollback(&self, id: &str, main_only: bool) -> Result<()> {
         let _guard = self.lock();
+        let _gate = gate();
         let past = history::replay_at(&self.meta_dir)?;
         let mut target = Self::state_of(&past, id)?;
         let now = history::current_at(&self.main_path, &self.slides_path())?;

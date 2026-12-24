@@ -39,6 +39,7 @@ type Props = {
 
 /** 還沒上投影片的段落，編號從這裡起算；較小的是頁的序號 */
 const LOOSE = 1e6;
+const NONE: number[] = [];
 
 /**
  * 正文右邊的投影片。一段正文放進哪一頁，就和那一頁連成一塊；
@@ -58,7 +59,9 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
   /** 離目前這頁多遠以內的縮圖已經畫出來 */
   const drawn = useGrowing(slides.length, 8);
   /** 選取的字橫跨的好幾段，當成一塊 */
-  const [span, setSpan] = useState<number[]>([]);
+  const [picked, setSpan] = useState<number[]>(NONE);
+  // 選著的段落剛被刪掉：正文已經變短，選取要等畫完才重算，這時舊的編號指不到東西
+  const span = picked.every((i) => i < blocks.length) ? picked : NONE;
   const [width, setWidth] = useState(0);
   const adder = useRef<Adder>(null);
   const pane = useRef<HTMLDivElement>(null);
@@ -341,7 +344,7 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
       tabIndex={-1}
       // 讓 ⌘Z 在點過這一欄之後作用於投影片
       onPaste={(e) => {
-        if ((e.target as Element).closest("input, textarea") && e.clipboardData.types.includes("text/plain")) return;
+        if ((e.target as Element).closest("input, textarea, .cm-editor") && e.clipboardData.types.includes("text/plain")) return;
         if (e.clipboardData.files.length) (e.preventDefault(), void takeImages(e.clipboardData.files, slide ? index : -1));
       }}
       onKeyDown={(e) => {
@@ -394,7 +397,7 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
           </div>
         ))}
       </div>
-      {plug && slide && (
+      {plug && slide && plug.blocks.every((i) => i < blocks.length) && (
         <Popup narrow at={plug.at} label={say.putOnSlide} close={closePlug}>
           {(
             [
@@ -518,7 +521,7 @@ function Current({ store, slide, width, asset, follow, grab, seek, adder, gap }:
     <>
       <div className="canvas">
         <SlideView slide={slide} width={width} asset={asset} onOverflow={setOverflow} follow={follow} />
-        <Pieces ref={adder} {...{ slide, width, follow, grab, seek, gap }} update={(patch, key) => store.update(slide.id, patch, key)} everyTitle={(title) => store.updateAll((s) => ({ looks: { ...s.looks, title } }))} />
+        <Pieces ref={adder} {...{ slide, width, follow, grab, seek, gap, asset }} update={(patch, key) => store.update(slide.id, patch, key)} everyTitle={(title) => store.updateAll((s) => ({ looks: { ...s.looks, title } }))} />
       </div>
       {overflow && (
         <div className="over" role="status">

@@ -1,5 +1,5 @@
 import { syntaxTree } from "@codemirror/language";
-import { EditorState, findClusterBreak, Prec, StateEffect, StateField, type Extension, type Range } from "@codemirror/state";
+import { ChangeSet, EditorState, findClusterBreak, Prec, StateEffect, StateField, type Extension, type Range } from "@codemirror/state";
 import { Decoration, EditorView, keymap, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
 import { loose } from "../shared/loose";
@@ -9,7 +9,7 @@ import { say } from "../shared/language";
 
 /**
  * 即時預覽：只在畫面上隱藏 Markdown 標記，文件內容一個字元都不動。
- * 游標碰到某個元素時，該元素現出原文以供編輯。
+ * 粗體、斜體與刪除線的符號永遠不現出來；連結、程式碼這些，游標碰到時現出原文以供編輯。
  */
 
 export const assetsChanged = StateEffect.define<null>();
@@ -160,9 +160,24 @@ const holding = EditorView.domEventHandlers({
 });
 const released = (a: EditorState, b: EditorState) => a.field(held) && !b.field(held);
 
+/** 剛按了 ⌘B、⌘I 還沒打字：游標在一對空的符號中間。只認自己放的，不猜使用者打的星號 */
+const waiting = StateField.define<[number, number] | null>({
+  create: () => null,
+  update(value, tr) {
+    if (!tr.docChanged) return tr.selection ? null : value;
+    const { head, empty } = tr.newSelection.main;
+    if (!empty || !tr.isUserEvent("input.format")) return null;
+    let made: [number, number] | null = null;
+    tr.changes.iterChanges((_a, _b, from, to, text) => {
+      if (/^(\*{2}|\*{4})$/.test(text.toString()) && from + to === head * 2) made = [from, to];
+    });
+    return made;
+  },
+});
+
 type Built = { all: DecorationSet; whole: DecorationSet };
 
-/** still：符號永遠不現出來，游標走進去也一樣 */
+/** still：連結、程式碼的符號也永遠不現出來，游標走進去也一樣 */
 function build(view: EditorView, asset: () => Asset, still: boolean): Built {
   const { state } = view;
   const out: Range<Decoration>[] = [];
@@ -184,6 +199,12 @@ function build(view: EditorView, asset: () => Asset, still: boolean): Built {
       p = l.to + 1;
     }
   };
+
+  const blank = state.field(waiting);
+  if (blank) {
+    conceal(blank[0], state.selection.main.head);
+    conceal(state.selection.main.head, blank[1]);
+  }
 
   for (const range of view.visibleRanges) {
     syntaxTree(state).iterate({
@@ -209,7 +230,7 @@ function build(view: EditorView, asset: () => Asset, still: boolean): Built {
             break;
           case "EmphasisMark":
           case "StrikethroughMark":
-            if (parent && !active(parent.from, parent.to)) conceal(from, to);
+            conceal(from, to);
             break;
           case "Escape":
             if (!active(from, to)) conceal(from, from + 1);
@@ -241,7 +262,7 @@ function build(view: EditorView, asset: () => Asset, still: boolean): Built {
               conceal(from, to, Decoration.replace({ widget: new Checkbox(/x/i.test(state.sliceDoc(from, to))) }));
             break;
           case "HorizontalRule":
-            if (!lineActive(from)) conceal(from, to, rule);
+            if (!lineActive(from) && !(blank && blank[0] >= from && blank[1] <= to)) conceal(from, to, rule);
             break;
           case "Image": {
             const url = ref.node.getChild("URL");
@@ -278,7 +299,6 @@ function build(view: EditorView, asset: () => Asset, still: boolean): Built {
         const inside = [a + 1, b - 1].map((at) => syntaxTree(state).resolveInner(at, 0).name);
         if (inside.some((n) => /Mark|Code|URL|HTML|Escape|Table/.test(n))) continue;
         out.push(LOOSE[mark].range(a, b));
-        if (active(a, b)) continue;
         conceal(a, a + mark.length);
         conceal(b - mark.length, b);
       }
@@ -287,7 +307,7 @@ function build(view: EditorView, asset: () => Asset, still: boolean): Built {
   return { all: Decoration.set(out, true), whole: Decoration.set(whole, true) };
 }
 
-type Hidden = { open: [number, number]; close: [number, number] };
+export type Hidden = { open: [number, number]; close: [number, number] };
 /** 這個節點藏起來的頭尾 */
 function hiddenOf(n: SyntaxNode): Hidden | null {
   if (n.name === "Link") {
@@ -299,59 +319,171 @@ function hiddenOf(n: SyntaxNode): Hidden | null {
   return a && b && a !== b ? { open: [a.from, a.to], close: [b.from, b.to] } : null;
 }
 /** 這一段裡所有看不見的成對符號 */
-function hiddenIn(state: EditorState, from: number, to: number): Hidden[] {
+export function hiddenIn(state: EditorState, from: number, to: number): Hidden[] {
   const out: Hidden[] = [];
-  syntaxTree(state).iterate({ from, to, enter: (n) => void ((h) => h && out.push(h))(hiddenOf(n.node)) });
+  const tree: Hidden[] = [];
+  syntaxTree(state).iterate({ from, to, enter: (n) => void ((h) => h && tree.push(h))(hiddenOf(n.node)) });
   for (let l = state.doc.lineAt(from); ; l = state.doc.line(l.number + 1)) {
     for (const { from: a, to: b, mark } of loose(l.text)) out.push({ open: [l.from + a, l.from + a + mark.length], close: [l.from + b - mark.length, l.from + b] });
-    if (l.to >= to) return out;
+    // 標準把中文標點旁的結尾當成開頭時，配出來的那一對不算
+    if (l.to >= to) return [...tree.filter((h) => !out.some((o) => o.close[0] === h.open[0] || o.open[0] === h.close[0])), ...out];
   }
 }
+/** 行首的標題、清單、引用與勾選符號 */
+export const HEAD = /^\s*(?:(?:>|[-*+]|\d+[.)]|#{1,6})(?:\s+|$))*(?:\[[ xX]\]\s+)?/;
+/** 永遠看不見的：粗體、斜體、刪除線。連結與程式碼走進去會現出來，除非 still */
+const soft = (state: EditorState, h: Hidden) => /^[*_~]/.test(state.sliceDoc(...h.open));
+const unseen = (state: EditorState, from: number, to: number, still: boolean) => hiddenIn(state, from, to).filter((h) => still || soft(state, h));
 /** 從 pos 往一邊看，越過看不見的符號 */
-function past(state: EditorState, pos: number, side: -1 | 1): number {
+function past(state: EditorState, pos: number, side: -1 | 1, still: boolean): number {
   const l = state.doc.lineAt(pos);
-  const all = hiddenIn(state, l.from, l.to).flatMap((h) => [h.open, h.close]);
+  const all = unseen(state, l.from, l.to, still).flatMap((h) => [h.open, h.close]);
   for (let m; (m = all.find(([a, b]) => (side < 0 ? b : a) === pos && a < b)); ) pos = side < 0 ? m[0] : m[1];
   return pos;
 }
 /** 符號看不見，所以刪除鍵刪的是看得見的那個字；裡面刪空了，符號一起走 */
-const erase = (side: -1 | 1) => (view: EditorView) => {
+const erase = (side: -1 | 1, still: boolean) => (view: EditorView) => {
   const { state } = view;
   const { main } = state.selection;
   if (!main.empty || state.selection.ranges.length > 1) return false;
-  const at = past(state, main.head, side);
+  const at = past(state, main.head, side, still);
   const line = state.doc.lineAt(at);
   if (at === (side < 0 ? line.from : line.to)) return false;
   const next = line.from + findClusterBreak(line.text, at - line.from, side > 0);
   let [a, b] = side < 0 ? [next, at] : [at, next];
   let whole = false;
-  for (let h; (h = hiddenIn(state, line.from, line.to).find((h) => h.open[1] === a && h.close[0] === b)); whole = true) [a, b] = [h.open[0], h.close[1]];
+  for (let h; (h = unseen(state, line.from, line.to, still).find((h) => h.open[1] === a && h.close[0] === b)); whole = true) [a, b] = [h.open[0], h.close[1]];
   if (!whole && at === main.head) return false;
   view.dispatch({ changes: { from: a, to: b }, selection: { anchor: whole ? a : side < 0 ? main.head - (b - a) : main.head }, userEvent: "delete", scrollIntoView: true });
   return true;
 };
 /** 先越過看不見的，再照平常走一格 */
-const step = (side: -1 | 1) => (view: EditorView) => {
+const step = (side: -1 | 1, still: boolean) => (view: EditorView) => {
   const { main } = view.state.selection;
-  const to = main.empty ? past(view.state, main.head, side) : main.head;
+  const to = main.empty ? past(view.state, main.head, side, still) : main.head;
   if (to !== main.head) view.dispatch({ selection: { anchor: to } });
   return false;
 };
 /** 選了一段刪掉或取代，只切到一對裡的一個：另一個也拿掉，不會單獨留在那裡 */
-const orphans = EditorState.transactionFilter.of((tr) => {
-  if (!tr.docChanged || !(tr.isUserEvent("delete") || tr.isUserEvent("input"))) return tr;
+const orphans = (still: boolean) => EditorState.transactionFilter.of((tr) => {
+  if (!tr.docChanged || tr.isUserEvent("input.format") || !(tr.isUserEvent("delete") || tr.isUserEvent("input"))) return tr;
   const left = new Map<number, number>();
   tr.changes.iterChanges((from, to) => {
     if (from === to) return;
     const gone = ([a, b]: [number, number]) => a < to && b > from;
-    for (const h of hiddenIn(tr.startState, from, to)) if (gone(h.open) !== gone(h.close)) left.set(...(gone(h.open) ? h.close : h.open));
+    for (const h of unseen(tr.startState, from, to, still)) if (gone(h.open) !== gone(h.close)) left.set(...(gone(h.open) ? h.close : h.open));
   });
   const more = [...left].map(([a, b]) => ({ from: tr.changes.mapPos(a, 1), to: tr.changes.mapPos(b, -1) })).filter((m) => m.to > m.from);
   return more.length ? [tr, { changes: more, sequential: true }] : tr;
 });
-const pairs: Extension = [
-  Prec.high(keymap.of([{ key: "Backspace", run: erase(-1) }, { key: "Delete", run: erase(1) }, { key: "ArrowLeft", run: step(-1) }, { key: "ArrowRight", run: step(1) }])),
-  orphans,
+/** 粗體的第一個字前面、最後一個字後面，看起來就是段首段尾：先走到符號外面，再照段首段尾處理 */
+const edge = (side: -1 | 1, still: boolean) => (view: EditorView) => {
+  const { state } = view;
+  const { main } = state.selection;
+  const at = main.empty ? past(state, main.head, side, still) : main.head;
+  const line = state.doc.lineAt(at);
+  if (at !== main.head && at === (side < 0 ? line.from + HEAD.exec(line.text)![0].length : line.to)) view.dispatch({ selection: { anchor: at } });
+  return false;
+};
+
+type Edit = { from: number; to?: number; insert?: string };
+/**
+ * 改完之後符號不能露出來。粗體的頭尾不能是空白：空白移到外面；裡面空了：整對拿掉；
+ * 中間換了行：每一行自己一對；兩對黏在一起：同一種接成一段，不同種拿掉後面那對。
+ */
+const neat = EditorState.transactionFilter.of((tr) => {
+  // ⌘B、⌘I 自己已經試排過
+  if (!tr.docChanged || tr.isUserEvent("input.type.compose") || tr.isUserEvent("input.format") || !(tr.isUserEvent("input") || tr.isUserEvent("delete"))) return tr;
+  const was = tr.startState;
+  const cut = ([a, b]: [number, number]) => {
+    let hit = false;
+    tr.changes.iterChangedRanges((from, to) => (hit ||= from < b && to > a));
+    return hit;
+  };
+  const found = new Map<number, Hidden>();
+  tr.changes.iterChangedRanges((from, to) => hiddenIn(was, from, to).forEach((h) => found.set(h.open[0], h)));
+  const pairs = [...found.values()].filter((h) => soft(was, h) && !cut(h.open) && !cut(h.close)).sort((a, b) => a.open[0] - b.open[0]);
+  if (!pairs.length) return tr;
+  const doc = tr.newDoc;
+  const { head, empty } = tr.newSelection.main;
+  const changes: Edit[] = [];
+  const closes: Edit[] = [];
+  const opens: Edit[] = [];
+  let caret: ((set: ChangeSet) => number) | null = null;
+  for (const h of pairs) {
+    const mark = was.sliceDoc(...h.open);
+    const [a, b] = [tr.changes.mapPos(h.open[1], -1), tr.changes.mapPos(h.close[0], 1)];
+    const [first, last] = [a - mark.length, b + mark.length];
+    const text = doc.sliceString(a, b);
+    if (!text.trim()) {
+      changes.push({ from: first, to: a }, { from: b, to: last });
+      continue;
+    }
+    const rows = text.split("\n");
+    if (rows.length > was.sliceDoc(h.open[1], h.close[0]).split("\n").length) {
+      let at = a;
+      rows.forEach((row, i) => {
+        const lead = i ? HEAD.exec(row)![0].length : 0;
+        const rest = row.slice(lead);
+        const from = at + lead + rest.length - rest.trimStart().length;
+        const to = at + lead + rest.trimEnd().length;
+        at += row.length + 1;
+        const [top, end] = [i === 0, i === rows.length - 1];
+        if (!rest.trim()) {
+          if (top) changes.push({ from: first, to: a });
+          if (end) changes.push({ from: b, to: last });
+        } else if (top || end || !/[*_~`|$]|!\[/.test(rest)) {
+          if (!top) opens.push({ from, insert: mark });
+          if (!end) closes.unshift({ from: to, insert: mark });
+        }
+      });
+      caret ??= (set) => set.mapPos(head, 1);
+      continue;
+    }
+    const [lead, tail] = [text.length - text.trimStart().length, text.length - text.trimEnd().length];
+    // 外面可能還包著一層，一次移到最外面
+    if (lead) {
+      const out = first - /[*_~]*$/.exec(doc.sliceString(Math.max(0, first - 4), first))![0].length;
+      changes.push({ from: out, insert: text.slice(0, lead) }, { from: a, to: a + lead });
+      if (head >= a && head < a + lead) caret = (set) => set.mapPos(out, -1) + head - a;
+    }
+    if (tail) {
+      const out = last + /^[*_~]*/.exec(doc.sliceString(last, last + 4))![0].length;
+      changes.push({ from: b - tail, to: b }, { from: out, insert: text.slice(-tail) });
+      if (head > b - tail && head <= b) caret = (set) => set.mapPos(out, 1) + head - b;
+    }
+  }
+  changes.push(...closes, ...opens);
+  const at = ([a, b]: [number, number]) => ({ from: tr.changes.mapPos(a, 1), to: tr.changes.mapPos(b, -1) });
+  if (!changes.length)
+    for (const p of pairs)
+      for (const q of pairs) {
+        if (p.close[1] >= q.open[0] || at(p.close).to !== at(q.open).from) continue;
+        changes.push(...(was.sliceDoc(...p.close) === was.sliceDoc(...q.open) ? [at(p.close), at(q.open)] : [at(q.open), at(q.close)]));
+      }
+  if (!changes.length) return tr;
+  const set = ChangeSet.of(changes, doc.length);
+  return [tr, { changes: set, sequential: true, ...(caret && empty && { selection: { anchor: caret(set) } }) }];
+});
+/** 沒打字就走開：空的那一對拿掉 */
+const unused = EditorState.transactionFilter.of((tr) => {
+  const at = tr.selection && !tr.docChanged ? tr.startState.field(waiting) : null;
+  return at && tr.newSelection.main.head !== tr.startState.selection.main.head ? [tr, { changes: { from: at[0], to: at[1] }, sequential: true }] : tr;
+});
+const pairs = (still: boolean): Extension => [
+  Prec.highest(keymap.of([{ key: "Backspace", run: edge(-1, still) }, { key: "Delete", run: edge(1, still) }])),
+  Prec.high(
+    keymap.of([
+      { key: "Backspace", run: erase(-1, still) },
+      { key: "Delete", run: erase(1, still) },
+      { key: "ArrowLeft", run: step(-1, still) },
+      { key: "ArrowRight", run: step(1, still) },
+    ]),
+  ),
+  orphans(still),
+  Prec.highest(neat),
+  waiting,
+  unused,
 ];
 
 /** Cmd / Ctrl + 點擊開啟連結 */
@@ -375,7 +507,7 @@ function links(open: (href: string) => void) {
 
 export function livePreview(asset: () => Asset, open: (href: string) => void, still = false): Extension {
   return [
-    still ? pairs : [],
+    pairs(still),
     held,
     holding,
     ViewPlugin.fromClass(

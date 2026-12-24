@@ -6,7 +6,7 @@ import { say } from "../shared/language";
 type Props = {
   folders: Library[];
   /** 換了資料夾 */
-  changed: () => Promise<void>;
+  changed: () => Promise<unknown>;
   openFolder: () => void;
   create: () => void;
   fail: (e: unknown) => void;

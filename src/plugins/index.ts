@@ -1,10 +1,17 @@
 import { agent } from "./agent";
 import type { Extra } from "../shared/extra";
+import { browser } from "./browser";
 import { original } from "./original";
 import { isOn, type Filed, type Imported, type Opened, type Plugin } from "./plugin";
 
 /** 有哪些插件，依設置裡的順序。多一個就是多一個資料夾，再加進這一行 */
-export const PLUGINS: Plugin[] = [agent, original];
+export const PLUGINS: Plugin[] = [agent, browser, original];
+
+/** 在正文裡叫得出來的那個插件；都沒打開就是 undefined，入口也不出現 */
+export const summoned = () => PLUGINS.find((p) => p.Summon && isOn(p.id));
+
+/** 在正文右邊有一欄的那個插件；沒打開就是 undefined，頂欄也沒有按鈕 */
+export const besides = () => PLUGINS.find((p) => p.beside && isOn(p.id))?.beside;
 
 type Fail = (e: unknown) => void;
 

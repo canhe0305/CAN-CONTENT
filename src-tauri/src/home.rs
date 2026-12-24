@@ -2,7 +2,7 @@
 
 use can_content_core::language::say;
 use can_content_core::shelf::{self, Libraries, Listing, Paper, TreeNode};
-use can_content_core::Result;
+use can_content_core::{versions, Result};
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -139,7 +139,10 @@ pub fn create_project(app: AppHandle, name: String) -> Result<String> {
         return Err(say(format!("找不到資料夾 {}", l.current.display()), format!("Can’t find the folder {}", l.current.display())));
     }
     let path = shelf::create(&l.current, &name)?;
-    shelf::guide(&l.current);
+    // Obsidian 庫有自己的說明檔
+    if !l.current.join(".obsidian").is_dir() {
+        shelf::guide(&l.current);
+    }
     Ok(path.to_string_lossy().into())
 }
 
@@ -147,12 +150,18 @@ pub fn create_project(app: AppHandle, name: String) -> Result<String> {
 #[tauri::command(async)]
 pub fn tree(app: AppHandle) -> Result<Vec<TreeNode>> {
     let l = library(&app)?;
-    shelf::list_dir(&l.current)
+    shelf::list_in(&l.current, Some(&l.current))
 }
 
 #[tauri::command(async)]
-pub fn list_dir(path: PathBuf) -> Result<Vec<TreeNode>> {
-    shelf::list_dir(&path)
+pub fn list_dir(app: AppHandle, path: PathBuf) -> Result<Vec<TreeNode>> {
+    shelf::list_in(&path, Some(&library(&app)?.current))
+}
+
+/// 複製成另一份文件，放在原來的旁邊
+#[tauri::command(async)]
+pub fn duplicate(app: AppHandle, path: PathBuf) -> Result<PathBuf> {
+    shelf::duplicate(&path, Some(&library(&app)?.current))
 }
 
 /// 唯讀讀取單檔 .md 或舊式文件包的 main.md（給並排對照用，不動磁碟）
@@ -201,7 +210,13 @@ pub fn rename_entry(app: AppHandle, path: PathBuf, name: String) -> Result<Strin
 /// 把檔案或資料夾移到系統垃圾桶／資源回收桶
 #[tauri::command(async)]
 pub fn trash_entry(app: AppHandle, path: PathBuf) -> Result<()> {
+    // 接在它底下的版本一起走，免得留下沒有主人的資料夾
+    let own = versions::folder_of(&path);
+    let own = (path.is_file() && !versions::list(&own).is_empty()).then_some(own);
     crate::document::trash(&path)?;
+    if let Some(own) = own {
+        let _ = crate::document::trash(&own);
+    }
     let _ = shelf_file(&app).and_then(|f| shelf::forget(&f, &path));
     Ok(())
 }

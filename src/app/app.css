@@ -64,3 +64,17 @@ header[data-side="slides"]:lang(en) { --beside: 474px; }
 .notices .bar.warn { background: var(--warn); }
 .notices .bar.danger, .bar.danger { background: var(--del); }
 .bar span { flex: 1; }
+
+/* 可以拖的邊：不畫線，靠近才浮出一個小把手 */
+.edge { flex: none; z-index: 3; width: 12px; cursor: col-resize; touch-action: none; display: grid; place-items: center; }
+.edge::after { content: ""; width: 4px; height: 44px; border-radius: 2px; background: var(--text); opacity: 0; transition: opacity 0.15s; }
+.edge:is(:hover, [data-held])::after { opacity: 0.28; }
+.edge[data-which="tree"] { position: relative; margin-right: -12px; }
+.editor { position: relative; }
+.edge[data-which="page"] { position: absolute; top: 0; bottom: 0; }
+.edge[data-which="page"][data-side="left"] { left: max(0px, calc(50% - var(--page) / 2 - 6px)); }
+.edge[data-which="page"][data-side="right"] { right: max(10px, calc(50% - var(--page) / 2 - 6px)); }
+.edge[data-which="aside"] { position: relative; margin-left: -12px; }
+/* 右邊開著東西時，正文的寬度由兩邊分 */
+.editor:has(~ :is(.beside, .history, .days, .slides, .web)) > .edge { display: none; }
+:root[data-sizing], :root[data-sizing] * { cursor: col-resize !important; user-select: none; -webkit-user-select: none; }

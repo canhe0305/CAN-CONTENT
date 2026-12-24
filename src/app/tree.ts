@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import { api, type TreeNode } from "../shared/api";
+import { api, type Library, type TreeNode } from "../shared/api";
 import { say } from "../shared/language";
 import type { Reference } from "../versions/Beside";
 import type { Showing } from "../versions/Reading";
@@ -27,6 +27,7 @@ type Needs = {
   settle: () => Promise<boolean>;
   openPath: (path: string) => Promise<boolean>;
   closeDoc: () => Promise<void>;
+  setFolders: (all: Library[]) => void;
   setBeside: (b: Showing | null) => void;
   setSide: (s: Side) => void;
   setImporting: (i: Importing) => void;
@@ -34,7 +35,7 @@ type Needs = {
 };
 
 /** 左側真實檔案樹的狀態與操作（展開狀態記住，變更後即時重讀，支援多選對照與合併） */
-export function useTree({ currentRoot, settle, openPath, closeDoc, setBeside, setSide, setImporting, fail }: Needs) {
+export function useTree({ currentRoot, settle, openPath, closeDoc, setFolders, setBeside, setSide, setImporting, fail }: Needs) {
   const [treeNodes, setTreeNodes] = useState<TreeNode[]>([]);
   const [treeRev, setTreeRev] = useState(0);
   const [treeOpen, setTreeOpen] = useState(() => localStorage.getItem(TREE_OPEN) !== "0");
@@ -48,20 +49,30 @@ export function useTree({ currentRoot, settle, openPath, closeDoc, setBeside, se
     });
   }, []);
 
-  const refreshTree = useCallback(async (fromFocus = false) => {
-    if (fromFocus) {
-      const now = Date.now();
-      if (now - lastFocus.current < 1500) return;
-      lastFocus.current = now;
-    }
+  /** 只用最後一次問到的，慢回來的舊答案不會蓋掉新的 */
+  const asked = useRef(0);
+  /** 資料夾的名字和裡面的東西一起讀、一起換，兩邊不會對不上 */
+  const refreshTree = useCallback(async (): Promise<TreeNode[]> => {
+    const mine = ++asked.current;
     try {
-      const nodes = await api.tree();
-      setTreeNodes(nodes);
-      setTreeRev((n) => n + 1);
+      const [folders, nodes] = await Promise.all([api.libraries(), api.tree()]);
+      if (mine === asked.current) {
+        setFolders(folders);
+        setTreeNodes(nodes);
+        setTreeRev((n) => n + 1);
+      }
+      return nodes;
     } catch (e) {
       fail(e);
+      return [];
     }
-  }, [fail]);
+  }, [fail, setFolders]);
+  /** 回到這個視窗時看一下有沒有變，不必每次都讀 */
+  const glanceTree = useCallback(() => {
+    if (Date.now() - lastFocus.current < 1500) return;
+    lastFocus.current = Date.now();
+    void refreshTree();
+  }, [refreshTree]);
 
   const createSubfolder = useCallback(async (parent?: string) => {
     try {
@@ -77,12 +88,25 @@ export function useTree({ currentRoot, settle, openPath, closeDoc, setBeside, se
       const wasOpen = currentRoot() === path;
       if (wasOpen && !(await settle())) return;
       const next = await api.renameEntry(path, name);
-      await refreshTree();
+      // 先換到新的檔名，接著寫的字才不會存回舊的
       if (wasOpen) await openPath(next);
+      await refreshTree();
     } catch (e) {
       fail(e);
     }
   }, [currentRoot, fail, openPath, refreshTree, settle]);
+
+  /** 另一個主題從這一份開始：複製好直接打開 */
+  const duplicateInTree = useCallback(async (path: string) => {
+    if (!(await settle())) return;
+    try {
+      const copy = await api.duplicate(path);
+      await refreshTree();
+      await openPath(copy);
+    } catch (e) {
+      fail(e);
+    }
+  }, [fail, openPath, refreshTree, settle]);
 
   const trashInTree = useCallback(async (path: string) => {
     try {
@@ -90,9 +114,7 @@ export function useTree({ currentRoot, settle, openPath, closeDoc, setBeside, se
       const wasOpen = !!root && (root === path || root.startsWith(`${path}/`) || root.startsWith(`${path}\\`));
       if (wasOpen && !(await settle())) return;
       await api.trashEntry(path);
-      const nodes = await api.tree();
-      setTreeNodes(nodes);
-      setTreeRev((n) => n + 1);
+      const nodes = await refreshTree();
       if (wasOpen) {
         const fallback = firstFile(nodes);
         if (fallback) await openPath(fallback);
@@ -101,7 +123,7 @@ export function useTree({ currentRoot, settle, openPath, closeDoc, setBeside, se
     } catch (e) {
       fail(e);
     }
-  }, [closeDoc, currentRoot, fail, openPath, settle]);
+  }, [closeDoc, currentRoot, fail, openPath, refreshTree, settle]);
 
   /** 不複製、不改動原檔，直接把選中的一篇或多篇放進右側 Beside 欄並排對照、逐段抄入 */
   const comparePaths = useCallback(async (paths: string[]) => {
@@ -146,5 +168,5 @@ export function useTree({ currentRoot, settle, openPath, closeDoc, setBeside, se
     }
   }, [fail, openPath, refreshTree, setImporting, settle]);
 
-  return { treeNodes, setTreeNodes, treeRev, treeOpen, toggleTree, refreshTree, createSubfolder, renameInTree, trashInTree, comparePaths, mergeIntoCurrent, mergeIntoNew };
+  return { treeNodes, treeRev, treeOpen, toggleTree, refreshTree, glanceTree, createSubfolder, renameInTree, trashInTree, duplicateInTree, comparePaths, mergeIntoCurrent, mergeIntoNew };
 }

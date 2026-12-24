@@ -178,7 +178,7 @@ const lineOf = (view: EditorView, root: HTMLElement, r: number) => {
 };
 const gridAt = (view: EditorView, from: number) => [...view.contentDOM.querySelectorAll<HTMLElement>(".cm-table")].find((e) => view.posAtDOM(e) === from);
 
-function focusCell(view: EditorView, from: number, r: number, c: number, at: "start" | "end" | number = "end") {
+export function focusCell(view: EditorView, from: number, r: number, c: number, at: "start" | "end" | number = "end") {
   const trs = gridAt(view, from)?.querySelectorAll("tr");
   const td = trs?.[Math.max(0, Math.min(r, trs.length - 1))]?.children;
   const el = td?.[Math.max(0, Math.min(c, td.length - 1))] as HTMLElement | undefined;
@@ -377,6 +377,13 @@ function listen(root: HTMLElement, view: EditorView, open: (href: string) => voi
       const from = view.posAtDOM(root);
       (e.shiftKey ? redo : undo)(view);
       if (!td.isConnected && !focusCell(view, from, r, c)) view.focus();
+    } else if (mod && key === "a") {
+      // 放著不管，WebKit 會選到整份文件，接著一刪就全沒了。先選這一格，再按一次才是整份
+      const here = getSelection()!;
+      if (td.textContent && here.toString() === td.textContent) {
+        view.focus();
+        view.dispatch({ selection: { anchor: 0, head: view.state.doc.length }, userEvent: "select" });
+      } else here.selectAllChildren(td);
     } else if (mod && key === "f") openSearchPanel(view);
     else if (mod) return;
     else if (key === "tab") {

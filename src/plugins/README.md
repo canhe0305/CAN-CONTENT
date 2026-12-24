@@ -70,13 +70,15 @@ export const PLUGINS: Plugin[] = [agent, bullets];
 - **自己的選項**：加 `Options` 元件，打開後才畫。每一列用 `shared/Setting.tsx` 的 `Setting`，要選的用 `Pick`；`input`、`button`、`p` 已經有樣子。要記住的用 `remember(id, 預設)`。寫法看 `agent/Options.tsx`。
 - **匯入寫好、畫面換過去之前**：`filed({ root, files })`。`files` 是字進了正文的檔案；匯入視窗等它做完才收，所以要快。丟出的錯會接在「已匯入」後面說，匯入照常。剛讀的內容只留到視窗收起。
 - **匯出選單多幾項**：`exports({ root })` 回傳 `Extra`（`shared/extra.ts`），每次打開選單都會問，只做馬上有答案的事。`title` 是選單上的字；同名的有好幾項時，`title` 變成小標題，用 `item` 挑。選了才叫 `check`，可以慢；做不到的回傳 `Stuck`，選單會逐處列出、點了到那一段，`rest` 是「其餘照做」的字。`write` 寫檔，回傳接在「已匯出」後面的一句。寫法看 `original/back.ts`。
+- **在正文裡叫得出來**：`Summon` 元件，選完字、按 ⌘J 或右鍵時畫出來。`quiet` 是自己出現的，先不要搶鍵盤。現在只有一個插件能有。`editor.aim()` 說的是哪一段。
+- **正文右邊的一欄**：`beside`，頂欄多一個同名的按鈕，開著時畫 `View`；`links` 是把文件裡的網址也交給它。現在只有一個插件能有。原生的東西會蓋住 App 畫的一切，要照 `browser/seat.ts` 讓開。
 - **新的時機**：`plugin.ts` 的 `Plugin` 加一個可有可無的函式，`index.ts` 仿照 `afterImport` 寫一個跑過全部的，再由 App 在那一刻叫它。有插件真的要用才加。
 - **桌面命令、連網、金鑰**：照 `AGENTS.md`「新增一個桌面命令」。金鑰只進系統的鑰匙圈，看 `src-tauri/src/agent.rs`。
 - **要說的話**：`notify` 等事情做完再叫。一開始就說的，會被「已匯入」蓋掉。
 
 ## 絕對不能
 
-- 改使用者的字，或在 `main.md` 加記號。只透過 `editor.tidy()` 動排法，這樣使用者正在寫的地方不會被碰，⌘Z 也能一次收回。`tidy()` 不替你檢查字有沒有變；內容由模型決定時，要像 `crates/core/src/tidy.rs` 那樣逐字比對。
+- 沒有被要求就改使用者的字，或在 `main.md` 加記號。（只有從 `Summon` 叫出來、使用者說了要怎麼改的那一段可以改字，寫法看 `agent/write.ts`：先給使用者看改了哪裡，答應了才 `replacing()` 留底再動手。）只透過 `editor.tidy()` 動排法，這樣使用者正在寫的地方不會被碰，⌘Z 也能一次收回。`tidy()` 不替你檢查字有沒有變；內容由模型決定時，要像 `crates/core/src/tidy.rs` 那樣逐字比對。
 - 動 `old` 裡本來就有的內容。
 - 沒打開就連網。會把文字送出去的，要在 `Options` 裡寫明送給誰。
 - 用 `shared`、`editor` 以外的區，或用另一個插件；外面也不能直接用插件裡面的檔案。

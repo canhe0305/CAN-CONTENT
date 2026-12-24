@@ -19,8 +19,13 @@ export function useGuards() {
       if (from && !from.contains(e.target as Node)) at!.removeAllRanges();
     };
     addEventListener("focusin", leave);
-    // 不在打字的地方按 Backspace，瀏覽器會當成上一頁
-    const back = (e: KeyboardEvent) => e.key === "Backspace" && !(e.target as Element).closest?.("input, textarea, [contenteditable=true]") && e.preventDefault();
+    // 沒有東西可刪時按 Backspace，瀏覽器會當成上一頁：不在打字的地方、格子已經空了，或編輯器說不用刪
+    const back = (e: KeyboardEvent) => {
+      if (e.key !== "Backspace" || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+      const at = (e.target as Element).closest?.<HTMLElement>("input, textarea, [contenteditable=true]");
+      const left = !at || at.classList.contains("cm-content") ? "" : "value" in at ? at.value : at.textContent;
+      if (!left) e.preventDefault();
+    };
     addEventListener("keydown", back);
     return () => {
       removeEventListener("mousedown", keep);

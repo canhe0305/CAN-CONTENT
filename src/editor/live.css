@@ -23,7 +23,9 @@
 .cm-editor .cm-related.last, .cm-editor .cm-table.related.last { border-bottom-left-radius: 10px !important; }
 .cm-table { padding: 8px 6px 14px; overflow-x: auto; }
 .cm-table > div { position: relative; width: fit-content; padding: 0 20px 20px 0; }
-.cm-table :is(td, th) { min-width: 56px; height: 34px; cursor: text; }
+/* 欄再窄也不從一個字的中間切開；放不下就左右捲。連結很長，可以切 */
+.cm-table :is(td, th) { min-width: 5em; height: 34px; cursor: text; white-space: pre-wrap; word-break: normal; overflow-wrap: break-word; }
+.cm-table a { overflow-wrap: anywhere; }
 .cm-table :is(td, th):focus { outline: none; background: var(--tone-2); border-radius: 6px; }
 .cm-table .found { background: var(--mine); border-radius: 6px; }
 .cm-table :is(td, th) img { max-height: 160px; max-width: 220px; border-radius: 4px; }

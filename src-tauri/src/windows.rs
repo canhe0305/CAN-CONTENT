@@ -10,6 +10,17 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
+/// 標題列、選單和每一個視窗一起換成淺色或深色；別的字就是跟著系統
+#[tauri::command]
+pub fn appearance(app: AppHandle, to: String) -> tauri::Result<()> {
+    app.set_theme(match to.as_str() {
+        "light" => Some(tauri::Theme::Light),
+        "dark" => Some(tauri::Theme::Dark),
+        _ => None,
+    });
+    app.emit("appearance", to)
+}
+
 /// 收起來之前的位置與大小
 static WINDOW: Mutex<Option<(PhysicalPosition<i32>, PhysicalSize<u32>)>> = Mutex::new(None);
 /// 圓心在螢幕上的高度；視窗的大小一直在變，不能從視窗算
@@ -307,6 +318,9 @@ pub fn open_whole(app: AppHandle) -> tauri::Result<()> {
 /// 存好之後才由介面呼叫；關掉視窗不會走到這裡
 #[tauri::command(async)]
 pub fn quit(app: AppHandle) {
+    if let Ok(p) = app.state::<crate::document::Current>().get() {
+        let _ = p.rest();
+    }
     app.exit(0);
 }
 
