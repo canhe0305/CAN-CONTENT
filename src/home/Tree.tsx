@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
+import { memo, useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
 import { api, type Library, type TreeNode } from "../shared/api";
 import { say, useLanguage } from "../shared/language";
 import { Popup, type Point } from "../shared/Popup";
@@ -8,6 +8,7 @@ type Props = {
   folders: Library[];
   nodes: TreeNode[];
   active: string | null;
+  revision: number;
   open: (path: string) => void;
   changed: () => Promise<void>;
   refresh: () => Promise<void>;
@@ -15,7 +16,8 @@ type Props = {
   newFolder: (parent?: string) => Promise<void>;
   rename: (path: string, name: string) => Promise<void>;
   trash: (path: string) => Promise<void>;
-  pickFolder: () => void;
+  openFolder: () => void;
+  createFolder: () => void;
   fail: (e: unknown) => void;
 };
 
@@ -36,37 +38,72 @@ function saveExpanded(set: Set<string>) {
 }
 
 /**
- * 左側可折疊的真實檔案樹：直接反映資料夾裡的層級與 .md 檔名，
+ * 左側可折疊的真實檔案樹：按需載入每個展開的資料夾（大型 Obsidian 庫也保持流暢），
  * 不用邊框或分割線，只退在中間調背景裡，把亮度留給正在寫的那張紙。
  */
-export function Tree({ folders, nodes, active, open, changed, refresh, newNote, newFolder, rename, trash, pickFolder, fail }: Props) {
+export const Tree = memo(function Tree({
+  folders,
+  nodes,
+  active,
+  revision,
+  open,
+  changed,
+  refresh,
+  newNote,
+  newFolder,
+  rename,
+  trash,
+  openFolder,
+  createFolder,
+  fail,
+}: Props) {
   useLanguage();
   const [expanded, setExpanded] = useState<Set<string>>(loadExpanded);
+  const [children, setChildren] = useState<Record<string, TreeNode[]>>({});
   const [menu, setMenu] = useState<{ at: Point; node: TreeNode } | null>(null);
   const [editing, setEditing] = useState<{ path: string; value: string } | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
+  const expandedRef = useRef(expanded);
+  expandedRef.current = expanded;
 
-  // 正在寫的檔案落在子資料夾裡時，自動展開它的每一層上層
-  useEffect(() => {
-    if (!active) return;
-    const find = (list: TreeNode[], parents: string[]): string[] | null => {
-      for (const n of list) {
-        if (n.path === active) return parents;
-        if (n.kind === "folder") {
-          const hit = find(n.children, [...parents, n.path]);
-          if (hit) return hit;
-        }
+  const loadDir = useCallback(
+    async (path: string) => {
+      try {
+        const list = await api.listDir(path);
+        setChildren((prev) => ({ ...prev, [path]: list }));
+      } catch {
+        // 資料夾可能已被刪除或移走
       }
-      return null;
+    },
+    [],
+  );
+
+  // 換庫或手動／聚焦刷新時，只重讀目前展開且存在的資料夾
+  useEffect(() => {
+    const alive = new Set<string>();
+    const openNow = [...expandedRef.current];
+    if (!openNow.length) return;
+    if (typeof api.listDir !== "function") return;
+    let cancelled = false;
+    void (async () => {
+      const next: Record<string, TreeNode[]> = {};
+      await Promise.all(
+        openNow.map(async (dir) => {
+          try {
+            next[dir] = await api.listDir(dir);
+            alive.add(dir);
+          } catch {
+            /* skip missing */
+          }
+        }),
+      );
+      if (!cancelled) setChildren(next);
+    })();
+    return () => {
+      cancelled = true;
     };
-    const need = find(nodes, []);
-    if (!need || !need.some((p) => !expanded.has(p))) return;
-    const next = new Set(expanded);
-    need.forEach((p) => next.add(p));
-    setExpanded(next);
-    saveExpanded(next);
-  }, [active, nodes]);
+  }, [revision]);
 
   useEffect(() => {
     if (editing) inputRef.current?.select();
@@ -74,8 +111,12 @@ export function Tree({ folders, nodes, active, open, changed, refresh, newNote, 
 
   const toggleDir = (path: string) => {
     const next = new Set(expanded);
-    if (next.has(path)) next.delete(path);
-    else next.add(path);
+    if (next.has(path)) {
+      next.delete(path);
+    } else {
+      next.add(path);
+      if (typeof api.listDir === "function" && !children[path]) void loadDir(path);
+    }
     setExpanded(next);
     saveExpanded(next);
   };
@@ -105,6 +146,7 @@ export function Tree({ folders, nodes, active, open, changed, refresh, newNote, 
     const isOpen = isFolder && expanded.has(node.path);
     const isCurrent = node.path === active;
     const isEditing = editing?.path === node.path;
+    const list = isFolder ? (children[node.path] ?? node.children) : [];
 
     return (
       <li key={node.path}>
@@ -141,8 +183,8 @@ export function Tree({ folders, nodes, active, open, changed, refresh, newNote, 
             <span className="tree-name">{node.name}</span>
           </button>
         )}
-        {isFolder && isOpen && node.children.length > 0 && (
-          <ul>{node.children.map((child) => renderNode(child, depth + 1))}</ul>
+        {isFolder && isOpen && list.length > 0 && (
+          <ul>{list.map((child) => renderNode(child, depth + 1))}</ul>
         )}
       </li>
     );
@@ -151,7 +193,7 @@ export function Tree({ folders, nodes, active, open, changed, refresh, newNote, 
   return (
     <aside className="tree" aria-label={say.treeLabel}>
       <div className="tree-head">
-        <Folders folders={folders} changed={changed} create={pickFolder} fail={fail} />
+        <Folders folders={folders} changed={changed} openFolder={openFolder} create={createFolder} fail={fail} />
         <div className="tree-acts">
           <button title={say.newNote} aria-label={say.newNote} onClick={() => newNote()}>＋</button>
           <button title={say.newSubfolder} aria-label={say.newSubfolder} onClick={() => void newFolder()}>
@@ -184,4 +226,4 @@ export function Tree({ folders, nodes, active, open, changed, refresh, newNote, 
       )}
     </aside>
   );
-}
+});

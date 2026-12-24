@@ -26,6 +26,7 @@ vi.mock("../src/shared/api", async (original) => ({
     newLibrary: async (parent: string, name: string) => void (entered.push([`${parent}/${name}`, true]), (at = 1)),
     enterLibrary: async (path: string, create: boolean) => void (entered.push([path, !!create]), (at = 1)),
     tree: async () => treeData,
+    listDir: async (path: string) => (path.endsWith("/notes") ? treeData[0]?.children ?? [] : []),
     createNote: async (name: string) => (made.push(name), "/new.md"),
     createFolder: async () => "/new-dir",
     renameEntry: async (_path: string, name: string) => `/${name}.md`,
@@ -143,6 +144,7 @@ test("direct workspace opens straight into the real folder tree and toggles with
   // 左側直接看得到真實資料夾與自動展開的 .md 檔案，中間直接打開正文
   expect(host.querySelector(".tree")).not.toBeNull();
   expect(host.querySelector(".tree-folder")!.textContent).toContain("notes");
+  await act(async () => host.querySelector<HTMLElement>(".tree-folder")!.click());
   expect(host.querySelector(".tree-note")!.textContent).toContain("p.md");
   expect(host.querySelector<HTMLElement>(".editor")!.hidden).toBe(false);
   expect(host.querySelector<HTMLInputElement>(".project input")!.value).toBe("甲");
@@ -156,7 +158,7 @@ test("direct workspace opens straight into the real folder tree and toggles with
   await act(async () => host.querySelector<HTMLElement>(".folder")!.click());
   HTMLDialogElement.prototype.showModal = () => {};
   localStorage.setItem("browse", "/work");
-  await act(async () => host.querySelector<HTMLElement>(".folder-new")!.click());
+  await act(async () => [...host.querySelectorAll<HTMLElement>("[role=menuitem]")].find((b) => b.textContent === "新資料夾…")!.click());
   const field = host.querySelector<HTMLInputElement>(".browse footer input")!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "課程");

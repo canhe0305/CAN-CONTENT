@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { api, type TreeNode } from "../shared/api";
 import type { Fail } from "./desk";
 
@@ -21,10 +21,12 @@ type Needs = {
   fail: Fail;
 };
 
-/** 左側真實檔案樹的狀態與操作（展開狀態記住，變更後即時重讀） */
+/** 左側真實檔案樹的狀態與操作（展開狀態記住，變更後即時重讀，節流避免卡頓） */
 export function useTree({ currentRoot, settle, openPath, closeDoc, fail }: Needs) {
   const [treeNodes, setTreeNodes] = useState<TreeNode[]>([]);
+  const [treeRev, setTreeRev] = useState(0);
   const [treeOpen, setTreeOpen] = useState(() => localStorage.getItem(TREE_OPEN) !== "0");
+  const lastFocus = useRef(0);
 
   const toggleTree = useCallback(() => {
     setTreeOpen((was) => {
@@ -34,7 +36,20 @@ export function useTree({ currentRoot, settle, openPath, closeDoc, fail }: Needs
     });
   }, []);
 
-  const refreshTree = useCallback(() => api.tree().then(setTreeNodes, fail), [fail]);
+  const refreshTree = useCallback(async (fromFocus = false) => {
+    if (fromFocus) {
+      const now = Date.now();
+      if (now - lastFocus.current < 1500) return;
+      lastFocus.current = now;
+    }
+    try {
+      const nodes = await api.tree();
+      setTreeNodes(nodes);
+      setTreeRev((n) => n + 1);
+    } catch (e) {
+      fail(e);
+    }
+  }, [fail]);
 
   const createSubfolder = useCallback(async (parent?: string) => {
     try {
@@ -65,6 +80,7 @@ export function useTree({ currentRoot, settle, openPath, closeDoc, fail }: Needs
       await api.trashEntry(path);
       const nodes = await api.tree();
       setTreeNodes(nodes);
+      setTreeRev((n) => n + 1);
       if (wasOpen) {
         const fallback = firstFile(nodes);
         if (fallback) await openPath(fallback);
@@ -75,5 +91,5 @@ export function useTree({ currentRoot, settle, openPath, closeDoc, fail }: Needs
     }
   }, [closeDoc, currentRoot, fail, openPath, settle]);
 
-  return { treeNodes, setTreeNodes, treeOpen, toggleTree, refreshTree, createSubfolder, renameInTree, trashInTree };
+  return { treeNodes, setTreeNodes, treeRev, treeOpen, toggleTree, refreshTree, createSubfolder, renameInTree, trashInTree };
 }

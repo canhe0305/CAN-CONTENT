@@ -143,11 +143,16 @@ pub fn create_project(app: AppHandle, name: String) -> Result<String> {
     Ok(path.to_string_lossy().into())
 }
 
-/// 讀取目前資料夾的完整遞迴檔案樹
+/// 只讀目前資料夾最上一層，子資料夾展開時才用 list_dir 按需載入（大型 Obsidian 庫也不卡）
 #[tauri::command(async)]
 pub fn tree(app: AppHandle) -> Result<Vec<TreeNode>> {
     let l = library(&app)?;
-    shelf::tree(&l.current)
+    shelf::list_dir(&l.current)
+}
+
+#[tauri::command(async)]
+pub fn list_dir(path: PathBuf) -> Result<Vec<TreeNode>> {
+    shelf::list_dir(&path)
 }
 
 /// 在指定資料夾（預設目前資料夾）建立純單檔 .md

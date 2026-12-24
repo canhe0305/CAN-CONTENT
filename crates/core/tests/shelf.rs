@@ -91,6 +91,8 @@ fn obsidian_style_vault_tree_and_single_note_sidecar() {
     let dir = tempfile::tempdir().unwrap();
     let vault = fs::canonicalize(dir.path()).unwrap().join("Vault");
     fs::create_dir_all(vault.join(".obsidian")).unwrap();
+    fs::write(vault.join("paper.pdf"), b"%PDF").unwrap();
+    assert!(is_library(&vault), "Obsidian 庫即使根目錄放著 PDF 也算資料夾庫");
     fs::create_dir_all(vault.join(".git")).unwrap();
     fs::create_dir_all(vault.join("Essays")).unwrap();
     fs::create_dir_all(vault.join("OldBundle")).unwrap();

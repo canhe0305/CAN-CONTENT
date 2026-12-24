@@ -132,9 +132,13 @@ fn documents(dir: &Path) -> Vec<PathBuf> {
     all.flatten().map(|e| e.path()).filter(|p| is_document(p)).collect()
 }
 
-/// 這個資料夾是用來裝文件的。本身就是一份文件，或只放著待整理的檔案時不算
+/// 這個資料夾是用來裝文件的。本身就是一份文件，或只放著待整理的 Office 檔案時不算；Obsidian 庫永遠算
 pub fn is_library(dir: &Path) -> bool {
-    !is_document(dir) && (!documents(dir).is_empty() || crate::merge::scan(dir).is_ok_and(|files| files.is_empty()))
+    !is_document(dir)
+        && (dir.join(".obsidian").is_dir()
+            || dir.join(".can-content").is_dir()
+            || !documents(dir).is_empty()
+            || crate::merge::scan(dir).is_ok_and(|files| files.is_empty()))
 }
 
 #[derive(Debug, Serialize)]
@@ -245,14 +249,15 @@ pub struct TreeNode {
     pub children: Vec<TreeNode>,
 }
 
-const SKIP_DIRS: [&str; 6] = ["_assets", "_word", "node_modules", "target", "dist", "build"];
+const SKIP_DIRS: [&str; 7] = ["_assets", "_word", "node_modules", "target", "dist", "build", "library"];
 const MAX_DEPTH: usize = 12;
 
-fn build_tree(dir: &Path, depth: usize) -> Vec<TreeNode> {
-    if depth >= MAX_DEPTH {
-        return vec![];
+/// 只讀一層，大庫（上萬個檔案）也瞬間回傳
+pub fn list_dir(dir: &Path) -> Result<Vec<TreeNode>> {
+    if !dir.is_dir() {
+        return Ok(vec![]);
     }
-    let Ok(entries) = std::fs::read_dir(dir) else { return vec![] };
+    let entries = std::fs::read_dir(dir).map_err(|e| say(format!("無法讀取資料夾：{e}"), format!("Can’t read the folder: {e}")))?;
     let mut nodes = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
@@ -261,26 +266,20 @@ fn build_tree(dir: &Path, depth: usize) -> Vec<TreeNode> {
         if name.starts_with(['.', '~']) {
             continue;
         }
-        let is_dir = entry.file_type().is_ok_and(|t| t.is_dir() || (t.is_symlink() && path.is_dir()));
+        let Ok(ft) = entry.file_type() else { continue };
+        let is_dir = ft.is_dir() || (ft.is_symlink() && path.is_dir());
         if is_dir {
-            if SKIP_DIRS.contains(&name.as_str()) || [".app", ".photoslibrary", ".bundle", ".framework"].iter().any(|x| name.ends_with(x)) {
+            let lower = name.to_ascii_lowercase();
+            if SKIP_DIRS.contains(&lower.as_str()) || [".app", ".photoslibrary", ".bundle", ".framework"].iter().any(|x| lower.ends_with(x)) {
                 continue;
             }
-            if is_document(&path) {
-                nodes.push(TreeNode {
-                    name,
-                    path: path.to_string_lossy().into_owned(),
-                    kind: TreeKind::Bundle,
-                    children: vec![],
-                });
-            } else {
-                nodes.push(TreeNode {
-                    name,
-                    path: path.to_string_lossy().into_owned(),
-                    kind: TreeKind::Folder,
-                    children: build_tree(&path, depth + 1),
-                });
-            }
+            let kind = if is_document(&path) { TreeKind::Bundle } else { TreeKind::Folder };
+            nodes.push(TreeNode {
+                name,
+                path: path.to_string_lossy().into_owned(),
+                kind,
+                children: vec![],
+            });
         } else if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("md")) {
             nodes.push(TreeNode {
                 name,
@@ -298,6 +297,19 @@ fn build_tree(dir: &Path, depth: usize) -> Vec<TreeNode> {
         };
         rank(a.kind).cmp(&rank(b.kind)).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
+    Ok(nodes)
+}
+
+fn build_tree(dir: &Path, depth: usize) -> Vec<TreeNode> {
+    if depth >= MAX_DEPTH {
+        return vec![];
+    }
+    let Ok(mut nodes) = list_dir(dir) else { return vec![] };
+    for node in &mut nodes {
+        if node.kind == TreeKind::Folder {
+            node.children = build_tree(Path::new(&node.path), depth + 1);
+        }
+    }
     nodes
 }
 

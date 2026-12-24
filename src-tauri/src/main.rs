@@ -127,7 +127,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             initial_path,
             home::libraries, home::is_library, home::browse, home::places, home::new_library, home::enter_library,
-            home::leave_library, home::papers, home::tree, home::create_note, home::create_folder, home::rename_entry,
+            home::leave_library, home::papers, home::tree, home::list_dir, home::create_note, home::create_folder, home::rename_entry,
             home::trash_entry, home::remember, home::forget, home::create_project, home::drop_empty,
             daily::daily, daily::daily_use, daily::daily_open, daily::daily_add, daily::daily_clear,
             daily::daily_save, daily::daily_image, daily::daily_fetch, daily::daily_board, daily::daily_source,

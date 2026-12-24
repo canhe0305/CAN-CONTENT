@@ -7,12 +7,13 @@ type Props = {
   folders: Library[];
   /** 換了資料夾 */
   changed: () => Promise<void>;
+  openFolder: () => void;
   create: () => void;
   fail: (e: unknown) => void;
 };
 
-/** 目前的資料夾；點它可以換一個，或在任何地方新建一個 */
-export function Folders({ folders, changed, create, fail }: Props) {
+/** 目前的資料夾；點它可以換一個、打開既有的資料夾／Obsidian 庫，或在任何地方新建一個 */
+export function Folders({ folders, changed, openFolder, create, fail }: Props) {
   const [at, setAt] = useState<Point | null>(null);
   const close = useCallback(() => setAt(null), []);
   const now = folders.find((f) => f.current);
@@ -57,7 +58,8 @@ export function Folders({ folders, changed, create, fail }: Props) {
               )}
             </div>
           ))}
-          <button role="menuitem" className="folder-new" onClick={() => (close(), create())}>{say.newFolderMenu}</button>
+          <button role="menuitem" className="folder-new" onClick={() => (close(), openFolder())}>{say.openFolder}</button>
+          <button role="menuitem" onClick={() => (close(), create())}>{say.newFolderMenu}</button>
           {!now.missing && <button role="menuitem" onClick={() => void run(() => api.reveal(now.path))}>{say.showInFinder}</button>}
         </Popup>
       )}

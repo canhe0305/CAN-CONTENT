@@ -219,7 +219,7 @@ export function App() {
 
   const loadFolders = useCallback(() => api.libraries().then(setFolders, fail), [fail]);
   const closeDocRef = useRef<() => Promise<void>>(async () => {});
-  const { treeNodes, setTreeNodes, treeOpen, toggleTree, refreshTree, createSubfolder, renameInTree, trashInTree } = useTree({
+  const { treeNodes, setTreeNodes, treeRev, treeOpen, toggleTree, refreshTree, createSubfolder, renameInTree, trashInTree } = useTree({
     currentRoot: () => project.current?.root ?? null,
     settle,
     openPath,
@@ -279,9 +279,15 @@ export function App() {
     },
     [fail, openPath, refreshTree],
   );
-  const createDoc = async (dir?: string) => {
+  const createDoc = useCallback(async (dir?: string) => {
     if (await create("", dir)) editor.current!.goToLine(1);
-  };
+  }, [create]);
+  const openInTree = useCallback((path: string) => void openPath(path), [openPath]);
+  const changedFolder = useCallback(async () => {
+    await loadFolders();
+    await refreshTree();
+  }, [loadFolders, refreshTree]);
+  const openCreateFolder = useCallback(() => setBrowsing("create"), []);
   const { eaten, setEaten, importAs, cancelImport, pickImages, saveImages, insertPicture, startImport, takeFiles, imported } = useIntake({
     ...desk, importing, setImporting, create, goHome: closeDoc, settle, restore, reveal, setBeside, setSide, setCurrent, bumpAssets, bump, setNotice, fail,
     tidied: (did) => (repin.current = did) && reanalyze(),
@@ -369,7 +375,7 @@ export function App() {
       void project.current?.main.flush();
       void project.current?.slides.flush();
     };
-    const focus = () => void refreshTree();
+    const focus = () => void refreshTree(true);
     addEventListener("blur", blur);
     addEventListener("focus", focus);
     void (async () => {
@@ -517,10 +523,9 @@ export function App() {
       {!showing && notices}
       <main lang={lang}>
         {treeOpen && (
-          <Tree folders={folders} nodes={treeNodes} active={p?.root ?? null} open={(path) => void openPath(path)}
-            changed={async () => (await loadFolders(), setTreeNodes(await api.tree()))}
-            refresh={refreshTree} newNote={(dir) => void createDoc(dir)} newFolder={createSubfolder}
-            rename={renameInTree} trash={trashInTree} pickFolder={() => setBrowsing("create")} fail={fail} />
+          <Tree folders={folders} nodes={treeNodes} active={p?.root ?? null} revision={treeRev} open={openInTree}
+            changed={changedFolder} refresh={refreshTree} newNote={createDoc} newFolder={createSubfolder}
+            rename={renameInTree} trash={trashInTree} openFolder={choose} createFolder={openCreateFolder} fail={fail} />
         )}
         <div className="editor" ref={host} hidden={!p} />
         {!p && ready && (
