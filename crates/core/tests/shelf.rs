@@ -133,4 +133,12 @@ fn obsidian_style_vault_tree_and_single_note_sidecar() {
     let reopened = Project::open_in(&renamed, Some(&vault)).unwrap();
     assert_eq!(reopened.history().unwrap().len(), 1);
     assert_eq!(reopened.history().unwrap()[0].label, "v1");
+
+    // 混合資料夾裡的 main.md 若旁邊已有舊版 .can-history.jsonl，直接點開也要讀得到原版本
+    let mixed_main = vault.join("Mixed/main.md");
+    let legacy = Project::open_in(&vault.join("Mixed"), Some(&vault)).unwrap();
+    legacy.snapshot("legacy-v1", "manual").unwrap();
+    let opened_file = Project::open_in(&mixed_main, Some(&vault)).unwrap();
+    assert_eq!(opened_file.history().unwrap().len(), 1);
+    assert_eq!(opened_file.history().unwrap()[0].label, "legacy-v1");
 }

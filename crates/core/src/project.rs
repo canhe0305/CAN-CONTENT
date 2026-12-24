@@ -173,7 +173,10 @@ impl Project {
                 .filter(|v| root.starts_with(v))
                 .unwrap_or_else(|| detect_vault(&root));
             let assets_dir = root.parent().unwrap_or(&vault).to_path_buf();
-            let meta_dir = note_meta_dir(&vault, &root);
+            // 舊版留在 main.md 旁邊的 .can-history.jsonl / slides.json，從檔案樹直接開 main.md 時也要繼續讀到
+            let has_sibling_meta = root.file_name().is_some_and(|n| n.eq_ignore_ascii_case("main.md"))
+                && (assets_dir.join(history::FILE).is_file() || assets_dir.join("slides.json").is_file());
+            let meta_dir = if has_sibling_meta { assets_dir.clone() } else { note_meta_dir(&vault, &root) };
             return Ok(Project {
                 main_path: root.clone(),
                 meta_dir,
