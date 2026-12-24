@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { api, type Library, type TreeNode } from "../shared/api";
 import { say, useLanguage } from "../shared/language";
 import { Popup, type Point } from "../shared/Popup";
@@ -16,6 +16,9 @@ type Props = {
   newFolder: (parent?: string) => Promise<void>;
   rename: (path: string, name: string) => Promise<void>;
   trash: (path: string) => Promise<void>;
+  compare: (paths: string[]) => Promise<void>;
+  mergeInto: (paths: string[]) => Promise<void>;
+  mergeNew: (paths: string[]) => Promise<void>;
   openFolder: () => void;
   createFolder: () => void;
   fail: (e: unknown) => void;
@@ -39,7 +42,7 @@ function saveExpanded(set: Set<string>) {
 
 /**
  * 左側可折疊的真實檔案樹：按需載入每個展開的資料夾（大型 Obsidian 庫也保持流暢），
- * 不用邊框或分割線，只退在中間調背景裡，把亮度留給正在寫的那張紙。
+ * 支援 ⌘/Ctrl 與 Shift 多選，右鍵可直接並排對照或合併多篇筆記。
  */
 export const Tree = memo(function Tree({
   folders,
@@ -53,6 +56,9 @@ export const Tree = memo(function Tree({
   newFolder,
   rename,
   trash,
+  compare,
+  mergeInto,
+  mergeNew,
   openFolder,
   createFolder,
   fail,
@@ -60,6 +66,8 @@ export const Tree = memo(function Tree({
   useLanguage();
   const [expanded, setExpanded] = useState<Set<string>>(loadExpanded);
   const [children, setChildren] = useState<Record<string, TreeNode[]>>({});
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const anchor = useRef<string | null>(null);
   const [menu, setMenu] = useState<{ at: Point; node: TreeNode } | null>(null);
   const [editing, setEditing] = useState<{ path: string; value: string } | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -67,24 +75,34 @@ export const Tree = memo(function Tree({
   const expandedRef = useRef(expanded);
   expandedRef.current = expanded;
 
-  const loadDir = useCallback(
-    async (path: string) => {
-      try {
-        const list = await api.listDir(path);
-        setChildren((prev) => ({ ...prev, [path]: list }));
-      } catch {
-        // 資料夾可能已被刪除或移走
+  const visibleFiles = useMemo(() => {
+    const out: string[] = [];
+    const walk = (list: TreeNode[]) => {
+      for (const n of list) {
+        if (n.kind === "folder") {
+          if (expanded.has(n.path)) walk(children[n.path] ?? n.children);
+        } else {
+          out.push(n.path);
+        }
       }
-    },
-    [],
-  );
+    };
+    walk(nodes);
+    return out;
+  }, [nodes, expanded, children]);
+
+  const loadDir = useCallback(async (path: string) => {
+    try {
+      const list = await api.listDir(path);
+      setChildren((prev) => ({ ...prev, [path]: list }));
+    } catch {
+      // 資料夾可能已被刪除或移走
+    }
+  }, []);
 
   // 換庫或手動／聚焦刷新時，只重讀目前展開且存在的資料夾
   useEffect(() => {
-    const alive = new Set<string>();
     const openNow = [...expandedRef.current];
-    if (!openNow.length) return;
-    if (typeof api.listDir !== "function") return;
+    if (!openNow.length || typeof api.listDir !== "function") return;
     let cancelled = false;
     void (async () => {
       const next: Record<string, TreeNode[]> = {};
@@ -92,7 +110,6 @@ export const Tree = memo(function Tree({
         openNow.map(async (dir) => {
           try {
             next[dir] = await api.listDir(dir);
-            alive.add(dir);
           } catch {
             /* skip missing */
           }
@@ -121,9 +138,37 @@ export const Tree = memo(function Tree({
     saveExpanded(next);
   };
 
+  const clickFile = (e: MouseEvent, node: TreeNode) => {
+    if (e.metaKey || e.ctrlKey) {
+      e.preventDefault();
+      const next = new Set(selected);
+      if (next.has(node.path)) next.delete(node.path);
+      else next.add(node.path);
+      setSelected(next);
+      anchor.current = node.path;
+      return;
+    }
+    if (e.shiftKey && anchor.current) {
+      const [a, b] = [visibleFiles.indexOf(anchor.current), visibleFiles.indexOf(node.path)];
+      if (a >= 0 && b >= 0) {
+        e.preventDefault();
+        const [from, to] = a < b ? [a, b] : [b, a];
+        setSelected(new Set(visibleFiles.slice(from, to + 1)));
+        return;
+      }
+    }
+    setSelected(new Set([node.path]));
+    anchor.current = node.path;
+    open(node.path);
+  };
+
   const onContext = (e: MouseEvent, node: TreeNode) => {
     e.preventDefault();
     e.stopPropagation();
+    if (node.kind !== "folder" && !selected.has(node.path)) {
+      setSelected(new Set([node.path]));
+      anchor.current = node.path;
+    }
     setMenu({ at: { x: e.clientX, y: e.clientY }, node });
   };
 
@@ -141,10 +186,15 @@ export const Tree = memo(function Tree({
     await rename(path, value.trim());
   };
 
+  const multiPaths = menu && menu.node.kind !== "folder" && selected.size > 1 && selected.has(menu.node.path)
+    ? visibleFiles.filter((p) => selected.has(p))
+    : [];
+
   const renderNode = (node: TreeNode, depth: number) => {
     const isFolder = node.kind === "folder";
     const isOpen = isFolder && expanded.has(node.path);
     const isCurrent = node.path === active;
+    const isPicked = !isFolder && !isCurrent && selected.has(node.path);
     const isEditing = editing?.path === node.path;
     const list = isFolder ? (children[node.path] ?? node.children) : [];
 
@@ -173,8 +223,9 @@ export const Tree = memo(function Tree({
             className={`tree-row tree-${node.kind}`}
             style={{ paddingLeft: `${12 + depth * 14}px` }}
             data-active={isCurrent || undefined}
+            data-selected={isPicked || undefined}
             title={node.path}
-            onClick={() => (isFolder ? toggleDir(node.path) : open(node.path))}
+            onClick={(e) => (isFolder ? toggleDir(node.path) : clickFile(e, node))}
             onContextMenu={(e) => onContext(e, node)}
           >
             <span className="tree-mark" data-open={isOpen || undefined} aria-hidden="true">
@@ -213,15 +264,31 @@ export const Tree = memo(function Tree({
       </div>
       {menu && (
         <Popup narrow at={menu.at} label={menu.node.name} close={closeMenu}>
-          {menu.node.kind === "folder" && (
+          {multiPaths.length > 1 ? (
             <>
-              <button role="menuitem" onClick={() => (closeMenu(), newNote(menu.node.path))}>{say.newNote}</button>
-              <button role="menuitem" onClick={() => (closeMenu(), void newFolder(menu.node.path))}>{say.newSubfolder}</button>
+              <button role="menuitem" onClick={() => (closeMenu(), void compare(multiPaths))}>{say.compareSelected(multiPaths.length)}</button>
+              {active && <button role="menuitem" onClick={() => (closeMenu(), void mergeInto(multiPaths))}>{say.mergeIntoCurrent}</button>}
+              <button role="menuitem" onClick={() => (closeMenu(), void mergeNew(multiPaths))}>{say.mergeIntoNew}</button>
+            </>
+          ) : (
+            <>
+              {menu.node.kind === "folder" && (
+                <>
+                  <button role="menuitem" onClick={() => (closeMenu(), newNote(menu.node.path))}>{say.newNote}</button>
+                  <button role="menuitem" onClick={() => (closeMenu(), void newFolder(menu.node.path))}>{say.newSubfolder}</button>
+                </>
+              )}
+              {menu.node.kind !== "folder" && menu.node.path !== active && (
+                <>
+                  <button role="menuitem" onClick={() => (closeMenu(), void compare([menu.node.path]))}>{say.compareWithCurrent}</button>
+                  {active && <button role="menuitem" onClick={() => (closeMenu(), void mergeInto([menu.node.path]))}>{say.mergeIntoCurrent}</button>}
+                </>
+              )}
+              <button role="menuitem" onClick={() => startRename(menu.node)}>{say.renameEntry}</button>
+              <button role="menuitem" onClick={() => (closeMenu(), void api.reveal(menu.node.path).catch(fail))}>{say.showInFinder}</button>
+              <button role="menuitem" onClick={() => (closeMenu(), void trash(menu.node.path))}>{say.moveToTrash}</button>
             </>
           )}
-          <button role="menuitem" onClick={() => startRename(menu.node)}>{say.renameEntry}</button>
-          <button role="menuitem" onClick={() => (closeMenu(), void api.reveal(menu.node.path).catch(fail))}>{say.showInFinder}</button>
-          <button role="menuitem" onClick={() => (closeMenu(), void trash(menu.node.path))}>{say.moveToTrash}</button>
         </Popup>
       )}
     </aside>

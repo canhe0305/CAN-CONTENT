@@ -219,11 +219,14 @@ export function App() {
 
   const loadFolders = useCallback(() => api.libraries().then(setFolders, fail), [fail]);
   const closeDocRef = useRef<() => Promise<void>>(async () => {});
-  const { treeNodes, setTreeNodes, treeRev, treeOpen, toggleTree, refreshTree, createSubfolder, renameInTree, trashInTree } = useTree({
+  const { treeNodes, setTreeNodes, treeRev, treeOpen, toggleTree, refreshTree, createSubfolder, renameInTree, trashInTree, comparePaths, mergeIntoCurrent, mergeIntoNew } = useTree({
     currentRoot: () => project.current?.root ?? null,
     settle,
     openPath,
     closeDoc: () => closeDocRef.current(),
+    setBeside,
+    setSide,
+    setImporting,
     fail,
   });
   const closeDoc = useCallback(async () => {
@@ -525,7 +528,8 @@ export function App() {
         {treeOpen && (
           <Tree folders={folders} nodes={treeNodes} active={p?.root ?? null} revision={treeRev} open={openInTree}
             changed={changedFolder} refresh={refreshTree} newNote={createDoc} newFolder={createSubfolder}
-            rename={renameInTree} trash={trashInTree} openFolder={choose} createFolder={openCreateFolder} fail={fail} />
+            rename={renameInTree} trash={trashInTree} compare={comparePaths} mergeInto={mergeIntoCurrent} mergeNew={mergeIntoNew}
+            openFolder={choose} createFolder={openCreateFolder} fail={fail} />
         )}
         <div className="editor" ref={host} hidden={!p} />
         {!p && ready && (

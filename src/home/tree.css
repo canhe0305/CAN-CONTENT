@@ -90,6 +90,10 @@
   color: var(--text);
   font-weight: 500;
 }
+.tree-row[data-selected] {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--text);
+}
 .tree-folder {
   color: var(--text);
 }

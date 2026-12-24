@@ -126,6 +126,7 @@ export const api = {
   papers: () => invoke<Paper[]>("papers"),
   tree: () => invoke<TreeNode[]>("tree"),
   listDir: (path: string) => invoke<TreeNode[]>("list_dir", { path }),
+  readNote: (path: string) => invoke<string>("read_note", { path }),
   createNote: (name: string, dir?: string) => invoke<string>("create_note", { name, dir: dir ?? null }),
   createFolder: (name: string, parent?: string) => invoke<string>("create_folder", { name, parent: parent ?? null }),
   renameEntry: (path: string, name: string) => invoke<string>("rename_entry", { path, name }),

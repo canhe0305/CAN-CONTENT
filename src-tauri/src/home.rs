@@ -155,6 +155,15 @@ pub fn list_dir(path: PathBuf) -> Result<Vec<TreeNode>> {
     shelf::list_dir(&path)
 }
 
+/// 唯讀讀取單檔 .md 或舊式文件包的 main.md（給並排對照用，不動磁碟）
+#[tauri::command(async)]
+pub fn read_note(path: PathBuf) -> Result<String> {
+    let target = if path.is_dir() { path.join("main.md") } else { path };
+    std::fs::read_to_string(&target)
+        .map(|s| s.replace("\r\n", "\n"))
+        .map_err(|e| say(format!("無法讀取：{e}"), format!("Can’t read it: {e}")))
+}
+
 /// 在指定資料夾（預設目前資料夾）建立純單檔 .md
 #[tauri::command(async)]
 pub fn create_note(app: AppHandle, dir: Option<PathBuf>, name: String) -> Result<String> {
