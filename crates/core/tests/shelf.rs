@@ -97,6 +97,10 @@ fn obsidian_style_vault_tree_and_single_note_sidecar() {
     fs::create_dir_all(vault.join("Essays")).unwrap();
     fs::create_dir_all(vault.join("OldBundle")).unwrap();
     fs::write(vault.join("OldBundle/main.md"), "# Old\n\nbody\n").unwrap();
+    // 若某個子資料夾同時有 main.md 和其他子資料夾或筆記，不能當成封閉文件包吞掉子內容
+    fs::create_dir_all(vault.join("Mixed/Sub")).unwrap();
+    fs::write(vault.join("Mixed/main.md"), "# Mixed\n").unwrap();
+    fs::write(vault.join("Mixed/other.md"), "# Other\n").unwrap();
     fs::write(vault.join("root.md"), "---\ntags: [a]\n---\n\n# Root\n").unwrap();
 
     let created = create_note(&vault.join("Essays"), "draft").unwrap();
@@ -106,7 +110,8 @@ fn obsidian_style_vault_tree_and_single_note_sidecar() {
 
     let nodes = tree(&vault).unwrap();
     let summary: Vec<(&str, TreeKind)> = nodes.iter().map(|n| (n.name.as_str(), n.kind)).collect();
-    assert_eq!(summary, [("Essays", TreeKind::Folder), ("OldBundle", TreeKind::Bundle), ("root.md", TreeKind::Note)]);
+    assert_eq!(summary, [("Essays", TreeKind::Folder), ("Mixed", TreeKind::Folder), ("OldBundle", TreeKind::Bundle), ("root.md", TreeKind::Note)]);
+    assert_eq!(nodes[1].children.iter().map(|n| n.name.as_str()).collect::<Vec<_>>(), ["Sub", "main.md", "other.md"]);
     assert_eq!(nodes[0].children.iter().map(|n| n.name.as_str()).collect::<Vec<_>>(), ["draft 2.md", "draft.md"]);
 
     // 唯讀開啟單檔 .md，不該在硬碟上建立 .can-content/

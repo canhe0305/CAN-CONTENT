@@ -126,15 +126,42 @@ fn is_document(dir: &Path) -> bool {
     dir.join("main.md").is_file() || dir.join("slides.json").is_file()
 }
 
+/// 只有在資料夾裡沒有其他子資料夾也沒有其他 .md 時，才把它視為封閉的舊式文件包；
+/// 像 Obsidian 子資料夾不小心混入 main.md 時，仍當成真實資料夾展開，絕不隱藏裡面的內容。
+fn is_bundle_only(dir: &Path) -> bool {
+    if !is_document(dir) {
+        return false;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else { return true };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with(['.', '~']) {
+            continue;
+        }
+        let lower = name.to_ascii_lowercase();
+        let path = entry.path();
+        let Ok(ft) = entry.file_type() else { continue };
+        let is_dir = ft.is_dir() || (ft.is_symlink() && path.is_dir());
+        if is_dir {
+            if !SKIP_DIRS.contains(&lower.as_str()) {
+                return false;
+            }
+        } else if lower != "main.md" && lower != "agents.md" && lower != "gemini.md" && lower.ends_with(".md") {
+            return false;
+        }
+    }
+    true
+}
+
 /// 只看下一層
 fn documents(dir: &Path) -> Vec<PathBuf> {
     let Ok(all) = std::fs::read_dir(dir) else { return vec![] };
     all.flatten().map(|e| e.path()).filter(|p| is_document(p)).collect()
 }
 
-/// 這個資料夾是用來裝文件的。本身就是一份文件，或只放著待整理的 Office 檔案時不算；Obsidian 庫永遠算
+/// 這個資料夾是用來裝文件的。本身就是純文件包，或只放著待整理的 Office 檔案時不算；Obsidian 庫與混有其他筆記的資料夾永遠算
 pub fn is_library(dir: &Path) -> bool {
-    !is_document(dir)
+    !is_bundle_only(dir)
         && (dir.join(".obsidian").is_dir()
             || dir.join(".can-content").is_dir()
             || !documents(dir).is_empty()
@@ -273,7 +300,7 @@ pub fn list_dir(dir: &Path) -> Result<Vec<TreeNode>> {
             if SKIP_DIRS.contains(&lower.as_str()) || [".app", ".photoslibrary", ".bundle", ".framework"].iter().any(|x| lower.ends_with(x)) {
                 continue;
             }
-            let kind = if is_document(&path) { TreeKind::Bundle } else { TreeKind::Folder };
+            let kind = if is_bundle_only(&path) { TreeKind::Bundle } else { TreeKind::Folder };
             nodes.push(TreeNode {
                 name,
                 path: path.to_string_lossy().into_owned(),
