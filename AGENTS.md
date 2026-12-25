@@ -169,7 +169,7 @@ pnpm feel                                        # 手感：在 WebKit 裡操作
 pnpm tauri build                                 # 打包，產物在 target/release/bundle/macos
 ```
 
-App 會自動保存，試用前先把示範專案複製出去：`cp -R examples/demo /tmp/can-demo`，再用 `--args /tmp/can-demo` 打開。Daily 在 `~/Documents/CAN CONTENT/Daily`，是使用者真的內容；測試時換一個 `HOME`，不要碰它。
+App 會自動保存，試用前先把示範專案複製出去：`cp -R examples/demo /tmp/can-demo`，再用 `--args /tmp/can-demo` 打開。Daily 在 `~/Documents/CAN CONTENT/Daily`，是使用者真的內容；測試時換一個 `HOME`，不要碰它。換 `HOME` 隔不開視窗自己記的「上次那一份」：測完要用 `--args <使用者原本那一份>` 開一次，再把 `recent.json` 裡的測試文件拿掉，否則使用者下次打開會看到測試文件。
 
 ## 不能破的規矩
 
