@@ -3,7 +3,7 @@ import type { Block, Link } from "../shared/api";
 import { say } from "../shared/language";
 import { Pair } from "../shared/Pair";
 import { plainText, type Asset } from "../shared/render";
-import { addImages, adoptSource, detach, distillCard, mediaOf, repinSource, sliceInfo, type DeckStore, type Layout, type Slide } from "./deck";
+import { addImages, adoptBoth, adoptPart, adoptSource, detach, distillCard, keepPart, mediaOf, repinSource, shownPart, sliceInfo, type Change, type DeckStore, type Layout, type Slide } from "./deck";
 import type { Adder } from "./Pieces";
 
 const DENSITY = { S: "small", M: "medium", L: "large" } as const;
@@ -77,6 +77,8 @@ type ToolsProps = {
   store: DeckStore;
   slide: Slide;
   link?: Link;
+  /** 後來放進這一頁、原文又改過的段落 */
+  changes: Change[];
   blocks: Block[];
   asset: Asset;
   pickImages: () => Promise<string[]>;
@@ -103,6 +105,15 @@ export function Tools(p: ToolsProps) {
   return (
     <div className="fields">
       <Drift {...p} />
+      {p.changes.map((c) => (
+        <Pair
+          key={slide.parts!.indexOf(c.part)}
+          left={plainText(shownPart(slide, c.part))}
+          right={c.to.map((b) => plainText(b.source)).join("\n\n")}
+          names={[say.keepSlide, say.takeNew]}
+          choose={(n) => set((n ? adoptPart : keepPart)(slide, c))}
+        />
+      ))}
       <div className="tools">
         <Look slide={slide} set={set} />
         <div className="paints">
@@ -195,8 +206,9 @@ function Drift({ store, slide, link, blocks, relinking, relink }: ToolsProps) {
       </div>
     );
   const second = link.status === "split" ? blocks[link.block! + 1] : undefined;
+  const both = second && adoptBoth(slide, block, second);
   const adopt = () => {
-    if (!second) return update(adoptSource(slide, block));
+    if (!second || both) return update(both || adoptSource(slide, block));
     store.split(slide.id, [
       adoptSource(slide, block),
       slide.mode === "distill" ? { ...distillCard(second), title: slide.title, body: "" } : adoptSource(slide, second),
@@ -206,7 +218,7 @@ function Drift({ store, slide, link, blocks, relinking, relink }: ToolsProps) {
     <Pair
       left={plainText(slide.snapshot)}
       right={[block, second].flatMap((b) => (b ? [plainText(b.source)] : [])).join("\n\n")}
-      names={[say.keepSlide, second ? say.takeNewSplit : say.takeNew]}
+      names={[say.keepSlide, second && !both ? say.takeNewSplit : say.takeNew]}
       choose={(n) => (n ? adopt() : update(repinSource(slide, block)))}
     />
   );

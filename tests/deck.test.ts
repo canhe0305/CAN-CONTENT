@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { expect, test } from "vitest";
-import type { Block } from "../src/shared/api";
+import type { Block, Link } from "../src/shared/api";
 import { setUndoSteps } from "../src/shared/writing";
-import { adoptSource, compareDecks, contentOf, DeckStore, detach, distillCard, gather, halve, inject, movePiece, pickCard, placesOf, repinSource, type Slide } from "../src/slides/deck";
+import { adoptBoth, adoptPart, adoptSource, cardsOf, changesOf, compareDecks, contentOf, DeckStore, detach, distillCard, gather, halve, inject, keepPart, movePiece, note, pickCard, placesOf, repinSource, type Slide } from "../src/slides/deck";
 import { langOf, plainText, renderMarkdown } from "../src/shared/render";
 import { slideHtml } from "../src/slides/slide";
 
@@ -193,4 +193,76 @@ test("a piece moves within its page, taking its look and its link with it", () =
   expect(now().parts?.[0].as).toBe("1. 丙\n2. 甲\n3. 乙");
   // 搬開之後兩張清單會黏成一張
   expect(movePiece({ ...now(), body: "- 甲\n\n中間\n\n- 乙" }, 1, 0)).toBeNull();
+});
+
+/** 一份正文、一頁投影片，依序由這幾段組成 */
+function paged(...all: string[]) {
+  const store = new DeckStore(() => "p", () => {});
+  const blocks = text(...all);
+  store.insert([gather(blocks)]);
+  const links = (now: Block[], to: Record<number, [Link["status"], number]>) =>
+    new Map(cardsOf(store.slides).map((c, n) => [c.id, { id: c.id, slug: "", status: to[n]?.[0] ?? "matched", block: to[n]?.[1] ?? now.findIndex((b) => b.hash === c.source?.hash) } as Link]));
+  return { store, blocks, links, now: () => store.slides[0] };
+}
+
+test("every passage on a slide is marked when it changes, and only that one is replaced", () => {
+  const { store, links, now } = paged("# 用紙量", "第三季用紙 34 箱", "原因是投影");
+  store.update(now().id, note(now(), text("先講少了多少")[0]));
+  const blocks = text("# 用紙量", "第三季用紙 37 箱", "原因是投影", "先講多了多少");
+  const seen = () => changesOf(now(), links(blocks, { 1: ["modified", 1], 3: ["modified", 3] }), blocks);
+  expect(seen().map((c) => [c.part.as, c.to[0].source])).toEqual([["第三季用紙 34 箱", "第三季用紙 37 箱"], ["先講少了多少", "先講多了多少"]]);
+  store.update(now().id, adoptPart(now(), seen()[0]));
+  expect([now().title, contentOf(now()), now().notes]).toEqual(["用紙量", "第三季用紙 37 箱\n\n原因是投影", "先講少了多少"]);
+  // 換好的當下就不再標，不必等重新比對
+  expect(seen().map((c) => c.part.at)).toEqual(["notes"]);
+  store.update(now().id, adoptPart(now(), seen()[0]));
+  expect([now().notes, seen(), now().parts!.length]).toEqual(["先講多了多少", [], 3]);
+  store.step("undo");
+  store.step("undo");
+  expect([contentOf(now()), now().notes]).toEqual(["第三季用紙 34 箱\n\n原因是投影", "先講少了多少"]);
+  // 留著頁上的字：不動畫面，也不再標
+  store.update(now().id, keepPart(now(), seen()[0]));
+  expect([contentOf(now()), seen().length]).toEqual(["第三季用紙 34 箱\n\n原因是投影", 1]);
+});
+
+test("a slide of several passages also takes the new words of its first one", () => {
+  const { store, links, now } = paged("第一段", "第二段");
+  const next = text("第一段\n再一行", "第二段");
+  store.update(now().id, adoptSource(now(), next[0]));
+  expect(contentOf(now())).toBe("第一段\n再一行\n\n第二段");
+  // 後來加進來的那一段多一行，記著的樣子也對得上
+  const more = text("第一段\n再一行", "第二段\n又一行");
+  store.update(now().id, adoptPart(now(), changesOf(now(), links(more, { 1: ["modified", 1] }), more)[0]));
+  expect([contentOf(now()), now().parts!.map((p) => p.as)]).toEqual(["第一段\n再一行\n\n第二段\n又一行", ["第二段\n又一行"]]);
+});
+
+test("passages split or joined in the text lose nothing and repeat nothing on the slide", () => {
+  const one = paged("甲乙", "丙丁", "戊");
+  const cut = text("甲", "乙", "丙", "丁", "戊");
+  one.store.update(one.now().id, adoptPart(one.now(), changesOf(one.now(), one.links(cut, { 1: ["split", 2] }), cut)[0]));
+  one.store.update(one.now().id, adoptBoth(one.now(), cut[0], cut[1])!);
+  expect(contentOf(one.now())).toBe("甲\n\n乙\n\n丙\n\n丁\n\n戊");
+  expect(pagesOf(cut, one.now())).toEqual([0, 0, 0, 0, 0]);
+  const two = paged("甲", "乙", "丙", "丁");
+  const joined = text("甲", "乙丙", "丁");
+  const seen = () => changesOf(two.now(), two.links(joined, { 1: ["modified", 1], 2: ["modified", 1] }), joined);
+  while (seen().length) two.store.update(two.now().id, adoptPart(two.now(), seen()[0]));
+  expect(contentOf(two.now())).toBe("甲\n\n乙丙\n\n丁");
+});
+
+test("a passage kept both on the slide and in its notes is replaced in both places", () => {
+  const { store, links, now } = paged("甲");
+  store.update(now().id, note(now(), text("甲")[0]));
+  const next = text("甲改");
+  store.update(now().id, adoptSource(now(), next[0]));
+  store.update(now().id, adoptPart(now(), changesOf(now(), links(next, { 1: ["modified", 0] }), next)[0]));
+  expect([contentOf(now()), now().notes]).toEqual(["甲改", "甲改"]);
+});
+
+test("tidying the text's layout never marks a slide", () => {
+  const { store, links, now } = paged("# 題", "內容一樣");
+  const next = text("# 題", "**內容**一樣");
+  const all = links(next, { 1: ["modified", 1] });
+  store.regroup(next, [...all.values()]);
+  expect([changesOf(now(), all, next), contentOf(now())]).toEqual([[], "內容一樣"]);
 });

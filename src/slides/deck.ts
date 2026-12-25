@@ -136,6 +136,13 @@ const has = (content: string, piece: string) => !!piece.trim() && `\n${tidyLines
 const held = (s: Slide, p: Part) =>
   p.at === "title" ? !!s.title.trim() : p.at === "media" ? mediaOf(s).includes(p.as) : has(p.at === "notes" ? s.notes : contentOf(s), p.as);
 
+/** 整段換成別的字；頁上找不到原本那段就回傳 null */
+function swap(content: string, old: string, next: string): string | null {
+  if (!has(content, old)) return null;
+  const [whole, was] = `\n${content}\n`.includes(`\n${old}\n`) ? [content, old] : [tidyLines(content), tidyLines(old)];
+  return `\n${whole}\n`.replace(`\n${was}\n`, () => `\n${next}\n`).slice(1, -1);
+}
+
 /** 在頁上改了字的那一段仍然是同一段；已經拿掉的就不再記著 */
 function followParts(from: Slide, to: Slide): Slide {
   if (!to.parts) return to;
@@ -151,7 +158,8 @@ function followParts(from: Slide, to: Slide): Slide {
     if (a.length - tail - head !== 1 || !next.length) continue;
     const old = tidyLines(a[head]);
     parts = parts.map((p) => {
-      if (p.at !== at || !has(p.as, old)) return p;
+      // 這一步才放進來或換過的，記的已經是新的樣子
+      if (p.at !== at || !from.parts?.includes(p) || !has(p.as, old)) return p;
       const as = `\n${tidyLines(p.as)}\n`.replace(`\n${old}\n`, () => `\n${next.join("\n\n")}\n`);
       return { ...p, as: as.slice(1, -1) };
     });
@@ -332,11 +340,20 @@ export class DeckStore implements Buffer {
   regroup(blocks: Block[], links: Link[]) {
     const letters = (md: string) => plainText(md).replace(/[\s•●■◆]/g, "");
     const at = new Map(links.filter((l) => l.status !== "matched").map((l) => [l.id, l.block]));
+    /** 同一段字的新位置；字真的變了就沒有 */
+    const same = (id: string, snapshot: string) => {
+      const b = blocks[at.get(id) ?? -1];
+      const [now, was] = [letters(b?.source ?? ""), letters(snapshot)];
+      return now && was && (now.includes(was) || was.includes(now)) ? b : undefined;
+    };
     const slides = this.slides.map((s) => {
-      const b = blocks[at.get(s.id) ?? -1];
-      if (!b || !s.source) return s;
-      const [now, was] = [letters(b.source), letters(s.snapshot)];
-      return now && was && (now.includes(was) || was.includes(now)) ? { ...s, ...repinSource(s, b) } : s;
+      const b = s.source && same(s.id, s.snapshot);
+      const parts = s.parts?.map((p, n) => {
+        const to = same(partId(s.id, n), p.snapshot);
+        return to ? pinned(p, to) : p;
+      });
+      const moved = parts?.some((p, n) => p !== s.parts![n]);
+      return b || moved ? { ...s, ...(b && repinSource(s, b)), ...(moved && { parts }) } : s;
     });
     if (!this.deck || slides.every((s, i) => s === this.slides[i])) return;
     this.deck = { ...this.deck, slides };
@@ -417,11 +434,12 @@ const withPart = (s: Slide, b: Block, at: Part["at"], as: string): Part[] => [..
 // ── 正文的哪一段在哪一頁 ───────────────────────────────────
 
 const PART = "\n";
+const partId = (id: string, n: number) => `${id}${PART}${n}`;
 /** 交給後端找來源的清單：每頁一筆，後來放進去的每一段也各一筆 */
 export const cardsOf = (slides: Slide[]) =>
   slides.flatMap(({ id, title, source, snapshot, parts }) => [
     { id, title, source, snapshot },
-    ...(parts ?? []).map((p, n) => ({ id: `${id}${PART}${n}`, title: "", source: p.source, snapshot: p.snapshot })),
+    ...(parts ?? []).map((p, n) => ({ id: partId(id, n), title: "", source: p.source, snapshot: p.snapshot })),
   ]);
 
 /** 內容相同的段落算一筆；all 是它們的序號 */
@@ -490,7 +508,7 @@ export function placesOf(blocks: Block[], slides: Slide[], links: Link[]): Place
     const claim = (i: number, how: Omit<Place, "page">) => i >= 0 && !mine.has(i) && (mine.add(i), on[i].push({ page, ...how }));
     const from = s.source ? seek(s.id, s.source) : -1;
     claim(from, { note: false, bound: true });
-    s.parts?.forEach((part, n) => held(s, part) && claim(seek(`${s.id}${PART}${n}`, part.source), { note: part.at === "notes", part }));
+    s.parts?.forEach((part, n) => held(s, part) && claim(seek(partId(s.id, n), part.source), { note: part.at === "notes", part }));
     if (from >= 0) near = from;
     const closest = (all: number[], before = false) =>
       all.reduce((a, b) => {
@@ -759,15 +777,52 @@ export function halve(s: Slide): [Partial<Slide>, Partial<Slide>] | null {
   return [{ body: join(all.slice(0, mid)) }, { body: join(all.slice(mid)) }];
 }
 
-/** 採用新原文。手寫的 body 永不改動；備註只有在用戶沒改過時才跟著更新。 */
+/** 採用新原文。原文還照樣在頁上就換掉那一段，手寫的 body 永不改動；備註只有在用戶沒改過時才跟著更新。 */
 export function adoptSource(s: Slide, b: Block): Partial<Slide> {
   const patch: Partial<Slide> = { source: sourceOf(b, s.source?.slice), snapshot: b.source };
+  const body = s.mode === "distill" ? swap(s.body, s.snapshot, b.source) : null;
+  if (body !== null) patch.body = body;
   if (s.mode === "distill" && s.notes === s.snapshot) patch.notes = b.source;
-  if (s.mode === "pick" && b.block_type === "heading" && s.title === headingText(s.snapshot)) {
+  if (b.block_type === "heading" && s.source?.block_type === "heading" && s.title === headingText(s.snapshot)) {
     patch.title = headingText(b.source);
   }
   return patch;
 }
+
+/** 這一頁和別的段落放在一起時，原文拆成兩段就在原處換成兩段，不必拆頁；做不到就回傳 null */
+export function adoptBoth(s: Slide, a: Block, b: Block): Partial<Slide> | null {
+  const body = s.mode === "distill" ? swap(s.body, s.snapshot, `${a.source}\n\n${b.source}`) : null;
+  return body === null ? null : { ...adoptSource(s, a), body, parts: withPart(s, b, "body", b.source) };
+}
+
+const pinned = (p: Part, b: Block): Part => ({ ...p, source: sourceOf(b), snapshot: b.source });
+
+/** 後來放進這一頁、原文又改過的段落；to 是正文現在的樣子，拆成兩段時有兩個 */
+export type Change = { part: Part; status: Link["status"]; to: Block[] };
+export function changesOf(s: Slide, links: Map<string, Link>, blocks: Block[]): Change[] {
+  return (s.parts ?? []).flatMap((part, n) => {
+    const { status, block } = links.get(partId(s.id, n)) ?? {};
+    if ((status !== "modified" && status !== "split") || block == null || part.at === "media" || !held(s, part)) return [];
+    const to = blocks.slice(block, block + (status === "split" ? 2 : 1)).filter((b) => noteOf(b));
+    // 剛換好、還沒重新比對，或這一頁剛拿掉別段、序號還沒跟上
+    return to.length && !blocks.some((b) => b.hash === part.source.hash) ? [{ part, status, to }] : [];
+  });
+}
+/** 那一段現在在頁上的字 */
+export const shownPart = (s: Slide, p: Part) => (p.at === "title" ? s.title : p.as);
+/** 頁上那一段換成正文現在的字，別的段落不動 */
+export function adoptPart(s: Slide, { part, to }: Change): Partial<Slide> {
+  const form = (b: Block) => (part.at === "title" ? headingText(b.source) || plainText(b.source) : part.at === "notes" ? noteOf(b) : bodyOf(b));
+  // 兩段在正文併成一段時，換過的那一段已經有全部的字，這一段就不再重複
+  const there = new Set([part.at === "body" ? s.source : undefined, ...(s.parts ?? []).filter((p) => p !== part && p.at === part.at).map((p) => p.source)].map((x) => x?.hash));
+  const next = to.filter((b) => !there.has(b.hash)).map((b): Part => ({ ...pinned(part, b), as: form(b) }));
+  const parts = s.parts?.flatMap((p) => (p === part ? next : [p]));
+  const put = (content: string) => (next.length ? swap(content, part.as, next.map((p) => p.as).join("\n\n")) : without(content, part.as)) ?? content;
+  if (part.at === "title") return { title: next[0]?.as ?? s.title, parts };
+  return part.at === "notes" ? { notes: put(s.notes), parts } : { ...rewrite(s, put(contentOf(s))), parts };
+}
+/** 頁上的字留著，只記下正文現在的樣子，下次再改才會再標 */
+export const keepPart = (s: Slide, { part, to }: Change): Partial<Slide> => ({ parts: s.parts?.map((p) => (p === part ? pinned(p, to[0]) : p)) });
 
 /** 保留畫面、只重釘哈希。distill 的 snapshot 不上屏，可一併更新以便下次比對。 */
 export const repinSource = (s: Slide, b: Block): Partial<Slide> => ({

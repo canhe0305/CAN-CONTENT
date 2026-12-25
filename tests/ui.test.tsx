@@ -102,6 +102,21 @@ test("slides: passages join the page they are on, loose ones get a plug, and the
   expect(contentOf(store.slides[1])).toBe("第一段\n\n第二段");
   expect(joined()).toEqual([[2, "第一段\n\n第二段"], [3, "第三段"]]);
   expect(plugs()).toHaveLength(0);
+  // 後來放進這一頁的那一段改了：這頁標出來，兩段並排，點新的就換
+  const kept = analysis;
+  const id = store.slides[1].id;
+  analysis = { ...analysis, blocks: [analysis.blocks[0], block("第二段改寫", 1), analysis.blocks[2]], links: [{ id, status: "matched", block: 0 }, { id: `${id}\n0`, status: "modified", block: 1 }] as Analysis["links"] };
+  await act(async () => host.querySelector<HTMLElement>('[data-page="1"] .thumb')!.click());
+  await again();
+  expect(host.querySelector('[data-page="1"]')!.getAttribute("data-status")).toBe("modified");
+  const pair = () => [...host.querySelectorAll<HTMLElement>(".pair button")];
+  expect(pair().map((b) => b.textContent)).toEqual(["第二段", "第二段改寫"]);
+  await act(async () => pair()[1].click());
+  await again();
+  expect([contentOf(store.slides[1]), pair().length, host.querySelector("[data-status]")]).toEqual(["第一段\n\n第二段改寫", 0, null]);
+  await act(async () => store.step("undo"));
+  analysis = kept;
+  await again();
   // 原文改過、內容已對不上時，仍連到取自它的那頁
   analysis = { ...analysis, blocks: [...analysis.blocks.slice(0, 2), block("第三段改寫", 2)], links: [{ id: store.slides[2].id, status: "modified", block: 2 } as Analysis["links"][number]] };
   await again();

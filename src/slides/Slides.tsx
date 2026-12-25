@@ -5,7 +5,7 @@ import { useGrowing } from "../shared/grow";
 import { glide } from "../shared/glide";
 import { useDrag } from "../shared/drag";
 import {
-  addImages, adoptSource, contentOf, dropNote, eject, gather, halve, holdsNote, inject, mediaOf, note, noteOf, originOf, placesOf, pieces, sourceOf,
+  addImages, adoptSource, changesOf, contentOf, dropNote, eject, gather, halve, holdsNote, inject, mediaOf, note, noteOf, originOf, placesOf, pieces, sourceOf,
   type DeckStore, type Slide,
 } from "./deck";
 import type { Editor } from "../editor/editor";
@@ -68,7 +68,7 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
   const plugs = useRef<HTMLDivElement>(null);
   const index = Math.max(0, slides.findIndex((s) => s.id === current));
   const slide = slides[index] as Slide | undefined;
-  const linkOf = (id: string) => analysis.links.find((l) => l.id === id);
+  const links = useMemo(() => new Map(analysis.links.map((l) => [l.id, l])), [analysis]);
   const card = (n: number) => pane.current?.querySelector<HTMLElement>(`[data-page="${n}"]`) ?? null;
 
   useLayoutEffect(() => {
@@ -420,8 +420,10 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
       >
         <ol>
           {slides.map((s, i) => {
-            const link = linkOf(s.id);
-            const changed = news(link?.status);
+            const link = links.get(s.id);
+            const changes = changesOf(s, links, blocks);
+            const status = news(link?.status) ? link!.status : changes[0]?.status;
+            const changed = news(status);
             const on = s === slide;
             return (
               <li
@@ -430,7 +432,7 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
                 data-linked={pages.includes(i) || undefined}
                 data-hot={i === hot || undefined}
                 data-target={i === target || undefined}
-                data-status={changed && link!.status}
+                data-status={changed && status}
                 onPointerEnter={(e) => hover(e, i)}
                 onPointerMove={(e) => hover(e, i)}
                 onPointerLeave={() => setOver(null)}
@@ -475,7 +477,7 @@ export function Slides({ store, editor, analysis, asset, current, select, newPag
                 </button>
                 {on && (
                   <Tools
-                    {...{ store, asset, fail, link, blocks, pickImages, adder }}
+                    {...{ store, asset, fail, link, changes, blocks, pickImages, adder }}
                     slide={s}
                     relinking={relinking === s.id}
                     relink={() => setRelinking(relinking ? null : s.id)}
